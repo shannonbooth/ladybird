@@ -147,9 +147,11 @@ fn is_short(graph: &Graph, loop_: &Loop, phi: NodeId, bound: NodeId, step: i64) 
         .zip(&graph.node(phi).inputs)
         .filter(|(predecessor, _)| !loop_.back_edge_sources.contains(predecessor))
         .all(|(_, start)| {
-            graph
-                .int32_constant(graph.unrefined(*start))
-                .is_some_and(|start| (bound - i64::from(start)) / step < MAX_ITERATIONS_WITHOUT_CHECK)
+            graph.int32_constant(graph.unrefined(*start)).is_some_and(|start| {
+                // A counter starting at or past the bound can wrap before its first test.
+                let iterations = (bound - i64::from(start)) / step;
+                (1..MAX_ITERATIONS_WITHOUT_CHECK).contains(&iterations)
+            })
         })
 }
 

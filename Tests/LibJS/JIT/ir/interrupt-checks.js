@@ -24,6 +24,30 @@ function notShort(object) {
     for (let i = 0; i < 6000; ++i) sum = (sum + object.value) | 0;
     return sum;
 }
+function wrapsPastMax(breakAt) {
+    let i = 2147483647;
+    do {
+        i = (i + 1) | 0;
+        if (i === breakAt) break;
+    } while (i < 100);
+    return i;
+}
+function wrapsPastMin(breakAt) {
+    let i = -2147483648;
+    do {
+        i = (i - 1) | 0;
+        if (i === breakAt) break;
+    } while (i > -100);
+    return i;
+}
+function wrapsAtBound(breakAt) {
+    let i = 2147483647;
+    do {
+        i = (i + 1) | 0;
+        if (i === breakAt) break;
+    } while (i < 2147483647);
+    return i;
+}
 function nested(count) {
     let sum = 0;
     for (let i = 0; i < count; ++i) {
@@ -37,6 +61,9 @@ jit.prepare(counts);
 jit.prepare(wraps);
 jit.prepare(short);
 jit.prepare(notShort);
+jit.prepare(wrapsPastMax);
+jit.prepare(wrapsPastMin);
+jit.prepare(wrapsAtBound);
 jit.prepare(nested);
 for (let i = 0; i < 10; ++i) {
     untilZero({ value: 1, next: 0 });
@@ -44,6 +71,9 @@ for (let i = 0; i < 10; ++i) {
     wraps({ value: 2 });
     short({ value: i });
     notShort({ value: i });
+    wrapsPastMax(-2147483646);
+    wrapsPastMin(2147483645);
+    wrapsAtBound(-2147483646);
     nested(2);
 }
 jit.compile(untilZero);
@@ -51,6 +81,9 @@ jit.compile(counts);
 jit.compile(wraps);
 jit.compile(short);
 jit.compile(notShort);
+jit.compile(wrapsPastMax);
+jit.compile(wrapsPastMin);
+jit.compile(wrapsAtBound);
 jit.compile(nested);
 
 // CHECK-FUNCTION: untilZero
@@ -75,6 +108,18 @@ jit.compile(nested);
 // CHECK: CheckInterrupt
 
 // CHECK-FUNCTION: wraps
+// CHECK-PASS: interrupt check elimination
+// CHECK: CheckInterrupt
+
+// CHECK-FUNCTION: wrapsPastMax
+// CHECK-PASS: interrupt check elimination
+// CHECK: CheckInterrupt
+
+// CHECK-FUNCTION: wrapsPastMin
+// CHECK-PASS: interrupt check elimination
+// CHECK: CheckInterrupt
+
+// CHECK-FUNCTION: wrapsAtBound
 // CHECK-PASS: interrupt check elimination
 // CHECK: CheckInterrupt
 
