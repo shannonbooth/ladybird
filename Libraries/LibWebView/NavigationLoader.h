@@ -83,7 +83,7 @@ public:
         Optional<Web::PermissionsPolicy::PermissionsPolicy> permissions_policy {};
         bool requests_oac { false };
     };
-    Optional<ResponseDocument> response_document() const;
+    Optional<ResponseDocument> response_document();
     void set_document(CanonicalDocument const&, CanonicalNavigable const&);
 
     using PopulationCompletionSteps = Function<void(RefPtr<WebContentPage>)>;
@@ -132,6 +132,7 @@ public:
     Web::HTML::NavigationPopulationRequest const& request() const { return m_request; }
     Web::HTML::NavigationPopulationResult const& result() const;
     Web::HTML::NavigationPopulation take_population();
+    void did_process_navigation_response();
     void reclaim_response_body_after_failed_handoff();
 
 private:
@@ -146,6 +147,7 @@ private:
     void end_population_before_deciding_response_handling();
     void did_decide_response_handling(Web::HTML::NavigationResponseHandling, Requests::RequestTimingInfo const* = nullptr);
     bool response_uses_the_pdf_viewer() const;
+    Web::HTML::NavigationParamsDescriptor create_navigation_params_for_inline_content(URL::URL const&, Web::HTML::SandboxingFlagSet) const;
     void did_acquire(bool succeeded);
     void set_response_body_callbacks(Requests::Request&);
     void did_designate_response_body_adopter(bool designated);
@@ -156,6 +158,8 @@ private:
     void report_webdriver_bidi_response_end(Optional<StringView> error, Requests::RequestTimingInfo const* = nullptr);
     void did_create_navigation_params(Web::HTML::NavigationPopulationResult);
     void attempt_to_create_a_non_fetch_scheme_document(URL::URL const&, URL::Origin const& initiator_origin);
+    void hand_off_to_external_software(URL::URL const&, URL::Origin const& initiator_origin);
+    void report_navigation_failed(URL::URL const&);
     void queue_population_task();
     void complete_population(RefPtr<WebContentPage>);
     void abandon_populated_document();
@@ -163,6 +167,10 @@ private:
     Web::HTML::NavigationPopulationRequest m_request;
     Optional<Web::HTML::NavigationPopulationResult> m_result;
     Optional<Web::HTML::NavigationDocumentContent> m_document_content;
+    Optional<Web::HTML::NavigationParamsDescriptor> m_inline_document_params;
+    Optional<URL::URL> m_blocked_response_url;
+    Vector<Function<void(NavigationLoader&)>> m_navigation_response_effects;
+    bool m_dispatched_navigation_response_task { false };
     Web::HTML::CrossProcessId m_document_id;
     bool m_replace_fragment_directive { false };
     Optional<WebDriverBiDiResponseEnd> m_webdriver_bidi_response_end;

@@ -301,7 +301,7 @@ Optional<CanonicalNavigable&> WebContentPage::hosted_or_populating_navigable(Web
         return {};
     bool populating = false;
     navigable->for_each_populated_document_state([&](CanonicalDocumentState const& document_state) {
-        if (document_state.populated_document->document->host() == this)
+        if (document_state.populated_document->host() == this)
             populating = true;
     });
     if (!populating)
@@ -324,7 +324,7 @@ void WebContentPage::for_each_hosted_document(Function<IterationDecision(Canonic
         if (traversable().hosts(navigable, *this))
             decision = callback(navigable.active_document());
         navigable.for_each_populated_document_state([&](CanonicalDocumentState const& document_state) {
-            auto& document = *document_state.populated_document->document;
+            auto& document = *document_state.populated_document;
             if (decision == IterationDecision::Continue && document.host() == this)
                 decision = callback(document);
         });
@@ -2782,9 +2782,9 @@ void WebContentPage::changing_navigable_history_job_reached_population(Web::HTML
     traversable().did_receive_changing_navigable_history_job_reached_population(*this, operation_id, navigable_id, move(active_document_source_snapshot_params));
 }
 
-void WebContentPage::changing_navigable_history_job_ready(Web::HTML::CrossProcessId operation_id, Web::HTML::CrossProcessId navigable_id, Web::HTML::ChangingNavigableHistoryStepJobDisposition disposition, bool update_only)
+void WebContentPage::changing_navigable_history_job_ready(Web::HTML::CrossProcessId operation_id, Web::HTML::CrossProcessId navigable_id, Web::HTML::ChangingNavigableHistoryStepJobDisposition disposition, bool update_only, bool population_task_ran)
 {
-    traversable().did_receive_changing_navigable_history_job_ready(*this, operation_id, navigable_id, disposition, update_only);
+    traversable().did_receive_changing_navigable_history_job_ready(*this, operation_id, navigable_id, disposition, update_only, population_task_ran);
 }
 
 void WebContentPage::descendant_unload_task_complete(Web::HTML::CrossProcessId unload_id, Web::HTML::CrossProcessId navigable_id)
@@ -4455,7 +4455,7 @@ Optional<bool> WebContentPage::hosted_environment_has_cross_site_ancestor(Web::H
         // NB: A document being populated has a cross-site ancestor if its navigable's parent's active document has one,
         //     or is of another site.
         navigable.for_each_populated_document_state([&](CanonicalDocumentState const& document_state) {
-            auto const& document = *document_state.populated_document->document;
+            auto const& document = *document_state.populated_document;
             if (result.has_value() || document.host() != this || !is_of_environment(document))
                 return;
             auto const* parent = navigable.parent();

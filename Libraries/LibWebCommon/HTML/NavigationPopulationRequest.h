@@ -89,7 +89,6 @@ struct NavigationPopulationResult {
 struct NavigationErrorPage {
     URL::URL failed_url;
     Utf16String message;
-    bool report_navigation_failed { false };
 };
 
 struct NavigationPDFViewer {

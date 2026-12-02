@@ -523,8 +523,9 @@ void LocalNavigable::continue_navigation_at_population(NavigationPopulation popu
     //    these steps:
     auto navigation_id = population.navigation_id;
     auto completion_steps = GC::create_function(navigable->heap(), GC::captures(navigable, history_entry, population.history_handling, navigation_id, population.user_involvement), [](auto& navigable, auto& history_entry, auto& history_handling, auto& navigation_id, auto& user_involvement, GC::Ptr<PopulateSessionHistoryEntryDocumentOutput> output) {
-        // AD-HOC: This check is not in the spec but we should not continue navigation if ongoing navigation id has changed.
-        if (navigable->ongoing_navigation() != navigation_id) {
+        // AD-HOC: Without a result the response task stopped at the ongoing navigation check. The Hub must not
+        //         receive a finalization request that would publish the response's effects.
+        if (!output || navigable->ongoing_navigation() != navigation_id) {
             if (output && output->document_to_create)
                 output->document_to_create->discard();
             navigable->stop_delaying_load_events_for_navigation(navigation_id);
@@ -1865,8 +1866,6 @@ ErrorOr<void> LocalNavigable::queue_navigation_and_traversal_task_for_session_hi
             output->document_to_create = DocumentToCreate::create(*params, GC::create_function(self.heap(), GC::captures(error.failed_url, error.message), [](auto& url, auto& message, NavigationParams const& params) -> GC::Ref<DOM::Document> {
                 return create_navigation_error_document(params, url, message);
             }));
-            if (error.report_navigation_failed && WebDriver::BiDi::is_active())
-                WebDriver::BiDi::navigation_event(self, "browsingContext.navigationFailed"sv, navigation_id, error.failed_url);
         } else if (pdf_response) {
             output->document_to_create = load_pdf_viewer(*params, *pdf_response);
         } else if (document_type.has_value()) {
@@ -1874,6 +1873,8 @@ ErrorOr<void> LocalNavigable::queue_navigation_and_traversal_task_for_session_hi
             VERIFY(type.has_value());
             output->document_to_create = load_document(*params, document_type->algorithm, *type);
         }
+
+        // 8. Run completionSteps. The Hub publishes the prepared response's effects on receipt of the reply.
         completion_steps->function()(output);
     }),
         Task::Priority::Normal,
