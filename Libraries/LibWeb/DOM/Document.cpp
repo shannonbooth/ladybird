@@ -479,44 +479,38 @@ static CSS::ComputedValuesFFI::FfiUtf16View ffi_utf16_view(Utf16View view)
 // https://html.spec.whatwg.org/multipage/document-lifecycle.html#initialise-the-document-object
 WebIDL::ExceptionOr<GC::Ref<Document>> Document::create_and_initialize(Type type, Utf16FlyString content_type, HTML::NavigationParams const& navigation_params, RefPtr<Fetch::Engine::NetworkTransportHandle> inline_content_body_delivery)
 {
-    // 1. Let unsafeNavigationStartTime be the unsafe shared current time.
-    // AD-HOC: Taken before navigable's active document unloads, as the document is created after that.
+    // AD-HOC: Capture a fallback navigation start time before unloading the displayed document.
     auto unsafe_navigation_start_time = navigation_params.unsafe_navigation_start_time.value_or(HighResolutionTime::unsafe_shared_current_time());
 
-    // 3. Let browsingContext be the result of obtaining a browsing context to use for a navigation response given navigationParams.
+    // 1. Let browsingContext be the result of obtaining a browsing context to use for a navigation response given navigationParams.
     // AD-HOC: The navigation obtained it when its response arrived. The document is created once navigable's active
     //         document is unloaded, which destroys that document, and the document's link to its browsing context
     //         with it.
     GC::Ref browsing_context = *navigation_params.browsing_context;
 
-    // 4. Let permissionsPolicy be the result of creating a permissions policy from a response given navigationParams's
+    // 2. Let permissionsPolicy be the result of creating a permissions policy from a response given navigationParams's
     //    navigable's container, navigationParams's origin, and navigationParams's response.
-    // NB: The UI process creates it for navigation params it handled, from the documents and headers it holds. Only a
-    //     document that this process creates alone, such as from a javascript: URL or for inline content, creates it
-    //     here.
+    // NB: The Hub provides the permissions policy for the documents it places. A javascript: navigation can
+    //     initialize its document with params created in this process.
     auto permissions_policy = navigation_params.permissions_policy;
     if (!permissions_policy.has_value())
         permissions_policy = navigation_params.navigable->create_a_permissions_policy_from_a_response(navigation_params.origin, navigation_params.response->header_list());
 
-    // 5. Let creationURL be navigationParams's response's URL.
+    // 3. Let creationURL be navigationParams's response's URL.
     auto creation_url = navigation_params.response->url();
 
-    // 6. If navigationParams's request is non-null, then set creationURL to navigationParams's request's current URL.
+    // 4. If navigationParams's request is non-null, then set creationURL to navigationParams's request's current URL.
     if (navigation_params.request) {
         creation_url = navigation_params.request->current_url();
     }
 
-    // 7. Let fetchTimingInfo be null.
-    RefPtr<Fetch::Infrastructure::FetchTimingInfo> fetch_timing_info;
+    // The Hub has already extracted the timing info for fetched responses.
+    auto fetch_timing_info = navigation_params.fetch_timing_info;
 
-    // 8. If navigationParams's fetch controller is not null, then set fetchTimingInfo to the result of extracting the
-    //    full timing info from navigationParams's fetch controller.
-    fetch_timing_info = navigation_params.fetch_timing_info;
-
-    // 9. Let window be null.
+    // 5. Let window be null.
     GC::Ptr<HTML::Window> window;
 
-    // 10. If browsingContext's active document's is initial about:blank is true,
+    // 6. If browsingContext's active document's is initial about:blank is true,
     //     and browsingContext's active document's origin is same origin-domain with navigationParams's origin,
     //     then set window to browsingContext's active window.
     VERIFY(browsing_context->active_document());
@@ -524,7 +518,7 @@ WebIDL::ExceptionOr<GC::Ref<Document>> Document::create_and_initialize(Type type
         && browsing_context->active_document()->origin().is_same_origin_domain(navigation_params.origin)) {
         window = browsing_context->active_window();
     }
-    // 11. Otherwise:
+    // 7. Otherwise:
     else {
         // NB: The UI process performs steps 1 through 4 and passes the selected agent cluster's properties.
 
@@ -578,22 +572,17 @@ WebIDL::ExceptionOr<GC::Ref<Document>> Document::create_and_initialize(Type type
     // NB: The UI process selects the window's agent even when an initial about:blank Window is reused.
     as<HTML::WindowEnvironmentSettingsObject>(HTML::relevant_settings_object(*window)).set_agent_cluster_is_origin_keyed(navigation_params.agent_cluster_is_origin_keyed || navigation_params.origin.is_opaque() || navigation_params.agent_cluster_cross_origin_isolation_mode != HTML::CrossOriginIsolationMode::None);
 
-    // 12. Let loadTimingInfo be a new document load timing info.
+    // 8. Let loadTimingInfo be a new document load timing info with the response timing info's start time.
     DOM::DocumentLoadTimingInfo load_timing_info;
-
-    // NB: Steps 15 and 16 run before document is created, as document copies loadTimingInfo.
-    // 15. If fetchTimingInfo is not null, then set loadTimingInfo's navigation start time to fetchTimingInfo's start
-    //     time.
     if (fetch_timing_info) {
         load_timing_info.navigation_start_time = fetch_timing_info->start_time();
     }
-    // 16. Otherwise, set loadTimingInfo's navigation start time to the result of coarsening unsafeNavigationStartTime
-    //     given window's relevant settings object's cross-origin isolated capability.
+    // AD-HOC: For an inline response without fetch timing, use the coarsened fallback start time.
     else {
         load_timing_info.navigation_start_time = HighResolutionTime::coarsen_time(unsafe_navigation_start_time, HTML::relevant_settings_object(*window).cross_origin_isolated_capability());
     }
 
-    // 13. Let document be a new Document, with
+    // 9. Let document be a new Document, with
     //     type: type
     //     content type: contentType
     //     origin: navigationParams's origin
@@ -601,7 +590,7 @@ WebIDL::ExceptionOr<GC::Ref<Document>> Document::create_and_initialize(Type type
     //     policy container: navigationParams's policy container
     //     permissions policy: permissionsPolicy
     //     active sandboxing flag set: navigationParams's final sandboxing flag set
-    //     FIXME: opener policy: navigationParams's opener policy
+    //     opener policy: navigationParams's opener policy
     //     load timing info: loadTimingInfo
     //     was created via cross-origin redirects: true if navigationParams's response's redirect taint is not
     //     "same-origin"; otherwise false
@@ -654,7 +643,7 @@ WebIDL::ExceptionOr<GC::Ref<Document>> Document::create_and_initialize(Type type
             document->m_http_content_language = maybe_content_language.release_value();
     }
 
-    // 14. Set window's associated Document to document.
+    // 10. Set window's associated Document to document.
     window->set_associated_document(*document);
 
     // https://w3c.github.io/webappsec-upgrade-insecure-requests/#nesting
@@ -665,19 +654,19 @@ WebIDL::ExceptionOr<GC::Ref<Document>> Document::create_and_initialize(Type type
         document->policy_container()->inherit_insecure_requests_policy(container_state.document_policy_container.insecure_requests_policy, container_state.document_policy_container.upgrade_insecure_navigations_set);
     }
 
-    // 17. Set document's internal ancestor origin objects list to the result of running the internal ancestor origin
+    // 11. Set document's internal ancestor origin objects list to the result of running the internal ancestor origin
     //     objects list creation steps given document and navigationParams's iframe element referrer policy.
     document->set_internal_ancestor_origin_objects_list(document->internal_ancestor_origin_objects_list_creation_steps(navigation_params.iframe_element_referrer_policy));
     document->set_internal_ancestor_origin_objects_list_iframe_referrer_policy(navigation_params.iframe_element_referrer_policy);
 
-    // 18. Set document's ancestor origins list to the result of running the ancestor origins list creation steps given
+    // 12. Set document's ancestor origins list to the result of running the ancestor origins list creation steps given
     //     document.
     document->set_ancestor_origins_list(document->ancestor_origins_list_creation_steps());
 
-    // 19. Run CSP initialization for a Document given document.
+    // 13. Run CSP initialization for a Document given document.
     document->run_csp_initialization();
 
-    // 20. If navigationParams's request is non-null, then:
+    // 14. If navigationParams's request is non-null, then:
     if (navigation_params.request) {
         // 1. Set document's referrer to the empty string.
         document->m_referrer = {};
@@ -704,15 +693,16 @@ WebIDL::ExceptionOr<GC::Ref<Document>> Document::create_and_initialize(Type type
         document->m_navigation_cache_mode = navigation_params.navigable->container_state().document_cache_mode_while_loading;
     }
 
-    // 21. If fetchTimingInfo is not null:
+    // 15. If navigationParams's fetch controller is not null:
+    // NB: The Hub supplied fullTimingInfo before sending these params.
     if (fetch_timing_info) {
-        // 1. Let redirectCount be 0.
+        // 2. Let redirectCount be 0.
         u16 redirect_count = 0;
 
         if (navigation_params.request) {
             auto const& request = *navigation_params.request;
 
-            // 2. If navigationParams's response's redirect taint is "same-origin", or all of the following are true:
+            // 3. If navigationParams's response's redirect taint is "same-origin", or all of the following are true:
             auto may_expose_redirect_count = navigation_params.response->redirect_taint() == Fetch::Infrastructure::RedirectTaint::SameOrigin;
             if (!may_expose_redirect_count) {
                 // - navigationParams's request's client is null, or navigationParams's request's referrer is not "no-referrer", and
@@ -729,7 +719,7 @@ WebIDL::ExceptionOr<GC::Ref<Document>> Document::create_and_initialize(Type type
                 redirect_count = request.redirect_count();
         }
 
-        // 3. Create the navigation timing entry for document, given fetchTimingInfo, redirectCount, navigationParams's
+        // 4. Create the navigation timing entry for document, given fetchTimingInfo, redirectCount, navigationParams's
         //    navigation timing type, navigationParams's response's service worker timing info, navigationParams's
         //    response's cache state, 0, and navigationParams's response's body info.
         NavigationTiming::create_the_navigation_timing_entry(
@@ -741,7 +731,8 @@ WebIDL::ExceptionOr<GC::Ref<Document>> Document::create_and_initialize(Type type
             navigation_params.response->body_info(),
             navigation_params.response->status());
     }
-    // 22. Otherwise:
+    // 16. Create the navigation timing entry from the response's timing info.
+    // AD-HOC: Use fallback timing when the response had no fetch timing.
     else {
         // 1. Let fallbackTimingInfo be a new fetch timing info whose start time is loadTimingInfo's navigation start
         //    time.
@@ -765,7 +756,7 @@ WebIDL::ExceptionOr<GC::Ref<Document>> Document::create_and_initialize(Type type
     //         which is not in its fetch group.
     document->m_ongoing_navigation_fetch = inline_content_body_delivery ? move(inline_content_body_delivery) : navigation_params.body_delivery();
 
-    // 23. If navigationParams's response has a `Refresh` header, then:
+    // 17. If navigationParams's response has a `Refresh` header, then:
     if (auto maybe_refresh = navigation_params.response->header_list()->get("Refresh"sv); maybe_refresh.has_value()) {
         // 1. Let value be the isomorphic decoding of the value of the header.
         auto value = TextCodec::isomorphic_decode_to_utf16(maybe_refresh.value());
@@ -774,18 +765,18 @@ WebIDL::ExceptionOr<GC::Ref<Document>> Document::create_and_initialize(Type type
         document->shared_declarative_refresh_steps(value, nullptr);
     }
 
-    // FIXME: 24. If navigationParams's commit early hints is not null, then call navigationParams's commit early hints
+    // FIXME: 18. If navigationParams's commit early hints is not null, then call navigationParams's commit early hints
     //        with document.
 
-    // 25. Process link headers given document, navigationParams's response, and "pre-media".
+    // 19. Process link headers given document, navigationParams's response, and "pre-media".
     HTML::HTMLLinkElement::process_link_headers(*document, navigation_params.response->header_list(), *creation_url, HTML::HTMLLinkElement::LinkHeaderPhase::PreMedia);
 
-    // FIXME: 26. If navigationParams's navigable is a top-level traversable, then process the `Speculation-Rules`
+    // FIXME: 20. If navigationParams's navigable is a top-level traversable, then process the `Speculation-Rules`
     //        header given document and navigationParams's response .
 
-    // FIXME: 27. Potentially free deferred fetch quota for document.
+    // FIXME: 21. Potentially free deferred fetch quota for document.
 
-    // 28. Return document.
+    // 22. Return document.
     return document;
 }
 
