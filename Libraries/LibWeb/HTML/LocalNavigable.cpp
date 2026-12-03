@@ -131,8 +131,6 @@ namespace Web::HTML {
 
 GC_DEFINE_ALLOCATOR(LocalNavigable);
 
-GC_DEFINE_ALLOCATOR(PopulateSessionHistoryEntryDocumentOutput);
-
 void LocalNavigable::start_download_for_response(GC::Ref<Fetch::Infrastructure::ResponseView> response, URL::URL const& download_url, ByteString suggested_filename, GC::Ptr<Fetch::Infrastructure::FetchController> fetch_controller)
 {
     auto active_window = this->active_window();
@@ -200,39 +198,34 @@ static void stop_response_body_delivery(GC::Ptr<Fetch::Infrastructure::ResponseV
         stop_body_delivery(response->network_transport()->handle);
 }
 
-void PopulateSessionHistoryEntryDocumentOutput::apply_to(NonnullRefPtr<SessionHistoryEntry> entry)
+void apply_history_entry_updates(SessionHistoryEntry& entry, HistoryEntryUpdates const& updates)
 {
-    if (was_redirected)
-        entry->set_url(move(history_entry.url));
-    if (replace_fragment_directive)
-        entry->directive_state()->set_value(move(history_entry.directive_state_value));
-    if (update_classic_history_api_state)
-        entry->set_classic_history_api_state(move(history_entry.classic_history_api_state));
-
-    auto const& descriptor = history_entry.document_state;
-    if (entry->document_state()->cross_process_id() != descriptor.id) {
-        auto document_state = DocumentState::create(descriptor.id);
-        apply_session_history_document_state_descriptor_from_ui_process(*document_state, descriptor);
-        entry->set_document_state(move(document_state));
-        return;
+    if (updates.url.has_value())
+        entry.set_url(*updates.url);
+    if (updates.replace_fragment_directive)
+        entry.directive_state()->set_value(updates.fragment_directive);
+    if (updates.clear_classic_history_api_state)
+        entry.set_classic_history_api_state(storage_serialization_record_for_null());
+    if (updates.replacement_document_state.has_value() && entry.document_state()->cross_process_id() != updates.replacement_document_state->id) {
+        auto state = DocumentState::create(updates.replacement_document_state->id);
+        apply_session_history_document_state_descriptor_from_ui_process(*state, *updates.replacement_document_state);
+        entry.set_document_state(move(state));
     }
-
-    auto& document_state = *entry->document_state();
-    document_state.set_navigation_same_site_status(descriptor.navigation_same_site_status);
-    if (resource_cleared)
-        document_state.set_resource(Empty {});
-    if (document_to_create) {
-        document_state.set_ever_populated(descriptor.ever_populated);
-        document_state.set_origin(descriptor.origin);
-        document_state.set_history_policy_container(descriptor.history_policy_container);
-        document_state.set_request_referrer(descriptor.request_referrer);
-    }
-}
-
-void PopulateSessionHistoryEntryDocumentOutput::visit_edges(Cell::Visitor& visitor)
-{
-    Base::visit_edges(visitor);
-    visitor.visit(document_to_create);
+    auto& state = *entry.document_state();
+    if (updates.navigation_same_site_status.has_value())
+        state.set_navigation_same_site_status(*updates.navigation_same_site_status);
+    if (updates.clear_resource)
+        state.set_resource(Empty {});
+    if (updates.ever_populated)
+        state.set_ever_populated(true);
+    if (updates.origin.has_value())
+        state.set_origin(updates.origin);
+    if (updates.history_policy_container.has_value())
+        state.set_history_policy_container(*updates.history_policy_container);
+    if (updates.request_referrer.has_value())
+        state.set_request_referrer(*updates.request_referrer);
+    if (updates.clear_navigable_target_name)
+        state.set_navigable_target_name({});
 }
 
 GC::WeakHashSet<LocalNavigable>& all_local_navigables()
@@ -484,32 +477,29 @@ void LocalNavigable::set_current_session_history_entry(RefPtr<SessionHistoryEntr
     m_current_session_history_entry = move(entry);
 }
 
-// AD-HOC: The UI process ran steps 1-4 of attempting to populate the history entry's document. Continue at the
-//         algorithm's queued-global-task boundary instead of restarting the algorithm in this process.
+// The Hub selected this host after the displayed window ran the response task.
 void LocalNavigable::continue_navigation_at_population(NavigationPopulation population)
 {
     auto navigation_id = population.navigation_id.value();
-    if (!active_document() || !active_window()) {
-        page().client().navigation_population_failed(population.navigable_id, navigation_id);
+    if (!active_document() || !active_window() || !can_reuse_window_for_population(population)) {
+        page().client().navigation_population_failed(population.navigable_id, navigation_id, ResponseBodyAdopted::No);
         return;
     }
     auto navigable = GC::Ref { *this };
 
-    SessionHistoryEntryReconstructionState reconstruction_state;
-    auto history_entry = create_session_history_entry_from_ui_process(create_session_history_entry_descriptor(move(population.history_entry), 0), reconstruction_state);
-    history_entry->set_step(SessionHistoryEntry::Pending::Tag);
-
     // AD-HOC: A navigation this process started after the UI process sent this request supersedes it, and the UI
     //         process ends this one once it hears of that one. Until then the newer navigation stays parked here, or
     //         queued if it is to a javascript: URL, and must stay the ongoing navigation: otherwise its unload check
-    //         would find itself superseded, leaving no navigation to go on. The task below finds this navigation
-    //         superseded, as it does one superseded after this point.
+    //         would find itself superseded, leaving no navigation to go on.
     auto ongoing_navigation = navigable->ongoing_navigation();
     auto const* ongoing_navigation_id = ongoing_navigation.get_pointer<Utf16String>();
     auto is_superseded_by_newer_navigation = ongoing_navigation_id && *ongoing_navigation_id != navigation_id
         && (navigable->has_navigation_parked_for_population(*ongoing_navigation_id) || navigable->m_queued_javascript_url_navigations.contains_slow(*ongoing_navigation_id));
-    if (!is_superseded_by_newer_navigation)
-        navigable->set_ongoing_navigation(navigation_id);
+    if (is_superseded_by_newer_navigation) {
+        page().client().navigation_population_failed(id(), navigation_id, ResponseBodyAdopted::No);
+        return;
+    }
+    navigable->set_ongoing_navigation(navigation_id);
 
     // https://html.spec.whatwg.org/multipage/browsing-the-web.html#navigate
     // 15. If navigable's parent is non-null, then set navigable's is delaying load events to true.
@@ -519,38 +509,20 @@ void LocalNavigable::continue_navigation_at_population(NavigationPopulation popu
     if (navigable->parent() && (navigable->is_local_root() || navigable->is_provisional()))
         navigable->set_delaying_load_events(true);
 
-    // https://html.spec.whatwg.org/multipage/browsing-the-web.html#attempt-to-populate-the-history-entry's-document
-    // 5. Queue a global task on the navigation and traversal task source, given navigable's active window, to run
-    //    these steps:
-    auto completion_steps = GC::create_function(navigable->heap(), GC::captures(navigable, history_entry, population.history_handling, navigation_id, population.user_involvement), [](auto& navigable, auto& history_entry, auto& history_handling, auto& navigation_id, auto& user_involvement, GC::Ptr<PopulateSessionHistoryEntryDocumentOutput> output) {
-        // AD-HOC: Without a result the response task stopped at the ongoing navigation check. The Hub must not
-        //         receive a finalization request that would publish the response's effects.
-        if (!output || navigable->ongoing_navigation() != navigation_id) {
-            if (output && output->document_to_create)
-                output->document_to_create->discard();
-            navigable->stop_delaying_load_events_for_navigation(navigation_id);
-            navigable->page().client().navigation_population_failed(navigable->id(), navigation_id);
-            return;
-        }
-
-        auto pending_document = output ? output->document_to_create : GC::Ptr<DocumentToCreate> {};
-
-        // AD-HOC: Clear the ongoing navigation, like the "navigation must be a replace" and download cases do.
-        //         No history step will be applied for this navigation, so nothing else clears it, and WebDriver
-        //         would wait for it to mature until the page load timeout.
-        if (!pending_document)
-            navigable->set_ongoing_navigation({});
-
-        finalize_a_cross_document_navigation(navigable, to_history_handling_behavior(history_handling), user_involvement, history_entry, pending_document, navigation_id);
-    });
-    auto queued = navigable->queue_navigation_and_traversal_task_for_session_history_entry_population(move(population), completion_steps);
-    if (queued.is_error()) {
-        if (!is_superseded_by_newer_navigation) {
-            navigable->set_ongoing_navigation({});
-            navigable->set_delaying_load_events(false);
-        }
-        page().client().navigation_population_failed(id(), navigation_id);
+    auto user_involvement = population.user_involvement;
+    auto document = prepare_navigation_population(move(population));
+    if (document.is_error()) {
+        navigable->set_ongoing_navigation({});
+        navigable->set_delaying_load_events(false);
+        // NB: Only adopting the response body can fail once the checks above have passed.
+        page().client().navigation_population_failed(id(), navigation_id, ResponseBodyAdopted::Yes);
+        return;
     }
+    // A navigation with no document never reaches the history step that clears its ongoing navigation.
+    if (!document.value())
+        navigable->set_ongoing_navigation({});
+    // NB: The history job creates the navigation's entry from the one the UI process holds.
+    finalize_a_cross_document_navigation(navigable, user_involvement, {}, document.release_value(), navigation_id);
 }
 
 // The local session history entries a navigable can still be asked to activate or update.
@@ -1618,51 +1590,65 @@ bool LocalNavigable::is_familiar_with(Navigable& other)
     return false;
 }
 
-GC_DEFINE_ALLOCATOR(DocumentToCreate);
+GC_DEFINE_ALLOCATOR(PendingDocument);
 
-DocumentToCreate::DocumentToCreate(GC::Ref<NavigationParams> navigation_params, GC::Ref<LoadSteps> load_steps, GC::Ref<Fetch::Infrastructure::ResponseView> response_to_load)
+PendingDocument::PendingDocument(GC::Ref<NavigationParams> navigation_params, DocumentLoadingAlgorithm algorithm, Utf16FlyString content_type, GC::Ref<LoadSteps> load_steps, GC::Ref<Fetch::Infrastructure::ResponseView> response_to_load)
     : m_navigation_params(navigation_params)
+    , m_algorithm(algorithm)
+    , m_content_type(move(content_type))
     , m_load_steps(load_steps)
     , m_response_to_load(response_to_load)
 {
 }
 
-void DocumentToCreate::visit_edges(Cell::Visitor& visitor)
+void PendingDocument::visit_edges(Cell::Visitor& visitor)
 {
     Base::visit_edges(visitor);
     visitor.visit(m_navigation_params);
+    visitor.visit(m_document);
     visitor.visit(m_load_steps);
     visitor.visit(m_response_to_load);
 }
 
-URL::Origin DocumentToCreate::origin() const
+URL::Origin PendingDocument::origin() const
 {
     return m_navigation_params->initialization.origin;
 }
 
-CrossProcessId DocumentToCreate::id() const
+CrossProcessId PendingDocument::id() const
 {
     return m_navigation_params->initialization.document_id;
 }
 
-ReferrerPolicy::ReferrerPolicy DocumentToCreate::iframe_element_referrer_policy() const
-{
-    return m_navigation_params->iframe_element_referrer_policy;
-}
-
-EnvironmentId const& DocumentToCreate::environment_id() const
+EnvironmentId const& PendingDocument::environment_id() const
 {
     return m_navigation_params->initialization.environment_id;
 }
 
-bool DocumentToCreate::takes_over_window_of(DOM::Document const& document) const
+ReferrerPolicy::ReferrerPolicy PendingDocument::iframe_element_referrer_policy() const
+{
+    return m_navigation_params->iframe_element_referrer_policy;
+}
+
+bool PendingDocument::takes_over_window_of(DOM::Document const& document) const
 {
     return m_navigation_params->initialization.reused_window_document_id == document.id();
 }
 
-GC::Ref<DOM::Document> DocumentToCreate::create_document()
+void PendingDocument::initialize_document()
 {
-    auto document = m_load_steps->function()(*m_navigation_params);
+    auto type = m_algorithm == DocumentLoadingAlgorithm::XML ? DOM::Document::Type::XML : DOM::Document::Type::HTML;
+    auto const& transport = m_response_to_load->network_transport();
+    m_document = DOM::Document::create_and_initialize(type, m_content_type, *m_navigation_params, transport.has_value() ? transport->handle : nullptr).release_value_but_fixme_should_propagate_errors();
+}
+
+GC::Ref<DOM::Document> PendingDocument::take_document_for_activation()
+{
+    if (!m_document)
+        initialize_document();
+    GC::Ref document = *m_document;
+    m_document = nullptr;
+    m_load_steps->function()(document, *m_navigation_params);
     if (m_response_to_load->network_transport().has_value())
         m_response_to_load->resume_body_delivery();
     m_navigation_params = nullptr;
@@ -1671,10 +1657,13 @@ GC::Ref<DOM::Document> DocumentToCreate::create_document()
     return document;
 }
 
-// A navigation whose document was never created releases the response body held for it.
-void DocumentToCreate::discard()
+// Discarding a pending document also stops its adopted response body.
+void PendingDocument::discard()
 {
-    stop_response_body_delivery(m_response_to_load);
+    if (auto document = exchange(m_document, nullptr))
+        document->destroy();
+    else
+        stop_response_body_delivery(m_response_to_load);
     m_navigation_params = nullptr;
     m_load_steps = nullptr;
     m_response_to_load = nullptr;
@@ -1701,16 +1690,18 @@ static GC::Ref<HTML::BrowsingContext> obtain_a_browsing_context_to_use_for_a_nav
     return new_browsing_context;
 }
 
-GC::Ref<DocumentToCreate> DocumentToCreate::create(GC::Ref<NavigationParams> navigation_params, GC::Ref<LoadSteps> load_steps, GC::Ptr<Fetch::Infrastructure::ResponseView> response_to_load)
+GC::Ref<PendingDocument> PendingDocument::create(GC::Ref<NavigationParams> navigation_params, DocumentLoadingAlgorithm algorithm, Utf16FlyString content_type, GC::Ref<LoadSteps> load_steps, GC::Ptr<Fetch::Infrastructure::ResponseView> response_to_load)
 {
     // https://html.spec.whatwg.org/multipage/document-lifecycle.html#initialise-the-document-object
     // 1. Let browsingContext be the result of obtaining a browsing context to use for a navigation response given
     //    navigationParams.
-    // AD-HOC: Obtained now, as navigable's active document is unloaded before the document is created.
     navigation_params->browsing_context = obtain_a_browsing_context_to_use_for_a_navigation_response(*navigation_params);
     navigation_params->unsafe_navigation_start_time = HighResolutionTime::unsafe_shared_current_time();
 
-    return GC::Heap::the().allocate<DocumentToCreate>(navigation_params, load_steps, response_to_load ? GC::Ref { *response_to_load } : GC::Ref { *navigation_params->response });
+    auto pending = GC::Heap::the().allocate<PendingDocument>(navigation_params, algorithm, move(content_type), load_steps, response_to_load ? GC::Ref { *response_to_load } : GC::Ref { *navigation_params->response });
+    if (!navigation_params->window_to_reuse)
+        pending->initialize_document();
+    return pending;
 }
 
 enum class RejectedCertificateKind : u8 {
@@ -1738,7 +1729,7 @@ static RejectedCertificateKind rejected_certificate_kind(LocalNavigable& navigab
     return RejectedCertificateKind::None;
 }
 
-static GC::Ref<DOM::Document> create_navigation_error_document(NavigationParams const& navigation_params, URL::URL const& url, Utf16String const& error_message)
+static void populate_navigation_error_document(GC::Ref<DOM::Document> document, NavigationParams const& navigation_params, URL::URL const& url, Utf16String const& error_message)
 {
     auto const& page = navigation_params.navigable->page();
     auto certificate_kind = rejected_certificate_kind(*navigation_params.navigable, error_message);
@@ -1756,12 +1747,12 @@ static GC::Ref<DOM::Document> create_navigation_error_document(NavigationParams 
             mention_certificate_setting = MentionCertificateSetting::Invalid;
     }
     auto error_html = load_error_page(url, error_message.to_utf8(), mention_certificate_setting).release_value_but_fixme_should_propagate_errors();
-    auto document = create_document_for_inline_content(navigation_params, [&error_html, offer_to_trust_certificate, &url](auto& document) {
+    document->set_deferred_parser_start(GC::create_function(document->heap(), GC::captures(document, move(error_html), offer_to_trust_certificate, url), [](auto& document_ref, auto& error_html, auto& offer_to_trust_certificate, auto& url) {
+        auto& document = *document_ref;
         auto scripting_mode = document.is_scripting_enabled() ? HTML::ParserScriptingMode::Normal : HTML::ParserScriptingMode::Disabled;
         auto parser = HTMLParser::create_from_byte_string(document, error_html, scripting_mode, "utf-8"sv);
         parser->run();
 
-        // FIXME: This should go in create_document_for_inline_content() instead.
         // FIXME: Directly calling parser->the_end results in a deadlock, because it waits for the warning image to load.
         //        However the response is never processed when parser->the_end is called.
         //        Queuing a global task is a workaround for now.
@@ -1779,32 +1770,41 @@ static GC::Ref<DOM::Document> create_navigation_error_document(NavigationParams 
                 return;
             document.page().client().page_did_request_certificate_warning(url, entry->document_state()->cross_process_id());
         }));
-    });
+    }));
 
     // https://html.spec.whatwg.org/multipage/browsing-the-web.html#attempt-to-populate-the-history-entry's-document
     // 2. Make document unsalvageable given entry's document state's document and "navigation-failure".
     // AD-HOC: Run once the document is created, for this step and for the HTTP error page alike.
     document->make_unsalvageable("navigation-failure"_utf16);
-    return document;
 }
 
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#process-a-navigate-response
-ErrorOr<void> LocalNavigable::queue_navigation_and_traversal_task_for_session_history_entry_population(NavigationPopulation population, GC::Ref<GC::Function<void(GC::Ptr<PopulateSessionHistoryEntryDocumentOutput>)>> completion_steps)
+bool LocalNavigable::can_reuse_window_for_population(NavigationPopulation const& population) const
+{
+    if (!population.document.has_value())
+        return true;
+    auto const& initialization = population.document->initialization;
+    if (!initialization.reused_window_document_id.has_value())
+        return true;
+    auto document = active_document();
+    return document && document->id() == *initialization.reused_window_document_id && document->relevant_settings_object().id == initialization.environment_id;
+}
+
+ErrorOr<GC::Ptr<PendingDocument>> LocalNavigable::prepare_navigation_population(NavigationPopulation population)
 {
     if (!active_window())
         return Error::from_string_literal("The navigable has no active window");
+    if (!can_reuse_window_for_population(population))
+        return Error::from_string_literal("The document whose window the navigation reuses is no longer active");
     auto& realm = active_window()->principal_realm();
     TemporaryExecutionContext execution_context { realm, TemporaryExecutionContext::CallbacksEnabled::Yes };
-
-    auto navigation_id = move(population.navigation_id);
-    auto navigation_timing_type = population.navigation_timing_type;
 
     GC::Ptr<NavigationParams> params;
     GC::Ptr<Fetch::Infrastructure::ResponseView> pdf_response;
     Optional<NavigationErrorPage> error_page;
     Optional<NavigationResponseLoadsADocument> document_type;
     if (auto& document = population.document; document.has_value()) {
-        params = TRY(create_navigation_params_from_document(realm, *this, navigation_timing_type, *document));
+        params = TRY(create_navigation_params_from_document(realm, *this, population.navigation_timing_type, *document));
         if (auto* viewer = document->content.get_pointer<NavigationPDFViewer>())
             pdf_response = TRY(create_pdf_navigation_response_from_descriptor(realm, *this, move(viewer->response), move(viewer->fetch_timing_info)));
         else if (auto* error = document->content.get_pointer<NavigationErrorPage>())
@@ -1812,51 +1812,20 @@ ErrorOr<void> LocalNavigable::queue_navigation_and_traversal_task_for_session_hi
         else
             document_type = move(document->content.get<NavigationResponseLoadsADocument>());
     }
-    auto response_to_load = pdf_response;
-    if (params && !response_to_load)
-        response_to_load = params->response;
+    if (error_page.has_value()) {
+        auto const& error = *error_page;
+        return GC::Ptr<PendingDocument> { PendingDocument::create(*params, DocumentLoadingAlgorithm::HTML, "text/html"_utf16_fly_string, GC::create_function(heap(), GC::captures(error.failed_url, error.message), [](auto& url, auto& message, GC::Ref<DOM::Document> document, NavigationParams const& params) {
+            populate_navigation_error_document(document, params, url, message);
+        })) };
+    } else if (pdf_response) {
+        return GC::Ptr<PendingDocument> { load_pdf_viewer(*params, *pdf_response) };
+    } else if (document_type.has_value()) {
+        auto type = MimeSniff::MimeType::parse(document_type->type);
+        VERIFY(type.has_value());
+        return GC::Ptr<PendingDocument> { load_document(*params, document_type->algorithm, *type) };
+    }
 
-    auto output = heap().allocate<PopulateSessionHistoryEntryDocumentOutput>();
-    output->history_entry = move(population.history_entry);
-    output->was_redirected = population.was_redirected;
-    output->replace_fragment_directive = population.replace_fragment_directive;
-    output->update_classic_history_api_state = population.update_classic_history_api_state;
-    output->resource_cleared = population.resource_cleared;
-
-    // 5. Queue a global task on the navigation and traversal task source, given navigable's active window.
-    queue_global_task(Task::Source::NavigationAndTraversal, HTML::relevant_global_object(*active_window()), GC::create_function<void()>(heap(), GC::captures(*this, navigation_id, navigation_timing_type, params, response_to_load, pdf_response, error_page, document_type, output, completion_steps), [](LocalNavigable& self, auto& navigation_id, auto& navigation_timing_type, auto& params, auto& response_to_load, auto& pdf_response, auto& error_page, auto& document_type, auto& output, auto& completion_steps) {
-        // 1. If navigable's ongoing navigation no longer equals navigationId, then run completionSteps and abort.
-        // NB: A reload history job keeps the traversal marker while its document is populated.
-        auto is_reload_traversal = navigation_timing_type == Bindings::NavigationTimingType::Reload && self.ongoing_navigation().has<Traversal>();
-        if (navigation_id.has_value() && self.ongoing_navigation() != navigation_id && !is_reload_traversal) {
-            stop_response_body_delivery(response_to_load);
-            completion_steps->function()(nullptr);
-            return;
-        }
-
-        // The UI process ran the response handling steps. Prepare the document it selected for creation after unload.
-        if (error_page.has_value()) {
-            auto const& error = *error_page;
-            output->document_to_create = DocumentToCreate::create(*params, GC::create_function(self.heap(), GC::captures(error.failed_url, error.message), [](auto& url, auto& message, NavigationParams const& params) -> GC::Ref<DOM::Document> {
-                return create_navigation_error_document(params, url, message);
-            }));
-        } else if (pdf_response) {
-            output->document_to_create = load_pdf_viewer(*params, *pdf_response);
-        } else if (document_type.has_value()) {
-            auto type = MimeSniff::MimeType::parse(document_type->type);
-            VERIFY(type.has_value());
-            output->document_to_create = load_document(*params, document_type->algorithm, *type);
-        }
-
-        // 8. Run completionSteps. The Hub publishes the prepared response's effects on receipt of the reply.
-        completion_steps->function()(output);
-    }),
-        Task::Priority::Normal,
-        // A task its document drops unrun stops the body it would have handed on.
-        GC::create_function(heap(), GC::captures(response_to_load), [](auto& response_to_load) {
-            stop_response_body_delivery(response_to_load);
-        }));
-    return {};
+    return nullptr;
 }
 
 WebIDL::ExceptionOr<void> LocalNavigable::continue_navigation_in_active_document_agent(PreparedNavigation navigation)
@@ -1909,7 +1878,7 @@ void LocalNavigable::navigate_to_a_javascript_url_from_ui_process(URL::URL const
 {
     auto window = active_window();
     if (has_been_destroyed() || !window) {
-        page().client().navigation_population_failed(id(), navigation_id);
+        page().client().navigation_population_failed(id(), navigation_id, ResponseBodyAdopted::No);
         return;
     }
 
@@ -2451,7 +2420,7 @@ void LocalNavigable::navigate_to_a_fragment(URL::URL const& url, HistoryHandling
 }
 
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#evaluate-a-javascript:-url
-GC::Ptr<DocumentToCreate> LocalNavigable::evaluate_javascript_url(URL::URL const& url, URL::Origin const& new_document_origin, Utf16String navigation_id)
+GC::Ptr<PendingDocument> LocalNavigable::evaluate_javascript_url(URL::URL const& url, URL::Origin const& new_document_origin, Utf16String navigation_id)
 {
     auto& vm = this->vm();
     VERIFY(active_window());
@@ -2593,7 +2562,7 @@ void LocalNavigable::navigate_to_a_javascript_url(NonnullRefPtr<Fetch::Infrastru
     //         load-event delay and tell the UI that the admitted navigation produced no document.
     auto finish_loading_without_navigation = [&] {
         stop_delaying_load_events_for_navigation(navigation_id);
-        active_browsing_context()->page().client().navigation_population_failed(id(), navigation_id);
+        active_browsing_context()->page().client().navigation_population_failed(id(), navigation_id, ResponseBodyAdopted::No);
     };
 
     // 1. Assert: historyHandling is "replace".
@@ -2705,7 +2674,7 @@ void LocalNavigable::navigate_to_a_javascript_url(NonnullRefPtr<Fetch::Infrastru
     // 13. Append session history traversal steps to targetNavigable's traversable to finalize a cross-document navigation with targetNavigable, historyHandling, userInvolvement, and historyEntry.
     // NB: The navigation ID lets the UI process match this to the navigation it admitted. It is not compared with the
     //     ongoing navigation, which step 3 set to null.
-    finalize_a_cross_document_navigation(*this, history_handling, user_involvement, history_entry, new_document, navigation_id, true);
+    finalize_a_cross_document_navigation(*this, user_involvement, history_entry, new_document, navigation_id, true);
 }
 
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#reload
@@ -2830,14 +2799,14 @@ void LocalTraversableNavigable::request_close_preflight(GC::Ref<GC::Function<voi
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#finalize-a-cross-document-navigation
 // NB: The UI process appends the steps finalizing the navigation, and runs them, once this process reports that
 //     populating historyEntry's document is over.
-void finalize_a_cross_document_navigation(GC::Ref<LocalNavigable> navigable, HistoryHandlingBehavior history_handling, UserNavigationInvolvement user_involvement, NonnullRefPtr<SessionHistoryEntry> history_entry, GC::Ptr<DocumentToCreate> pending_document, Utf16String navigation_id, bool is_javascript_url)
+void finalize_a_cross_document_navigation(GC::Ref<LocalNavigable> navigable, UserNavigationInvolvement user_involvement, RefPtr<SessionHistoryEntry> history_entry, GC::Ptr<PendingDocument> pending_document, Utf16String navigation_id, bool is_javascript_url)
 {
     // NOTE: This is not in the spec but we should not navigate destroyed navigable.
     if (navigable->has_been_destroyed()) {
         if (pending_document)
             pending_document->discard();
         navigable->set_delaying_load_events(false);
-        navigable->page().client().navigation_population_failed(navigable->id(), navigation_id);
+        navigable->page().client().navigation_population_failed(navigable->id(), navigation_id, pending_document ? ResponseBodyAdopted::Yes : ResponseBodyAdopted::No);
         return;
     }
 
@@ -2852,8 +2821,7 @@ void finalize_a_cross_document_navigation(GC::Ref<LocalNavigable> navigable, His
             .navigable_id = navigable->id(),
             .history_entry = is_javascript_url ? Optional<PendingSessionHistoryEntryDescriptor> { create_pending_session_history_entry_descriptor(*history_entry) } : OptionalNone {},
             .navigation_id = navigation_id,
-            .history_handling = history_handling,
-            .user_involvement = user_involvement,
+            .user_involvement = is_javascript_url ? Optional<UserNavigationInvolvement> { user_involvement } : OptionalNone {},
             .environment_id = is_javascript_url && pending_document ? Optional<EnvironmentId> { pending_document->environment_id() } : OptionalNone {},
             .document_id = is_javascript_url && pending_document ? Optional<CrossProcessId> { pending_document->id() } : OptionalNone {},
             .iframe_element_referrer_policy = is_javascript_url && pending_document ? pending_document->iframe_element_referrer_policy() : ReferrerPolicy::ReferrerPolicy::EmptyString,

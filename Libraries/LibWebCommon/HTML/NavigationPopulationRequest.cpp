@@ -12,7 +12,7 @@
 namespace Web::HTML {
 
 // https://wicg.github.io/scroll-to-text-fragment/#extracting-the-fragment-directive
-static Optional<String> remove_the_fragment_directive(URL::URL& url)
+Optional<String> remove_the_fragment_directive(URL::URL& url)
 {
     // 1. Let raw fragment be equal to url's fragment.
     auto const& raw_fragment = url.fragment();
@@ -119,28 +119,6 @@ NavigationPopulationRequest create_navigation_population_request(NavigationStart
         .navigation_id = move(start_request.navigation_id),
         .navigation_timing_type = Bindings::NavigationTimingType::Navigate,
     };
-}
-
-bool apply_navigation_population_result(NavigationPopulationRequest& request, NavigationPopulationResult const& result)
-{
-    if (result.replacement_document_state.has_value())
-        request.history_entry.document_state = *result.replacement_document_state;
-    if (result.navigation_same_site_status.has_value())
-        request.history_entry.document_state.navigation_same_site_status = *result.navigation_same_site_status;
-    bool replace_fragment_directive = false;
-    if (result.redirected_url.has_value()) {
-        auto redirected_url = *result.redirected_url;
-        auto fragment_directive = remove_the_fragment_directive(redirected_url);
-        replace_fragment_directive = fragment_directive.has_value() || result.redirect_replaced_fragment;
-        if (replace_fragment_directive)
-            request.history_entry.directive_state_value = move(fragment_directive);
-        request.history_entry.url = move(redirected_url);
-    }
-    if (result.classic_history_api_state.has_value())
-        request.history_entry.classic_history_api_state = *result.classic_history_api_state;
-    if (result.resource_cleared)
-        request.history_entry.document_state.resource = Empty {};
-    return replace_fragment_directive;
 }
 
 }
@@ -289,11 +267,6 @@ ErrorOr<void> encode(Encoder& encoder, Web::HTML::NavigationPopulation const& po
     TRY(encoder.encode(population.navigation_timing_type));
     TRY(encoder.encode(population.history_handling));
     TRY(encoder.encode(population.user_involvement));
-    TRY(encoder.encode(population.history_entry));
-    TRY(encoder.encode(population.was_redirected));
-    TRY(encoder.encode(population.replace_fragment_directive));
-    TRY(encoder.encode(population.update_classic_history_api_state));
-    TRY(encoder.encode(population.resource_cleared));
     return encoder.encode(population.document);
 }
 
@@ -306,11 +279,6 @@ ErrorOr<Web::HTML::NavigationPopulation> decode(Decoder& decoder)
         .navigation_timing_type = TRY(decoder.decode<Web::Bindings::NavigationTimingType>()),
         .history_handling = TRY(decoder.decode<Web::Bindings::NavigationHistoryBehavior>()),
         .user_involvement = TRY(decoder.decode<Web::HTML::UserNavigationInvolvement>()),
-        .history_entry = TRY(decoder.decode<Web::HTML::PendingSessionHistoryEntryDescriptor>()),
-        .was_redirected = TRY(decoder.decode<bool>()),
-        .replace_fragment_directive = TRY(decoder.decode<bool>()),
-        .update_classic_history_api_state = TRY(decoder.decode<bool>()),
-        .resource_cleared = TRY(decoder.decode<bool>()),
         .document = TRY(decoder.decode<Optional<Web::HTML::NavigationDocument>>()),
     };
 }

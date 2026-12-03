@@ -25,6 +25,8 @@
 #include <LibWebView/Export.h>
 #include <LibWebView/Forward.h>
 #include <LibWebView/NavigationFetch.h>
+#include <LibWebView/NavigationParams.h>
+#include <LibWebView/OngoingNavigation.h>
 
 namespace WebView {
 
@@ -44,7 +46,7 @@ class WEBVIEW_API NavigationParamsCreation final
 public:
     AK_ALLOC_WITH_KMALLOC;
 
-    using CompletionSteps = Function<void(Web::HTML::NavigationPopulationResult)>;
+    using CompletionSteps = Function<void(NavigationPopulationResult)>;
 
     // Reports a violation of the directive of the policy at the index in a document's CSP list, for the URL.
     using ViolationReporter = Function<void(Web::ContentSecurityPolicy::RemoteViolationDirective, u64 policy_index, URL::URL const&)>;
@@ -61,7 +63,7 @@ public:
 
     // The source client context is what the UI process recorded of the environment the request's fetch client names,
     // if it names one. Returns null for a navigation that fetches whose fetch client has no such record.
-    static RefPtr<NavigationParamsCreation> start(BrowsingSession&, CanonicalNavigable&, Web::HTML::NavigationPopulationRequest const&, RefPtr<Web::Fetch::Infrastructure::ClientContextSnapshot const> source_client_context, AllowPOST, OtherProcessSteps, NonnullRefPtr<NavigationNetworkLoader>, CompletionSteps);
+    static RefPtr<NavigationParamsCreation> start(BrowsingSession&, CanonicalNavigable&, Web::HTML::NavigationPopulationRequest const&, OngoingNavigation expected_ongoing_navigation, RefPtr<Web::Fetch::Infrastructure::ClientContextSnapshot const> source_client_context, AllowPOST, OtherProcessSteps, NonnullRefPtr<NavigationNetworkLoader>, CompletionSteps);
 
     ~NavigationParamsCreation();
 
@@ -73,6 +75,7 @@ public:
     HTTP::Cookie::SameSiteContext same_site_context() const;
 
     // Stops creating the navigation params unless the completion steps have run. They do not run after it.
+    Web::HTML::PendingSessionHistoryEntryDescriptor take_history_entry() { return move(m_population_request.history_entry); }
     void cancel();
 
     // While the fetch waits for a response, a change of the navigable's ongoing navigation away from the request's
@@ -80,13 +83,14 @@ public:
     void ongoing_navigation_changed();
 
 private:
-    NavigationParamsCreation(BrowsingSession&, CanonicalNavigable&, Web::HTML::NavigationPopulationRequest const&, AllowPOST, OtherProcessSteps, NonnullRefPtr<NavigationNetworkLoader>, CompletionSteps);
+    NavigationParamsCreation(BrowsingSession&, CanonicalNavigable&, Web::HTML::NavigationPopulationRequest const&, OngoingNavigation expected_ongoing_navigation, AllowPOST, OtherProcessSteps, NonnullRefPtr<NavigationNetworkLoader>, CompletionSteps);
 
     ErrorOr<void> create_the_navigation_params(RefPtr<Web::Fetch::Infrastructure::ClientContextSnapshot const> source_client_context);
     void continue_in_parallel();
     void create_navigation_params_from_a_srcdoc_resource();
     ErrorOr<void> create_navigation_params_by_fetching(RefPtr<Web::Fetch::Infrastructure::ClientContextSnapshot const> source_client_context);
     void fetch_the_next_response();
+    void set_entry_url(URL::URL const&, bool replaces_fragment);
     void continue_after_response();
     bool should_the_request_be_blocked_by_content_security_policy();
     void report_violation_of_request(Web::ContentSecurityPolicy::RequestViolation const&);
@@ -98,6 +102,7 @@ private:
     NonnullRefPtr<BrowsingSession> m_session;
     CanonicalNavigable& m_navigable;
     Web::HTML::NavigationPopulationRequest m_population_request;
+    OngoingNavigation m_expected_ongoing_navigation;
     NonnullRefPtr<NavigationNetworkLoader> m_network_loader;
     OtherProcessSteps m_other_process_steps;
     AllowPOST m_allow_POST { AllowPOST::Yes };
@@ -115,7 +120,7 @@ private:
     Web::HTML::OpenerPolicy m_response_coop;
     ErrorOr<Optional<URL::URL>> m_location_url { OptionalNone {} };
     URL::URL m_current_url;
-    Web::HTML::NavigationPopulationResult m_result;
+    NavigationPopulationResult m_result;
     // The ids DevTools knows the navigation's RequestServer requests by.
     HashMap<Web::Fetch::Engine::TransportId, u64> m_devtools_request_ids;
     bool m_cancelled { false };

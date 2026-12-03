@@ -42,6 +42,7 @@
 #include <LibWebView/Export.h>
 #include <LibWebView/Forward.h>
 #include <LibWebView/NavigationLoader.h>
+#include <LibWebView/OngoingNavigation.h>
 #include <LibWebView/WebContentPage.h>
 
 namespace WebView {
@@ -120,7 +121,7 @@ public:
     Web::HTML::PreparedNavigationDescriptor prepare_navigation(URL::URL, Web::HTML::DocumentResource = {}, Web::Bindings::NavigationHistoryBehavior = Web::Bindings::NavigationHistoryBehavior::Auto);
     void begin_navigation(Web::HTML::PreparedNavigationDescriptor, RefPtr<WebContentPage> source_page = {});
 
-    CanonicalBrowsingContext::BrowsingContextAndDocument obtain_a_browsing_context_to_use_for_a_navigation_response(Web::HTML::NavigationParamsDescriptor const&);
+    CanonicalBrowsingContext::BrowsingContextAndDocument obtain_a_browsing_context_to_use_for_a_navigation_response(NavigationParams const&);
 
     enum class ReuseInitialWindow : bool {
         No,
@@ -130,7 +131,7 @@ public:
         NonnullRefPtr<CanonicalDocument> document;
         Web::HTML::DocumentInitialization initialization;
     };
-    InitializedDocument create_and_initialize_a_document(Web::HTML::NavigationParamsDescriptor const&, Web::HTML::CrossProcessId document_id, ReuseInitialWindow = ReuseInitialWindow::Yes, Optional<Web::HTML::EnvironmentId> existing_environment_id = {});
+    InitializedDocument create_and_initialize_a_document(NavigationParams const&, Web::HTML::CrossProcessId document_id, ReuseInitialWindow = ReuseInitialWindow::Yes, Optional<Web::HTML::EnvironmentId> existing_environment_id = {});
 
     CanonicalNavigable& append_child(NonnullOwnPtr<CanonicalNavigable>);
     NonnullOwnPtr<CanonicalNavigable> remove_child(CanonicalNavigable&);
@@ -172,12 +173,13 @@ public:
     ErrorOr<NonnullRefPtr<WebContentPage>> obtain_page_to_host(CanonicalDocument const&, Optional<URL::Origin> const& initiator_origin);
 
     // https://html.spec.whatwg.org/multipage/browsing-the-web.html#attempt-to-populate-the-history-entry's-document
-    // The page to run the task step 5 queues, with the document it populates if the response creates one.
-    struct PageToPopulateDocument {
-        NonnullRefPtr<WebContentPage> page;
-        RefPtr<CanonicalDocument> document;
+    // The document populated for the document state, and the page to host it, which runs the task step 5 queues.
+    struct PlacedDocument {
+        NonnullRefPtr<WebContentPage> host;
+        NonnullRefPtr<CanonicalDocument> document;
+        Web::HTML::DocumentInitialization initialization;
     };
-    ErrorOr<PageToPopulateDocument> obtain_page_to_populate_document(CanonicalSessionHistoryEntry&, NavigationLoader&, WebContentPage& population_page);
+    ErrorOr<PlacedDocument> place_document(CanonicalDocumentState&, NavigationLoader::DocumentToPlace const&, WebContentPage& population_page);
 
     // A page hosting a document populated for the navigable when it is not the page hosting the displayed one. The
     // displayed document stays with its host until the next is activated, so that it is unloaded there before the
@@ -234,17 +236,9 @@ public:
 
     // A history operation activated the entry. It commits the navigation it names, or with none named, the ongoing
     // navigation admitted before the operation's sequence number.
-    void apply_populated_history_entry(CanonicalSessionHistoryEntry&, Web::HTML::PendingSessionHistoryEntryDescriptor const&);
+    void apply_history_entry_updates(CanonicalSessionHistoryEntry&, Web::HTML::HistoryEntryUpdates const&);
     void did_commit_navigation(CanonicalSessionHistoryEntry&, Web::HTML::HostedNavigableState, u64 operation_sequence_number, Optional<Utf16String const&> navigation_id, RefPtr<WebContentPage> host);
 
-    // https://html.spec.whatwg.org/multipage/browsing-the-web.html#ongoing-navigation
-    // NB: "traversal" names the history operation that set it, so that another operation leaves it alone.
-    struct Traversal {
-        Web::HTML::CrossProcessId operation_id;
-
-        bool operator==(Traversal const&) const = default;
-    };
-    using OngoingNavigation = Variant<Empty, Traversal, Utf16String>;
     OngoingNavigation const& ongoing_navigation() const { return m_ongoing_navigation; }
     Optional<Utf16String const&> ongoing_navigation_id() const;
 

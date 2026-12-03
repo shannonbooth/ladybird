@@ -133,22 +133,23 @@ private:
     Optional<WebView::FileDownloader::Download> m_finished;
 };
 
-Web::HTML::NavigationPopulationResult result_with_response_body_of(int request_server_client_id, u64 request_server_request_id, Optional<Utf16String> top_level_site = {})
+WebView::NavigationPopulationResult result_with_response_body_of(int request_server_client_id, u64 request_server_request_id, Optional<Utf16String> top_level_site = {})
 {
     auto url = URL::Parser::basic_parse("https://victim.example/"sv).release_value();
-    Web::HTML::NavigationParamsDescriptor navigation_params {
+    auto response = Web::Fetch::Infrastructure::Response::create();
+    response->set_url_list({ url });
+    WebView::NavigationParams navigation_params {
         .request = {},
-        .response = {},
+        .response = move(response),
         .fetch_timing_info = {},
         .coop_enforcement_result = { .url = url, .origin = url.origin(), .opener_policy = {} },
         .reserved_environment = {},
         .origin = url.origin(),
-        .policy_container = {},
+        .policy_container = Web::HTML::PolicyContainer::create(),
         .opener_policy = {},
         .about_base_url = {},
     };
-    navigation_params.response.url_list.append(url);
-    navigation_params.response.body = Web::HTML::NavigationResponseBodyHandle {
+    navigation_params.response_body = Web::HTML::NavigationResponseBodyHandle {
         .request_server_client_id = request_server_client_id,
         .request_server_request_id = request_server_request_id,
         .request_server_top_level_site = move(top_level_site),
@@ -156,9 +157,6 @@ Web::HTML::NavigationPopulationResult result_with_response_body_of(int request_s
     };
     return {
         .navigation_params = move(navigation_params),
-        .redirected_url = {},
-        .classic_history_api_state = {},
-        .replacement_document_state = {},
         .response_handling = Web::HTML::NavigationResponseLoadsADocument { Web::HTML::DocumentLoadingAlgorithm::HTML, "text/html"_string },
     };
 }
@@ -253,7 +251,7 @@ public:
         VERIFY(try_fetch_response_through(client, move(top_level_site), [](auto&) { }));
     }
 
-    bool try_fetch_response_through(WebView::NavigationRequestServerClient& client, Optional<Utf16String> top_level_site, Function<void(Web::HTML::NavigationPopulationResult&)> const& report)
+    bool try_fetch_response_through(WebView::NavigationRequestServerClient& client, Optional<Utf16String> top_level_site, Function<void(WebView::NavigationPopulationResult&)> const& report)
     {
         m_fetch = start_leased_request(client.client(), m_url);
         m_fetch->on_teardown = [this](Requests::Request::TeardownReason reason) { m_fetch_teardown = reason; };
@@ -291,11 +289,19 @@ public:
         m_loader->let_host_adopt_response_body(host_view.page(), [&](bool designated) { may_adopt = designated; });
         Core::EventLoop::current().spin_until([&] { return may_adopt.has_value(); });
         VERIFY(*may_adopt);
-        auto const* params = m_loader->document_navigation_params();
-        VERIFY(params);
-        auto initialized = host_view.traversable().create_and_initialize_a_document(*params, {});
-        m_loader->set_document(*initialized.document, move(initialized.initialization));
+        if (!m_placed_document)
+            place_document(host_view);
         (void)m_loader->take_population();
+    }
+
+    void place_document(WebView::HeadlessWebView& view, Function<void(WebView::NavigationParams&)> adjust_params = {})
+    {
+        auto params = m_loader->choose_the_document().navigation_params;
+        if (adjust_params)
+            adjust_params(params);
+        auto initialized = view.traversable().create_and_initialize_a_document(params, {});
+        m_loader->did_place_document(*initialized.document, move(initialized.initialization));
+        m_placed_document = true;
     }
 
 private:
@@ -306,6 +312,7 @@ private:
     RefPtr<Requests::Request> m_fetch;
     Optional<Requests::Request::TeardownReason> m_fetch_teardown;
     bool m_received_response_headers { false };
+    bool m_placed_document { false };
 };
 
 // A client's adoption of a leased response, in the way the process hosting a document adopts its response body.
@@ -386,13 +393,12 @@ TEST_CASE(host_without_a_client_of_the_site_adopts_response_body_through_its_cli
 
     TestPopulation population { *host_view, server.unique_url() };
     population.fetch_response_through(*fetching_client);
-    auto const* params = population.loader().document_navigation_params();
-    VERIFY(params);
-    auto destination_params = *params;
-    destination_params.origin = document.origin();
-    destination_params.response.url_list = { document.creation_url() };
-    auto initialized = source_view->traversable().create_and_initialize_a_document(destination_params, {});
-    population.loader().set_document(*initialized.document, move(initialized.initialization));
+    population.place_document(*source_view, [&](WebView::NavigationParams& params) {
+        params.origin = document.origin();
+        auto response = Web::Fetch::Infrastructure::Response::create();
+        response->set_url_list({ document.creation_url() });
+        params.response = move(response);
+    });
     population.move_response_body_to(*host_view);
 
     population.hand_response_body_to(*host_view);
@@ -409,15 +415,14 @@ TEST_CASE(document_is_placed_with_the_headers_of_the_fetched_response)
 
     auto fetching_client = connect_navigation_client();
     TestPopulation population { *view, server.unique_url() };
-    EXPECT(population.try_fetch_response_through(*fetching_client, {}, [](Web::HTML::NavigationPopulationResult& result) {
-        auto& response = result.navigation_params.get<Web::HTML::NavigationParamsDescriptor>().response;
-        response.headers.append({ "Origin-Agent-Cluster"sv, "?1"sv });
+    EXPECT(population.try_fetch_response_through(*fetching_client, {}, [](WebView::NavigationPopulationResult& result) {
+        auto& response = result.navigation_params.get<WebView::NavigationParams>().response;
+        response->header_list()->append({ "Origin-Agent-Cluster"sv, "?1"sv });
         result.response_handling = Web::HTML::NavigationResponseLoadsADocument { Web::HTML::DocumentLoadingAlgorithm::HTML, "text/html"_string };
     }));
 
-    auto const* params = population.loader().document_navigation_params();
-    VERIFY(params);
-    auto document = view->traversable().create_and_initialize_a_document(*params, {});
+    auto const& params = population.loader().choose_the_document().navigation_params;
+    auto document = view->traversable().create_and_initialize_a_document(params, {});
     EXPECT(document.initialization.agent_cluster_is_origin_keyed);
 }
 
@@ -472,9 +477,9 @@ TEST_CASE(ui_process_downloads_an_attachment_from_the_fetching_clients_lease)
     auto view = fixture.create_view();
 
     TestPopulation population { *view, server.unique_url() };
-    EXPECT(population.try_fetch_response_through(*connect_navigation_client(), {}, [](Web::HTML::NavigationPopulationResult& result) {
-        auto& response = result.navigation_params.get<Web::HTML::NavigationParamsDescriptor>().response;
-        response.headers.append({ "Content-Disposition"sv, "attachment; filename=\"attachment.bin\""sv });
+    EXPECT(population.try_fetch_response_through(*connect_navigation_client(), {}, [](WebView::NavigationPopulationResult& result) {
+        auto& response = result.navigation_params.get<WebView::NavigationParams>().response;
+        response->header_list()->append({ "Content-Disposition"sv, "attachment; filename=\"attachment.bin\""sv });
     }));
 
     FinishedDownloadRecorder recorder;
@@ -499,9 +504,9 @@ TEST_CASE(download_of_an_attachment_outlives_its_navigation)
     auto url = server.unique_url();
     auto top_level_site = URL::Site::serialize_for_partitioning(url.origin());
     TestPopulation population { *view, url };
-    EXPECT(population.try_fetch_response_through(*connect_navigation_client(top_level_site), top_level_site, [](Web::HTML::NavigationPopulationResult& result) {
-        auto& response = result.navigation_params.get<Web::HTML::NavigationParamsDescriptor>().response;
-        response.headers.append({ "Content-Disposition"sv, "attachment; filename=\"attachment.bin\""sv });
+    EXPECT(population.try_fetch_response_through(*connect_navigation_client(top_level_site), top_level_site, [](WebView::NavigationPopulationResult& result) {
+        auto& response = result.navigation_params.get<WebView::NavigationParams>().response;
+        response->header_list()->append({ "Content-Disposition"sv, "attachment; filename=\"attachment.bin\""sv });
     }));
 
     FinishedDownloadRecorder recorder;
@@ -531,9 +536,9 @@ TEST_CASE(response_body_of_a_download_that_fails_to_start_is_stopped)
     auto view = fixture.create_view();
 
     TestPopulation population { *view, server.unique_url() };
-    EXPECT(population.try_fetch_response_through(*connect_navigation_client(), {}, [](Web::HTML::NavigationPopulationResult& result) {
-        auto& response = result.navigation_params.get<Web::HTML::NavigationParamsDescriptor>().response;
-        response.headers.append({ "Content-Disposition"sv, "attachment; filename=\"attachment.bin\""sv });
+    EXPECT(population.try_fetch_response_through(*connect_navigation_client(), {}, [](WebView::NavigationPopulationResult& result) {
+        auto& response = result.navigation_params.get<WebView::NavigationParams>().response;
+        response->header_list()->append({ "Content-Disposition"sv, "attachment; filename=\"attachment.bin\""sv });
     }));
 
     view->page().handle_navigation_response_as_a_download(population.loader());
@@ -550,9 +555,9 @@ TEST_CASE(sandboxed_navigable_does_not_download_an_attachment)
     auto view = fixture.create_view();
 
     TestPopulation population { *view, server.unique_url() };
-    EXPECT(population.try_fetch_response_through(*connect_navigation_client(), {}, [](Web::HTML::NavigationPopulationResult& result) {
-        auto& navigation_params = result.navigation_params.get<Web::HTML::NavigationParamsDescriptor>();
-        navigation_params.response.headers.append({ "Content-Disposition"sv, "attachment"sv });
+    EXPECT(population.try_fetch_response_through(*connect_navigation_client(), {}, [](WebView::NavigationPopulationResult& result) {
+        auto& navigation_params = result.navigation_params.get<WebView::NavigationParams>();
+        navigation_params.response->header_list()->append({ "Content-Disposition"sv, "attachment"sv });
         navigation_params.final_sandboxing_flag_set = Web::HTML::SandboxingFlagSet::SandboxedDownloads;
     }));
 

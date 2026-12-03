@@ -74,18 +74,6 @@ struct NavigationResponseCreatesAnHTTPErrorPage { };
 
 using NavigationResponseHandling = Variant<Empty, NavigationResponseLoadsADocument, NavigationResponseHandledAsADownload, NavigationResponseCreatesAnHTTPErrorPage>;
 
-// The navigation params and changes to the pending entry, before selecting what the response creates.
-struct NavigationPopulationResult {
-    NavigationParamsVariantDescriptor navigation_params;
-    Optional<URL::URL> redirected_url;
-    bool redirect_replaced_fragment { false };
-    Optional<StorageSerializationRecord> classic_history_api_state;
-    Optional<SessionHistoryDocumentStateDescriptor> replacement_document_state;
-    bool resource_cleared { false };
-    Optional<HTTP::Cookie::SameSiteStatus> navigation_same_site_status {};
-    NavigationResponseHandling response_handling {};
-};
-
 struct NavigationErrorPage {
     URL::URL failed_url;
     Utf16String message;
@@ -109,6 +97,12 @@ struct NavigationDocument {
     NavigationDocumentContent content;
 };
 
+// Whether a process that failed a population adopted its response body, which makes it report the response's end.
+enum class ResponseBodyAdopted : bool {
+    No,
+    Yes,
+};
+
 // The document and entry prepared by the UI process for the navigation and traversal task.
 // A history job may have an entry to update even if the response created no document.
 struct NavigationPopulation {
@@ -117,17 +111,11 @@ struct NavigationPopulation {
     Bindings::NavigationTimingType navigation_timing_type;
     Bindings::NavigationHistoryBehavior history_handling;
     UserNavigationInvolvement user_involvement;
-    PendingSessionHistoryEntryDescriptor history_entry;
-    bool was_redirected { false };
-    bool replace_fragment_directive { false };
-    bool update_classic_history_api_state { false };
-    bool resource_cleared { false };
     Optional<NavigationDocument> document;
 };
 
+WEBCOMMON_API Optional<String> remove_the_fragment_directive(URL::URL&);
 WEBCOMMON_API NavigationPopulationRequest create_navigation_population_request(NavigationStartRequest, CrossProcessId document_state_id);
-// Returns whether a redirect replaced the entry's fragment directive.
-WEBCOMMON_API bool apply_navigation_population_result(NavigationPopulationRequest&, NavigationPopulationResult const&);
 
 }
 
