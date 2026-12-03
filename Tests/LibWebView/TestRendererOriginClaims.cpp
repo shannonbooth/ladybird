@@ -103,11 +103,6 @@ TEST_CASE(renderer_origin_claims)
             .history_handling = Web::Bindings::NavigationHistoryBehavior::Replace,
             .user_involvement = Web::HTML::UserNavigationInvolvement::None,
             .navigation_id = navigation_id,
-            .classic_history_api_state = {},
-            .navigation_api_state = {},
-            .navigation_api_key = {},
-            .navigation_api_id = {},
-            .directive_state_id = {},
             .directive_state_value = {},
         };
         stub.did_request_navigation_start(page_id, traversable.id(), Web::NavigationTarget::TopLevel, url, navigation_id, move(request));
@@ -172,11 +167,6 @@ TEST_CASE(renderer_download_permission_claims)
         .history_handling = Web::Bindings::NavigationHistoryBehavior::Replace,
         .user_involvement = Web::HTML::UserNavigationInvolvement::None,
         .navigation_id = navigation_id,
-        .classic_history_api_state = {},
-        .navigation_api_state = {},
-        .navigation_api_key = {},
-        .navigation_api_id = {},
-        .directive_state_id = {},
         .directive_state_value = {},
     };
     stub.did_request_navigation_start(page_id, traversable.id(), Web::NavigationTarget::TopLevel, url, navigation_id, move(request));
