@@ -335,7 +335,6 @@ void CanonicalNavigable::begin_navigation(Web::HTML::PreparedNavigationDescripto
         .history_handling = history_handling,
         .user_involvement = user_involvement,
         .navigation_id = navigation_id,
-        .directive_state_value = {},
     };
     worker->async_set_ongoing_navigation(id(), navigation_id);
     admit_navigation(move(start_request), move(source), *worker);
