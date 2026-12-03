@@ -727,6 +727,8 @@ void CanonicalTraversable::reload(BypassCache bypass_cache, Optional<Utf16String
     //    1. Apply the reload history step to traversable given userInvolvement.
     auto parameters = Web::ReloadHistoryOperationParameters {
         .navigable_id = id(),
+        .entry = active_session_history_entry()->identity(),
+        .navigation_api_state = {},
         .user_involvement = user_involvement,
     };
     auto operation_id = Application::the().allocate_ui_process_cross_process_id();
@@ -922,13 +924,22 @@ bool CanonicalTraversable::update_session_history_entry_document_state_navigable
     return true;
 }
 
-bool CanonicalTraversable::set_session_history_entry_document_state_reload_pending(CanonicalNavigable const& navigable, Utf16String const& navigation_api_key, bool reload_pending)
+// https://html.spec.whatwg.org/multipage/browsing-the-web.html#reload
+// NB: The page reloading navigable ran these steps for its own copy of the entry.
+bool CanonicalTraversable::prepare_to_reload(CanonicalNavigable const& navigable, Web::HTML::SessionHistoryEntryIdentity const& entry_identity, Optional<Web::HTML::StorageSerializationRecord> const& navigation_api_state)
 {
-    auto entry = session_history_entry_named(navigable, [&](auto const& entry) { return entry.navigation_api_key == navigation_api_key; });
+    auto entry = session_history_entry_named(navigable, entry_identity);
     if (!entry)
         return false;
-    entry->document_state->reload_pending = reload_pending;
-    // A page's own reload never bypasses the HTTP cache, and population clearing reload pending ends one that does.
+
+    // 1. If navigationAPIState is not null, then set navigable's active session history entry's navigation API state
+    //    to navigationAPIState.
+    if (navigation_api_state.has_value())
+        entry->navigation_api_state = *navigation_api_state;
+
+    // 2. Set navigable's active session history entry's document state's reload pending to true.
+    entry->document_state->reload_pending = true;
+    // A page's own reload never bypasses the HTTP cache.
     entry->document_state->reload_bypasses_cache = false;
     session_history_changed();
     return true;
