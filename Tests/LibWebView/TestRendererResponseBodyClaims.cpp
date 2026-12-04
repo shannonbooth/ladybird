@@ -157,9 +157,6 @@ WebView::NavigationPopulationResult result_with_response_body_of(int request_ser
     };
     return {
         .navigation_params = move(navigation_params),
-        .redirected_url = {},
-        .classic_history_api_state = {},
-        .replacement_document_state = {},
     };
 }
 

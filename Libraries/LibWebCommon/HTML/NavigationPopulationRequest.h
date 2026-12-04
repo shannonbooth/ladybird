@@ -111,11 +111,6 @@ struct NavigationPopulation {
     Bindings::NavigationTimingType navigation_timing_type;
     Bindings::NavigationHistoryBehavior history_handling;
     UserNavigationInvolvement user_involvement;
-    PendingSessionHistoryEntryDescriptor history_entry;
-    bool was_redirected { false };
-    bool replace_fragment_directive { false };
-    bool update_classic_history_api_state { false };
-    bool resource_cleared { false };
     Optional<NavigationDocument> document;
 };
 

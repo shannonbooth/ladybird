@@ -129,12 +129,6 @@ Web::HTML::PreparedNavigationDescriptor prepare_navigation_to_retry(Web::HTML::N
     });
 }
 
-static Web::HTML::HistoryHandlingBehavior to_history_handling_behavior(Web::Bindings::NavigationHistoryBehavior history_handling)
-{
-    VERIFY(history_handling != Web::Bindings::NavigationHistoryBehavior::Auto);
-    return history_handling == Web::Bindings::NavigationHistoryBehavior::Push ? Web::HTML::HistoryHandlingBehavior::Push : Web::HTML::HistoryHandlingBehavior::Replace;
-}
-
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#the-navigation-must-be-a-replace
 static bool navigation_must_be_a_replace(URL::URL const& url, CanonicalDocument const& document)
 {
@@ -1588,33 +1582,39 @@ bool CanonicalNavigable::active_document_is(CanonicalSessionHistoryEntry const& 
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#create-navigation-params-by-fetching
 // NB: The fields of entry that populating its document changed, as the UI process's population request has them. A new
 //     document state replaces entry's, which then holds the document populated for the one it replaces.
-void CanonicalNavigable::apply_populated_history_entry(CanonicalSessionHistoryEntry& entry, Web::HTML::PendingSessionHistoryEntryDescriptor const& populated_entry)
+void CanonicalNavigable::apply_history_entry_updates(CanonicalSessionHistoryEntry& entry, Web::HTML::HistoryEntryUpdates const& updates)
 {
-    entry.url = populated_entry.url;
-    entry.directive_state_value = populated_entry.directive_state_value;
-    entry.classic_history_api_state = populated_entry.classic_history_api_state;
-    if (populated_entry.document_state.id == entry.document_state->id) {
-        auto& state = *entry.document_state;
-        state.resource = populated_entry.document_state.resource;
-        state.navigation_same_site_status = populated_entry.document_state.navigation_same_site_status;
-        state.ever_populated = populated_entry.document_state.ever_populated;
-        state.origin = populated_entry.document_state.origin;
-        state.history_policy_container = populated_entry.document_state.history_policy_container;
-        state.request_referrer = populated_entry.document_state.request_referrer;
-        return;
+    if (updates.url.has_value())
+        entry.url = *updates.url;
+    if (updates.replace_fragment_directive)
+        entry.directive_state_value = updates.fragment_directive;
+    if (updates.clear_classic_history_api_state)
+        entry.classic_history_api_state = Web::HTML::storage_serialization_record_for_null();
+    if (updates.replacement_document_state.has_value() && entry.document_state->id != updates.replacement_document_state->id) {
+        auto document_state = CanonicalDocumentState::create_from_descriptor(*updates.replacement_document_state);
+        document_state->document = exchange(entry.document_state->document, nullptr);
+        document_state->populated_document = exchange(entry.document_state->populated_document, {});
+        if (document_state->populated_document)
+            document_state->held_local_file_content = document_state->populated_document->is_local_file_content();
+        if (m_document_state_populated_by_history_job == entry.document_state)
+            m_document_state_populated_by_history_job = document_state;
+        entry.document_state = move(document_state);
     }
-
-    // NB: Fetching replaces entry's document state with a new one, which has no nested histories.
-    auto document_state_descriptor = populated_entry.document_state;
-    document_state_descriptor.nested_histories.clear();
-    auto document_state = CanonicalDocumentState::create_from_descriptor(document_state_descriptor);
-    // NB: For a reload, entry is the active entry, so the new document state holds the active document until the one
-    //     populated for it is activated.
-    document_state->document = exchange(entry.document_state->document, nullptr);
-    document_state->populated_document = exchange(entry.document_state->populated_document, {});
-    if (m_document_state_populated_by_history_job == entry.document_state)
-        m_document_state_populated_by_history_job = document_state;
-    entry.document_state = move(document_state);
+    auto& state = *entry.document_state;
+    if (updates.navigation_same_site_status.has_value())
+        state.navigation_same_site_status = *updates.navigation_same_site_status;
+    if (updates.clear_resource)
+        state.resource = Empty {};
+    if (updates.ever_populated)
+        state.ever_populated = true;
+    if (updates.origin.has_value())
+        state.origin = updates.origin;
+    if (updates.history_policy_container.has_value())
+        state.history_policy_container = *updates.history_policy_container;
+    if (updates.request_referrer.has_value())
+        state.request_referrer = *updates.request_referrer;
+    if (updates.clear_navigable_target_name)
+        state.navigable_target_name = {};
 }
 
 void CanonicalNavigable::did_commit_navigation(CanonicalSessionHistoryEntry& entry, Web::HTML::HostedNavigableState hosted_state, u64 operation_sequence_number, Optional<Utf16String const&> navigation_id, RefPtr<WebContentPage> host)
