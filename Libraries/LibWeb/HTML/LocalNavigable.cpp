@@ -1299,6 +1299,14 @@ void LocalNavigable::set_ongoing_navigation_without_informing_navigation_api(Var
     m_ongoing_navigation = ongoing_navigation;
 }
 
+void LocalNavigable::stop_ongoing_navigation()
+{
+    auto stopped_navigation = m_ongoing_navigation;
+    set_ongoing_navigation(Empty {});
+    if (auto const* navigation_id = stopped_navigation.get_pointer<Utf16String>())
+        page().client().navigation_stopped(id(), *navigation_id);
+}
+
 void LocalNavigable::clear_ongoing_history_traversal()
 {
     if (has_been_destroyed())
@@ -5082,7 +5090,7 @@ void LocalNavigable::stop_loading()
 
     // 2. If document's unload counter is 0, and navigable's ongoing navigation is a navigation ID, then set the ongoing navigation for navigable to null.
     if (document->unload_counter() == 0 && ongoing_navigation().has<Utf16String>())
-        set_ongoing_navigation(Empty {});
+        stop_ongoing_navigation();
 
     // 3. Abort a document and its descendants given document.
     document->abort_a_document_and_its_descendants();

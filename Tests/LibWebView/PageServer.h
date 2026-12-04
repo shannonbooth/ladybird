@@ -47,12 +47,24 @@ public:
         return URL::Parser::basic_parse(ByteString::formatted("http://{}:{}{}", host, *m_server->local_port(), path_and_query)).release_value();
     }
 
+    // Sends the responses held so far.
+    void send_held_responses()
+    {
+        for (auto& connection : m_connections) {
+            if (!connection->held_response.has_value())
+                continue;
+            MUST(connection->socket->write_until_depleted(connection->held_response->bytes()));
+            connection->held_response.clear();
+        }
+    }
+
 private:
     struct Connection {
         AK_ALLOC_WITH_KMALLOC;
 
         NonnullOwnPtr<Core::TCPSocket> socket;
         ByteBuffer data {};
+        Optional<ByteString> held_response {};
     };
 
     void read_from(Connection& connection)
@@ -72,10 +84,12 @@ private:
         auto path = data.split_view("\r\n"sv)[0].split_view(' ')[1];
         auto response = m_respond(path);
         connection.socket->on_ready_to_read = nullptr;
-        if (response.hold)
-            return;
         auto response_text = ByteString::formatted("HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\n{}\r\n{}",
             response.content_type, response.body.length(), response.headers, response.body);
+        if (response.hold) {
+            connection.held_response = move(response_text);
+            return;
+        }
         MUST(connection.socket->write_until_depleted(response_text.bytes()));
         connection.data.clear();
     }
