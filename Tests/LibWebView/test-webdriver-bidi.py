@@ -2122,6 +2122,56 @@ def check_network_download_events(bidi, context, server, downloads):
             bidi.command("session.unsubscribe", {"subscriptions": [subscription]})
 
 
+def check_network_hyperlink_download_events(bidi, context, server, downloads):
+    if sys.platform == "win32":
+        print("Skipping hyperlink download event tests: Windows does not support the download directory override.")
+        return
+    # A link in a cross-site frame downloads its response; its network events name the frame as their context.
+    url = f"http://127.0.0.1:{server.server_port}/network-download/hyperlink"
+    bidi.command(
+        "browsingContext.navigate",
+        {"context": context, "url": f"http://127.0.0.1:{server.server_port}/input-parent", "wait": "complete"},
+    )
+    child = bidi.command("browsingContext.getTree", {"root": context})["contexts"][0]["children"][0]["context"]
+    terminal_methods = {"network.responseCompleted", "network.fetchError"}
+    subscription = bidi.command(
+        "session.subscribe",
+        {"events": ["network.responseStarted", *sorted(terminal_methods)], "contexts": [context]},
+    )["subscription"]
+
+    def next_event(methods):
+        while True:
+            for index, event in enumerate(bidi.events):
+                if event["method"] in methods and event["params"].get("request", {}).get("url") == url:
+                    return bidi.events.pop(index)
+            bidi.read_message()
+
+    try:
+        server.release_download.set()
+        bidi.evaluate(
+            child,
+            f"{{ const link = document.createElement('a'); link.href = '{url}'; link.download = ''; "
+            "document.body.append(link); link.click(); }",
+        )
+        started = next_event({"network.responseStarted", *terminal_methods})
+        assert started["method"] == "network.responseStarted", started
+        assert started["params"]["context"] == child, started
+        terminal = next_event(terminal_methods)
+        assert terminal["method"] == "network.responseCompleted", terminal
+        params = terminal["params"]
+        assert params["context"] == child, params
+        assert params["request"]["request"] == started["params"]["request"]["request"], (started, params)
+        response = params["response"]
+        assert response["bodySize"] == len(server.download_body), response
+        assert response["content"]["size"] == len(server.download_body), response
+        with open(os.path.join(downloads, "bidi-hyperlink.bin"), "rb") as downloaded:
+            assert downloaded.read() == server.download_body
+    finally:
+        server.release_download.clear()
+        if sys.exc_info()[0] is None:
+            bidi.command("session.unsubscribe", {"subscriptions": [subscription]})
+
+
 def check_network_adopted_frame_events(bidi, context, server):
     # A cross-site frame's document is populated in another process, which adopts the body and can reach its end
     # before the document is activated.
@@ -3216,6 +3266,7 @@ def run_test(
                 return
             if network_download_only:
                 check_network_download_events(bidi, context, server, downloads)
+                check_network_hyperlink_download_events(bidi, context, server, downloads)
                 status, payload, _ = helpers.request(connection, "DELETE", f"/session/{session_id}")
                 assert status == 200, payload
                 session_id = None
@@ -3230,6 +3281,7 @@ def run_test(
                 return
             check_network_interception(bidi, context, server, network_interception_case)
             check_network_download_events(bidi, context, server, downloads)
+            check_network_hyperlink_download_events(bidi, context, server, downloads)
             check_network_adopted_navigation_events(bidi, context, server)
             check_empty_http_error_navigation(bidi, context, server)
             check_stopped_navigation_ends_navigate(bidi, context, server)
