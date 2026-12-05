@@ -13,6 +13,7 @@
 
 use crate::css::style_value_arc::OwnedStyleValue;
 use crate::css::style_value_arc::StyleValueArc;
+use ak::utf16_eq_ignore_ascii_case;
 use std::ffi::c_void;
 
 use crate::css::css_tokenizer::{ParserSource, ParserTokenKind, SourcePosition, TokenizerInput};
@@ -63,14 +64,6 @@ fn component_values_without_whitespace(mut values: &[ComponentValue]) -> &[Compo
     values
 }
 
-pub(crate) fn utf16_equals_ascii_case_insensitive(value: &[u16], expected: &[u8]) -> bool {
-    value.len() == expected.len()
-        && value
-            .iter()
-            .zip(expected)
-            .all(|(&left, &right)| u8::try_from(left).is_ok_and(|left| left.eq_ignore_ascii_case(&right)))
-}
-
 pub(crate) fn split_var_arguments(values: &[ComponentValue]) -> Option<(&[u16], Option<&[ComponentValue]>)> {
     if !crate::css::parser::arbitrary_substitution::arguments_are_valid_for_ffi(5, values) {
         return None;
@@ -95,7 +88,7 @@ fn append_reified_unresolved_segments(
     for value in values {
         match &value.kind {
             ComponentKind::Function { name, values }
-                if utf16_equals_ascii_case_insensitive(name, b"var") && split_var_arguments(values).is_some() =>
+                if utf16_eq_ignore_ascii_case(name, "var") && split_var_arguments(values).is_some() =>
             {
                 let (name, fallback) = split_var_arguments(values).expect("validated var arguments");
                 flush_reification_text(pending, output);
@@ -152,7 +145,7 @@ fn scan_custom_property_references<'a>(
             }
             continue;
         };
-        if utf16_equals_ascii_case_insensitive(name, b"var") || utf16_equals_ascii_case_insensitive(name, b"inherit") {
+        if utf16_eq_ignore_ascii_case(name, "var") || utf16_eq_ignore_ascii_case(name, "inherit") {
             let comma = function_values.iter().position(ComponentValue::is_comma);
             let name_values =
                 component_values_without_whitespace(&function_values[..comma.unwrap_or(function_values.len())]);

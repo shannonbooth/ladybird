@@ -6,7 +6,7 @@
 
 use crate::css::css_tokenizer::ParserTokenKind;
 use crate::css::parser::component_value::{ComponentKind, ComponentValue};
-use crate::css::parser::value_parser::equals_ascii_case_insensitive;
+use ak::utf16_eq_ignore_ascii_case;
 use std::collections::HashSet;
 
 #[derive(Clone, Copy)]
@@ -36,22 +36,22 @@ impl SubstitutionFunctionsPresence {
 }
 
 pub(crate) fn arbitrary_substitution_function(name: &[u16]) -> Option<ArbitrarySubstitutionFunction> {
-    if equals_ascii_case_insensitive(name, b"attr") {
+    if utf16_eq_ignore_ascii_case(name, "attr") {
         return Some(ArbitrarySubstitutionFunction::Attr);
     }
     if name.starts_with(&[u16::from(b'-'), u16::from(b'-')]) {
         return Some(ArbitrarySubstitutionFunction::DashedFunction);
     }
-    if equals_ascii_case_insensitive(name, b"env") {
+    if utf16_eq_ignore_ascii_case(name, "env") {
         return Some(ArbitrarySubstitutionFunction::Env);
     }
-    if equals_ascii_case_insensitive(name, b"if") {
+    if utf16_eq_ignore_ascii_case(name, "if") {
         return Some(ArbitrarySubstitutionFunction::If);
     }
-    if equals_ascii_case_insensitive(name, b"inherit") {
+    if utf16_eq_ignore_ascii_case(name, "inherit") {
         return Some(ArbitrarySubstitutionFunction::Inherit);
     }
-    if equals_ascii_case_insensitive(name, b"var") {
+    if utf16_eq_ignore_ascii_case(name, "var") {
         return Some(ArbitrarySubstitutionFunction::Var);
     }
     None
@@ -417,7 +417,7 @@ fn collect_attr_names_read(values: &[ComponentValue], names: &mut Vec<Vec<u16>>,
     for value in values {
         let nested = match &value.kind {
             ComponentKind::Function { name, values } => {
-                if equals_ascii_case_insensitive(name, b"attr") {
+                if utf16_eq_ignore_ascii_case(name, "attr") {
                     let mut position = 0;
                     discard_whitespace(values, &mut position);
                     let first = values.get(position);
@@ -437,7 +437,7 @@ fn collect_attr_names_read(values: &[ComponentValue], names: &mut Vec<Vec<u16>>,
                     // An attribute value read with a syntax is substituted in turn, so an attr() in
                     // it can name any attribute.
                     *any_name |= values.iter().take_while(|value| !value.is_comma()).any(|value| {
-                        matches!(&value.kind, ComponentKind::Function { name, .. } if equals_ascii_case_insensitive(name, b"type"))
+                        matches!(&value.kind, ComponentKind::Function { name, .. } if utf16_eq_ignore_ascii_case(name, "type"))
                     });
                 }
                 values.as_ref()

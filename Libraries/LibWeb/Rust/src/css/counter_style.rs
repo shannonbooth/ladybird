@@ -16,7 +16,6 @@ use crate::css::descriptor_block::{DescriptorBlockData, FfiDescriptorBlock};
 use crate::css::descriptor_metadata::descriptor_metadata;
 use crate::css::ffi_support::{FfiUtf16View, OwnedBox, ascii_lowercase};
 use crate::css::parser::descriptor_parser::resolve_descriptor_integer;
-use crate::css::parser::value_parser::equals_ascii_case_insensitive;
 use crate::css::rule::{FfiRuleTraversalOrder, NativeRuleType};
 use crate::css::style::rule_cache::layer_precedences;
 use crate::css::style::tree::TreeScopeID;
@@ -26,6 +25,7 @@ use crate::css::style_value::CounterStyleSystemPayload;
 use crate::css::style_value::{RetainedStyleValueData, StyleValueData};
 use crate::css::style_value_arc::StyleValueArc;
 use crate::render_state::{BegunRead, DocumentHost};
+use ak::utf16_eq_ignore_ascii_case;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::c_void;
@@ -227,7 +227,7 @@ impl Definition {
             descriptors
                 .descriptors
                 .iter()
-                .find(|descriptor| equals_ascii_case_insensitive(descriptor.name.units(), name.as_bytes()))
+                .find(|descriptor| utf16_eq_ignore_ascii_case(descriptor.name.units(), name))
                 .map(|descriptor| &*descriptor.value)
         };
         let integer = |value: &RetainedStyleValueData| resolve_descriptor_integer(value.data(), length_context);

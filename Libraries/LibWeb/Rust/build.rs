@@ -553,7 +553,7 @@ fn generate_selector_pseudo_types(manifest_dir: &Path, out_dir: &Path) -> Result
             .unwrap_or(name);
         writeln!(
             output,
-            "        if equals_ascii_case_insensitive(name, b\"{name}\") {{ return Some(Self::{}); }}",
+            "        if utf16_eq_ignore_ascii_case(name, \"{name}\") {{ return Some(Self::{}); }}",
             title_casify(target)
         )?;
     }
@@ -625,7 +625,7 @@ fn generate_selector_pseudo_types(manifest_dir: &Path, out_dir: &Path) -> Result
         };
         writeln!(
             output,
-            "        if equals_ascii_case_insensitive(name, b\"{name}\") {{ return Some((Self::{}, {serialized_alias})); }}",
+            "        if utf16_eq_ignore_ascii_case(name, \"{name}\") {{ return Some((Self::{}, {serialized_alias})); }}",
             title_casify(target)
         )?;
     }

@@ -17,9 +17,9 @@ use crate::css::parser::fonts_parser::{font_format_is_supported, font_tech_name_
 use crate::css::parser::syntax_parser::{at_rule_is_supported, supports_declaration_matches};
 use crate::css::parser::token_stream::TokenStream;
 use crate::css::parser::value_parser::{
-    FfiValueParsingContext, FfiValueParsingContextKind, NumericRange, ParseContext, equals_ascii_case_insensitive,
-    is_valid_custom_ident, parse_integer_from_stream, parse_length_from_stream, parse_number_from_stream,
-    parse_ratio_value_with_context, parse_resolution_from_stream,
+    FfiValueParsingContext, FfiValueParsingContextKind, NumericRange, ParseContext, is_valid_custom_ident,
+    parse_integer_from_stream, parse_length_from_stream, parse_number_from_stream, parse_ratio_value_with_context,
+    parse_resolution_from_stream,
 };
 use crate::css::property_metadata::property_id_from_name;
 use crate::css::selector_operations::contains_unsupported_selector;
@@ -28,6 +28,7 @@ use crate::css::serialize::{StringUnits, TextSink, serialize_an_identifier, seri
 use crate::css::style_compute::{FfiLengthResolutionContext, LENGTH_UNIT_NAMES, px_length_unit};
 use crate::css::style_value::RatioPayload;
 use crate::css::style_value::StyleValueData;
+use ak::utf16_eq_ignore_ascii_case;
 use std::ffi::c_void;
 use std::marker::PhantomData;
 use std::sync::Arc;
@@ -100,7 +101,7 @@ fn feature_from_name<'a>(table: impl IntoIterator<Item = (&'a str, bool)>, name:
         .into_iter()
         .enumerate()
         .find_map(|(id, (candidate, allows_range))| {
-            if !equals_ascii_case_insensitive(name, candidate.as_bytes()) {
+            if !utf16_eq_ignore_ascii_case(name, candidate) {
                 return None;
             }
             Some((u8::try_from(id).ok()?, allows_range))
@@ -479,10 +480,10 @@ pub(crate) struct MediaQuery {
     pub valid: bool,
 }
 
-fn is_ident(value: &ComponentValue, expected: &[u8]) -> bool {
+fn is_ident(value: &ComponentValue, expected: &str) -> bool {
     value
         .ident()
-        .is_some_and(|value| equals_ascii_case_insensitive(value, expected))
+        .is_some_and(|value| utf16_eq_ignore_ascii_case(value, expected))
 }
 
 fn parenthesized_values(value: &ComponentValue) -> Option<&[ComponentValue]> {
@@ -559,7 +560,7 @@ fn strip_important(values: &[ComponentValue]) -> &[ComponentValue] {
     let Some(name) = last.ident() else {
         return values;
     };
-    if !equals_ascii_case_insensitive(name, b"important") {
+    if !utf16_eq_ignore_ascii_case(name, "important") {
         return values;
     }
     let important_start = values[..values.len() - 1]
@@ -620,7 +621,7 @@ where
         }
         if trim_whitespace(values)
             .first()
-            .is_some_and(|value| is_ident(value, b"not"))
+            .is_some_and(|value| is_ident(value, "not"))
         {
             return None;
         }
@@ -640,7 +641,7 @@ where
     let mut transaction = stream.begin_transaction();
     transaction.discard_whitespace();
 
-    if is_ident(transaction.next_token(), b"not") {
+    if is_ident(transaction.next_token(), "not") {
         transaction.discard_a_token();
         transaction.discard_whitespace();
         let child = parse_boolean_expression_group(&mut transaction, result_for_general_enclosed, parse_test)?;
@@ -659,9 +660,9 @@ where
     let mut combinator = None;
     while transaction.has_next_token() {
         if !children.is_empty() {
-            let next_combinator = if is_ident(transaction.next_token(), b"and") {
+            let next_combinator = if is_ident(transaction.next_token(), "and") {
                 Combinator::And
-            } else if is_ident(transaction.next_token(), b"or") {
+            } else if is_ident(transaction.next_token(), "or") {
                 Combinator::Or
             } else {
                 return None;
@@ -797,12 +798,12 @@ where
     // The range prefix goes after "-webkit-" for this feature.
     if kind == QueryKind::Media
         && name.len() > 12
-        && equals_ascii_case_insensitive(&name[..8], b"-webkit-")
-        && equals_ascii_case_insensitive(&name[12..], b"device-pixel-ratio")
+        && utf16_eq_ignore_ascii_case(&name[..8], "-webkit-")
+        && utf16_eq_ignore_ascii_case(&name[12..], "device-pixel-ratio")
     {
-        let name_type = if equals_ascii_case_insensitive(&name[8..12], b"min-") {
+        let name_type = if utf16_eq_ignore_ascii_case(&name[8..12], "min-") {
             FeatureNameType::Min
-        } else if equals_ascii_case_insensitive(&name[8..12], b"max-") {
+        } else if utf16_eq_ignore_ascii_case(&name[8..12], "max-") {
             FeatureNameType::Max
         } else {
             return None;
@@ -811,14 +812,14 @@ where
         transaction.commit();
         return Some((name_type, id, allows_range));
     }
-    let name_type = if equals_ascii_case_insensitive(&name[..4], b"min-") {
+    let name_type = if utf16_eq_ignore_ascii_case(&name[..4], "min-") {
         FeatureNameType::Min
-    } else if equals_ascii_case_insensitive(&name[..4], b"max-") {
+    } else if utf16_eq_ignore_ascii_case(&name[..4], "max-") {
         FeatureNameType::Max
     } else {
         return None;
     };
-    if kind == QueryKind::Media && equals_ascii_case_insensitive(&name[4..], b"-webkit-device-pixel-ratio") {
+    if kind == QueryKind::Media && utf16_eq_ignore_ascii_case(&name[4..], "-webkit-device-pixel-ratio") {
         return None;
     }
     let (id, allows_range) = resolve_feature(kind, &name[4..])?;
@@ -983,9 +984,9 @@ fn parse_media_type(stream: &mut TokenStream<'_>) -> Option<CssString> {
     let mut transaction = stream.begin_transaction();
     transaction.discard_whitespace();
     let name = transaction.consume_a_token().ident()?;
-    if [b"layer".as_slice(), b"not", b"and", b"only", b"or"]
+    if ["layer", "not", "and", "only", "or"]
         .iter()
-        .any(|reserved| equals_ascii_case_insensitive(name, reserved))
+        .any(|reserved| utf16_eq_ignore_ascii_case(name, reserved))
     {
         return None;
     }
@@ -1017,11 +1018,11 @@ where
         }
     }
 
-    let negated = if is_ident(stream.next_token(), b"not") {
+    let negated = if is_ident(stream.next_token(), "not") {
         stream.discard_a_token();
         stream.discard_whitespace();
         true
-    } else if is_ident(stream.next_token(), b"only") {
+    } else if is_ident(stream.next_token(), "only") {
         stream.discard_a_token();
         stream.discard_whitespace();
         false
@@ -1040,7 +1041,7 @@ where
             valid: true,
         };
     }
-    if !is_ident(stream.next_token(), b"and") {
+    if !is_ident(stream.next_token(), "and") {
         return invalid_media_query();
     }
     stream.discard_a_token();
@@ -1171,15 +1172,15 @@ where
         return None;
     }
     let (name, values) = first.function()?;
-    let (kind, name_or_source) = if equals_ascii_case_insensitive(name, b"selector") {
+    let (kind, name_or_source) = if utf16_eq_ignore_ascii_case(name, "selector") {
         (SupportsFeatureKind::Selector, supports_components_source(values))
-    } else if equals_ascii_case_insensitive(name, b"font-tech") {
+    } else if utf16_eq_ignore_ascii_case(name, "font-tech") {
         (SupportsFeatureKind::FontTech, single_ident(values)?.as_ref().to_vec())
-    } else if equals_ascii_case_insensitive(name, b"font-format") {
+    } else if utf16_eq_ignore_ascii_case(name, "font-format") {
         (SupportsFeatureKind::FontFormat, single_ident(values)?.as_ref().to_vec())
-    } else if equals_ascii_case_insensitive(name, b"env") {
+    } else if utf16_eq_ignore_ascii_case(name, "env") {
         (SupportsFeatureKind::Env, single_ident(values)?.as_ref().to_vec())
-    } else if equals_ascii_case_insensitive(name, b"at-rule") {
+    } else if utf16_eq_ignore_ascii_case(name, "at-rule") {
         let values = trim_whitespace(values);
         let [value] = values else {
             return None;
@@ -1405,7 +1406,7 @@ where
         return Some(Expression::QueryFeature(feature));
     }
     if let Some((name, values)) = first.function()
-        && equals_ascii_case_insensitive(name, b"style")
+        && utf16_eq_ignore_ascii_case(name, "style")
     {
         transaction.discard_a_token();
         let mut inner = TokenStream::new(values);
@@ -1425,7 +1426,7 @@ where
         return Some(Expression::StyleFunction(Box::new(expression)));
     }
     if let Some((name, values)) = first.function()
-        && equals_ascii_case_insensitive(name, b"scroll-state")
+        && utf16_eq_ignore_ascii_case(name, "scroll-state")
     {
         // A scroll-state() whose query does not parse is left to the caller, which keeps it as
         // <general-enclosed> with its original text.
@@ -2037,14 +2038,14 @@ fn serialize_media_query(query: &MediaQuery) -> Vec<u16> {
     let media_type_is_all = query
         .media_type
         .as_ref()
-        .is_none_or(|media_type| equals_ascii_case_insensitive(media_type.units(), b"all"));
+        .is_none_or(|media_type| utf16_eq_ignore_ascii_case(media_type.units(), "all"));
     if query.negated || !media_type_is_all || query.condition.is_none() {
         let media_type = query.media_type.as_ref().map(CssString::units).unwrap_or(&[]);
-        if equals_ascii_case_insensitive(media_type, b"all") {
+        if utf16_eq_ignore_ascii_case(media_type, "all") {
             sink.push_ascii("all");
-        } else if equals_ascii_case_insensitive(media_type, b"print") {
+        } else if utf16_eq_ignore_ascii_case(media_type, "print") {
             sink.push_ascii("print");
-        } else if equals_ascii_case_insensitive(media_type, b"screen") {
+        } else if utf16_eq_ignore_ascii_case(media_type, "screen") {
             sink.push_ascii("screen");
         } else {
             let lowercase = media_type
@@ -2928,9 +2929,9 @@ fn evaluate_media_query(
 ) -> MatchResult {
     let mut result = match query.media_type.as_ref().map(CssString::units) {
         None => MatchResult::True,
-        Some(media_type) if equals_ascii_case_insensitive(media_type, b"all") => MatchResult::True,
-        Some(media_type) if equals_ascii_case_insensitive(media_type, b"screen") => MatchResult::True,
-        Some(media_type) if equals_ascii_case_insensitive(media_type, b"print") => MatchResult::False,
+        Some(media_type) if utf16_eq_ignore_ascii_case(media_type, "all") => MatchResult::True,
+        Some(media_type) if utf16_eq_ignore_ascii_case(media_type, "screen") => MatchResult::True,
+        Some(media_type) if utf16_eq_ignore_ascii_case(media_type, "print") => MatchResult::False,
         Some(_) => MatchResult::False,
     };
     if result != MatchResult::False
@@ -2963,7 +2964,7 @@ enum SourceSizeValue {
 }
 
 fn parse_sizes_attribute_source_size_value(context: &ParseContext, value: &ComponentValue) -> Option<SourceSizeValue> {
-    if is_ident(value, b"auto") {
+    if is_ident(value, "auto") {
         return Some(SourceSizeValue::Auto);
     }
 

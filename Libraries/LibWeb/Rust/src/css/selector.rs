@@ -8,6 +8,7 @@ pub use crate::css::ffi_support::FfiStringView;
 use crate::css::ffi_support::OwnedBox;
 use crate::css::ffi_support::ascii_lowercase;
 use crate::css::style::index::StyleAtomID;
+use ak::utf16_eq_ignore_ascii_case;
 
 pub type SelectorString = crate::css::css_string::CssString;
 
@@ -149,14 +150,6 @@ pub(crate) struct PseudoElementMetadata {
     pub parameter_type: PseudoElementParameterType,
     pub is_valid_as_function: bool,
     pub is_valid_as_identifier: bool,
-}
-
-fn equals_ascii_case_insensitive(value: &[u16], expected: &[u8]) -> bool {
-    value.len() == expected.len()
-        && value
-            .iter()
-            .zip(expected)
-            .all(|(&unit, &byte)| ascii_lowercase(unit) == u16::from(byte.to_ascii_lowercase()))
 }
 
 include!(concat!(env!("OUT_DIR"), "/selector_pseudo_generated.rs"));

@@ -8,8 +8,8 @@ use super::arbitrary_substitution::contains_arbitrary_substitution_function;
 use super::component_value::ComponentValue;
 use super::token_stream::TokenStream;
 use super::value_parser::{
-    FontDescriptorKind, NumericRange, ParseContext, ParseOutcome, equals_ascii_case_insensitive, is_valid_custom_ident,
-    parse_angle_from_stream, parse_integer_from_stream, parse_number_from_stream, string_style_value, value_list,
+    FontDescriptorKind, NumericRange, ParseContext, ParseOutcome, is_valid_custom_ident, parse_angle_from_stream,
+    parse_integer_from_stream, parse_number_from_stream, string_style_value, value_list,
 };
 use crate::css::css_enums::{
     font_tech, keyword, keyword_from_ascii_case_insensitive, keyword_to_common_lig_value,
@@ -26,6 +26,7 @@ use crate::css::style_value::{
     RetainedStyleValueDataList, StyleValueData,
 };
 use crate::css::style_value_arc::StyleValueArc;
+use ak::utf16_eq_ignore_ascii_case;
 
 // NB: Mirrors Libraries/LibGfx/Font/FontSupport.cpp.
 const FONT_FORMAT_SUPPORT: &[(&str, bool)] = &[
@@ -58,7 +59,7 @@ const FONT_TECH_SUPPORT: [bool; font_tech::NAMES.len()] = [
 pub(crate) fn font_format_is_supported(format: &[u16]) -> bool {
     FONT_FORMAT_SUPPORT
         .iter()
-        .find(|(name, _)| equals_ascii_case_insensitive(format, name.as_bytes()))
+        .find(|(name, _)| utf16_eq_ignore_ascii_case(format, name))
         .is_some_and(|(_, supported)| *supported)
 }
 
@@ -338,7 +339,7 @@ fn parse_font_variant_alternates(context: &ParseContext, values: &[ComponentValu
     for value in values.iter().filter(|value| !value.is_whitespace()) {
         if value
             .ident()
-            .is_some_and(|ident| equals_ascii_case_insensitive(ident, b"historical-forms"))
+            .is_some_and(|ident| utf16_eq_ignore_ascii_case(ident, "historical-forms"))
         {
             if parsed[1].is_some() {
                 return None;
@@ -349,17 +350,17 @@ fn parse_font_variant_alternates(context: &ParseContext, values: &[ComponentValu
             continue;
         }
         let (name, arguments) = value.function()?;
-        let (slot, canonical_name, requires_one) = if equals_ascii_case_insensitive(name, b"stylistic") {
+        let (slot, canonical_name, requires_one) = if utf16_eq_ignore_ascii_case(name, "stylistic") {
             (0, "stylistic", true)
-        } else if equals_ascii_case_insensitive(name, b"styleset") {
+        } else if utf16_eq_ignore_ascii_case(name, "styleset") {
             (2, "styleset", false)
-        } else if equals_ascii_case_insensitive(name, b"character-variant") {
+        } else if utf16_eq_ignore_ascii_case(name, "character-variant") {
             (3, "character-variant", false)
-        } else if equals_ascii_case_insensitive(name, b"swash") {
+        } else if utf16_eq_ignore_ascii_case(name, "swash") {
             (4, "swash", true)
-        } else if equals_ascii_case_insensitive(name, b"ornaments") {
+        } else if utf16_eq_ignore_ascii_case(name, "ornaments") {
             (5, "ornaments", true)
-        } else if equals_ascii_case_insensitive(name, b"annotation") {
+        } else if utf16_eq_ignore_ascii_case(name, "annotation") {
             (6, "annotation", true)
         } else {
             return None;
@@ -419,9 +420,9 @@ fn parse_font_feature_settings(context: &ParseContext, values: &[ComponentValue]
                 .or_else(|| {
                     tokens.position = saved_position;
                     let identifier = tokens.consume_a_token().ident()?;
-                    if equals_ascii_case_insensitive(identifier, b"on") {
+                    if utf16_eq_ignore_ascii_case(identifier, "on") {
                         Some(StyleValueData::Integer { value: 1 })
-                    } else if equals_ascii_case_insensitive(identifier, b"off") {
+                    } else if utf16_eq_ignore_ascii_case(identifier, "off") {
                         Some(StyleValueData::Integer { value: 0 })
                     } else {
                         None
@@ -472,23 +473,23 @@ fn parse_font_format(values: &[ComponentValue], tech: &mut Vec<u8>) -> Option<Ve
         identifier.to_vec()
     } else {
         let string = value.string()?;
-        let (format, variations) = if equals_ascii_case_insensitive(string, b"woff2") {
+        let (format, variations) = if utf16_eq_ignore_ascii_case(string, "woff2") {
             ("woff2", false)
-        } else if equals_ascii_case_insensitive(string, b"woff") {
+        } else if utf16_eq_ignore_ascii_case(string, "woff") {
             ("woff", false)
-        } else if equals_ascii_case_insensitive(string, b"truetype") {
+        } else if utf16_eq_ignore_ascii_case(string, "truetype") {
             ("truetype", false)
-        } else if equals_ascii_case_insensitive(string, b"opentype") {
+        } else if utf16_eq_ignore_ascii_case(string, "opentype") {
             ("opentype", false)
-        } else if equals_ascii_case_insensitive(string, b"collection") {
+        } else if utf16_eq_ignore_ascii_case(string, "collection") {
             ("collection", false)
-        } else if equals_ascii_case_insensitive(string, b"woff2-variations") {
+        } else if utf16_eq_ignore_ascii_case(string, "woff2-variations") {
             ("woff2", true)
-        } else if equals_ascii_case_insensitive(string, b"woff-variations") {
+        } else if utf16_eq_ignore_ascii_case(string, "woff-variations") {
             ("woff", true)
-        } else if equals_ascii_case_insensitive(string, b"truetype-variations") {
+        } else if utf16_eq_ignore_ascii_case(string, "truetype-variations") {
             ("truetype", true)
-        } else if equals_ascii_case_insensitive(string, b"opentype-variations") {
+        } else if utf16_eq_ignore_ascii_case(string, "opentype-variations") {
             ("opentype", true)
         } else {
             return None;
@@ -542,7 +543,7 @@ fn parse_font_source(context: &ParseContext, values: &[ComponentValue]) -> Optio
     let mut tokens = TokenStream::new(values);
     tokens.discard_whitespace();
     if let Some((name, arguments)) = tokens.next_token().function()
-        && equals_ascii_case_insensitive(name, b"local")
+        && utf16_eq_ignore_ascii_case(name, "local")
     {
         let local_name = parse_local_family_name(context, arguments)?;
         tokens.discard_a_token();
@@ -575,14 +576,14 @@ fn parse_font_source(context: &ParseContext, values: &[ComponentValue]) -> Optio
     let mut tech = Vec::new();
     let mut format = None;
     if let Some((name, arguments)) = tokens.next_token().function()
-        && equals_ascii_case_insensitive(name, b"format")
+        && utf16_eq_ignore_ascii_case(name, "format")
     {
         format = Some(parse_font_format(arguments, &mut tech)?);
         tokens.discard_a_token();
         tokens.discard_whitespace();
     }
     if let Some((name, arguments)) = tokens.next_token().function()
-        && equals_ascii_case_insensitive(name, b"tech")
+        && utf16_eq_ignore_ascii_case(name, "tech")
     {
         tech.extend(parse_font_tech(arguments)?);
         tokens.discard_a_token();

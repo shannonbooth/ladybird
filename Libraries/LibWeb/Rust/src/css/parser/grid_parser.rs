@@ -11,11 +11,12 @@ use crate::css::style_value::{
     StyleValueBox,
 };
 use crate::css::style_value_arc::StyleValueArc;
+use ak::utf16_eq_ignore_ascii_case;
 use std::collections::HashMap;
 
 use super::value_parser::{
-    NumericRange, ParseContext, ParseOutcome, equals_ascii_case_insensitive, is_arbitrary_substitution_function,
-    is_valid_custom_ident, parse_calculated_numeric_value_with_ranges, parse_flex_value, parse_integer_from_stream,
+    NumericRange, ParseContext, ParseOutcome, is_arbitrary_substitution_function, is_valid_custom_ident,
+    parse_calculated_numeric_value_with_ranges, parse_flex_value, parse_integer_from_stream,
     parse_length_percentage_from_stream, parse_tree_counting_value,
 };
 use crate::css::css_enums::{keyword, keyword_from_ascii_case_insensitive};
@@ -169,7 +170,7 @@ fn parse_grid_minmax(
 ) -> Option<RetainedGridTrackEntry> {
     tokens.discard_whitespace();
     let (name, values) = tokens.next_token().function()?;
-    if !equals_ascii_case_insensitive(name, b"minmax") {
+    if !utf16_eq_ignore_ascii_case(name, "minmax") {
         return None;
     }
     let arguments = values.split(ComponentValue::is_comma).collect::<Vec<_>>();
@@ -203,7 +204,7 @@ fn parse_grid_track_size(
     let start = tokens.position;
     tokens.discard_whitespace();
     if let Some((name, values)) = tokens.next_token().function() {
-        if equals_ascii_case_insensitive(name, b"minmax") {
+        if utf16_eq_ignore_ascii_case(name, "minmax") {
             if let Some(value) = parse_grid_minmax(
                 context,
                 property,
@@ -216,7 +217,7 @@ fn parse_grid_track_size(
             tokens.position = start;
             return None;
         }
-        if equals_ascii_case_insensitive(name, b"fit-content") {
+        if utf16_eq_ignore_ascii_case(name, "fit-content") {
             let mut function_tokens = TokenStream::new(values);
             let value = parse_grid_fixed_breadth(context, property, &mut function_tokens)?;
             function_tokens.discard_whitespace();
@@ -250,7 +251,7 @@ fn parse_grid_fixed_size(
     if tokens
         .next_token()
         .function()
-        .is_some_and(|(name, _)| equals_ascii_case_insensitive(name, b"minmax"))
+        .is_some_and(|(name, _)| utf16_eq_ignore_ascii_case(name, "minmax"))
     {
         if let Some(value) = parse_grid_minmax(context, property, tokens, BreadthGrammar::Fixed, BreadthGrammar::Track)
         {
@@ -287,7 +288,7 @@ fn parse_grid_intrinsic_or_fixed_size(
     let start = tokens.position;
     tokens.discard_whitespace();
     if let Some((name, values)) = tokens.next_token().function() {
-        if equals_ascii_case_insensitive(name, b"minmax") {
+        if utf16_eq_ignore_ascii_case(name, "minmax") {
             if let Some(value) =
                 parse_grid_minmax(context, property, tokens, BreadthGrammar::Fixed, BreadthGrammar::Track)
             {
@@ -316,7 +317,7 @@ fn parse_grid_intrinsic_or_fixed_size(
             tokens.position = start;
             return None;
         }
-        if equals_ascii_case_insensitive(name, b"fit-content") {
+        if utf16_eq_ignore_ascii_case(name, "fit-content") {
             let mut function_tokens = TokenStream::new(values);
             let value = parse_grid_fixed_breadth(context, property, &mut function_tokens)?;
             function_tokens.discard_whitespace();
@@ -416,7 +417,7 @@ fn parse_grid_track_repeat_impl(
 ) -> Option<RetainedGridTrackEntry> {
     tokens.discard_whitespace();
     let (name, values) = tokens.next_token().function()?;
-    if !equals_ascii_case_insensitive(name, b"repeat") {
+    if !utf16_eq_ignore_ascii_case(name, "repeat") {
         return None;
     }
     let arguments = values.split(ComponentValue::is_comma).collect::<Vec<_>>();
@@ -427,9 +428,9 @@ fn parse_grid_track_repeat_impl(
     first.discard_whitespace();
     let (repeat_type, repeat_count) = if allow_auto {
         let identifier = first.next_token().ident()?;
-        let repeat_type = if equals_ascii_case_insensitive(identifier, b"auto-fill") {
+        let repeat_type = if utf16_eq_ignore_ascii_case(identifier, "auto-fill") {
             GRID_REPEAT_AUTO_FILL
-        } else if equals_ascii_case_insensitive(identifier, b"auto-fit") {
+        } else if utf16_eq_ignore_ascii_case(identifier, "auto-fit") {
             GRID_REPEAT_AUTO_FIT
         } else {
             return None;
@@ -503,7 +504,7 @@ fn parse_grid_name_repeat(
 ) -> Option<RetainedGridTrackEntry> {
     tokens.discard_whitespace();
     let (name, values) = tokens.next_token().function()?;
-    if !equals_ascii_case_insensitive(name, b"repeat") {
+    if !utf16_eq_ignore_ascii_case(name, "repeat") {
         return None;
     }
     let arguments = values.split(ComponentValue::is_comma).collect::<Vec<_>>();
@@ -515,7 +516,7 @@ fn parse_grid_name_repeat(
     let (repeat_type, repeat_count) = if first
         .next_token()
         .ident()
-        .is_some_and(|identifier| equals_ascii_case_insensitive(identifier, b"auto-fill"))
+        .is_some_and(|identifier| utf16_eq_ignore_ascii_case(identifier, "auto-fill"))
     {
         first.discard_a_token();
         (GRID_REPEAT_AUTO_FILL, None)
@@ -632,7 +633,7 @@ fn parse_grid_track_size_list(
     if tokens
         .next_token()
         .ident()
-        .is_some_and(|identifier| equals_ascii_case_insensitive(identifier, b"subgrid"))
+        .is_some_and(|identifier| utf16_eq_ignore_ascii_case(identifier, "subgrid"))
     {
         tokens.discard_a_token();
         let mut entries = Vec::new();
@@ -727,7 +728,7 @@ fn parse_grid_track_placement(
         if tokens
             .next_token()
             .ident()
-            .is_some_and(|identifier| equals_ascii_case_insensitive(identifier, b"span"))
+            .is_some_and(|identifier| utf16_eq_ignore_ascii_case(identifier, "span"))
         {
             if is_span {
                 return None;
@@ -1067,7 +1068,7 @@ fn parse_grid_template_shorthand(
         .is_some_and(|value| {
             value
                 .ident()
-                .is_some_and(|ident| equals_ascii_case_insensitive(ident, b"none"))
+                .is_some_and(|ident| utf16_eq_ignore_ascii_case(ident, "none"))
         })
         && values.iter().filter(|value| !value.is_whitespace()).count() == 1
     {
@@ -1145,9 +1146,9 @@ fn parse_auto_flow_component(
         let Some(identifier) = tokens.next_token().ident() else {
             break;
         };
-        if equals_ascii_case_insensitive(identifier, b"auto-flow") && !found_auto_flow {
+        if utf16_eq_ignore_ascii_case(identifier, "auto-flow") && !found_auto_flow {
             found_auto_flow = true;
-        } else if equals_ascii_case_insensitive(identifier, b"dense") && !dense {
+        } else if utf16_eq_ignore_ascii_case(identifier, "dense") && !dense {
             dense = true;
         } else {
             break;
@@ -1401,9 +1402,9 @@ fn contains_deferred_function(values: &[ComponentValue]) -> bool {
                 return true;
             }
             if math_function_from_name(name).is_some()
-                || equals_ascii_case_insensitive(name, b"repeat")
-                || equals_ascii_case_insensitive(name, b"minmax")
-                || equals_ascii_case_insensitive(name, b"fit-content")
+                || utf16_eq_ignore_ascii_case(name, "repeat")
+                || utf16_eq_ignore_ascii_case(name, "minmax")
+                || utf16_eq_ignore_ascii_case(name, "fit-content")
             {
                 return contains_deferred_function(children);
             }

@@ -27,6 +27,7 @@ use crate::css::style_value::RandomValueSharingPayload;
 use crate::css::style_value::StyleValueBox;
 use crate::css::style_value::{RetainedStyleValueData, StyleValueData};
 use crate::css::value_codes::VALUE_TYPE_NUMBER;
+use ak::utf16_eq_ignore_ascii_case;
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,18 +67,10 @@ impl CalcParserContext<'_> {
     }
 }
 
-fn equals_ascii_case_insensitive(value: &[u16], expected: &[u8]) -> bool {
-    value.len() == expected.len()
-        && value
-            .iter()
-            .zip(expected)
-            .all(|(&left, &right)| u8::try_from(left).is_ok_and(|left| left.eq_ignore_ascii_case(&right)))
-}
-
 fn unit_index(unit: &[u16], names: &[&str]) -> Option<u8> {
     names
         .iter()
-        .position(|name| equals_ascii_case_insensitive(unit, name.as_bytes()))
+        .position(|name| utf16_eq_ignore_ascii_case(unit, name))
         .and_then(|index| u8::try_from(index).ok())
 }
 
@@ -218,13 +211,13 @@ fn parse_non_math_function(
     context: CalcParserContext,
 ) -> Result<Arc<CalcNode>> {
     let parse_context = context.parse_context.ok_or(CalcParseError::NotHandled)?;
-    if (equals_ascii_case_insensitive(name, b"sibling-count") || equals_ascii_case_insensitive(name, b"sibling-index"))
+    if (utf16_eq_ignore_ascii_case(name, "sibling-count") || utf16_eq_ignore_ascii_case(name, "sibling-index"))
         && arguments.iter().all(ComponentValue::is_whitespace)
         && context_allows_tree_counting_functions(parse_context)
     {
         return Ok(Arc::new(CalcNode::NonMathFunction {
             value: RetainedStyleValueData::from_owned(StyleValueData::TreeCountingFunction {
-                function: u8::from(equals_ascii_case_insensitive(name, b"sibling-index")),
+                function: u8::from(utf16_eq_ignore_ascii_case(name, "sibling-index")),
                 computed_type: 0,
             }),
             numeric_type: CalcNumericType::default(),
@@ -249,18 +242,18 @@ fn parse_calc_keyword(identifier: &[u16], context: CalcParserContext) -> Result<
     {
         return Ok(Arc::new(CalcNode::ChannelKeyword(channel)));
     }
-    if context.allow_size_keyword && equals_ascii_case_insensitive(identifier, b"size") {
+    if context.allow_size_keyword && utf16_eq_ignore_ascii_case(identifier, "size") {
         return Ok(Arc::new(CalcNode::SizeKeyword));
     }
-    let value = if equals_ascii_case_insensitive(identifier, b"e") {
+    let value = if utf16_eq_ignore_ascii_case(identifier, "e") {
         std::f64::consts::E
-    } else if equals_ascii_case_insensitive(identifier, b"pi") {
+    } else if utf16_eq_ignore_ascii_case(identifier, "pi") {
         std::f64::consts::PI
-    } else if equals_ascii_case_insensitive(identifier, b"infinity") {
+    } else if utf16_eq_ignore_ascii_case(identifier, "infinity") {
         f64::INFINITY
-    } else if equals_ascii_case_insensitive(identifier, b"-infinity") {
+    } else if utf16_eq_ignore_ascii_case(identifier, "-infinity") {
         f64::NEG_INFINITY
-    } else if equals_ascii_case_insensitive(identifier, b"nan") {
+    } else if utf16_eq_ignore_ascii_case(identifier, "nan") {
         f64::NAN
     } else {
         return Err(CalcParseError::Invalid);
@@ -367,7 +360,7 @@ pub(crate) fn parse_a_calc_function_node(
         if first_non_whitespace.is_some_and(|index| {
             values[index]
                 .ident()
-                .is_some_and(|ident| equals_ascii_case_insensitive(ident, b"no-clamp"))
+                .is_some_and(|ident| utf16_eq_ignore_ascii_case(ident, "no-clamp"))
         }) {
             progress_no_clamp = true;
             function_values = &values[first_non_whitespace.unwrap() + 1..];
@@ -480,7 +473,7 @@ pub(crate) fn parse_a_calc_function_node(
                 if significant
                     .next()
                     .and_then(ComponentValue::ident)
-                    .is_some_and(|ident| equals_ascii_case_insensitive(ident, b"none"))
+                    .is_some_and(|ident| utf16_eq_ignore_ascii_case(ident, "none"))
                     && significant.next().is_none()
                 {
                     Ok(None)
@@ -601,13 +594,13 @@ fn parse_rounding_strategy(values: &[ComponentValue]) -> Option<CalcRoundingStra
     if values.next().is_some() {
         return None;
     }
-    if equals_ascii_case_insensitive(identifier, b"down") {
+    if utf16_eq_ignore_ascii_case(identifier, "down") {
         Some(CalcRoundingStrategy::Down)
-    } else if equals_ascii_case_insensitive(identifier, b"nearest") {
+    } else if utf16_eq_ignore_ascii_case(identifier, "nearest") {
         Some(CalcRoundingStrategy::Nearest)
-    } else if equals_ascii_case_insensitive(identifier, b"to-zero") {
+    } else if utf16_eq_ignore_ascii_case(identifier, "to-zero") {
         Some(CalcRoundingStrategy::ToZero)
-    } else if equals_ascii_case_insensitive(identifier, b"up") {
+    } else if utf16_eq_ignore_ascii_case(identifier, "up") {
         Some(CalcRoundingStrategy::Up)
     } else {
         None
@@ -631,7 +624,7 @@ fn parse_random_value_sharing(
     if values
         .first()
         .and_then(|value| value.ident())
-        .is_some_and(|identifier| equals_ascii_case_insensitive(identifier, b"fixed"))
+        .is_some_and(|identifier| utf16_eq_ignore_ascii_case(identifier, "fixed"))
     {
         let [_, fixed] = values.as_slice() else {
             return Err(CalcParseError::Invalid);
@@ -678,12 +671,12 @@ fn parse_random_value_sharing(
                 return Err(CalcParseError::Invalid);
             }
             dashed_ident = Some(CssString::from_utf16(identifier));
-        } else if equals_ascii_case_insensitive(identifier, b"auto") {
+        } else if utf16_eq_ignore_ascii_case(identifier, "auto") {
             if has_explicit_auto || dashed_ident.is_some() {
                 return Err(CalcParseError::Invalid);
             }
             has_explicit_auto = true;
-        } else if equals_ascii_case_insensitive(identifier, b"element-shared") {
+        } else if utf16_eq_ignore_ascii_case(identifier, "element-shared") {
             if element_shared {
                 return Err(CalcParseError::Invalid);
             }

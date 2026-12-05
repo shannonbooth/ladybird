@@ -62,6 +62,7 @@ use crate::css::style_rule::StyleRule;
 use crate::css::style_value::{RetainedRequestUrlModifierList, RetainedString, StyleValueBox, StyleValueData};
 use crate::css::style_value::{ShorthandPayload, UrlPayload};
 use crate::css::style_value_arc::StyleValueArc;
+use ak::utf16_eq_ignore_ascii_case;
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
@@ -296,9 +297,9 @@ fn parse_single_name(values: &[ComponentValue], validate: impl Fn(&[u16]) -> boo
 }
 
 fn is_css_wide_identifier(value: &[u16]) -> bool {
-    [b"inherit".as_slice(), b"initial", b"unset", b"revert", b"revert-layer"]
+    ["inherit", "initial", "unset", "revert", "revert-layer"]
         .iter()
-        .any(|keyword| equals_ascii_case_insensitive(value, keyword))
+        .any(|keyword| utf16_eq_ignore_ascii_case(value, keyword))
 }
 
 fn parse_layer_name(values: &[ComponentValue], allow_blank: bool) -> Option<ParserString> {
@@ -358,12 +359,12 @@ fn parse_keyframe_selectors(values: &[ComponentValue]) -> ParsedRulePrelude {
         }
         let percentage = if value
             .ident()
-            .is_some_and(|ident| equals_ascii_case_insensitive(ident, b"from"))
+            .is_some_and(|ident| utf16_eq_ignore_ascii_case(ident, "from"))
         {
             0.0
         } else if value
             .ident()
-            .is_some_and(|ident| equals_ascii_case_insensitive(ident, b"to"))
+            .is_some_and(|ident| utf16_eq_ignore_ascii_case(ident, "to"))
         {
             100.0
         } else if let ComponentKind::Token(ParserTokenKind::Percentage { value, .. }) = &value.kind {
@@ -397,7 +398,7 @@ fn parse_namespace_prelude(values: &[ComponentValue]) -> ParsedRulePrelude {
     };
     let uri = match &uri_value.kind {
         ComponentKind::Token(ParserTokenKind::Url(value) | ParserTokenKind::String(value)) => value.clone(),
-        ComponentKind::Function { name, values } if equals_ascii_case_insensitive(name, b"url") => {
+        ComponentKind::Function { name, values } if utf16_eq_ignore_ascii_case(name, "url") => {
             let values = non_whitespace(values);
             let Some(value) = values.as_slice().first().and_then(|value| value.string()) else {
                 return ParsedRulePrelude::Invalid;
@@ -439,13 +440,13 @@ fn parse_page_selectors(values: &[ComponentValue]) -> ParsedRulePrelude {
             let Some(pseudo_class) = values.get(position).and_then(|value| value.ident()) else {
                 return ParsedRulePrelude::Invalid;
             };
-            let pseudo_class = if equals_ascii_case_insensitive(pseudo_class, b"left") {
+            let pseudo_class = if utf16_eq_ignore_ascii_case(pseudo_class, "left") {
                 PagePseudoClass::Left
-            } else if equals_ascii_case_insensitive(pseudo_class, b"right") {
+            } else if utf16_eq_ignore_ascii_case(pseudo_class, "right") {
                 PagePseudoClass::Right
-            } else if equals_ascii_case_insensitive(pseudo_class, b"first") {
+            } else if utf16_eq_ignore_ascii_case(pseudo_class, "first") {
                 PagePseudoClass::First
-            } else if equals_ascii_case_insensitive(pseudo_class, b"blank") {
+            } else if utf16_eq_ignore_ascii_case(pseudo_class, "blank") {
                 PagePseudoClass::Blank
             } else {
                 return ParsedRulePrelude::Invalid;
@@ -543,7 +544,7 @@ fn scope_selector_components(values: &[ComponentValue]) -> Option<ScopeSelectorC
     let end = if values
         .get(position)
         .and_then(|value| value.ident())
-        .is_some_and(|ident| equals_ascii_case_insensitive(ident, b"to"))
+        .is_some_and(|ident| utf16_eq_ignore_ascii_case(ident, "to"))
     {
         position += 1;
         let values = values.get(position).and_then(|value| parenthesized_values(value))?;
@@ -621,7 +622,7 @@ fn parse_import_scope(contents: &[ComponentValue]) -> Option<ScopeSelectorCompon
     let end = if contents
         .get(position)
         .and_then(|value| value.ident())
-        .is_some_and(|ident| equals_ascii_case_insensitive(ident, b"to"))
+        .is_some_and(|ident| utf16_eq_ignore_ascii_case(ident, "to"))
     {
         position += 1;
         skip_whitespace(contents, &mut position);
@@ -640,7 +641,7 @@ fn parse_import_scope(contents: &[ComponentValue]) -> Option<ScopeSelectorCompon
             }
             if value
                 .ident()
-                .is_some_and(|ident| equals_ascii_case_insensitive(ident, b"to"))
+                .is_some_and(|ident| utf16_eq_ignore_ascii_case(ident, "to"))
                 && previous_non_whitespace
                     .is_none_or(|previous: &ComponentValue| !previous.is_delim(b'.') && !previous.is_colon())
             {
@@ -677,7 +678,7 @@ fn parse_import_url(context: &ParseContext, value: &ComponentValue) -> Option<Pa
             modifiers: RetainedRequestUrlModifierList::from_vec(Vec::new()),
         })),
         ComponentKind::Token(ParserTokenKind::Url(_)) => parse_url_value(context, value)?,
-        ComponentKind::Function { name, .. } if equals_ascii_case_insensitive(name, b"url") => {
+        ComponentKind::Function { name, .. } if utf16_eq_ignore_ascii_case(name, "url") => {
             parse_url_value(context, value)?
         }
         _ => return None,
@@ -716,7 +717,7 @@ where
         if layer.is_none()
             && value
                 .ident()
-                .is_some_and(|ident| equals_ascii_case_insensitive(ident, b"layer"))
+                .is_some_and(|ident| utf16_eq_ignore_ascii_case(ident, "layer"))
         {
             layer = Some(Vec::new().into_boxed_slice().into());
             position += 1;
@@ -724,7 +725,7 @@ where
         }
         if layer.is_none()
             && let Some((name, contents)) = value.function()
-            && equals_ascii_case_insensitive(name, b"layer")
+            && utf16_eq_ignore_ascii_case(name, "layer")
             && let Some(layer_name) = parse_layer_name(contents, false)
         {
             layer = Some(layer_name);
@@ -734,7 +735,7 @@ where
         if !has_scope
             && value
                 .ident()
-                .is_some_and(|ident| equals_ascii_case_insensitive(ident, b"scope"))
+                .is_some_and(|ident| utf16_eq_ignore_ascii_case(ident, "scope"))
         {
             has_scope = true;
             position += 1;
@@ -742,7 +743,7 @@ where
         }
         if !has_scope
             && let Some((name, contents)) = value.function()
-            && equals_ascii_case_insensitive(name, b"scope")
+            && utf16_eq_ignore_ascii_case(name, "scope")
             && let Some((start, end)) = parse_import_scope(contents)
         {
             if let Some(start) = start {
@@ -764,7 +765,7 @@ where
         }
         if supports.is_none()
             && let Some((name, contents)) = value.function()
-            && equals_ascii_case_insensitive(name, b"supports")
+            && utf16_eq_ignore_ascii_case(name, "supports")
         {
             let Some(expression) = parse_supports_condition_from_component_values(contents, &|kind, value| {
                 supports_feature_matches(context, declared_namespaces, kind, value)
@@ -802,7 +803,7 @@ fn parse_css_type(values: &[ComponentValue], position: &mut usize) -> Option<Par
     }
     skip_whitespace(values, position);
     let (name, contents) = values.get(*position)?.function()?;
-    if !equals_ascii_case_insensitive(name, b"type") {
+    if !utf16_eq_ignore_ascii_case(name, "type") {
         *position = start;
         return None;
     }
@@ -909,7 +910,7 @@ fn parse_function_prelude(rule: &AtRule, context: &ParseContext) -> ParsedRulePr
     let return_type = if values
         .get(position)
         .and_then(ComponentValue::ident)
-        .is_some_and(|ident| equals_ascii_case_insensitive(ident, b"returns"))
+        .is_some_and(|ident| utf16_eq_ignore_ascii_case(ident, "returns"))
     {
         position += 1;
         let Some(return_type_source) = parse_css_type(values, &mut position) else {
@@ -982,7 +983,7 @@ fn parse_property_prelude(rule: &AtRule, declarations: &[Declaration], context: 
         if parse_descriptor(context, 2, name, &declaration_values, source.as_ref()).is_none() {
             // NB: A var() reference matches the descriptor's <declaration-value>? grammar, so it replaces an earlier
             //     initial value. It is not computationally independent, so it makes the rule invalid.
-            if equals_ascii_case_insensitive(name, b"initial-value")
+            if utf16_eq_ignore_ascii_case(name, "initial-value")
                 && !declaration.important
                 && declaration_value_is_valid(&declaration_values)
                 && initial_value_contains_variable_reference(&declaration_values) == Some(true)
@@ -991,7 +992,7 @@ fn parse_property_prelude(rule: &AtRule, declarations: &[Declaration], context: 
             }
             continue;
         }
-        if equals_ascii_case_insensitive(name, b"syntax") {
+        if utf16_eq_ignore_ascii_case(name, "syntax") {
             let values = non_whitespace(&declaration_values);
             syntax_source = values
                 .as_slice()
@@ -999,7 +1000,7 @@ fn parse_property_prelude(rule: &AtRule, declarations: &[Declaration], context: 
                 .and_then(|value| value.string())
                 .filter(|_| values.len() == 1)
                 .map(|source| source.to_vec().into_boxed_slice().into());
-        } else if equals_ascii_case_insensitive(name, b"inherits") {
+        } else if utf16_eq_ignore_ascii_case(name, "inherits") {
             let values = non_whitespace(&declaration_values);
             inherits = values
                 .as_slice()
@@ -1007,15 +1008,15 @@ fn parse_property_prelude(rule: &AtRule, declarations: &[Declaration], context: 
                 .and_then(|value| value.ident())
                 .filter(|_| values.len() == 1)
                 .and_then(|value| {
-                    if equals_ascii_case_insensitive(value, b"true") {
+                    if utf16_eq_ignore_ascii_case(value, "true") {
                         Some(true)
-                    } else if equals_ascii_case_insensitive(value, b"false") {
+                    } else if utf16_eq_ignore_ascii_case(value, "false") {
                         Some(false)
                     } else {
                         None
                     }
                 });
-        } else if equals_ascii_case_insensitive(name, b"initial-value") {
+        } else if utf16_eq_ignore_ascii_case(name, "initial-value") {
             initial_value_is_invalid = false;
             initial_value_source = Some(serialize_component_values_to_utf16(
                 &declaration_values,
@@ -1090,15 +1091,15 @@ where
             is_valid_custom_ident(name, &["none"])
                 && (parse_context.is_some_and(|context| context.is_ua_style_sheet)
                     || ![
-                        b"decimal".as_slice(),
-                        b"disc",
-                        b"square",
-                        b"circle",
-                        b"disclosure-open",
-                        b"disclosure-closed",
+                        "decimal",
+                        "disc",
+                        "square",
+                        "circle",
+                        "disclosure-open",
+                        "disclosure-closed",
                     ]
                     .iter()
-                    .any(|reserved| equals_ascii_case_insensitive(name, reserved)))
+                    .any(|reserved| utf16_eq_ignore_ascii_case(name, reserved)))
         }),
         (Rule::At(rule), ParsedRuleKind::Keyframes) => {
             let values = non_whitespace(&rule.prelude);
@@ -1158,14 +1159,6 @@ where
         (Rule::At(_), ParsedRuleKind::Unknown | ParsedRuleKind::IgnoredVendor) => ParsedRulePrelude::Unparsed,
         (_, kind) => unreachable!("no prelude grammar for rule kind {kind:?}"),
     }
-}
-
-fn equals_ascii_case_insensitive(value: &[u16], expected: &[u8]) -> bool {
-    value.len() == expected.len()
-        && value
-            .iter()
-            .zip(expected)
-            .all(|(&left, &right)| u8::try_from(left).is_ok_and(|left| left.eq_ignore_ascii_case(&right)))
 }
 
 fn starts_with_ascii(value: &[u16], expected: &[u8]) -> bool {
@@ -1269,25 +1262,25 @@ fn is_accepted_position_try_property(property: u16) -> bool {
 
 fn is_margin_rule_name(name: &[u16]) -> bool {
     [
-        b"top-left-corner".as_slice(),
-        b"top-left",
-        b"top-center",
-        b"top-right",
-        b"top-right-corner",
-        b"bottom-left-corner",
-        b"bottom-left",
-        b"bottom-center",
-        b"bottom-right",
-        b"bottom-right-corner",
-        b"left-top",
-        b"left-middle",
-        b"left-bottom",
-        b"right-top",
-        b"right-middle",
-        b"right-bottom",
+        "top-left-corner",
+        "top-left",
+        "top-center",
+        "top-right",
+        "top-right-corner",
+        "bottom-left-corner",
+        "bottom-left",
+        "bottom-center",
+        "bottom-right",
+        "bottom-right-corner",
+        "left-top",
+        "left-middle",
+        "left-bottom",
+        "right-top",
+        "right-middle",
+        "right-bottom",
     ]
     .iter()
-    .any(|expected| equals_ascii_case_insensitive(name, expected))
+    .any(|expected| utf16_eq_ignore_ascii_case(name, expected))
 }
 
 fn has_ignored_vendor_prefix(name: TokenizerInput<'_>) -> bool {
@@ -1324,41 +1317,41 @@ fn rule_kind(rule: &Rule) -> ParsedRuleKind {
 }
 
 fn at_rule_kind(name: &[u16]) -> ParsedRuleKind {
-    if equals_ascii_case_insensitive(name, b"keyframes") || equals_ascii_case_insensitive(name, b"-webkit-keyframes") {
+    if utf16_eq_ignore_ascii_case(name, "keyframes") || utf16_eq_ignore_ascii_case(name, "-webkit-keyframes") {
         ParsedRuleKind::Keyframes
     } else if has_ignored_vendor_prefix(name.into()) {
         ParsedRuleKind::IgnoredVendor
-    } else if equals_ascii_case_insensitive(name, b"container") {
+    } else if utf16_eq_ignore_ascii_case(name, "container") {
         ParsedRuleKind::Container
-    } else if equals_ascii_case_insensitive(name, b"counter-style") {
+    } else if utf16_eq_ignore_ascii_case(name, "counter-style") {
         ParsedRuleKind::CounterStyle
-    } else if equals_ascii_case_insensitive(name, b"font-face") {
+    } else if utf16_eq_ignore_ascii_case(name, "font-face") {
         ParsedRuleKind::FontFace
-    } else if equals_ascii_case_insensitive(name, b"font-feature-values") {
+    } else if utf16_eq_ignore_ascii_case(name, "font-feature-values") {
         ParsedRuleKind::FontFeatureValues
     } else if font_feature_values_rule(name).is_some() {
         ParsedRuleKind::FontFeatureValuesRule
-    } else if equals_ascii_case_insensitive(name, b"function") {
+    } else if utf16_eq_ignore_ascii_case(name, "function") {
         ParsedRuleKind::Function
-    } else if equals_ascii_case_insensitive(name, b"import") {
+    } else if utf16_eq_ignore_ascii_case(name, "import") {
         ParsedRuleKind::Import
-    } else if equals_ascii_case_insensitive(name, b"layer") {
+    } else if utf16_eq_ignore_ascii_case(name, "layer") {
         ParsedRuleKind::Layer
     } else if is_margin_rule_name(name) {
         ParsedRuleKind::Margin
-    } else if equals_ascii_case_insensitive(name, b"media") {
+    } else if utf16_eq_ignore_ascii_case(name, "media") {
         ParsedRuleKind::Media
-    } else if equals_ascii_case_insensitive(name, b"namespace") {
+    } else if utf16_eq_ignore_ascii_case(name, "namespace") {
         ParsedRuleKind::Namespace
-    } else if equals_ascii_case_insensitive(name, b"page") {
+    } else if utf16_eq_ignore_ascii_case(name, "page") {
         ParsedRuleKind::Page
-    } else if equals_ascii_case_insensitive(name, b"position-try") {
+    } else if utf16_eq_ignore_ascii_case(name, "position-try") {
         ParsedRuleKind::PositionTry
-    } else if equals_ascii_case_insensitive(name, b"property") {
+    } else if utf16_eq_ignore_ascii_case(name, "property") {
         ParsedRuleKind::Property
-    } else if equals_ascii_case_insensitive(name, b"scope") {
+    } else if utf16_eq_ignore_ascii_case(name, "scope") {
         ParsedRuleKind::Scope
-    } else if equals_ascii_case_insensitive(name, b"supports") {
+    } else if utf16_eq_ignore_ascii_case(name, "supports") {
         ParsedRuleKind::Supports
     } else {
         ParsedRuleKind::Unknown
@@ -1373,19 +1366,19 @@ pub(crate) fn at_rule_is_supported(name: &[u16]) -> bool {
 }
 
 fn font_feature_values_rule(name: &[u16]) -> Option<(FontFeatureValuesRuleKind, usize)> {
-    if equals_ascii_case_insensitive(name, b"annotation") {
+    if utf16_eq_ignore_ascii_case(name, "annotation") {
         Some((FontFeatureValuesRuleKind::Annotation, 1))
-    } else if equals_ascii_case_insensitive(name, b"character-variant") {
+    } else if utf16_eq_ignore_ascii_case(name, "character-variant") {
         Some((FontFeatureValuesRuleKind::CharacterVariant, 2))
-    } else if equals_ascii_case_insensitive(name, b"historical-forms") {
+    } else if utf16_eq_ignore_ascii_case(name, "historical-forms") {
         Some((FontFeatureValuesRuleKind::HistoricalForms, 1))
-    } else if equals_ascii_case_insensitive(name, b"ornaments") {
+    } else if utf16_eq_ignore_ascii_case(name, "ornaments") {
         Some((FontFeatureValuesRuleKind::Ornaments, 1))
-    } else if equals_ascii_case_insensitive(name, b"styleset") {
+    } else if utf16_eq_ignore_ascii_case(name, "styleset") {
         Some((FontFeatureValuesRuleKind::Styleset, usize::MAX))
-    } else if equals_ascii_case_insensitive(name, b"stylistic") {
+    } else if utf16_eq_ignore_ascii_case(name, "stylistic") {
         Some((FontFeatureValuesRuleKind::Stylistic, 1))
-    } else if equals_ascii_case_insensitive(name, b"swash") {
+    } else if utf16_eq_ignore_ascii_case(name, "swash") {
         Some((FontFeatureValuesRuleKind::Swash, 1))
     } else {
         None
@@ -1397,35 +1390,33 @@ fn is_font_feature_value_rule_name(name: &[u16]) -> bool {
 }
 
 fn context_for_at_rule(name: &[u16]) -> RuleContext {
-    if equals_ascii_case_insensitive(name, b"container") {
+    if utf16_eq_ignore_ascii_case(name, "container") {
         RuleContext::AtContainer
-    } else if equals_ascii_case_insensitive(name, b"counter-style") {
+    } else if utf16_eq_ignore_ascii_case(name, "counter-style") {
         RuleContext::AtCounterStyle
-    } else if equals_ascii_case_insensitive(name, b"font-face") {
+    } else if utf16_eq_ignore_ascii_case(name, "font-face") {
         RuleContext::AtFontFace
-    } else if equals_ascii_case_insensitive(name, b"font-feature-values") {
+    } else if utf16_eq_ignore_ascii_case(name, "font-feature-values") {
         RuleContext::AtFontFeatureValues
     } else if is_font_feature_value_rule_name(name) {
         RuleContext::FontFeatureValue
-    } else if equals_ascii_case_insensitive(name, b"function") {
+    } else if utf16_eq_ignore_ascii_case(name, "function") {
         RuleContext::AtFunction
-    } else if equals_ascii_case_insensitive(name, b"keyframes")
-        || equals_ascii_case_insensitive(name, b"-webkit-keyframes")
-    {
+    } else if utf16_eq_ignore_ascii_case(name, "keyframes") || utf16_eq_ignore_ascii_case(name, "-webkit-keyframes") {
         RuleContext::AtKeyframes
-    } else if equals_ascii_case_insensitive(name, b"layer") {
+    } else if utf16_eq_ignore_ascii_case(name, "layer") {
         RuleContext::AtLayer
-    } else if equals_ascii_case_insensitive(name, b"media") {
+    } else if utf16_eq_ignore_ascii_case(name, "media") {
         RuleContext::AtMedia
-    } else if equals_ascii_case_insensitive(name, b"page") {
+    } else if utf16_eq_ignore_ascii_case(name, "page") {
         RuleContext::AtPage
-    } else if equals_ascii_case_insensitive(name, b"position-try") {
+    } else if utf16_eq_ignore_ascii_case(name, "position-try") {
         RuleContext::AtPositionTry
-    } else if equals_ascii_case_insensitive(name, b"property") {
+    } else if utf16_eq_ignore_ascii_case(name, "property") {
         RuleContext::AtProperty
-    } else if equals_ascii_case_insensitive(name, b"scope") {
+    } else if utf16_eq_ignore_ascii_case(name, "scope") {
         RuleContext::AtScope
-    } else if equals_ascii_case_insensitive(name, b"supports") {
+    } else if utf16_eq_ignore_ascii_case(name, "supports") {
         RuleContext::AtSupports
     } else if is_margin_rule_name(name) {
         RuleContext::Margin
@@ -2599,7 +2590,7 @@ fn rule_diagnostic_name(rule: &Rule) -> ParserString {
 }
 
 fn invalid_location_inner_name(rule: &Rule, rule_kind: ParsedRuleKind, outer_name: &[u16]) -> ParserString {
-    if equals_ascii_case_insensitive(outer_name, b"keyframe") {
+    if utf16_eq_ignore_ascii_case(outer_name, "keyframe") {
         return utf16_from_ascii(b"qualified-rule");
     }
     if matches!(rule, Rule::At(_)) && rule_kind == ParsedRuleKind::Layer {

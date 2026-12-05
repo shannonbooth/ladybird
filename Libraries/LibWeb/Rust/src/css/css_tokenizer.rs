@@ -5,6 +5,7 @@
  */
 
 use ak::Utf16FlyString;
+use ak::utf16_eq_ignore_ascii_case;
 use smallvec::SmallVec;
 use std::borrow::Cow;
 use std::ffi::c_void;
@@ -1245,7 +1246,7 @@ impl<'a> Tokenizer<'a> {
 
         // If string’s value is an ASCII case-insensitive match for "url", and the next input code
         // point is U+0028 LEFT PARENTHESIS ((), consume it.
-        if utf16_equals_ascii_case_insensitive(&string, b"url") && is_left_paren(self.peek_code_point(0)) {
+        if utf16_eq_ignore_ascii_case(&string, "url") && is_left_paren(self.peek_code_point(0)) {
             self.consume_code_point();
 
             // While the next two input code points are whitespace, consume the next input code point.
@@ -1954,14 +1955,6 @@ fn append_code_point(builder: &mut impl Extend<u16>, code_point: u32) {
 fn append_ascii_code_point(builder: &mut impl Extend<u8>, code_point: u32) {
     debug_assert!(code_point <= 0x7f);
     builder.extend(std::iter::once(code_point as u8));
-}
-
-fn utf16_equals_ascii_case_insensitive(value: &[u16], expected: &[u8]) -> bool {
-    value.len() == expected.len()
-        && value
-            .iter()
-            .zip(expected)
-            .all(|(&left, &right)| left <= 0x7f && (left as u8).eq_ignore_ascii_case(&right))
 }
 
 fn is_eof(code_point: u32) -> bool {

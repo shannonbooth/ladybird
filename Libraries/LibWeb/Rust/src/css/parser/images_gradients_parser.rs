@@ -6,6 +6,7 @@
 
 //! CSS image and gradient parsing, mirroring ValueParsing.cpp and GradientParsing.cpp.
 
+use ak::utf16_eq_ignore_ascii_case;
 use std::cmp::Ordering;
 use std::sync::Arc;
 
@@ -39,10 +40,9 @@ use crate::css::style_value::{
 };
 
 use super::value_parser::{
-    NumericRange, ParseContext, ParseOutcome, equals_ascii_case_insensitive, parse_angle_from_stream,
-    parse_angle_percentage_from_stream, parse_calculated_numeric_value_with_ranges,
-    parse_length_percentage_from_stream, parse_number_from_stream, parse_percentage_value,
-    parse_resolution_from_stream, parse_url_value,
+    NumericRange, ParseContext, ParseOutcome, parse_angle_from_stream, parse_angle_percentage_from_stream,
+    parse_calculated_numeric_value_with_ranges, parse_length_percentage_from_stream, parse_number_from_stream,
+    parse_percentage_value, parse_resolution_from_stream, parse_url_value,
 };
 use crate::css::value_codes::{COLOR_SYNTAX_LEGACY, VALUE_TYPE_LENGTH, VALUE_TYPE_PERCENTAGE};
 
@@ -98,7 +98,7 @@ fn image_from_string(string: &[u16]) -> Option<StyleValueData> {
 
 fn parse_type(_context: &ParseContext, value: &ComponentValue) -> Option<CssString> {
     let (name, arguments) = value.function()?;
-    if !equals_ascii_case_insensitive(name, b"type") {
+    if !utf16_eq_ignore_ascii_case(name, "type") {
         return None;
     }
     let mut arguments = arguments.iter().filter(|value| !value.is_whitespace());
@@ -306,21 +306,21 @@ fn parse_color_stop_list(
     Some((RetainedColorStopList::from_vec(stops), color_syntax_value))
 }
 
-fn strip_ascii_prefix<'a>(value: &'a [u16], prefix: &[u8]) -> Option<&'a [u16]> {
-    if value.len() < prefix.len() || !equals_ascii_case_insensitive(&value[..prefix.len()], prefix) {
+fn strip_ascii_prefix<'a>(value: &'a [u16], prefix: &str) -> Option<&'a [u16]> {
+    if value.len() < prefix.len() || !utf16_eq_ignore_ascii_case(&value[..prefix.len()], prefix) {
         return None;
     }
     Some(&value[prefix.len()..])
 }
 
 fn side(identifier: &[u16]) -> Option<u8> {
-    if equals_ascii_case_insensitive(identifier, b"top") {
+    if utf16_eq_ignore_ascii_case(identifier, "top") {
         Some(0)
-    } else if equals_ascii_case_insensitive(identifier, b"bottom") {
+    } else if utf16_eq_ignore_ascii_case(identifier, "bottom") {
         Some(1)
-    } else if equals_ascii_case_insensitive(identifier, b"left") {
+    } else if utf16_eq_ignore_ascii_case(identifier, "left") {
         Some(2)
-    } else if equals_ascii_case_insensitive(identifier, b"right") {
+    } else if utf16_eq_ignore_ascii_case(identifier, "right") {
         Some(3)
     } else {
         None
@@ -345,15 +345,15 @@ fn parse_linear_gradient(
     mut name: &[u16],
     arguments: &[ComponentValue],
 ) -> Option<StyleValueData> {
-    let webkit = strip_ascii_prefix(name, b"-webkit-");
+    let webkit = strip_ascii_prefix(name, "-webkit-");
     if let Some(stripped) = webkit {
         name = stripped;
     }
-    let repeating = strip_ascii_prefix(name, b"repeating-");
+    let repeating = strip_ascii_prefix(name, "repeating-");
     if let Some(stripped) = repeating {
         name = stripped;
     }
-    if !equals_ascii_case_insensitive(name, b"linear-gradient") {
+    if !utf16_eq_ignore_ascii_case(name, "linear-gradient") {
         return None;
     }
 
@@ -380,7 +380,7 @@ fn parse_linear_gradient(
             if webkit.is_some() {
                 side(identifier).is_some()
             } else {
-                equals_ascii_case_insensitive(identifier, b"to")
+                utf16_eq_ignore_ascii_case(identifier, "to")
             }
         });
         if is_side {
@@ -438,8 +438,8 @@ fn parse_conic_gradient(
     name: &[u16],
     arguments: &[ComponentValue],
 ) -> Option<StyleValueData> {
-    let (repeating, name) = strip_ascii_prefix(name, b"repeating-").map_or((false, name), |name| (true, name));
-    if !equals_ascii_case_insensitive(name, b"conic-gradient") {
+    let (repeating, name) = strip_ascii_prefix(name, "repeating-").map_or((false, name), |name| (true, name));
+    if !utf16_eq_ignore_ascii_case(name, "conic-gradient") {
         return None;
     }
     let mut tokens = TokenStream::new(arguments);
@@ -451,7 +451,7 @@ fn parse_conic_gradient(
     let mut position = None;
     let mut interpolation_method = None;
     while let Some(identifier) = tokens.next_token().ident() {
-        if equals_ascii_case_insensitive(identifier, b"from") {
+        if utf16_eq_ignore_ascii_case(identifier, "from") {
             if from_angle.is_some() || position.is_some() {
                 return None;
             }
@@ -468,13 +468,13 @@ fn parse_conic_gradient(
             } else {
                 return None;
             }
-        } else if equals_ascii_case_insensitive(identifier, b"at") {
+        } else if utf16_eq_ignore_ascii_case(identifier, "at") {
             if position.is_some() {
                 return None;
             }
             tokens.discard_a_token();
             position = Some(parse_position_from_stream(context, property, &mut tokens, false)?);
-        } else if equals_ascii_case_insensitive(identifier, b"in") {
+        } else if utf16_eq_ignore_ascii_case(identifier, "in") {
             if interpolation_method.is_some() {
                 return None;
             }
@@ -529,9 +529,9 @@ fn parse_ending_shape(tokens: &mut TokenStream<'_>) -> Option<u8> {
         tokens.position = start;
         return None;
     };
-    let shape = if equals_ascii_case_insensitive(identifier, b"circle") {
+    let shape = if utf16_eq_ignore_ascii_case(identifier, "circle") {
         0
-    } else if equals_ascii_case_insensitive(identifier, b"ellipse") {
+    } else if utf16_eq_ignore_ascii_case(identifier, "ellipse") {
         1
     } else {
         tokens.position = start;
@@ -562,8 +562,8 @@ fn parse_webkit_radial_gradient(
     arguments: &[ComponentValue],
 ) -> Option<StyleValueData> {
     use crate::css::css_enums::{keyword, keyword_from_ascii_case_insensitive};
-    let (repeating, name) = strip_ascii_prefix(name, b"repeating-").map_or((false, name), |name| (true, name));
-    if !equals_ascii_case_insensitive(name, b"radial-gradient") {
+    let (repeating, name) = strip_ascii_prefix(name, "repeating-").map_or((false, name), |name| (true, name));
+    if !utf16_eq_ignore_ascii_case(name, "radial-gradient") {
         return None;
     }
     let mut tokens = TokenStream::new(arguments);
@@ -703,11 +703,11 @@ fn parse_radial_gradient(
     name: &[u16],
     arguments: &[ComponentValue],
 ) -> Option<StyleValueData> {
-    if let Some(name) = strip_ascii_prefix(name, b"-webkit-") {
+    if let Some(name) = strip_ascii_prefix(name, "-webkit-") {
         return parse_webkit_radial_gradient(context, property, name, arguments);
     }
-    let (repeating, name) = strip_ascii_prefix(name, b"repeating-").map_or((false, name), |name| (true, name));
-    if !equals_ascii_case_insensitive(name, b"radial-gradient") {
+    let (repeating, name) = strip_ascii_prefix(name, "repeating-").map_or((false, name), |name| (true, name));
+    if !utf16_eq_ignore_ascii_case(name, "radial-gradient") {
         return None;
     }
     let mut tokens = TokenStream::new(arguments);
@@ -745,7 +745,7 @@ fn parse_radial_gradient(
     if tokens
         .next_token()
         .ident()
-        .is_some_and(|identifier| equals_ascii_case_insensitive(identifier, b"at"))
+        .is_some_and(|identifier| utf16_eq_ignore_ascii_case(identifier, "at"))
     {
         tokens.discard_a_token();
         position = Some(parse_position_from_stream(context, property, &mut tokens, false)?);
@@ -881,16 +881,16 @@ fn parse_webkit_gradient_coordinate(
     context: &ParseContext,
     property: u16,
     tokens: &mut TokenStream<'_>,
-    start_keyword: &[u8],
-    end_keyword: &[u8],
+    start_keyword: &str,
+    end_keyword: &str,
 ) -> Option<WebKitGradientCoordinate> {
     tokens.discard_whitespace();
     if let Some(identifier) = tokens.next_token().ident() {
-        let value = if equals_ascii_case_insensitive(identifier, start_keyword) {
+        let value = if utf16_eq_ignore_ascii_case(identifier, start_keyword) {
             0.0
-        } else if equals_ascii_case_insensitive(identifier, b"center") {
+        } else if utf16_eq_ignore_ascii_case(identifier, "center") {
             50.0
-        } else if equals_ascii_case_insensitive(identifier, end_keyword) {
+        } else if utf16_eq_ignore_ascii_case(identifier, end_keyword) {
             100.0
         } else {
             return None;
@@ -930,8 +930,8 @@ fn parse_webkit_gradient_point(
     property: u16,
     tokens: &mut TokenStream<'_>,
 ) -> Option<WebKitGradientPoint> {
-    let x = parse_webkit_gradient_coordinate(context, property, tokens, b"left", b"right")?;
-    let y = parse_webkit_gradient_coordinate(context, property, tokens, b"top", b"bottom")?;
+    let x = parse_webkit_gradient_coordinate(context, property, tokens, "left", "right")?;
+    let y = parse_webkit_gradient_coordinate(context, property, tokens, "top", "bottom")?;
     Some(WebKitGradientPoint { x, y })
 }
 
@@ -1077,11 +1077,11 @@ fn parse_webkit_gradient_stops(
         tokens.discard_whitespace();
         let (name, arguments) = tokens.consume_a_token().function()?;
         let mut stop_tokens = TokenStream::new(arguments);
-        let offset = if equals_ascii_case_insensitive(name, b"from") {
+        let offset = if utf16_eq_ignore_ascii_case(name, "from") {
             WebKitGradientStopOffset::Fraction(0.0)
-        } else if equals_ascii_case_insensitive(name, b"to") {
+        } else if utf16_eq_ignore_ascii_case(name, "to") {
             WebKitGradientStopOffset::Fraction(1.0)
-        } else if equals_ascii_case_insensitive(name, b"color-stop") {
+        } else if utf16_eq_ignore_ascii_case(name, "color-stop") {
             let offset = parse_webkit_gradient_stop_offset(context, property, &mut stop_tokens)?;
             consume_comma(&mut stop_tokens)?;
             offset
@@ -1093,7 +1093,7 @@ fn parse_webkit_gradient_stops(
         if stop_tokens
             .next_token()
             .ident()
-            .is_some_and(|identifier| equals_ascii_case_insensitive(identifier, b"currentcolor"))
+            .is_some_and(|identifier| utf16_eq_ignore_ascii_case(identifier, "currentcolor"))
         {
             return None;
         }
@@ -1168,7 +1168,7 @@ fn parse_webkit_gradient(
     tokens.discard_whitespace();
     let kind = tokens.consume_a_token().ident()?;
     consume_comma(&mut tokens)?;
-    if equals_ascii_case_insensitive(kind, b"linear") {
+    if utf16_eq_ignore_ascii_case(kind, "linear") {
         let first = parse_webkit_gradient_point(context, property, &mut tokens)?;
         consume_comma(&mut tokens)?;
         let second = parse_webkit_gradient_point(context, property, &mut tokens)?;
@@ -1193,7 +1193,7 @@ fn parse_webkit_gradient(
             },
         )));
     }
-    if !equals_ascii_case_insensitive(kind, b"radial") {
+    if !utf16_eq_ignore_ascii_case(kind, "radial") {
         return None;
     }
     let first_point = parse_webkit_gradient_point(context, property, &mut tokens)?;
@@ -1262,7 +1262,7 @@ fn parse_gradient(
     name: &[u16],
     arguments: &[ComponentValue],
 ) -> Option<StyleValueData> {
-    if equals_ascii_case_insensitive(name, b"-webkit-gradient") {
+    if utf16_eq_ignore_ascii_case(name, "-webkit-gradient") {
         return parse_webkit_gradient(context, property, arguments);
     }
     parse_linear_gradient(context, property, name, arguments)
@@ -1283,8 +1283,7 @@ pub(crate) fn parse_image_value(
     }
     if allow_image_set
         && let Some((name, arguments)) = tokens.next_token().function()
-        && (equals_ascii_case_insensitive(name, b"image-set")
-            || equals_ascii_case_insensitive(name, b"-webkit-image-set"))
+        && (utf16_eq_ignore_ascii_case(name, "image-set") || utf16_eq_ignore_ascii_case(name, "-webkit-image-set"))
     {
         let parsed = parse_image_set(context, property, arguments)?;
         tokens.discard_a_token();
@@ -1297,7 +1296,7 @@ pub(crate) fn parse_image_value(
         return Some(parsed);
     }
     if let Some((name, arguments)) = tokens.next_token().function()
-        && equals_ascii_case_insensitive(name, b"light-dark")
+        && utf16_eq_ignore_ascii_case(name, "light-dark")
         && let Some(parsed) = parse_light_dark_image(context, property, arguments, allow_image_set)
     {
         tokens.discard_a_token();
@@ -1353,7 +1352,7 @@ pub(crate) fn is_image_function_name(name: &[u16]) -> bool {
         "repeating-radial-gradient",
     ]
     .iter()
-    .any(|expected| equals_ascii_case_insensitive(name, expected.as_bytes()))
+    .any(|expected| utf16_eq_ignore_ascii_case(name, expected))
 }
 
 fn parse_image_or_none(context: &ParseContext, property: u16, values: &[ComponentValue]) -> Option<StyleValueData> {
@@ -1362,7 +1361,7 @@ fn parse_image_or_none(context: &ParseContext, property: u16, values: &[Componen
     let parsed = if tokens
         .next_token()
         .ident()
-        .is_some_and(|identifier| equals_ascii_case_insensitive(identifier, b"none"))
+        .is_some_and(|identifier| utf16_eq_ignore_ascii_case(identifier, "none"))
     {
         tokens.discard_a_token();
         StyleValueData::Keyword {

@@ -63,6 +63,7 @@ use crate::css::style_value::{
 };
 use crate::css::style_value_arc::StyleValueArc;
 use crate::css::value_codes::*;
+use ak::utf16_eq_ignore_ascii_case;
 use std::ffi::c_void;
 
 pub(crate) use crate::css::dimension_units::*;
@@ -75,7 +76,7 @@ pub(crate) fn is_dimension_unit(unit: &[u16]) -> bool {
         .chain(FREQUENCY_UNIT_NAMES.iter())
         .chain(RESOLUTION_UNIT_NAMES.iter())
         .chain(TIME_UNIT_NAMES.iter())
-        .any(|known_unit| equals_ascii_case_insensitive(unit, known_unit.as_bytes()))
+        .any(|known_unit| utf16_eq_ignore_ascii_case(unit, known_unit))
 }
 
 // NB: Keep these in the order of the C++ ValueType enum.
@@ -344,14 +345,6 @@ pub(crate) fn round_to_nearest_integer(value: f64) -> i32 {
     (value + 0.5).floor().clamp(i32::MIN as f64, i32::MAX as f64) as i32
 }
 
-pub(crate) fn equals_ascii_case_insensitive(value: &[u16], expected: &[u8]) -> bool {
-    value.len() == expected.len()
-        && value
-            .iter()
-            .zip(expected)
-            .all(|(&left, &right)| u8::try_from(left).is_ok_and(|left| left.eq_ignore_ascii_case(&right)))
-}
-
 pub(crate) fn is_css_wide_keyword(keyword: u16) -> bool {
     matches!(
         keyword,
@@ -361,23 +354,20 @@ pub(crate) fn is_css_wide_keyword(keyword: u16) -> bool {
 
 fn is_valid_custom_ident_matching<F>(matches: F, blacklist: &[&str]) -> bool
 where
-    F: Fn(&[u8]) -> bool,
+    F: Fn(&str) -> bool,
 {
-    if [b"inherit".as_slice(), b"initial", b"unset", b"revert", b"revert-layer"]
+    if ["inherit", "initial", "unset", "revert", "revert-layer"]
         .iter()
         .any(|keyword| matches(keyword))
-        || matches(b"default")
+        || matches("default")
     {
         return false;
     }
-    !blacklist.iter().any(|blocked| matches(blocked.as_bytes()))
+    !blacklist.iter().any(|blocked| matches(blocked))
 }
 
 pub(crate) fn is_valid_custom_ident(identifier: &[u16], blacklist: &[&str]) -> bool {
-    is_valid_custom_ident_matching(
-        |expected| equals_ascii_case_insensitive(identifier, expected),
-        blacklist,
-    )
+    is_valid_custom_ident_matching(|expected| utf16_eq_ignore_ascii_case(identifier, expected), blacklist)
 }
 
 pub(crate) fn string_style_value(string: &[u16]) -> StyleValueData {
@@ -429,26 +419,26 @@ pub(crate) fn parse_url_value(context: &ParseContext, value: &ComponentValue) ->
     let (url, url_type, modifiers) = match &value.kind {
         ComponentKind::Token(ParserTokenKind::Url(url)) => (url.as_ref(), 0, Vec::new()),
         ComponentKind::Function { name, values }
-            if equals_ascii_case_insensitive(name, b"url") || equals_ascii_case_insensitive(name, b"src") =>
+            if utf16_eq_ignore_ascii_case(name, "url") || utf16_eq_ignore_ascii_case(name, "src") =>
         {
-            let url_type = u8::from(equals_ascii_case_insensitive(name, b"src"));
+            let url_type = u8::from(utf16_eq_ignore_ascii_case(name, "src"));
             let mut values = values.iter().filter(|value| !value.is_whitespace());
             let url = values.next()?.string()?;
             let mut modifiers = Vec::new();
             let mut seen_modifier_types = 0u8;
             for modifier in values {
                 let (name, arguments) = modifier.function()?;
-                let (modifier_type, modifier) = if equals_ascii_case_insensitive(name, b"cross-origin") {
+                let (modifier_type, modifier) = if utf16_eq_ignore_ascii_case(name, "cross-origin") {
                     let keyword = keyword_from_ascii_case_insensitive(single_modifier_argument(arguments)?.ident()?)?;
                     let value = keyword_to_cross_origin_modifier_value(keyword)?;
                     (0, RetainedRequestUrlModifier::from_enum(0, value))
-                } else if equals_ascii_case_insensitive(name, b"integrity") {
+                } else if utf16_eq_ignore_ascii_case(name, "integrity") {
                     let string = single_modifier_argument(arguments)?.string()?;
                     (
                         1,
                         RetainedRequestUrlModifier::from_string(1, CssString::from_utf16(string)),
                     )
-                } else if equals_ascii_case_insensitive(name, b"referrer-policy") {
+                } else if utf16_eq_ignore_ascii_case(name, "referrer-policy") {
                     let keyword = keyword_from_ascii_case_insensitive(single_modifier_argument(arguments)?.ident()?)?;
                     let value = keyword_to_referrer_policy_modifier_value(keyword)?;
                     (2, RetainedRequestUrlModifier::from_enum(2, value))
@@ -487,7 +477,7 @@ pub(crate) fn value_list(values: Vec<StyleValueData>, separator: u8, collapsible
 fn unit_index(unit: &[u16], names: &[&str]) -> Option<u8> {
     names
         .iter()
-        .position(|name| equals_ascii_case_insensitive(unit, name.as_bytes()))
+        .position(|name| utf16_eq_ignore_ascii_case(unit, name))
         .and_then(|index| u8::try_from(index).ok())
 }
 
@@ -959,7 +949,7 @@ pub(crate) fn is_arbitrary_substitution_function(name: &[u16]) -> bool {
     (name.len() >= 2 && name[0] == u16::from(b'-') && name[1] == u16::from(b'-'))
         || ["attr", "env", "if", "inherit", "var"]
             .iter()
-            .any(|function| equals_ascii_case_insensitive(name, function.as_bytes()))
+            .any(|function| utf16_eq_ignore_ascii_case(name, function))
 }
 
 fn contains_unported_function(values: &[ComponentValue]) -> bool {
@@ -968,8 +958,8 @@ fn contains_unported_function(values: &[ComponentValue]) -> bool {
             if is_arbitrary_substitution_function(name) {
                 true
             } else if math_function_from_name(name).is_some()
-                || equals_ascii_case_insensitive(name, b"sibling-count")
-                || equals_ascii_case_insensitive(name, b"sibling-index")
+                || utf16_eq_ignore_ascii_case(name, "sibling-count")
+                || utf16_eq_ignore_ascii_case(name, "sibling-index")
                 || is_color_function_name(name)
                 || is_position_shape_function_name(name)
                 || is_transform_effect_function_name(name)
@@ -1149,9 +1139,9 @@ pub(crate) fn parse_tree_counting_value(
     if !values.iter().all(ComponentValue::is_whitespace) || !context_allows_tree_counting_functions(context) {
         return None;
     }
-    let function = if equals_ascii_case_insensitive(name, b"sibling-count") {
+    let function = if utf16_eq_ignore_ascii_case(name, "sibling-count") {
         0
-    } else if equals_ascii_case_insensitive(name, b"sibling-index") {
+    } else if utf16_eq_ignore_ascii_case(name, "sibling-index") {
         1
     } else {
         return None;
@@ -1242,15 +1232,15 @@ pub(crate) fn parse_calculated_numeric_value_allowing_size_keyword(
     values: &[ComponentValue],
     allow_size_keyword: bool,
 ) -> Option<StyleValueData> {
-    if equals_ascii_case_insensitive(name, b"calc")
+    if utf16_eq_ignore_ascii_case(name, "calc")
         && let Some(tree_value) = single_non_whitespace_value(values)
         && let Some((tree_name, tree_arguments)) = tree_value.function()
         && tree_arguments.iter().all(ComponentValue::is_whitespace)
         && context_allows_tree_counting_functions(context)
     {
-        let function = if equals_ascii_case_insensitive(tree_name, b"sibling-count") {
+        let function = if utf16_eq_ignore_ascii_case(tree_name, "sibling-count") {
             0
-        } else if equals_ascii_case_insensitive(tree_name, b"sibling-index") {
+        } else if utf16_eq_ignore_ascii_case(tree_name, "sibling-index") {
             1
         } else {
             u8::MAX
@@ -1842,7 +1832,7 @@ fn parse_math_depth_property(context: &ParseContext, property: u16, values: &[Co
     let Some((name, arguments)) = value.function() else {
         return ParseOutcome::Invalid;
     };
-    if !equals_ascii_case_insensitive(name, b"add") {
+    if !utf16_eq_ignore_ascii_case(name, "add") {
         return ParseOutcome::Invalid;
     }
     let mut stream = TokenStream::new(arguments);
@@ -2083,12 +2073,12 @@ fn parse_grid_auto_flow_property(values: &[ComponentValue]) -> ParseOutcome {
         let Some(identifier) = value.ident() else {
             return ParseOutcome::Invalid;
         };
-        if equals_ascii_case_insensitive(identifier, b"row") && !has_axis {
+        if utf16_eq_ignore_ascii_case(identifier, "row") && !has_axis {
             has_axis = true;
-        } else if equals_ascii_case_insensitive(identifier, b"column") && !has_axis {
+        } else if utf16_eq_ignore_ascii_case(identifier, "column") && !has_axis {
             has_axis = true;
             row = false;
-        } else if equals_ascii_case_insensitive(identifier, b"dense") && !dense {
+        } else if utf16_eq_ignore_ascii_case(identifier, "dense") && !dense {
             dense = true;
         } else {
             return ParseOutcome::Invalid;
@@ -2217,15 +2207,15 @@ fn parse_repeat_item(values: &[ComponentValue]) -> Option<StyleValueData> {
     let repetition = |identifier: &[u16]| {
         repetition::NAMES
             .iter()
-            .position(|name| equals_ascii_case_insensitive(identifier, name.as_bytes()))
+            .position(|name| utf16_eq_ignore_ascii_case(identifier, name))
             .and_then(|value| u8::try_from(value).ok())
     };
     match identifiers.as_slice() {
-        [value] if equals_ascii_case_insensitive(value, b"repeat-x") => Some(StyleValueData::RepeatStyle {
+        [value] if utf16_eq_ignore_ascii_case(value, "repeat-x") => Some(StyleValueData::RepeatStyle {
             repeat_x: repetition::REPEAT,
             repeat_y: repetition::NO_REPEAT,
         }),
-        [value] if equals_ascii_case_insensitive(value, b"repeat-y") => Some(StyleValueData::RepeatStyle {
+        [value] if utf16_eq_ignore_ascii_case(value, "repeat-y") => Some(StyleValueData::RepeatStyle {
             repeat_x: repetition::NO_REPEAT,
             repeat_y: repetition::REPEAT,
         }),
@@ -2327,7 +2317,7 @@ fn parse_border_image_slice_property(context: &ParseContext, property: u16, valu
     for (index, value) in significant.iter().enumerate() {
         if value
             .ident()
-            .is_some_and(|identifier| equals_ascii_case_insensitive(identifier, b"fill"))
+            .is_some_and(|identifier| utf16_eq_ignore_ascii_case(identifier, "fill"))
         {
             if fill || (index != 0 && index + 1 != significant.len()) {
                 return ParseOutcome::Invalid;
@@ -2417,7 +2407,7 @@ fn parse_shadow_item(
             && stream
                 .next_token()
                 .ident()
-                .is_some_and(|identifier| equals_ascii_case_insensitive(identifier, b"inset"))
+                .is_some_and(|identifier| utf16_eq_ignore_ascii_case(identifier, "inset"))
         {
             inset = true;
             stream.discard_a_token();
@@ -2471,7 +2461,7 @@ fn parse_shadow_item(
 fn parse_shadow_property(context: &ParseContext, property: u16, values: &[ComponentValue]) -> ParseOutcome {
     if single_non_whitespace_value(values)
         .and_then(ComponentValue::ident)
-        .is_some_and(|identifier| equals_ascii_case_insensitive(identifier, b"none"))
+        .is_some_and(|identifier| utf16_eq_ignore_ascii_case(identifier, "none"))
     {
         return ParseOutcome::Parsed(shared_style_value(StyleValueData::Keyword { keyword: keyword::NONE }));
     }
@@ -2955,7 +2945,7 @@ fn parse_color_scheme_property(_context: &ParseContext, values: &[ComponentValue
     if non_whitespace.len() == 1
         && non_whitespace[0]
             .ident()
-            .is_some_and(|ident| equals_ascii_case_insensitive(ident, b"normal"))
+            .is_some_and(|ident| utf16_eq_ignore_ascii_case(ident, "normal"))
     {
         return ParseOutcome::Parsed(shared_style_value(StyleValueData::ColorScheme(StyleValueBox::new(
             ColorSchemePayload {
@@ -2973,7 +2963,7 @@ fn parse_color_scheme_property(_context: &ParseContext, values: &[ComponentValue
         let Some(identifier) = value.ident() else {
             return ParseOutcome::Invalid;
         };
-        if equals_ascii_case_insensitive(identifier, b"only") {
+        if utf16_eq_ignore_ascii_case(identifier, "only") {
             if only || (index != 0 && index + 1 != non_whitespace.len()) {
                 return ParseOutcome::Invalid;
             }
@@ -2985,9 +2975,9 @@ fn parse_color_scheme_property(_context: &ParseContext, values: &[ComponentValue
         }
         let scheme = CssString::from_utf16(identifier);
         schemes.push(scheme);
-        scheme_codes.push(if equals_ascii_case_insensitive(identifier, b"dark") {
+        scheme_codes.push(if utf16_eq_ignore_ascii_case(identifier, "dark") {
             1
-        } else if equals_ascii_case_insensitive(identifier, b"light") {
+        } else if utf16_eq_ignore_ascii_case(identifier, "light") {
             2
         } else {
             0
@@ -3053,7 +3043,7 @@ fn parse_counter_definitions_property(
             let Some((name, arguments)) = tokens.next_token().function() else {
                 return ParseOutcome::Invalid;
             };
-            if !equals_ascii_case_insensitive(name, b"reversed") {
+            if !utf16_eq_ignore_ascii_case(name, "reversed") {
                 return ParseOutcome::Invalid;
             }
             let Some(identifier) = single_non_whitespace_value(arguments).and_then(ComponentValue::ident) else {
@@ -3129,7 +3119,7 @@ fn parse_counter_style(_context: &ParseContext, value: &ComponentValue) -> Optio
     }
 
     let (name, arguments) = value.function()?;
-    if !equals_ascii_case_insensitive(name, b"symbols") {
+    if !utf16_eq_ignore_ascii_case(name, "symbols") {
         return None;
     }
     let mut tokens = TokenStream::new(arguments);
@@ -3178,9 +3168,9 @@ fn parse_list_style_type_property(context: &ParseContext, values: &[ComponentVal
 
 fn parse_counter_function(context: &ParseContext, value: &ComponentValue) -> Option<StyleValueData> {
     let (name, arguments) = value.function()?;
-    let function = if equals_ascii_case_insensitive(name, b"counter") {
+    let function = if utf16_eq_ignore_ascii_case(name, "counter") {
         0
-    } else if equals_ascii_case_insensitive(name, b"counters") {
+    } else if utf16_eq_ignore_ascii_case(name, "counters") {
         1
     } else {
         return None;
@@ -3402,7 +3392,7 @@ fn retained_function(name: &[u8], arguments: Vec<RetainedStyleValueData>) -> Sty
 
 fn parse_scroll_function(_context: &ParseContext, value: &ComponentValue) -> Option<StyleValueData> {
     let (name, arguments) = value.function()?;
-    if !equals_ascii_case_insensitive(name, b"scroll") {
+    if !utf16_eq_ignore_ascii_case(name, "scroll") {
         return None;
     }
     let mut scroller = None;
@@ -3446,7 +3436,7 @@ fn parse_scroll_function(_context: &ParseContext, value: &ComponentValue) -> Opt
 
 fn parse_view_function(context: &ParseContext, property: u16, value: &ComponentValue) -> Option<StyleValueData> {
     let (name, arguments) = value.function()?;
-    if !equals_ascii_case_insensitive(name, b"view") {
+    if !utf16_eq_ignore_ascii_case(name, "view") {
         return None;
     }
     let mut tokens = TokenStream::new(arguments);
@@ -3698,8 +3688,8 @@ fn parse_long_tail_property(context: &ParseContext, property: u16, values: &[Com
 pub(crate) fn contains_tree_counting_function(values: &[ComponentValue]) -> bool {
     values.iter().any(|value| match &value.kind {
         ComponentKind::Function { name, values } => {
-            equals_ascii_case_insensitive(name, b"sibling-count")
-                || equals_ascii_case_insensitive(name, b"sibling-index")
+            utf16_eq_ignore_ascii_case(name, "sibling-count")
+                || utf16_eq_ignore_ascii_case(name, "sibling-index")
                 || contains_tree_counting_function(values)
         }
         ComponentKind::SimpleBlock { values, .. } => contains_tree_counting_function(values),
@@ -4458,7 +4448,7 @@ fn parse_flex_shorthand(context: &ParseContext, values: &[ComponentValue]) -> Pa
             vec![number(1.0), number(1.0), basis]
         } else if value
             .ident()
-            .is_some_and(|ident| equals_ascii_case_insensitive(ident, b"none"))
+            .is_some_and(|ident| utf16_eq_ignore_ascii_case(ident, "none"))
         {
             vec![number(0.0), number(0.0), auto()]
         } else {
@@ -4524,15 +4514,15 @@ fn parse_page_break_legacy_shorthand(property: u16, values: &[ComponentValue]) -
         _ => return ParseOutcome::NotHandled,
     };
     let accepts_page_side_keywords = longhand != property_id::BREAK_INSIDE;
-    let keyword = if equals_ascii_case_insensitive(ident, b"auto") {
+    let keyword = if utf16_eq_ignore_ascii_case(ident, "auto") {
         keyword::AUTO
-    } else if equals_ascii_case_insensitive(ident, b"avoid") {
+    } else if utf16_eq_ignore_ascii_case(ident, "avoid") {
         keyword::AVOID
-    } else if accepts_page_side_keywords && equals_ascii_case_insensitive(ident, b"always") {
+    } else if accepts_page_side_keywords && utf16_eq_ignore_ascii_case(ident, "always") {
         keyword::PAGE
-    } else if accepts_page_side_keywords && equals_ascii_case_insensitive(ident, b"left") {
+    } else if accepts_page_side_keywords && utf16_eq_ignore_ascii_case(ident, "left") {
         keyword::LEFT
-    } else if accepts_page_side_keywords && equals_ascii_case_insensitive(ident, b"right") {
+    } else if accepts_page_side_keywords && utf16_eq_ignore_ascii_case(ident, "right") {
         keyword::RIGHT
     } else {
         return ParseOutcome::Invalid;
@@ -4564,7 +4554,7 @@ fn parse_columns_shorthand(context: &ParseContext, values: &[ComponentValue]) ->
     for value in columns {
         if value
             .ident()
-            .is_some_and(|ident| equals_ascii_case_insensitive(ident, b"auto"))
+            .is_some_and(|ident| utf16_eq_ignore_ascii_case(ident, "auto"))
         {
             auto_count += 1;
         } else {
@@ -4739,7 +4729,7 @@ fn parse_list_style_shorthand(context: &ParseContext, values: &[ComponentValue])
     for value in values.iter().filter(|value| !value.is_whitespace()) {
         if value
             .ident()
-            .is_some_and(|ident| equals_ascii_case_insensitive(ident, b"none"))
+            .is_some_and(|ident| utf16_eq_ignore_ascii_case(ident, "none"))
         {
             none_count += 1;
             continue;
@@ -5235,9 +5225,9 @@ fn parse_font_synthesis_shorthand(values: &[ComponentValue]) -> ParseOutcome {
         return ParseOutcome::Invalid;
     }
     let mut enabled = [false; 4];
-    if keywords.len() != 1 || !equals_ascii_case_insensitive(keywords[0], b"none") {
+    if keywords.len() != 1 || !utf16_eq_ignore_ascii_case(keywords[0], "none") {
         for ident in keywords {
-            let index = if equals_ascii_case_insensitive(ident, b"position") {
+            let index = if utf16_eq_ignore_ascii_case(ident, "position") {
                 3
             } else {
                 match keyword_from_ascii_case_insensitive(ident) {
@@ -5284,7 +5274,7 @@ fn parse_font_variant_shorthand(context: &ParseContext, values: &[ComponentValue
     if components.len() > 1
         && components.iter().any(|value| {
             value.ident().is_some_and(|ident| {
-                equals_ascii_case_insensitive(ident, b"normal") || equals_ascii_case_insensitive(ident, b"none")
+                utf16_eq_ignore_ascii_case(ident, "normal") || utf16_eq_ignore_ascii_case(ident, "none")
             })
         })
     {
@@ -5302,12 +5292,12 @@ fn parse_font_variant_shorthand(context: &ParseContext, values: &[ComponentValue
     let mut parsed: [Option<StyleValueData>; 7] = Default::default();
     let single_keyword = components.len() == 1
         && components[0].ident().is_some_and(|ident| {
-            equals_ascii_case_insensitive(ident, b"normal") || equals_ascii_case_insensitive(ident, b"none")
+            utf16_eq_ignore_ascii_case(ident, "normal") || utf16_eq_ignore_ascii_case(ident, "none")
         });
     if single_keyword {
         if components[0]
             .ident()
-            .is_some_and(|ident| equals_ascii_case_insensitive(ident, b"none"))
+            .is_some_and(|ident| utf16_eq_ignore_ascii_case(ident, "none"))
         {
             parsed[0] = Some(StyleValueData::Keyword { keyword: keyword::NONE });
         }
@@ -5339,17 +5329,17 @@ fn parse_font_variant_shorthand(context: &ParseContext, values: &[ComponentValue
 fn system_font_for_keyword(ident: &[u16]) -> Option<(&'static [u8], &'static [u8])> {
     // AD-HOC: The sizes are the ones macOS draws its controls, menus, dialogs, small labels, and status bars with
     // (13px, 13px, 13px, 13px, 11px, 10px), on every platform, and the family is always the platform's UI font.
-    const SYSTEM_FONTS: [(&[u8], &[u8]); 6] = [
-        (b"caption", b"13px"),
-        (b"icon", b"13px"),
-        (b"menu", b"13px"),
-        (b"message-box", b"13px"),
-        (b"small-caption", b"11px"),
-        (b"status-bar", b"10px"),
+    const SYSTEM_FONTS: [(&str, &[u8]); 6] = [
+        ("caption", b"13px"),
+        ("icon", b"13px"),
+        ("menu", b"13px"),
+        ("message-box", b"13px"),
+        ("small-caption", b"11px"),
+        ("status-bar", b"10px"),
     ];
     SYSTEM_FONTS
         .iter()
-        .find(|(keyword, _)| equals_ascii_case_insensitive(ident, keyword))
+        .find(|(keyword, _)| utf16_eq_ignore_ascii_case(ident, keyword))
         .map(|&(_, size)| (b"system-ui" as &[u8], size))
 }
 
@@ -5413,7 +5403,7 @@ fn parse_font_shorthand(context: &ParseContext, values: &[ComponentValue]) -> Pa
         let component = &components[index];
         if component
             .ident()
-            .is_some_and(|ident| equals_ascii_case_insensitive(ident, b"normal"))
+            .is_some_and(|ident| utf16_eq_ignore_ascii_case(ident, "normal"))
         {
             normal_count += 1;
             index += 1;
@@ -5422,7 +5412,7 @@ fn parse_font_shorthand(context: &ParseContext, values: &[ComponentValue]) -> Pa
         if font_variant.is_none()
             && component
                 .ident()
-                .is_some_and(|ident| equals_ascii_case_insensitive(ident, b"small-caps"))
+                .is_some_and(|ident| utf16_eq_ignore_ascii_case(ident, "small-caps"))
         {
             let ParseOutcome::Parsed(value) = parse_font_variant_shorthand(context, std::slice::from_ref(component))
             else {
@@ -6928,7 +6918,7 @@ pub(crate) fn is_valid_animation_name(source: TokenizerInput<'_>) -> bool {
     is_valid_custom_ident_matching(
         |expected| {
             source.len() == expected.len()
-                && expected.iter().enumerate().all(|(index, &expected)| {
+                && expected.bytes().enumerate().all(|(index, expected)| {
                     u8::try_from(source.code_unit_at(index))
                         .is_ok_and(|code_unit| code_unit.eq_ignore_ascii_case(&expected))
                 })

@@ -7,8 +7,8 @@
 //! Parsing for the shorthands of CSS Gap Decorations: https://drafts.csswg.org/css-gaps-1/
 
 use super::value_parser::{
-    NumericRange, ParseContext, ParseOutcome, equals_ascii_case_insensitive, is_css_wide_keyword, parse_css_value,
-    parse_initial_longhand, parse_integer_from_stream, shorthand_value, value_list,
+    NumericRange, ParseContext, ParseOutcome, is_css_wide_keyword, parse_css_value, parse_initial_longhand,
+    parse_integer_from_stream, shorthand_value, value_list,
 };
 use crate::css::css_enums::{keyword, keyword_from_ascii_case_insensitive};
 use crate::css::css_string::CssString;
@@ -18,6 +18,7 @@ use crate::css::property_metadata::{longhands_for_shorthand, property_id};
 use crate::css::style_value::{
     FunctionPayload, RetainedStyleValueData, StyleValueBox, StyleValueData, shared_style_value,
 };
+use ak::utf16_eq_ignore_ascii_case;
 
 const VALUE_LIST_SEPARATOR_COMMA: u8 = 1;
 
@@ -36,7 +37,7 @@ fn is_line_value_list_property(property: u16) -> bool {
 fn is_repeat_function(value: &ComponentValue) -> bool {
     value
         .function()
-        .is_some_and(|(name, _)| equals_ascii_case_insensitive(name, b"repeat"))
+        .is_some_and(|(name, _)| utf16_eq_ignore_ascii_case(name, "repeat"))
 }
 
 /// A comma-separated list of values, as the values of a repeat() and the lists of gap decoration properties hold them.
@@ -78,7 +79,7 @@ pub(crate) fn parse_repeat<T>(
     let count = if count_tokens
         .next_token()
         .ident()
-        .is_some_and(|ident| equals_ascii_case_insensitive(ident, b"auto"))
+        .is_some_and(|ident| utf16_eq_ignore_ascii_case(ident, "auto"))
     {
         count_tokens.discard_a_token();
         StyleValueData::Keyword { keyword: keyword::AUTO }
@@ -151,7 +152,7 @@ pub(crate) fn parse_gap_decorations_longhand(
             return ParseOutcome::Invalid;
         };
         let parsed_item = match value.function() {
-            Some((name, arguments)) if equals_ascii_case_insensitive(name, b"repeat") => {
+            Some((name, arguments)) if utf16_eq_ignore_ascii_case(name, "repeat") => {
                 let Some((count, values)) = parse_repeat(context, property, arguments, parse_values) else {
                     return ParseOutcome::Invalid;
                 };

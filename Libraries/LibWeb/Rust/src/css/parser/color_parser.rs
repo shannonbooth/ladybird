@@ -26,8 +26,9 @@ use crate::css::style_value::{
 use crate::css::style_value::{
     ColorBase, RetainedNumericRangeList, RetainedStyleValueData, RetainedStyleValueDataList, StyleValueData,
 };
+use ak::utf16_eq_ignore_ascii_case;
 
-use super::value_parser::{ParseContext, context_allows_random_functions, equals_ascii_case_insensitive};
+use super::value_parser::{ParseContext, context_allows_random_functions};
 use crate::css::value_codes::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -429,7 +430,7 @@ fn parse_numeric(
     stream.discard_whitespace();
     let value = stream.next_token();
     if let Some(identifier) = value.ident() {
-        if allow_none && equals_ascii_case_insensitive(identifier, b"none") {
+        if allow_none && utf16_eq_ignore_ascii_case(identifier, "none") {
             let keyword = keyword_from_ascii_case_insensitive(identifier)?;
             stream.discard_a_token();
             return Some(ParsedNumeric {
@@ -481,7 +482,7 @@ fn parse_numeric(
         {
             let unit = ["deg", "grad", "rad", "turn"]
                 .iter()
-                .position(|name| equals_ascii_case_insensitive(unit, name.as_bytes()))?;
+                .position(|name| utf16_eq_ignore_ascii_case(unit, name))?;
             Some(ParsedNumeric {
                 value: StyleValueData::Angle {
                     value: value.clamp(f32::MIN as f64, f32::MAX as f64),
@@ -560,7 +561,7 @@ fn parse_relative_origin(
     if !stream
         .next_token()
         .ident()
-        .is_some_and(|identifier| equals_ascii_case_insensitive(identifier, b"from"))
+        .is_some_and(|identifier| utf16_eq_ignore_ascii_case(identifier, "from"))
     {
         return Ok(None);
     }
@@ -577,8 +578,8 @@ fn parse_rgb_or_hsl(
     name: &[u16],
     values: &[ComponentValue],
 ) -> Option<StyleValueData> {
-    let is_rgb = equals_ascii_case_insensitive(name, b"rgb") || equals_ascii_case_insensitive(name, b"rgba");
-    let is_hsl = equals_ascii_case_insensitive(name, b"hsl") || equals_ascii_case_insensitive(name, b"hsla");
+    let is_rgb = utf16_eq_ignore_ascii_case(name, "rgb") || utf16_eq_ignore_ascii_case(name, "rgba");
+    let is_hsl = utf16_eq_ignore_ascii_case(name, "hsl") || utf16_eq_ignore_ascii_case(name, "hsla");
     if !is_rgb && !is_hsl {
         return None;
     }
@@ -695,31 +696,31 @@ fn parse_modern_function(
     values: &[ComponentValue],
     allow_quirky_color: bool,
 ) -> Option<StyleValueData> {
-    let (color_type, hue_channel, channels) = if equals_ascii_case_insensitive(name, b"hwb") {
+    let (color_type, hue_channel, channels) = if utf16_eq_ignore_ascii_case(name, "hwb") {
         (
             color_conversion::HWB,
             true,
             [channel_keyword::H, channel_keyword::W, channel_keyword::B],
         )
-    } else if equals_ascii_case_insensitive(name, b"lab") {
+    } else if utf16_eq_ignore_ascii_case(name, "lab") {
         (
             color_conversion::LAB,
             false,
             [channel_keyword::L, channel_keyword::A, channel_keyword::B],
         )
-    } else if equals_ascii_case_insensitive(name, b"oklab") {
+    } else if utf16_eq_ignore_ascii_case(name, "oklab") {
         (
             color_conversion::OKLAB,
             false,
             [channel_keyword::L, channel_keyword::A, channel_keyword::B],
         )
-    } else if equals_ascii_case_insensitive(name, b"lch") {
+    } else if utf16_eq_ignore_ascii_case(name, "lch") {
         (
             color_conversion::LCH,
             true,
             [channel_keyword::L, channel_keyword::C, channel_keyword::H],
         )
-    } else if equals_ascii_case_insensitive(name, b"oklch") {
+    } else if utf16_eq_ignore_ascii_case(name, "oklch") {
         (
             color_conversion::OKLCH,
             true,
@@ -765,23 +766,23 @@ fn parse_modern_function(
 fn color_function_type(name: &[u16]) -> Option<(u8, [u8; 3])> {
     let rgb = [channel_keyword::R, channel_keyword::G, channel_keyword::B];
     let xyz = [channel_keyword::X, channel_keyword::Y, channel_keyword::Z];
-    if equals_ascii_case_insensitive(name, b"srgb") {
+    if utf16_eq_ignore_ascii_case(name, "srgb") {
         Some((color_conversion::SRGB, rgb))
-    } else if equals_ascii_case_insensitive(name, b"srgb-linear") {
+    } else if utf16_eq_ignore_ascii_case(name, "srgb-linear") {
         Some((color_conversion::SRGB_LINEAR, rgb))
-    } else if equals_ascii_case_insensitive(name, b"display-p3") {
+    } else if utf16_eq_ignore_ascii_case(name, "display-p3") {
         Some((color_conversion::DISPLAY_P3, rgb))
-    } else if equals_ascii_case_insensitive(name, b"display-p3-linear") {
+    } else if utf16_eq_ignore_ascii_case(name, "display-p3-linear") {
         Some((color_conversion::DISPLAY_P3_LINEAR, rgb))
-    } else if equals_ascii_case_insensitive(name, b"a98-rgb") {
+    } else if utf16_eq_ignore_ascii_case(name, "a98-rgb") {
         Some((color_conversion::A98_RGB, rgb))
-    } else if equals_ascii_case_insensitive(name, b"prophoto-rgb") {
+    } else if utf16_eq_ignore_ascii_case(name, "prophoto-rgb") {
         Some((color_conversion::PROPHOTO_RGB, rgb))
-    } else if equals_ascii_case_insensitive(name, b"rec2020") {
+    } else if utf16_eq_ignore_ascii_case(name, "rec2020") {
         Some((color_conversion::REC2020, rgb))
-    } else if equals_ascii_case_insensitive(name, b"xyz-d50") {
+    } else if utf16_eq_ignore_ascii_case(name, "xyz-d50") {
         Some((color_conversion::XYZ_D50, xyz))
-    } else if equals_ascii_case_insensitive(name, b"xyz") || equals_ascii_case_insensitive(name, b"xyz-d65") {
+    } else if utf16_eq_ignore_ascii_case(name, "xyz") || utf16_eq_ignore_ascii_case(name, "xyz-d65") {
         Some((color_conversion::XYZ_D65, xyz))
     } else {
         None
@@ -847,7 +848,7 @@ pub(crate) fn parse_color_interpolation_method(stream: &mut TokenStream<'_>) -> 
     if !stream
         .next_token()
         .ident()
-        .is_some_and(|identifier| equals_ascii_case_insensitive(identifier, b"in"))
+        .is_some_and(|identifier| utf16_eq_ignore_ascii_case(identifier, "in"))
     {
         stream.position = start;
         return None;
@@ -879,7 +880,7 @@ pub(crate) fn parse_color_interpolation_method(stream: &mut TokenStream<'_>) -> 
         if !stream
             .next_token()
             .ident()
-            .is_some_and(|identifier| equals_ascii_case_insensitive(identifier, b"hue"))
+            .is_some_and(|identifier| utf16_eq_ignore_ascii_case(identifier, "hue"))
         {
             return None;
         }
@@ -974,7 +975,7 @@ fn parse_light_dark_or_contrast(
     let mut stream = TokenStream::new(values);
     let first = parse_color_value(context, property, &mut stream, allow_quirky_color)?;
     stream.discard_whitespace();
-    if equals_ascii_case_insensitive(name, b"contrast-color") {
+    if utf16_eq_ignore_ascii_case(name, "contrast-color") {
         if stream.has_next_token() {
             return None;
         }
@@ -983,7 +984,7 @@ fn parse_light_dark_or_contrast(
             color: retained(first),
         });
     }
-    if !equals_ascii_case_insensitive(name, b"light-dark") || !stream.next_token().is_comma() {
+    if !utf16_eq_ignore_ascii_case(name, "light-dark") || !stream.next_token().is_comma() {
         return None;
     }
     stream.discard_a_token();
@@ -1006,28 +1007,26 @@ fn parse_color_function_component(
     values: &[ComponentValue],
     allow_quirky_color: bool,
 ) -> Option<StyleValueData> {
-    if equals_ascii_case_insensitive(name, b"color") {
+    if utf16_eq_ignore_ascii_case(name, "color") {
         parse_color_function(context, property, values)
-    } else if equals_ascii_case_insensitive(name, b"alpha") {
+    } else if utf16_eq_ignore_ascii_case(name, "alpha") {
         parse_alpha_function(context, property, values)
-    } else if equals_ascii_case_insensitive(name, b"color-mix") {
+    } else if utf16_eq_ignore_ascii_case(name, "color-mix") {
         parse_color_mix(context, property, values)
-    } else if equals_ascii_case_insensitive(name, b"rgb")
-        || equals_ascii_case_insensitive(name, b"rgba")
-        || equals_ascii_case_insensitive(name, b"hsl")
-        || equals_ascii_case_insensitive(name, b"hsla")
+    } else if utf16_eq_ignore_ascii_case(name, "rgb")
+        || utf16_eq_ignore_ascii_case(name, "rgba")
+        || utf16_eq_ignore_ascii_case(name, "hsl")
+        || utf16_eq_ignore_ascii_case(name, "hsla")
     {
         parse_rgb_or_hsl(context, property, name, values)
-    } else if equals_ascii_case_insensitive(name, b"hwb")
-        || equals_ascii_case_insensitive(name, b"lab")
-        || equals_ascii_case_insensitive(name, b"lch")
-        || equals_ascii_case_insensitive(name, b"oklab")
-        || equals_ascii_case_insensitive(name, b"oklch")
+    } else if utf16_eq_ignore_ascii_case(name, "hwb")
+        || utf16_eq_ignore_ascii_case(name, "lab")
+        || utf16_eq_ignore_ascii_case(name, "lch")
+        || utf16_eq_ignore_ascii_case(name, "oklab")
+        || utf16_eq_ignore_ascii_case(name, "oklch")
     {
         parse_modern_function(context, property, name, values, allow_quirky_color)
-    } else if equals_ascii_case_insensitive(name, b"light-dark")
-        || equals_ascii_case_insensitive(name, b"contrast-color")
-    {
+    } else if utf16_eq_ignore_ascii_case(name, "light-dark") || utf16_eq_ignore_ascii_case(name, "contrast-color") {
         parse_light_dark_or_contrast(context, property, name, values, allow_quirky_color)
     } else {
         None
@@ -1052,7 +1051,7 @@ pub(crate) fn is_color_function_name(name: &[u16]) -> bool {
         "rgba",
     ]
     .iter()
-    .any(|expected| equals_ascii_case_insensitive(name, expected.as_bytes()))
+    .any(|expected| utf16_eq_ignore_ascii_case(name, expected))
 }
 
 pub(crate) fn parse_color_value(
@@ -1072,7 +1071,7 @@ pub(crate) fn parse_color_value(
             stream.discard_a_token();
             return Some(StyleValueData::Keyword { keyword });
         }
-        if equals_ascii_case_insensitive(identifier, b"transparent") {
+        if utf16_eq_ignore_ascii_case(identifier, "transparent") {
             let name = Some(identifier);
             let color = make_legacy_color([0, 0, 0, 0], name);
             stream.discard_a_token();

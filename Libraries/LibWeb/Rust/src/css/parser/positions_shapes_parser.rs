@@ -9,8 +9,8 @@
 use super::component_value::{ComponentKind, ComponentValue, trim_whitespace};
 use super::token_stream::TokenStream;
 use super::value_parser::{
-    NumericRange, ParseContext, ParseOutcome, equals_ascii_case_insensitive, parse_length_from_stream,
-    parse_length_percentage_from_stream, parse_number_from_stream,
+    NumericRange, ParseContext, ParseOutcome, parse_length_from_stream, parse_length_percentage_from_stream,
+    parse_number_from_stream,
 };
 use crate::css::css_enums::{keyword, keyword_from_ascii_case_insensitive};
 use crate::css::css_path::CssPath;
@@ -29,6 +29,7 @@ use crate::css::style_value::{
 };
 use crate::css::style_value_arc::StyleValueArc;
 use crate::css::value_codes::*;
+use ak::utf16_eq_ignore_ascii_case;
 
 // NB: These are the generated C++ PositionEdge enum values.
 const EDGE_CENTER: u8 = 0;
@@ -63,15 +64,15 @@ pub(crate) fn center_position() -> StyleValueData {
 fn parse_position_edge(tokens: &mut TokenStream<'_>) -> Option<u8> {
     tokens.discard_whitespace();
     let identifier = tokens.next_token().ident()?;
-    let edge = if equals_ascii_case_insensitive(identifier, b"center") {
+    let edge = if utf16_eq_ignore_ascii_case(identifier, "center") {
         EDGE_CENTER
-    } else if equals_ascii_case_insensitive(identifier, b"left") {
+    } else if utf16_eq_ignore_ascii_case(identifier, "left") {
         EDGE_LEFT
-    } else if equals_ascii_case_insensitive(identifier, b"right") {
+    } else if utf16_eq_ignore_ascii_case(identifier, "right") {
         EDGE_RIGHT
-    } else if equals_ascii_case_insensitive(identifier, b"top") {
+    } else if utf16_eq_ignore_ascii_case(identifier, "top") {
         EDGE_TOP
-    } else if equals_ascii_case_insensitive(identifier, b"bottom") {
+    } else if utf16_eq_ignore_ascii_case(identifier, "bottom") {
         EDGE_BOTTOM
     } else {
         return None;
@@ -369,7 +370,7 @@ pub(crate) fn is_position_shape_function_name(name: &[u16]) -> bool {
         "xywh",
     ]
     .iter()
-    .any(|expected| equals_ascii_case_insensitive(name, expected.as_bytes()))
+    .any(|expected| utf16_eq_ignore_ascii_case(name, expected))
 }
 
 fn keyword_value(value: &ComponentValue, accepted: &[u16]) -> Option<StyleValueData> {
@@ -526,9 +527,7 @@ fn parse_border_radius_shorthand(
 
 fn parse_legacy_rect(context: &ParseContext, property: u16, values: &[ComponentValue]) -> Option<StyleValueData> {
     let (name, arguments) = values.iter().find(|value| !value.is_whitespace())?.function()?;
-    if !equals_ascii_case_insensitive(name, b"rect")
-        || values.iter().filter(|value| !value.is_whitespace()).count() != 1
-    {
+    if !utf16_eq_ignore_ascii_case(name, "rect") || values.iter().filter(|value| !value.is_whitespace()).count() != 1 {
         return None;
     }
     let mut tokens = TokenStream::new(arguments);
@@ -583,7 +582,7 @@ fn parse_corner_shape(context: &ParseContext, property: u16, value: &ComponentVa
         return Some(parsed);
     }
     let (name, arguments) = value.function()?;
-    if !equals_ascii_case_insensitive(name, b"superellipse") {
+    if !utf16_eq_ignore_ascii_case(name, "superellipse") {
         return None;
     }
     let mut tokens = TokenStream::new(arguments);
@@ -591,14 +590,14 @@ fn parse_corner_shape(context: &ParseContext, property: u16, value: &ComponentVa
     let parameter = if tokens
         .next_token()
         .ident()
-        .is_some_and(|ident| equals_ascii_case_insensitive(ident, b"infinity"))
+        .is_some_and(|ident| utf16_eq_ignore_ascii_case(ident, "infinity"))
     {
         tokens.discard_a_token();
         StyleValueData::Number { value: f64::INFINITY }
     } else if tokens
         .next_token()
         .ident()
-        .is_some_and(|ident| equals_ascii_case_insensitive(ident, b"-infinity"))
+        .is_some_and(|ident| utf16_eq_ignore_ascii_case(ident, "-infinity"))
     {
         tokens.discard_a_token();
         StyleValueData::Number {
@@ -662,13 +661,13 @@ enum RadialComponent {
 
 fn radial_extent(value: &ComponentValue) -> Option<u8> {
     let identifier = value.ident()?;
-    if equals_ascii_case_insensitive(identifier, b"closest-corner") {
+    if utf16_eq_ignore_ascii_case(identifier, "closest-corner") {
         Some(0)
-    } else if equals_ascii_case_insensitive(identifier, b"closest-side") {
+    } else if utf16_eq_ignore_ascii_case(identifier, "closest-side") {
         Some(1)
-    } else if equals_ascii_case_insensitive(identifier, b"farthest-corner") {
+    } else if utf16_eq_ignore_ascii_case(identifier, "farthest-corner") {
         Some(2)
-    } else if equals_ascii_case_insensitive(identifier, b"farthest-side") {
+    } else if utf16_eq_ignore_ascii_case(identifier, "farthest-side") {
         Some(3)
     } else {
         None
@@ -760,9 +759,9 @@ fn parse_fill_rule(values: &[ComponentValue]) -> Option<u8> {
     let mut tokens = TokenStream::new(values);
     tokens.discard_whitespace();
     let identifier = tokens.consume_a_token().ident()?;
-    let fill_rule = if equals_ascii_case_insensitive(identifier, b"nonzero") {
+    let fill_rule = if utf16_eq_ignore_ascii_case(identifier, "nonzero") {
         0
-    } else if equals_ascii_case_insensitive(identifier, b"evenodd") {
+    } else if utf16_eq_ignore_ascii_case(identifier, "evenodd") {
         1
     } else {
         return None;
@@ -776,7 +775,7 @@ fn parse_round_radius(context: &ParseContext, property: u16, tokens: &mut TokenS
     if !tokens
         .next_token()
         .ident()
-        .is_some_and(|ident| equals_ascii_case_insensitive(ident, b"round"))
+        .is_some_and(|ident| utf16_eq_ignore_ascii_case(ident, "round"))
     {
         return Some(zero_border_radius_rect());
     }
@@ -917,7 +916,7 @@ fn parse_circle_or_ellipse(
     let parsed_position = if tokens
         .next_token()
         .ident()
-        .is_some_and(|ident| equals_ascii_case_insensitive(ident, b"at"))
+        .is_some_and(|ident| utf16_eq_ignore_ascii_case(ident, "at"))
     {
         tokens.discard_a_token();
         let remaining = &tokens.values[tokens.position..];
@@ -1020,21 +1019,21 @@ fn parse_basic_shape(context: &ParseContext, property: u16, values: &[ComponentV
     if significant.next().is_some() {
         return None;
     }
-    if equals_ascii_case_insensitive(name, b"inset") {
+    if utf16_eq_ignore_ascii_case(name, "inset") {
         parse_inset_shape(context, property, arguments)
-    } else if equals_ascii_case_insensitive(name, b"xywh") {
+    } else if utf16_eq_ignore_ascii_case(name, "xywh") {
         parse_xywh_shape(context, property, arguments)
-    } else if equals_ascii_case_insensitive(name, b"rect") {
+    } else if utf16_eq_ignore_ascii_case(name, "rect") {
         parse_rect_shape(context, property, arguments)
-    } else if equals_ascii_case_insensitive(name, b"circle") {
+    } else if utf16_eq_ignore_ascii_case(name, "circle") {
         parse_circle_or_ellipse(context, property, arguments, false)
-    } else if equals_ascii_case_insensitive(name, b"ellipse") {
+    } else if utf16_eq_ignore_ascii_case(name, "ellipse") {
         parse_circle_or_ellipse(context, property, arguments, true)
-    } else if equals_ascii_case_insensitive(name, b"polygon") {
+    } else if utf16_eq_ignore_ascii_case(name, "polygon") {
         parse_polygon(context, property, arguments)
-    } else if equals_ascii_case_insensitive(name, b"path") {
+    } else if utf16_eq_ignore_ascii_case(name, "path") {
         parse_path(context, property, arguments)
-    } else if equals_ascii_case_insensitive(name, b"shape") {
+    } else if utf16_eq_ignore_ascii_case(name, "shape") {
         parse_shape(context, property, arguments)
     } else {
         None
@@ -1046,11 +1045,9 @@ fn find_identifier(values: &[ComponentValue], start: usize, names: &[&str]) -> O
     values[start..]
         .iter()
         .position(|value| {
-            value.ident().is_some_and(|ident| {
-                names
-                    .iter()
-                    .any(|name| equals_ascii_case_insensitive(ident, name.as_bytes()))
-            })
+            value
+                .ident()
+                .is_some_and(|ident| names.iter().any(|name| utf16_eq_ignore_ascii_case(ident, name)))
         })
         .map(|index| start + index)
 }
@@ -1095,9 +1092,9 @@ fn parse_command_end_point(
     let start = values.iter().position(|value| !value.is_whitespace())?;
     let keyword = values[start].ident()?;
     let rest = &values[start + 1..];
-    if equals_ascii_case_insensitive(keyword, b"to") {
+    if utf16_eq_ignore_ascii_case(keyword, "to") {
         Some((false, parse_shape_position(context, property, rest)?))
-    } else if equals_ascii_case_insensitive(keyword, b"by") {
+    } else if utf16_eq_ignore_ascii_case(keyword, "by") {
         Some((true, parse_coordinate_pair(context, property, rest)?))
     } else {
         None
@@ -1118,11 +1115,11 @@ fn parse_control_point(
         let mut tokens = TokenStream::new(&values[from + 1..]);
         tokens.discard_whitespace();
         let anchor = tokens.consume_a_token().ident()?;
-        let anchor = if equals_ascii_case_insensitive(anchor, b"start") {
+        let anchor = if utf16_eq_ignore_ascii_case(anchor, "start") {
             ShapeControlPointAnchor::Start
-        } else if equals_ascii_case_insensitive(anchor, b"end") {
+        } else if utf16_eq_ignore_ascii_case(anchor, "end") {
             ShapeControlPointAnchor::End
-        } else if equals_ascii_case_insensitive(anchor, b"origin") {
+        } else if utf16_eq_ignore_ascii_case(anchor, "origin") {
             ShapeControlPointAnchor::Origin
         } else {
             return None;
@@ -1165,7 +1162,7 @@ fn parse_shape(context: &ParseContext, property: u16, arguments: &[ComponentValu
         let start = segment.iter().position(|value| !value.is_whitespace())?;
         let name = segment[start].ident()?;
         let rest = &segment[start + 1..];
-        let named = |expected: &str| equals_ascii_case_insensitive(name, expected.as_bytes());
+        let named = |expected: &str| utf16_eq_ignore_ascii_case(name, expected);
         if named("close") {
             if !rest.iter().all(ComponentValue::is_whitespace) {
                 return None;
@@ -1185,9 +1182,9 @@ fn parse_shape(context: &ParseContext, property: u16, arguments: &[ComponentValu
             let mut tokens = TokenStream::new(rest);
             tokens.discard_whitespace();
             let keyword = tokens.consume_a_token().ident()?;
-            let relative = if equals_ascii_case_insensitive(keyword, b"by") {
+            let relative = if utf16_eq_ignore_ascii_case(keyword, "by") {
                 true
-            } else if equals_ascii_case_insensitive(keyword, b"to") {
+            } else if utf16_eq_ignore_ascii_case(keyword, "to") {
                 false
             } else {
                 return None;
@@ -1201,11 +1198,7 @@ fn parse_shape(context: &ParseContext, property: u16, arguments: &[ComponentValu
             let named_keyword = (!relative)
                 .then(|| tokens.next_token().ident())
                 .flatten()
-                .filter(|ident| {
-                    keywords
-                        .iter()
-                        .any(|name| equals_ascii_case_insensitive(ident, name.as_bytes()))
-                })
+                .filter(|ident| keywords.iter().any(|name| utf16_eq_ignore_ascii_case(ident, name)))
                 .and_then(keyword_from_ascii_case_insensitive);
             let coordinate = match named_keyword {
                 Some(parsed_keyword) => {
@@ -1276,7 +1269,7 @@ fn parse_shape(context: &ParseContext, property: u16, arguments: &[ComponentValu
                     break;
                 }
                 let option = tokens.consume_a_token().ident()?;
-                let is = |expected: &str| equals_ascii_case_insensitive(option, expected.as_bytes());
+                let is = |expected: &str| utf16_eq_ignore_ascii_case(option, expected);
                 if is("of") && radii.is_none() {
                     let horizontal = parse_length_percentage(context, property, &mut tokens)?;
                     let mut after_first = tokens.clone();
@@ -1341,7 +1334,7 @@ fn shape_box(value: &ComponentValue) -> Option<StyleValueData> {
     let parsed_keyword = keyword_from_ascii_case_insensitive(value.ident()?)?;
     ["content-box", "padding-box", "border-box", "margin-box"]
         .iter()
-        .any(|accepted| equals_ascii_case_insensitive(value.ident().unwrap(), accepted.as_bytes()))
+        .any(|accepted| utf16_eq_ignore_ascii_case(value.ident().unwrap(), accepted))
         .then_some(StyleValueData::Keyword {
             keyword: parsed_keyword,
         })
@@ -1501,7 +1494,7 @@ fn coord_box(value: &ComponentValue) -> Option<StyleValueData> {
         "view-box",
     ]
     .iter()
-    .any(|accepted| equals_ascii_case_insensitive(ident, accepted.as_bytes()))
+    .any(|accepted| utf16_eq_ignore_ascii_case(ident, accepted))
     .then(|| keyword_from_ascii_case_insensitive(ident))
     .flatten()
     .map(|keyword| StyleValueData::Keyword { keyword })
@@ -1522,7 +1515,7 @@ fn parse_ray(context: &ParseContext, property: u16, arguments: &[ComponentValue]
             break;
         }
         if let Some(ident) = tokens.next_token().ident() {
-            if equals_ascii_case_insensitive(ident, b"contain") {
+            if utf16_eq_ignore_ascii_case(ident, "contain") {
                 if contain {
                     return None;
                 }
@@ -1530,7 +1523,7 @@ fn parse_ray(context: &ParseContext, property: u16, arguments: &[ComponentValue]
                 tokens.discard_a_token();
                 continue;
             }
-            if equals_ascii_case_insensitive(ident, b"at") {
+            if utf16_eq_ignore_ascii_case(ident, "at") {
                 if position.is_some() {
                     return None;
                 }
@@ -1546,7 +1539,7 @@ fn parse_ray(context: &ParseContext, property: u16, arguments: &[ComponentValue]
                 "sides",
             ]
             .iter()
-            .any(|accepted| equals_ascii_case_insensitive(ident, accepted.as_bytes()));
+            .any(|accepted| utf16_eq_ignore_ascii_case(ident, accepted));
             if !is_size || size.is_some() {
                 return None;
             }
@@ -1576,7 +1569,7 @@ fn parse_ray(context: &ParseContext, property: u16, arguments: &[ComponentValue]
 fn starts_offset_path(value: &ComponentValue) -> bool {
     if value
         .ident()
-        .is_some_and(|ident| equals_ascii_case_insensitive(ident, b"none"))
+        .is_some_and(|ident| utf16_eq_ignore_ascii_case(ident, "none"))
         || coord_box(value).is_some()
         || matches!(value.kind, ComponentKind::Token(ParserTokenKind::Url(_)))
     {
@@ -1587,7 +1580,7 @@ fn starts_offset_path(value: &ComponentValue) -> bool {
             "ray", "url", "src", "inset", "xywh", "rect", "circle", "ellipse", "polygon", "path", "shape",
         ]
         .iter()
-        .any(|expected| equals_ascii_case_insensitive(name, expected.as_bytes()))
+        .any(|expected| utf16_eq_ignore_ascii_case(name, expected))
     })
 }
 
@@ -1619,7 +1612,7 @@ fn parse_offset_path(context: &ParseContext, property: u16, values: &[ComponentV
         }
         let is_ray = value
             .function()
-            .is_some_and(|(name, _)| equals_ascii_case_insensitive(name, b"ray"));
+            .is_some_and(|(name, _)| utf16_eq_ignore_ascii_case(name, "ray"));
         path = Some(if is_ray {
             parse_ray(context, property, value.function()?.1)?
         } else if let Some(url) = super::value_parser::parse_url_value(context, value) {
@@ -1857,7 +1850,7 @@ fn anchor_side(value: &ComponentValue) -> Option<StyleValueData> {
         "center",
     ]
     .iter()
-    .any(|accepted| equals_ascii_case_insensitive(identifier, accepted.as_bytes()))
+    .any(|accepted| utf16_eq_ignore_ascii_case(identifier, accepted))
     .then(|| StyleValueData::Keyword {
         keyword: keyword_from_ascii_case_insensitive(identifier).unwrap(),
     })
@@ -1889,7 +1882,7 @@ pub(crate) fn parse_anchor_function(
         return None;
     }
     let (name, arguments) = value.function()?;
-    if !equals_ascii_case_insensitive(name, b"anchor") {
+    if !utf16_eq_ignore_ascii_case(name, "anchor") {
         return None;
     }
     let arguments = arguments.split(ComponentValue::is_comma).collect::<Vec<_>>();
@@ -1972,7 +1965,7 @@ fn anchor_size_keyword(value: &ComponentValue) -> Option<u8> {
     let identifier = value.ident()?;
     ["block", "height", "inline", "self-block", "self-inline", "width"]
         .iter()
-        .position(|accepted| equals_ascii_case_insensitive(identifier, accepted.as_bytes()))
+        .position(|accepted| utf16_eq_ignore_ascii_case(identifier, accepted))
         .and_then(|index| u8::try_from(index).ok())
 }
 
@@ -2019,7 +2012,7 @@ pub(crate) fn parse_anchor_size_function(
         return None;
     }
     let (name, arguments) = value.function()?;
-    if !equals_ascii_case_insensitive(name, b"anchor-size") {
+    if !utf16_eq_ignore_ascii_case(name, "anchor-size") {
         return None;
     }
     let arguments = arguments.split(ComponentValue::is_comma).collect::<Vec<_>>();
@@ -2102,8 +2095,7 @@ fn contains_anchor_in_math_function(values: &[ComponentValue], inside_math_funct
         ComponentKind::Function { name, values } => {
             let is_math_function = crate::css::math_functions::math_function_from_name(name).is_some();
             (inside_math_function
-                && (equals_ascii_case_insensitive(name, b"anchor")
-                    || equals_ascii_case_insensitive(name, b"anchor-size")))
+                && (utf16_eq_ignore_ascii_case(name, "anchor") || utf16_eq_ignore_ascii_case(name, "anchor-size")))
                 || contains_anchor_in_math_function(values, inside_math_function || is_math_function)
         }
         ComponentKind::SimpleBlock { values, .. } => contains_anchor_in_math_function(values, inside_math_function),
@@ -2118,14 +2110,14 @@ fn parse_fit_content(context: &ParseContext, property: u16, values: &[ComponentV
     }
     if value
         .ident()
-        .is_some_and(|identifier| equals_ascii_case_insensitive(identifier, b"fit-content"))
+        .is_some_and(|identifier| utf16_eq_ignore_ascii_case(identifier, "fit-content"))
     {
         return Some(StyleValueData::Keyword {
             keyword: keyword::FIT_CONTENT,
         });
     }
     let (name, arguments) = value.function()?;
-    if !equals_ascii_case_insensitive(name, b"fit-content") {
+    if !utf16_eq_ignore_ascii_case(name, "fit-content") {
         return None;
     }
     let mut tokens = TokenStream::new(arguments);
@@ -2226,17 +2218,16 @@ pub(crate) fn parse_anchor_fit_property(
         && let [value] = trim_whitespace(values)
         && value
             .function()
-            .is_some_and(|(name, _)| equals_ascii_case_insensitive(name, b"calc-size"))
+            .is_some_and(|(name, _)| utf16_eq_ignore_ascii_case(name, "calc-size"))
     {
         crate::css::calc_size::parse_calc_size(context, property, value)
     } else if property_accepted_value_types(property).contains(&VALUE_TYPE_FIT_CONTENT) {
         let is_fit_or_anchor_size = values.iter().find(|value| !value.is_whitespace()).is_some_and(|value| {
             value
                 .ident()
-                .is_some_and(|identifier| equals_ascii_case_insensitive(identifier, b"fit-content"))
+                .is_some_and(|identifier| utf16_eq_ignore_ascii_case(identifier, "fit-content"))
                 || value.function().is_some_and(|(name, _)| {
-                    equals_ascii_case_insensitive(name, b"fit-content")
-                        || equals_ascii_case_insensitive(name, b"anchor-size")
+                    utf16_eq_ignore_ascii_case(name, "fit-content") || utf16_eq_ignore_ascii_case(name, "anchor-size")
                 })
         });
         if !is_fit_or_anchor_size {
@@ -2284,7 +2275,7 @@ pub(crate) fn parse_geometry_property(
             .iter()
             .find(|value| !value.is_whitespace())
             .and_then(ComponentValue::function)
-            .is_some_and(|(name, _)| equals_ascii_case_insensitive(name, b"rect"));
+            .is_some_and(|(name, _)| utf16_eq_ignore_ascii_case(name, "rect"));
         if !is_rect {
             return ParseOutcome::NotHandled;
         }
@@ -2300,7 +2291,7 @@ pub(crate) fn parse_geometry_property(
     } else if property == property_id::CLIP_PATH {
         let starts_shape_or_box = values.iter().find(|value| !value.is_whitespace()).is_some_and(|value| {
             value.function().is_some_and(|(name, _)| {
-                !equals_ascii_case_insensitive(name, b"url") && !equals_ascii_case_insensitive(name, b"src")
+                !utf16_eq_ignore_ascii_case(name, "url") && !utf16_eq_ignore_ascii_case(name, "src")
             }) || geometry_box(value).is_some()
         });
         if !starts_shape_or_box {
@@ -2310,14 +2301,14 @@ pub(crate) fn parse_geometry_property(
     } else if property == property_id::SHAPE_OUTSIDE {
         let is_shape_outside_value = values.iter().find(|value| !value.is_whitespace()).is_some_and(|value| {
             value.ident().is_some_and(|ident| {
-                equals_ascii_case_insensitive(ident, b"none")
+                utf16_eq_ignore_ascii_case(ident, "none")
                     || ["content-box", "padding-box", "border-box", "margin-box"]
                         .iter()
-                        .any(|expected| equals_ascii_case_insensitive(ident, expected.as_bytes()))
+                        .any(|expected| utf16_eq_ignore_ascii_case(ident, expected))
             }) || value.function().is_some_and(|(name, _)| {
                 ["inset", "xywh", "rect", "circle", "ellipse", "polygon", "path", "shape"]
                     .iter()
-                    .any(|expected| equals_ascii_case_insensitive(name, expected.as_bytes()))
+                    .any(|expected| utf16_eq_ignore_ascii_case(name, expected))
             })
         });
         if !is_shape_outside_value {
@@ -2338,7 +2329,7 @@ pub(crate) fn parse_geometry_property(
                     .iter()
                     .find(|value| !value.is_whitespace())
                     .and_then(ComponentValue::function)
-                    .is_some_and(|(name, _)| equals_ascii_case_insensitive(name, b"path"))
+                    .is_some_and(|(name, _)| utf16_eq_ignore_ascii_case(name, "path"))
             })
         }
     } else if property_accepted_value_types(property).contains(&VALUE_TYPE_BASIC_SHAPE) {
@@ -2349,7 +2340,7 @@ pub(crate) fn parse_geometry_property(
             .is_some_and(|(name, _)| {
                 ["inset", "xywh", "rect", "circle", "ellipse", "polygon", "path", "shape"]
                     .iter()
-                    .any(|expected| equals_ascii_case_insensitive(name, expected.as_bytes()))
+                    .any(|expected| utf16_eq_ignore_ascii_case(name, expected))
             });
         if !is_known_shape {
             return ParseOutcome::NotHandled;

@@ -16,8 +16,8 @@
 
 use super::{
     AtRule, Declaration, FfiSyntaxDiagnostic, FfiSyntaxDiagnosticCode, Nested, OuterRuleName, QualifiedRule,
-    QualifiedRuleResult, Rule, RuleContext, context_for_at_rule, equals_ascii_case_insensitive,
-    is_accepted_position_try_property, is_font_feature_value_rule_name, is_margin_rule_name, starts_with_ascii,
+    QualifiedRuleResult, Rule, RuleContext, context_for_at_rule, is_accepted_position_try_property,
+    is_font_feature_value_rule_name, is_margin_rule_name, starts_with_ascii,
 };
 use crate::css::css_tokenizer::{
     CssNumberType, ParserSource, ParserString, ParserTokenKind, SourcePosition, SourceStorage, TokenizerInput,
@@ -33,6 +33,7 @@ use crate::css::parser::lexer::{
 use crate::css::parser::rows::{Name, Rows, closer_of};
 use crate::css::property_metadata::property_id_from_name;
 use crate::css::selector_parser::StyleNestingParent;
+use ak::utf16_eq_ignore_ascii_case;
 use smallvec::SmallVec;
 use std::borrow::Cow;
 use std::ops::Range;
@@ -348,14 +349,14 @@ impl<'a, U: Unit> Stream<'a, U> {
     }
 
     /// Whether the name of `token` is `expected`, which is lowercase ASCII, in any case.
-    fn name_is(&self, token: Token, expected: &[u8]) -> bool {
+    fn name_is(&self, token: Token, expected: &str) -> bool {
         if token.has(flag::ESCAPED) {
-            return equals_ascii_case_insensitive(&self.name(token), expected);
+            return utf16_eq_ignore_ascii_case(&self.name(token), expected);
         }
         let (start, end) = token.name_range();
         let name = &self.units[start..end];
         name.len() == expected.len()
-            && name.iter().zip(expected).all(|(unit, &expected)| {
+            && name.iter().zip(expected.bytes()).all(|(unit, expected)| {
                 let code = unit.code();
                 let lowercase = if (0x41..=0x5A).contains(&code) {
                     code | 0x20
@@ -700,7 +701,7 @@ impl<'a, U: Unit> Core<'a, U> {
             return Ok(token.end as usize);
         };
         let mut note_function = |stream: &Stream<'a, U>, token: Token| {
-            if token.kind == Kind::Function && (stream.name_is(token, b"attr") || stream.name_is(token, b"random")) {
+            if token.kind == Kind::Function && (stream.name_is(token, "attr") || stream.name_is(token, "random")) {
                 *may_not_be_shared = true;
             }
         };
@@ -988,7 +989,7 @@ impl<'a, U: Unit> Core<'a, U> {
                 Kind::EndOfFile | Kind::Semicolon | Kind::CloseCurly => break,
                 Kind::OpenCurly => TopLevel::CurlyBlock,
                 Kind::Delim if self.stream.units[token.start as usize].code() == 0x21 => TopLevel::Bang,
-                Kind::Ident if self.stream.name_is(token, b"important") => TopLevel::Important,
+                Kind::Ident if self.stream.name_is(token, "important") => TopLevel::Important,
                 _ => TopLevel::Other,
             };
             let Ok(end) = self.skip_component_value(&mut may_not_be_shared) else {
@@ -1020,7 +1021,7 @@ impl<'a, U: Unit> Core<'a, U> {
         }
         // INTEROP: The initial-value descriptor accepts arbitrary component values, including mixed curly blocks.
         let is_initial_value_descriptor = self.rule_context.last() == Some(&RuleContext::AtProperty)
-            && self.stream.name_is(name_token, b"initial-value");
+            && self.stream.name_is(name_token, "initial-value");
         if !is_custom_property && !is_initial_value_descriptor && curly_block_count != 0 && curly_block_count != count {
             return None;
         }
@@ -1075,15 +1076,15 @@ impl<'a, U: Unit> Core<'a, U> {
         match context {
             RuleContext::Unknown | RuleContext::AtKeyframes => false,
             RuleContext::Keyframe => ![
-                b"animation".as_slice(),
-                b"animation-delay",
-                b"animation-direction",
-                b"animation-duration",
-                b"animation-fill-mode",
-                b"animation-iteration-count",
-                b"animation-name",
-                b"animation-play-state",
-                b"animation-timeline",
+                "animation",
+                "animation-delay",
+                "animation-direction",
+                "animation-duration",
+                "animation-fill-mode",
+                "animation-iteration-count",
+                "animation-name",
+                "animation-play-state",
+                "animation-timeline",
             ]
             .iter()
             .any(|property| self.stream.name_is(name, property)),
@@ -1123,14 +1124,14 @@ impl<'a, U: Unit> Core<'a, U> {
             return !is_margin_rule_name(name) && !is_font_feature_value_rule_name(name);
         }
         if self.rule_context.contains(&RuleContext::Style) {
-            return [b"container".as_slice(), b"layer", b"media", b"scope", b"supports"]
+            return ["container", "layer", "media", "scope", "supports"]
                 .iter()
-                .any(|expected| equals_ascii_case_insensitive(name, expected));
+                .any(|expected| utf16_eq_ignore_ascii_case(name, expected));
         }
         if self.rule_context.contains(&RuleContext::AtFunction) {
-            return [b"container".as_slice(), b"media", b"supports"]
+            return ["container", "media", "supports"]
                 .iter()
-                .any(|expected| equals_ascii_case_insensitive(name, expected));
+                .any(|expected| utf16_eq_ignore_ascii_case(name, expected));
         }
         match self.rule_context.last().unwrap() {
             RuleContext::AtContainer
@@ -1138,8 +1139,8 @@ impl<'a, U: Unit> Core<'a, U> {
             | RuleContext::AtMedia
             | RuleContext::AtScope
             | RuleContext::AtSupports => {
-                !equals_ascii_case_insensitive(name, b"import")
-                    && !equals_ascii_case_insensitive(name, b"namespace")
+                !utf16_eq_ignore_ascii_case(name, "import")
+                    && !utf16_eq_ignore_ascii_case(name, "namespace")
                     && !is_font_feature_value_rule_name(name)
             }
             RuleContext::AtPage => is_margin_rule_name(name),

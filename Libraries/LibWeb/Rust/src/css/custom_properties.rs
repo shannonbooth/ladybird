@@ -72,11 +72,7 @@ pub(crate) trait Utf16SliceExt {
 
 impl Utf16SliceExt for [u16] {
     fn eq_ignore_ascii_case(&self, expected: &str) -> bool {
-        self.len() == expected.len()
-            && self
-                .iter()
-                .zip(expected.bytes())
-                .all(|(&left, right)| left <= 0x7f && (left as u8).eq_ignore_ascii_case(&right))
+        ak::utf16_eq_ignore_ascii_case(self, expected)
     }
 
     fn starts_with_ascii(&self, expected: &str) -> bool {

@@ -9,10 +9,10 @@
 use super::component_value::{ComponentKind, ComponentValue};
 use super::token_stream::TokenStream;
 use super::value_parser::{
-    NumericRange, ParseContext, ParseOutcome, equals_ascii_case_insensitive, parse_angle_value,
-    parse_calculated_numeric_value_with_ranges, parse_integer_value, parse_length_from_stream,
-    parse_length_percentage_from_stream, parse_number_from_stream, parse_number_percentage_value, parse_number_value,
-    parse_percentage_value, parse_tree_counting_value, parse_url_value,
+    NumericRange, ParseContext, ParseOutcome, parse_angle_value, parse_calculated_numeric_value_with_ranges,
+    parse_integer_value, parse_length_from_stream, parse_length_percentage_from_stream, parse_number_from_stream,
+    parse_number_percentage_value, parse_number_value, parse_percentage_value, parse_tree_counting_value,
+    parse_url_value,
 };
 use crate::css::css_enums::{keyword_from_ascii_case_insensitive, keyword_to_step_position, step_position};
 use crate::css::css_tokenizer::ParserTokenKind;
@@ -27,6 +27,7 @@ use crate::css::style_value::{
 };
 use crate::css::style_value_arc::StyleValueArc;
 use crate::css::value_codes::{VALUE_TYPE_ANGLE, VALUE_TYPE_INTEGER, VALUE_TYPE_NUMBER, VALUE_TYPE_PERCENTAGE};
+use ak::utf16_eq_ignore_ascii_case;
 
 pub(crate) use crate::css::transform_functions::*;
 
@@ -61,7 +62,7 @@ fn value_list(values: Vec<StyleValueData>, separator: u8, collapsible: bool) -> 
 fn function_index(name: &[u16]) -> Option<usize> {
     TRANSFORM_FUNCTION_NAMES
         .iter()
-        .position(|expected| equals_ascii_case_insensitive(name, expected.as_bytes()))
+        .position(|expected| utf16_eq_ignore_ascii_case(name, expected))
 }
 
 pub(crate) fn is_transform_effect_function_name(name: &[u16]) -> bool {
@@ -84,7 +85,7 @@ pub(crate) fn is_transform_effect_function_name(name: &[u16]) -> bool {
             "src",
         ]
         .iter()
-        .any(|expected| equals_ascii_case_insensitive(name, expected.as_bytes()))
+        .any(|expected| utf16_eq_ignore_ascii_case(name, expected))
 }
 
 fn parse_calculated_argument(
@@ -160,7 +161,7 @@ fn parse_transform_argument(
                 && stream
                     .next_token()
                     .ident()
-                    .is_some_and(|ident| equals_ascii_case_insensitive(ident, b"none"))
+                    .is_some_and(|ident| utf16_eq_ignore_ascii_case(ident, "none"))
             {
                 stream.discard_a_token();
                 StyleValueData::Keyword {
@@ -244,20 +245,11 @@ fn parse_rotate(context: &ParseContext, property: u16, values: &[ComponentValue]
         } else {
             (values[1], values[0])
         };
-        let function = if axis
-            .ident()
-            .is_some_and(|axis| equals_ascii_case_insensitive(axis, b"x"))
-        {
+        let function = if axis.ident().is_some_and(|axis| utf16_eq_ignore_ascii_case(axis, "x")) {
             transform_function::ROTATE_X
-        } else if axis
-            .ident()
-            .is_some_and(|axis| equals_ascii_case_insensitive(axis, b"y"))
-        {
+        } else if axis.ident().is_some_and(|axis| utf16_eq_ignore_ascii_case(axis, "y")) {
             transform_function::ROTATE_Y
-        } else if axis
-            .ident()
-            .is_some_and(|axis| equals_ascii_case_insensitive(axis, b"z"))
-        {
+        } else if axis.ident().is_some_and(|axis| utf16_eq_ignore_ascii_case(axis, "z")) {
             transform_function::ROTATE_Z
         } else {
             return None;
@@ -349,7 +341,7 @@ fn keyword_none(values: &[ComponentValue]) -> Option<StyleValueData> {
     (values.len() == 1
         && values[0]
             .ident()
-            .is_some_and(|ident| equals_ascii_case_insensitive(ident, b"none")))
+            .is_some_and(|ident| utf16_eq_ignore_ascii_case(ident, "none")))
     .then_some(StyleValueData::Keyword {
         keyword: crate::css::css_enums::keyword::NONE,
     })
@@ -545,9 +537,9 @@ fn parse_easing_value(context: &ParseContext, property: u16, values: &[Component
         {
             return Some(StyleValueData::Keyword { keyword });
         }
-        let position = if equals_ascii_case_insensitive(identifier, b"step-start") {
+        let position = if utf16_eq_ignore_ascii_case(identifier, "step-start") {
             step_position::START
-        } else if equals_ascii_case_insensitive(identifier, b"step-end") {
+        } else if utf16_eq_ignore_ascii_case(identifier, "step-end") {
             step_position::END
         } else {
             return None;
@@ -562,11 +554,11 @@ fn parse_easing_value(context: &ParseContext, property: u16, values: &[Component
         ));
     }
     let (name, arguments) = value[0].function()?;
-    if equals_ascii_case_insensitive(name, b"linear") {
+    if utf16_eq_ignore_ascii_case(name, "linear") {
         parse_linear_easing(context, property, arguments)
-    } else if equals_ascii_case_insensitive(name, b"cubic-bezier") {
+    } else if utf16_eq_ignore_ascii_case(name, "cubic-bezier") {
         parse_cubic_bezier_easing(context, property, arguments)
-    } else if equals_ascii_case_insensitive(name, b"steps") {
+    } else if utf16_eq_ignore_ascii_case(name, "steps") {
         parse_steps_easing(context, property, arguments)
     } else {
         None
@@ -676,7 +668,7 @@ fn parse_drop_shadow(context: &ParseContext, property: u16, values: &[ComponentV
 fn contains_random_function(values: &[ComponentValue]) -> bool {
     values.iter().any(|value| match &value.kind {
         ComponentKind::Function { name, values } => {
-            equals_ascii_case_insensitive(name, b"random") || contains_random_function(values)
+            utf16_eq_ignore_ascii_case(name, "random") || contains_random_function(values)
         }
         ComponentKind::SimpleBlock { values, .. } => contains_random_function(values),
         ComponentKind::Token(_) => false,
@@ -686,7 +678,7 @@ fn contains_random_function(values: &[ComponentValue]) -> bool {
 fn parse_filter_function(context: &ParseContext, property: u16, value: &ComponentValue) -> Option<StyleValueData> {
     let (name, values) = value.function()?;
     let values_without_whitespace = non_whitespace(values);
-    if equals_ascii_case_insensitive(name, b"blur") {
+    if utf16_eq_ignore_ascii_case(name, "blur") {
         if contains_random_function(values) {
             return None;
         }
@@ -706,10 +698,10 @@ fn parse_filter_function(context: &ParseContext, property: u16, value: &Componen
         };
         return Some(filter(0, 0, radius));
     }
-    if equals_ascii_case_insensitive(name, b"drop-shadow") {
+    if utf16_eq_ignore_ascii_case(name, "drop-shadow") {
         return parse_drop_shadow(context, property, values);
     }
-    if equals_ascii_case_insensitive(name, b"hue-rotate") {
+    if utf16_eq_ignore_ascii_case(name, "hue-rotate") {
         let angle = if values_without_whitespace.is_empty() {
             StyleValueData::Angle { value: 0.0, unit: 0 }
         } else if values_without_whitespace.len() == 1 {
@@ -720,19 +712,19 @@ fn parse_filter_function(context: &ParseContext, property: u16, value: &Componen
         return Some(filter(2, 0, angle));
     }
 
-    let color_operation = if equals_ascii_case_insensitive(name, b"brightness") {
+    let color_operation = if utf16_eq_ignore_ascii_case(name, "brightness") {
         0
-    } else if equals_ascii_case_insensitive(name, b"contrast") {
+    } else if utf16_eq_ignore_ascii_case(name, "contrast") {
         1
-    } else if equals_ascii_case_insensitive(name, b"grayscale") {
+    } else if utf16_eq_ignore_ascii_case(name, "grayscale") {
         2
-    } else if equals_ascii_case_insensitive(name, b"invert") {
+    } else if utf16_eq_ignore_ascii_case(name, "invert") {
         3
-    } else if equals_ascii_case_insensitive(name, b"opacity") {
+    } else if utf16_eq_ignore_ascii_case(name, "opacity") {
         4
-    } else if equals_ascii_case_insensitive(name, b"saturate") {
+    } else if utf16_eq_ignore_ascii_case(name, "saturate") {
         5
-    } else if equals_ascii_case_insensitive(name, b"sepia") {
+    } else if utf16_eq_ignore_ascii_case(name, "sepia") {
         6
     } else {
         return None;

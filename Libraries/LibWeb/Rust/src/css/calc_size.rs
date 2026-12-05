@@ -10,14 +10,14 @@
 use crate::css::css_enums::{keyword, keyword_from_ascii_case_insensitive};
 use crate::css::parser::component_value::{ComponentValue, trim_whitespace};
 use crate::css::parser::value_parser::{
-    NumericRange, ParseContext, equals_ascii_case_insensitive, parse_calculated_numeric_value_allowing_size_keyword,
-    value_list,
+    NumericRange, ParseContext, parse_calculated_numeric_value_allowing_size_keyword, value_list,
 };
 use crate::css::property_metadata::{property_accepted_keywords, property_accepted_value_types};
 use crate::css::serialize::{StringUnits, with_fly_string_units};
 use crate::css::style_value::FunctionPayload;
 use crate::css::style_value::{CssString, RetainedStyleValueData, StyleValueBox, StyleValueData};
 use crate::css::value_codes::{VALUE_TYPE_FIT_CONTENT, VALUE_TYPE_LENGTH};
+use ak::utf16_eq_ignore_ascii_case;
 
 const COMMA: u8 = 1;
 
@@ -32,7 +32,7 @@ pub(crate) fn is_calc_size_function_name(name: &CssString) -> bool {
 pub(crate) fn parse_calc_size(context: &ParseContext, property: u16, value: &ComponentValue) -> Option<StyleValueData> {
     // <calc-size()> = calc-size( <calc-size-basis>, <calc-sum> )
     let (name, arguments) = value.function()?;
-    if !equals_ascii_case_insensitive(name, b"calc-size") {
+    if !utf16_eq_ignore_ascii_case(name, "calc-size") {
         return None;
     }
     let mut arguments = arguments.split(ComponentValue::is_comma);
@@ -74,7 +74,7 @@ fn parse_basis(context: &ParseContext, property: u16, values: &[ComponentValue])
         }
         if value
             .function()
-            .is_some_and(|(name, _)| equals_ascii_case_insensitive(name, b"calc-size"))
+            .is_some_and(|(name, _)| utf16_eq_ignore_ascii_case(name, "calc-size"))
         {
             return parse_calc_size(context, property, value);
         }

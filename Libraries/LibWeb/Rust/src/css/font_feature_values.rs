@@ -6,9 +6,9 @@
 
 use crate::css::css_string::CssString;
 use crate::css::ffi_support::{FfiUtf16View, OwnedArc};
-use crate::css::parser::value_parser::equals_ascii_case_insensitive;
 use crate::css::style_value::StyleValueData;
 use crate::css::style_value::{FunctionPayload, OpenTypeTaggedPayload};
+use ak::utf16_eq_ignore_ascii_case;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::c_void;
@@ -463,7 +463,7 @@ pub unsafe extern "C" fn rust_font_shape_features(
             ("annotation", FontFeatureValuesRuleKind::Annotation),
         ]
         .into_iter()
-        .find_map(|(function, kind)| equals_ascii_case_insensitive(name.units(), function.as_bytes()).then_some(kind)) else {
+        .find_map(|(function, kind)| utf16_eq_ignore_ascii_case(name.units(), function).then_some(kind)) else {
             continue;
         };
         let names = match value.data() {
