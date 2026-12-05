@@ -264,15 +264,9 @@ impl RetainedState {
                 font_metrics_depend_on_viewport_metrics: batch.depends_on_viewport_metrics
                     || inherited_font_metrics_depend_on_viewport_metrics,
                 root_font_metrics_depend_on_viewport_metrics: inputs.root_font_metrics_depend_on_viewport_metrics,
-                has_container_width_basis: false,
-                has_container_height_basis: false,
-                container_width_basis: 0.0,
-                container_height_basis: 0.0,
-                container_width_basis_depends_on_viewport_metrics: false,
-                container_height_basis_depends_on_viewport_metrics: false,
                 subject_inline_axis_is_horizontal,
-                resolved_viewport_relative_length: std::ptr::null_mut(),
                 zoom: if applies_zoom { zoom } else { 1.0 },
+                ..Default::default()
             };
             // The ancestor's container-relative font size resolves against its own containers.
             self.container_unit_bases_with(records, *ancestor_node, false)
@@ -613,15 +607,8 @@ impl RetainedState {
                 root_font_metrics,
                 font_metrics_depend_on_viewport_metrics,
                 root_font_metrics_depend_on_viewport_metrics,
-                has_container_width_basis: false,
-                has_container_height_basis: false,
-                container_width_basis: 0.0,
-                container_height_basis: 0.0,
-                container_width_basis_depends_on_viewport_metrics: false,
-                container_height_basis_depends_on_viewport_metrics: false,
                 subject_inline_axis_is_horizontal,
-                resolved_viewport_relative_length: std::ptr::null_mut(),
-                zoom: 1.0,
+                ..Default::default()
             };
             if let Some(bases) = &container_unit_bases {
                 bases.apply_to(&mut length);

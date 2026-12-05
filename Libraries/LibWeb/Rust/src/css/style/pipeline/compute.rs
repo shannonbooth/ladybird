@@ -1951,17 +1951,8 @@ impl RetainedState {
             viewport_height: inputs.viewport_height,
             font_metrics: initial_metrics,
             root_font_metrics: initial_metrics,
-            font_metrics_depend_on_viewport_metrics: false,
-            root_font_metrics_depend_on_viewport_metrics: false,
-            has_container_width_basis: false,
-            has_container_height_basis: false,
-            container_width_basis: 0.0,
-            container_height_basis: 0.0,
-            container_width_basis_depends_on_viewport_metrics: false,
-            container_height_basis_depends_on_viewport_metrics: false,
             subject_inline_axis_is_horizontal: true,
-            resolved_viewport_relative_length: std::ptr::null_mut(),
-            zoom: 1.0,
+            ..Default::default()
         }
     }
 
@@ -2003,16 +1994,9 @@ impl RetainedState {
                 & FONT_METRICS_DEPEND_ON_VIEWPORT_METRICS
                 != 0,
             root_font_metrics_depend_on_viewport_metrics: inputs.root_font_metrics_depend_on_viewport_metrics,
-            has_container_width_basis: false,
-            has_container_height_basis: false,
-            container_width_basis: 0.0,
-            container_height_basis: 0.0,
-            container_width_basis_depends_on_viewport_metrics: false,
-            container_height_basis_depends_on_viewport_metrics: false,
             subject_inline_axis_is_horizontal: parent_view.payloads.inherited_bits().writing_mode()
                 == crate::css::css_enums::writing_mode::HORIZONTAL_TB,
-            resolved_viewport_relative_length: std::ptr::null_mut(),
-            zoom: 1.0,
+            ..Default::default()
         })
     }
 }
