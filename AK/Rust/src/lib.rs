@@ -42,7 +42,7 @@ pub use row_block::{RowBlock, RowBlockFull, RowList};
 pub use scope_guard::ScopeGuard;
 pub use slice::{Span, SpanMut, slice_from_raw_parts, slice_from_raw_parts_mut};
 pub use string_conversions::{UnsignedInteger, parse_ascii_digits};
-pub use utf16_view::Utf16View;
+pub use utf16_view::{Utf16View, utf16_eq_ignore_ascii_case};
 pub use word_chunk::WordChunk;
 pub use zone::{Zone, ZoneVec, ZoneVecIntoIter};
 pub use zone_bit_set::ZoneBitSet;

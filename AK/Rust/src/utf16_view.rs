@@ -93,6 +93,11 @@ impl<'a> Utf16View<'a> {
     }
 }
 
+/// Whether `code_units` equals `ascii`, which must be ASCII, in any mix of ASCII upper and lower case.
+pub fn utf16_eq_ignore_ascii_case(code_units: &[u16], ascii: &str) -> bool {
+    Utf16View::Utf16(code_units).eq_ignore_ascii_case(ascii)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
