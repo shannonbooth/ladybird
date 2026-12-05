@@ -7000,12 +7000,10 @@ pub(crate) fn rust_build_surround_group(
 ///
 /// The returned payload carries one reference for the caller; fresh payloads
 /// start at one, and shared payloads are retained.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn rust_build_box_group(group_index: usize, built: BoxValues, parent: GroupShares<'_>) -> *const c_void {
     share_or_publish_group_payload::<BoxValues>(group_index, built, parent)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn rust_build_grid_group(group_index: usize, built: GridValues, parent: GroupShares<'_>) -> *const c_void {
     share_or_publish_group_payload::<GridValues>(group_index, built, parent)
 }

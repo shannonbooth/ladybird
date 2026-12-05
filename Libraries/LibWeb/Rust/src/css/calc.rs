@@ -856,7 +856,6 @@ impl CalcNode {
 }
 
 #[cfg(test)]
-#[allow(clippy::arc_with_non_send_sync)]
 mod tests {
     use super::*;
 
@@ -1220,17 +1219,10 @@ impl Drop for CalcNodeHandle {
     }
 }
 
-// NB: Calculation trees hold retained C++ style value references, which are
-//     main-thread-only until the shells become atomically refcounted, the same
-//     contract the style group payload callbacks follow; the trees are only
-//     built and dropped on the main thread today.
-#[allow(clippy::arc_with_non_send_sync)]
 fn handle(node: CalcNode) -> *const CalcNode {
     Arc::into_raw(Arc::new(node))
 }
 
-// NB: Same main-thread-only contract as `handle` above.
-#[allow(clippy::arc_with_non_send_sync)]
 fn shared(node: CalcNode) -> Arc<CalcNode> {
     Arc::new(node)
 }
@@ -2638,8 +2630,6 @@ pub(crate) fn length_percentage_calculated_style_value(
 ///
 /// # Safety
 /// `anchor` must point at live anchor() or anchor-size() style value data.
-// NB: Same main-thread-only contract as `handle` above.
-#[allow(clippy::arc_with_non_send_sync)]
 pub(crate) unsafe fn create_anchor_function_calculated(
     anchor: *const crate::css::style_value::StyleValueData,
 ) -> StyleValueArc {
@@ -2740,7 +2730,6 @@ pub(crate) struct PreparedExternalResolutions {
 
 /// Resolves the external leaves of a calculation from a resolution context's length context
 /// and element facts. anchor() is left to layout, which resolves it itself.
-#[allow(clippy::arc_with_non_send_sync)]
 fn prepare_external_resolutions(root: &CalcNode, context: &FfiCalcResolutionContext) -> PreparedExternalResolutions {
     use crate::css::style_value::StyleValueData;
     let mut resolutions = Vec::new();
@@ -4349,7 +4338,6 @@ pub(crate) fn absolutize_anchor_function(
 /// resolve from the immutable context, and fixed random sharing resolves without external state.
 /// Relative-color channel keywords remain unresolved, and element-cached random sharing resolves
 /// from the supplied snapshots. Other unavailable external state declines.
-#[allow(clippy::arc_with_non_send_sync)]
 pub(crate) fn absolutize_calculation_value(
     value: &crate::css::style_value::StyleValueData,
     length_context: &crate::css::style_compute::FfiLengthResolutionContext,
@@ -4554,7 +4542,6 @@ fn computed_calculation_from_simplified(
 /// of them has no fallback value.
 /// https://drafts.csswg.org/css-anchor-position-1/#anchor-size-resolution
 /// If no fallback value is specified, it makes the declaration referencing it invalid at computed-value time.
-#[allow(clippy::arc_with_non_send_sync)]
 pub(crate) fn substitute_unresolvable_anchor_functions(
     value: &crate::css::style_value::StyleValueData,
 ) -> Option<Option<RetainedStyleValueData>> {
@@ -4649,7 +4636,6 @@ pub(crate) fn style_value_with_unresolvable_anchor_functions(
 }
 
 /// A calculation leaf for a length-percentage style value, or None for other kinds.
-#[allow(clippy::arc_with_non_send_sync)]
 fn length_percentage_calc_node(value: &crate::css::style_value::StyleValueData) -> Option<Arc<CalcNode>> {
     use crate::css::style_value::StyleValueData;
     match value {
@@ -4669,7 +4655,6 @@ fn length_percentage_calc_node(value: &crate::css::style_value::StyleValueData) 
 /// Builds the unsimplified 100%-minus-values calculation the basic-shape lowering uses,
 /// wrapped as a length-percentage calculated value; the caller absolutizes (and thereby
 /// simplifies) it. None when a value kind cannot become a calculation leaf.
-#[allow(clippy::arc_with_non_send_sync)]
 pub(crate) fn one_hundred_percent_minus_value(
     values: &[&crate::css::style_value::StyleValueData],
 ) -> Option<crate::css::style_value::StyleValueData> {
@@ -4689,7 +4674,6 @@ pub(crate) fn one_hundred_percent_minus_value(
 /// Builds the flipped right/bottom position edge offset: 100% minus the offset, simplified
 /// with percentages resolving as lengths, always wrapped as a calculation like the C++
 /// keyword resolution. None when the offset kind cannot become a calculation leaf.
-#[allow(clippy::arc_with_non_send_sync)]
 pub(crate) fn flipped_edge_offset(
     offset: &crate::css::style_value::StyleValueData,
 ) -> Option<crate::css::style_value::StyleValueData> {

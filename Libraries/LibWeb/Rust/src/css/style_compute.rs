@@ -1768,7 +1768,6 @@ pub(crate) fn font_family_is_monospace(value: &StyleValueData) -> bool {
 /// deduplicate by tag with the later occurrence taking precedence, then sort
 /// the survivors ascending by tag.
 /// https://drafts.csswg.org/css-fonts/#font-feature-settings-prop
-#[allow(clippy::arc_with_non_send_sync)]
 fn compute_font_feature_tag_value_list(value: &StyleValueData) -> StyleValueArc {
     let StyleValueData::ValueList {
         values,
@@ -1922,7 +1921,6 @@ fn position_area_span_all_remap(block_keyword: u16, inline_keyword: u16) -> Opti
 }
 
 // https://drafts.csswg.org/css-anchor-position/#position-area-computed
-#[allow(clippy::arc_with_non_send_sync)]
 fn compute_position_area(value: &StyleValueData) -> Option<StyleValueArc> {
     // The computed value of a <position-area> value is the two keywords indicating the selected tracks in each axis,
     // with the long (block-start) and short (start) logical keywords treated as equivalent. It serializes in the order
@@ -1972,7 +1970,6 @@ fn compute_position_area(value: &StyleValueData) -> Option<StyleValueArc> {
 
 /// The computed dash list, with each number converted to the length it measures in user units.
 /// None when the list holds no numbers, so an unchanged list keeps its identity.
-#[allow(clippy::arc_with_non_send_sync)]
 fn stroke_dasharray_numbers_as_lengths(value: &StyleValueData) -> Option<StyleValueArc> {
     let StyleValueData::ValueList {
         values,
@@ -2009,7 +2006,6 @@ fn stroke_dasharray_numbers_as_lengths(value: &StyleValueData) -> Option<StyleVa
 }
 
 /// The computed two-value list for a `border-spacing` member used for both axes.
-#[allow(clippy::arc_with_non_send_sync)]
 fn border_spacing_pair(single: StyleValueData) -> StyleValueArc {
     let single = RetainedStyleValueData::from_arc(StyleValueArc::new(single));
     StyleValueArc::new(StyleValueData::ValueList {
@@ -2022,7 +2018,6 @@ fn border_spacing_pair(single: StyleValueData) -> StyleValueArc {
 /// https://drafts.csswg.org/css-borders-4/#border-shape-geometry-box
 /// The computed value of a border-shape leaves out the reference boxes that are the defaults, and keeps one of two
 /// shapes that are the same against the same box. Returns `None` when the value is already canonical.
-#[allow(clippy::arc_with_non_send_sync)]
 fn canonicalize_border_shape(value: &StyleValueData) -> Option<StyleValueArc> {
     let StyleValueData::ValueList { values, .. } = value else {
         return None;
@@ -2072,7 +2067,6 @@ fn canonicalize_border_shape(value: &StyleValueData) -> Option<StyleValueArc> {
 /// https://drafts.csswg.org/scroll-animations-1/#animation-range-start
 /// A computed range edge leaves out the progress after a range name when it is the default for the edge: 0% for a
 /// start, 100% for an end. Returns `None` when the value is already canonical.
-#[allow(clippy::arc_with_non_send_sync)]
 fn canonicalize_animation_range(value: &StyleValueData, default_offset: f64) -> Option<StyleValueArc> {
     // A calculation that resolves to the default percentage, with no length part, is left out too.
     let is_percentage_of = |offset: &StyleValueData, percentage: f64| match offset {
@@ -2127,7 +2121,6 @@ fn canonicalize_animation_range(value: &StyleValueData, default_offset: f64) -> 
 /// https://drafts.csswg.org/motion-1/#offset-rotate-property
 /// Computed value: computed <angle> value, optionally preceded by auto
 /// Returns `None` when the value is already canonical.
-#[allow(clippy::arc_with_non_send_sync)]
 fn canonicalize_offset_rotate(value: &StyleValueData) -> Option<StyleValueArc> {
     // NB: The C++ AngleUnit for degrees.
     const DEGREES: u8 = 0;
@@ -2168,7 +2161,6 @@ fn canonicalize_offset_rotate(value: &StyleValueData) -> Option<StyleValueArc> {
 }
 
 // https://drafts.csswg.org/css-contain-2/#contain-property
-#[allow(clippy::arc_with_non_send_sync)]
 fn collapse_containment_list(value: &StyleValueData) -> Option<StyleValueArc> {
     let StyleValueData::ValueList { values, .. } = value else {
         return None;
@@ -2675,7 +2667,6 @@ fn property_has_dedicated_compute_rule(property_id: u16) -> bool {
 /// Repeats a coordinated list to the background layer count. The outer option
 /// rejects non-list or empty values, while the inner option preserves the
 /// original allocation when its length already matches.
-#[allow(clippy::arc_with_non_send_sync)]
 fn repeat_style_value_list_to_n_elements(value: &StyleValueData, count: usize) -> Option<Option<StyleValueArc>> {
     let StyleValueData::ValueList { values, separator, .. } = value else {
         return None;
@@ -2699,7 +2690,6 @@ fn repeat_style_value_list_to_n_elements(value: &StyleValueData, count: usize) -
 
 /// https://drafts.csswg.org/css-animations-1/#animation-name
 /// list, each item either a case-sensitive css identifier or the keyword none
-#[allow(clippy::arc_with_non_send_sync)]
 fn compute_animation_name(value: &StyleValueData) -> Option<StyleValueArc> {
     let StyleValueData::ValueList { values, .. } = value else {
         return None;
@@ -2736,7 +2726,6 @@ fn compute_animation_name(value: &StyleValueData) -> Option<StyleValueArc> {
 /// https://drafts.csswg.org/css-transforms/#transform-origin-property
 /// top and left compute to 0%, center computes to 50%, and bottom and right
 /// compute to 100%. A None return means the value is already computed.
-#[allow(clippy::arc_with_non_send_sync)]
 fn compute_transform_origin(value: &StyleValueData) -> Option<StyleValueArc> {
     let StyleValueData::ValueList {
         values,
@@ -3057,7 +3046,6 @@ fn clear_longhand_bit(words: &mut [u64], property_id: u16) {
     words[index / 64] &= !(1 << (index % 64));
 }
 
-#[allow(clippy::arc_with_non_send_sync)]
 fn retained_new(value: StyleValueData) -> RetainedStyleValueData {
     RetainedStyleValueData::from_arc(StyleValueArc::new(value))
 }
