@@ -40,6 +40,7 @@ pub mod heap;
 pub mod helpers;
 pub mod interpreter;
 pub mod jit;
+pub mod marked_values;
 pub mod memory;
 pub mod ranges;
 #[cfg(wasm_suspendable_calls)]
@@ -56,6 +57,7 @@ use crate::abi::{
 use crate::module::{DataMode, ElementItems, ElementMode, ExternalKind, ImportDescription, Module};
 use crate::types::{FuncType, GlobalType, HeapType, RefType, TableType, TypeCanonicalizer, ValType};
 use ak::waiter_list::AgentWaiter;
+pub use marked_values::MarkedValues;
 use memory::MemoryInstance;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -243,7 +245,7 @@ pub struct TagInstance {
 /// What a call of a host function comes to.
 pub enum HostOutcome {
     /// The function's results, in the function type's order.
-    Return(Vec<Value>),
+    Return(MarkedValues),
     /// The call into WebAssembly that called the function is to be suspended. The function's results are what the call
     /// is resumed with (see `Store::resume()`). Only a function that `Store::can_suspend()` is true for may ask.
     Suspend,
@@ -264,7 +266,7 @@ pub trait HostFunction {
     }
 }
 
-impl<F: Fn(&mut Store, &[Value]) -> Result<Vec<Value>, Trap>> HostFunction for F {
+impl<F: Fn(&mut Store, &[Value]) -> Result<MarkedValues, Trap>> HostFunction for F {
     fn call(&self, store: &mut Store, arguments: &[Value]) -> Result<HostOutcome, Trap> {
         self(store, arguments).map(HostOutcome::Return)
     }
@@ -1203,9 +1205,10 @@ impl Store {
     }
 
     /// The values an exception carries, one for each parameter of its tag's type.
-    pub fn exception_values(&self, reference: u64) -> Vec<Value> {
+    pub fn exception_values(&self, reference: u64) -> MarkedValues {
         let exception = self.exception(reference);
-        Value::from_operand_slots(&self.tag(exception.tag).ty.params, exception.payload)
+        let types = &self.tag(exception.tag).ty.params;
+        MarkedValues::of_types(self, &Value::from_operand_slots(types, exception.payload), types)
     }
 
     /// The tag of a tag identity, which is the tag's handle.
@@ -1241,7 +1244,7 @@ impl Store {
         Some(unsafe { FunctionAddress::from_ptr(reference as *const FunctionInstance) })
     }
 
-    pub fn invoke(&mut self, address: FunctionAddress, arguments: &[Value]) -> Result<Vec<Value>, Trap> {
+    pub fn invoke(&mut self, address: FunctionAddress, arguments: &[Value]) -> Result<MarkedValues, Trap> {
         self.check_arguments(address, arguments)?;
         let function = self.function(address);
         if let FunctionKind::Host(_) = function.kind {
@@ -1250,9 +1253,11 @@ impl Store {
         let argument_slots = Value::operand_slots_of(arguments);
         let mut result_slots = vec![0u64; function.header.result_slots as usize];
         self.invoke_slots(address, &argument_slots, &mut result_slots)?;
-        Ok(Value::from_operand_slots(
-            &self.function(address).ty.results,
-            &result_slots,
+        let types = &self.function(address).ty.results;
+        Ok(MarkedValues::of_types(
+            self,
+            &Value::from_operand_slots(types, &result_slots),
+            types,
         ))
     }
 
@@ -1314,7 +1319,7 @@ impl Store {
         Ok(())
     }
 
-    fn call_host(&mut self, address: FunctionAddress, arguments: &[Value]) -> Result<Vec<Value>, Trap> {
+    fn call_host(&mut self, address: FunctionAddress, arguments: &[Value]) -> Result<MarkedValues, Trap> {
         let outcome = self.call_host_function(address, arguments);
         self.finish_host_call(address, outcome)
     }
@@ -1362,7 +1367,7 @@ impl Store {
         &mut self,
         address: FunctionAddress,
         outcome: Result<HostOutcome, Trap>,
-    ) -> Result<Vec<Value>, Trap> {
+    ) -> Result<MarkedValues, Trap> {
         let values = match outcome? {
             HostOutcome::Return(values) => values,
             HostOutcome::Suspend => self.suspend()?,
