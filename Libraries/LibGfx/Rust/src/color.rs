@@ -185,3 +185,15 @@ fn srgb_to_hsv(r: f32, g: f32, b: f32) -> (f32, f32, f32) {
     let saturation = if max != 0.0 { chroma / max } else { 0.0 };
     (hue, saturation, max)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Color;
+
+    #[test]
+    fn from_hsv() {
+        assert_eq!(Color::from_hsv(0.0, 0.0, 0.0), Color::from_rgb(0, 0, 0));
+        assert_eq!(Color::from_hsv(0.0, 0.0, 1.0), Color::from_rgb(255, 255, 255));
+        assert_eq!(Color::from_hsv(120.0, 1.0, 1.0), Color::from_rgb(0, 255, 0));
+    }
+}

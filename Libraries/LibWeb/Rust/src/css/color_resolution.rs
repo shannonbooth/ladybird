@@ -121,42 +121,6 @@ impl Rgba {
         }
     }
 
-    /// Port of Gfx::Color::from_hsv(). The input ranges are the ones the C++ code VERIFYs.
-    /// Gfx::hsv_to_srgb() computes in f64 but stores through f32 components, and the result
-    /// rounds without clamping (the input ranges keep every product inside 0..=255).
-    pub(crate) fn from_hsv(hue: f64, saturation: f64, value: f64) -> Self {
-        debug_assert!((0.0..360.0).contains(&hue));
-        debug_assert!((0.0..=1.0).contains(&saturation));
-        debug_assert!((0.0..=1.0).contains(&value));
-
-        let hue = f64::from(hue as f32);
-        let saturation = f64::from(saturation as f32);
-        let value = f64::from(value as f32);
-
-        let high = ((hue / 60.0) as i32) % 6;
-        let f = hue / 60.0 - f64::from(high);
-        let c1 = value * (1.0 - saturation);
-        let c2 = value * (1.0 - saturation * f);
-        let c3 = value * (1.0 - saturation * (1.0 - f));
-
-        let (r, g, b) = match high {
-            0 => (value, c3, c1),
-            1 => (c2, value, c1),
-            2 => (c1, value, c3),
-            3 => (c1, c2, value),
-            4 => (c3, c1, value),
-            5 => (value, c1, c2),
-            _ => (0.0, 0.0, 0.0),
-        };
-
-        Self {
-            r: (r as f32 * 255.0).round() as u8,
-            g: (g as f32 * 255.0).round() as u8,
-            b: (b as f32 * 255.0).round() as u8,
-            a: 255,
-        }
-    }
-
     /// Port of Gfx::srgb_to_color().
     #[cfg(test)]
     pub(crate) fn from_srgb(r: f32, g: f32, b: f32, alpha: f32) -> Self {
@@ -977,7 +941,8 @@ fn construct_color(color_type: u8, c1: f64, c2: f64, c3: f64, alpha: f64) -> Opt
             }
             let value = 1.0 - blackness;
             let saturation = 1.0 - (whiteness / value);
-            Rgba::from_hsv(c1, f64::from(saturation), f64::from(value)).with_opacity(alpha)
+            let color = libgfx_rust::color::Color::from_hsv(c1, f64::from(saturation), f64::from(value));
+            Rgba::from_packed(color.0).with_opacity(alpha)
         }
         ct::LAB => Rgba::from_lab(c1.clamp(0.0, 100.0) as f32, c2 as f32, c3 as f32, alpha as f32),
         ct::OKLAB => Rgba::from_oklab(c1.clamp(0.0, 1.0) as f32, c2 as f32, c3 as f32, alpha as f32),
@@ -2180,13 +2145,6 @@ mod tests {
         );
         // Saturation and lightness clamp before conversion.
         assert_eq!(Rgba::from_hsla(0.0, 2.0, 1.5, 1.0), Rgba::WHITE);
-    }
-
-    #[test]
-    fn hsv_matches_gfx_color() {
-        assert_eq!(Rgba::from_hsv(0.0, 0.0, 0.0), Rgba::BLACK);
-        assert_eq!(Rgba::from_hsv(0.0, 0.0, 1.0), Rgba::WHITE);
-        assert_eq!(Rgba::from_hsv(120.0, 1.0, 1.0), rgb(0, 255, 0));
     }
 
     #[test]
