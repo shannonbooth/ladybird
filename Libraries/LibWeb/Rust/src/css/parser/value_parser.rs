@@ -2158,9 +2158,7 @@ fn parse_paint_property(context: &ParseContext, property: u16, values: &[Compone
         .and_then(keyword_from_ascii_case_insensitive)
         .is_some_and(|keyword| keyword == keyword::NONE)
     {
-        let keyword =
-            keyword_from_ascii_case_insensitive(single_non_whitespace_value(values).unwrap().ident().unwrap()).unwrap();
-        return ParseOutcome::Parsed(shared_style_value(StyleValueData::Keyword { keyword }));
+        return ParseOutcome::Parsed(shared_style_value(StyleValueData::Keyword { keyword: keyword::NONE }));
     }
     let mut stream = TokenStream::new(values);
     if let Some(color) = parse_color_value(context, property, &mut stream, false) {

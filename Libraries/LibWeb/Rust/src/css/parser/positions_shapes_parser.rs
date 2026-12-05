@@ -1331,10 +1331,11 @@ fn parse_shape(context: &ParseContext, property: u16, arguments: &[ComponentValu
 }
 
 fn shape_box(value: &ComponentValue) -> Option<StyleValueData> {
-    let parsed_keyword = keyword_from_ascii_case_insensitive(value.ident()?)?;
+    let ident = value.ident()?;
+    let parsed_keyword = keyword_from_ascii_case_insensitive(ident)?;
     ["content-box", "padding-box", "border-box", "margin-box"]
         .iter()
-        .any(|accepted| utf16_eq_ignore_ascii_case(value.ident().unwrap(), accepted))
+        .any(|accepted| utf16_eq_ignore_ascii_case(ident, accepted))
         .then_some(StyleValueData::Keyword {
             keyword: parsed_keyword,
         })

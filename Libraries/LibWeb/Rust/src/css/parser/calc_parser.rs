@@ -355,16 +355,14 @@ pub(crate) fn parse_a_calc_function_node(
 
     let mut progress_no_clamp = false;
     let mut function_values = values;
-    if function == MathFunction::Progress {
-        let first_non_whitespace = values.iter().position(|value| !value.is_whitespace());
-        if first_non_whitespace.is_some_and(|index| {
-            values[index]
-                .ident()
-                .is_some_and(|ident| utf16_eq_ignore_ascii_case(ident, "no-clamp"))
-        }) {
-            progress_no_clamp = true;
-            function_values = &values[first_non_whitespace.unwrap() + 1..];
-        }
+    if function == MathFunction::Progress
+        && let Some(index) = values.iter().position(|value| !value.is_whitespace())
+        && values[index]
+            .ident()
+            .is_some_and(|ident| utf16_eq_ignore_ascii_case(ident, "no-clamp"))
+    {
+        progress_no_clamp = true;
+        function_values = &values[index + 1..];
     }
     let arguments = split_arguments(function_values);
     let root = match function {
