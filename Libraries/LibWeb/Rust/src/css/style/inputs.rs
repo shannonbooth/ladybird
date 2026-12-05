@@ -1822,7 +1822,6 @@ impl StyleEngine {
         font_lists: &[u64],
     ) {
         use crate::css::computed_value_types::FontValues;
-        use crate::css::custom_properties::Utf16SliceExt;
         use crate::css::style_value::StyleValueData;
         use crate::css::table_group_builder::group_index;
 
@@ -1843,7 +1842,12 @@ impl StyleEngine {
                     StyleValueData::CustomIdent { custom_ident } => custom_ident.units(),
                     _ => return false,
                 };
-                families().any(|family| name.eq_ignore_ascii_case_utf16(family))
+                families().any(|family| {
+                    crate::dom::strings::equals_ignoring_ascii_case(
+                        ak::Utf16StringUnits::Utf16(name),
+                        ak::Utf16StringUnits::Utf16(family),
+                    )
+                })
             })
         };
         let mut answers = HashMap::<*const FontValues, bool>::default();

@@ -26,6 +26,7 @@ use crate::css::style_value::{
 use crate::css::style_value::{
     ColorBase, RetainedNumericRangeList, RetainedStyleValueData, RetainedStyleValueDataList, StyleValueData,
 };
+use ak::Utf16View;
 use ak::utf16_eq_ignore_ascii_case;
 
 use super::value_parser::{ParseContext, context_allows_random_functions};
@@ -149,13 +150,6 @@ fn trim_css_whitespace(mut input: TokenizerInput<'_>) -> TokenizerInput<'_> {
     input
 }
 
-fn input_equals_ascii_case_insensitive(input: TokenizerInput<'_>, expected: &[u8]) -> bool {
-    input.len() == expected.len()
-        && (0..input.len()).zip(expected).all(|(index, &right)| {
-            u8::try_from(input.code_unit_at(index)).is_ok_and(|left| left.eq_ignore_ascii_case(&right))
-        })
-}
-
 fn parse_fast_number(input: TokenizerInput<'_>) -> Option<f64> {
     // NB: FastColorParsing.cpp used AK::parse_number<double>() after validating the
     // CSS number syntax. Keep short numbers on the stack and let longer inputs use
@@ -249,9 +243,9 @@ fn fast_color_byte(value: f64, is_percentage: bool) -> u8 {
 }
 
 fn parse_fast_legacy_rgb_color(input: TokenizerInput<'_>) -> Option<[u8; 4]> {
-    let function_name_length = if input.len() >= 4 && input_equals_ascii_case_insensitive(input.slice(0..4), b"rgb(") {
+    let function_name_length = if input.len() >= 4 && Utf16View::from(input.slice(0..4)).eq_ignore_ascii_case("rgb(") {
         4
-    } else if input.len() >= 5 && input_equals_ascii_case_insensitive(input.slice(0..5), b"rgba(") {
+    } else if input.len() >= 5 && Utf16View::from(input.slice(0..5)).eq_ignore_ascii_case("rgba(") {
         5
     } else {
         return None;
@@ -323,7 +317,7 @@ pub(crate) fn parse_simple_color(input: TokenizerInput<'_>) -> Option<[u8; 4]> {
         }
         return parse_hex_color(&utf16_digits[..digits.len()]);
     }
-    if input_equals_ascii_case_insensitive(input, b"transparent") {
+    if Utf16View::from(input).eq_ignore_ascii_case("transparent") {
         return Some([0, 0, 0, 0]);
     }
     if let Some(color) = parse_fast_legacy_rgb_color(input) {

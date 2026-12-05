@@ -20,7 +20,7 @@ use std::sync::{Arc, Weak};
 use crate::css::thin_slice::ThinSlice;
 use smallvec::SmallVec;
 
-use ak::{ScopeGuard, Utf16FlyString};
+use ak::{ScopeGuard, Utf16FlyString, Utf16StringUnits, utf16_eq_ignore_ascii_case};
 
 use crate::css::calc::CanonicalNumericType;
 use crate::css::cascaded_properties::parse_substituted_value;
@@ -51,6 +51,7 @@ use crate::css::serialize::{
 use crate::css::style_value::RetainedString;
 use crate::css::style_value::RetainedStyleValueData;
 use crate::css::style_value::StyleValueData;
+use crate::dom::strings::equals_ignoring_ascii_case;
 use crate::fast_hash::FastMap;
 
 include!(concat!(env!("OUT_DIR"), "/environment_variables_generated.rs"));
@@ -58,42 +59,11 @@ include!(concat!(env!("OUT_DIR"), "/environment_variables_generated.rs"));
 pub(crate) fn environment_variable_is_known(name: &[u16]) -> bool {
     ENVIRONMENT_VARIABLES
         .iter()
-        .any(|(known_name, _, _)| name.eq_ignore_ascii_case(known_name))
+        .any(|(known_name, _, _)| utf16_eq_ignore_ascii_case(name, known_name))
 }
 // Keep these structural-sharing limits aligned with CustomPropertyData.cpp.
 const MAX_ANCESTOR_COUNT: u8 = 32;
 const ABSORB_THRESHOLD: usize = 8;
-
-pub(crate) trait Utf16SliceExt {
-    fn eq_ignore_ascii_case(&self, expected: &str) -> bool;
-    fn eq_ignore_ascii_case_utf16(&self, expected: &[u16]) -> bool;
-    fn starts_with_ascii(&self, expected: &str) -> bool;
-}
-
-impl Utf16SliceExt for [u16] {
-    fn eq_ignore_ascii_case(&self, expected: &str) -> bool {
-        ak::utf16_eq_ignore_ascii_case(self, expected)
-    }
-
-    fn starts_with_ascii(&self, expected: &str) -> bool {
-        self.len() >= expected.len()
-            && self[..expected.len()]
-                .iter()
-                .zip(expected.bytes())
-                .all(|(&left, right)| left == u16::from(right))
-    }
-
-    fn eq_ignore_ascii_case_utf16(&self, expected: &[u16]) -> bool {
-        self.len() == expected.len()
-            && self.iter().zip(expected).all(|(&left, &right)| {
-                left == right
-                    || u8::try_from(left)
-                        .ok()
-                        .zip(u8::try_from(right).ok())
-                        .is_some_and(|(left, right)| left.eq_ignore_ascii_case(&right))
-            })
-    }
-}
 
 #[repr(C)]
 pub struct FfiCustomPropertyStoreEntry {
@@ -1428,11 +1398,11 @@ pub(crate) fn single_css_wide_keyword(tokens: &[ComponentValue]) -> Option<&[u16
         return None;
     };
     let keyword = value.ident()?;
-    (keyword.eq_ignore_ascii_case("inherit")
-        || keyword.eq_ignore_ascii_case("initial")
-        || keyword.eq_ignore_ascii_case("unset")
-        || keyword.eq_ignore_ascii_case("revert")
-        || keyword.eq_ignore_ascii_case("revert-layer"))
+    (utf16_eq_ignore_ascii_case(keyword, "inherit")
+        || utf16_eq_ignore_ascii_case(keyword, "initial")
+        || utf16_eq_ignore_ascii_case(keyword, "unset")
+        || utf16_eq_ignore_ascii_case(keyword, "revert")
+        || utf16_eq_ignore_ascii_case(keyword, "revert-layer"))
     .then_some(keyword)
 }
 
@@ -1834,7 +1804,7 @@ fn resolve_css_wide_keyword(
 ) -> TokenResolution {
     let registration = registry.and_then(|registry| registry.registrations.get(name));
     // Mirror StyleComputer::resolve_css_wide_keyword_for_custom_property().
-    if keyword.eq_ignore_ascii_case("initial") {
+    if utf16_eq_ignore_ascii_case(keyword, "initial") {
         return registration
             .and_then(|registration| registration.initial_source.as_ref())
             .map(RetainedString::units)
@@ -1842,10 +1812,10 @@ fn resolve_css_wide_keyword(
     }
     // FIXME: Roll `revert` and `revert-layer` back to a declaration of the custom property from a lower cascade layer
     //        or origin when there is one, instead of treating them as `unset`.
-    let is_unset = keyword.eq_ignore_ascii_case("unset")
-        || keyword.eq_ignore_ascii_case("revert")
-        || keyword.eq_ignore_ascii_case("revert-layer");
-    if keyword.eq_ignore_ascii_case("inherit")
+    let is_unset = utf16_eq_ignore_ascii_case(keyword, "unset")
+        || utf16_eq_ignore_ascii_case(keyword, "revert")
+        || utf16_eq_ignore_ascii_case(keyword, "revert-layer");
+    if utf16_eq_ignore_ascii_case(keyword, "inherit")
         || is_unset && registration.is_none_or(|registration| registration.inherits)
     {
         let inheritance_store = match lookup {
@@ -1929,12 +1899,12 @@ fn resolve_function_local_property(
         && let TokenResolution::Resolved(tokens) = &result
         && let Some(keyword) = single_css_wide_keyword(tokens)
     {
-        if keyword.eq_ignore_ascii_case("initial") {
+        if utf16_eq_ignore_ascii_case(keyword, "initial") {
             return registration
                 .initial_tokens
                 .map_or(TokenResolution::Invalid, TokenResolution::Resolved);
         }
-        if keyword.eq_ignore_ascii_case("inherit") {
+        if utf16_eq_ignore_ascii_case(keyword, "inherit") {
             let local_scope = context
                 .function_local_scopes
                 .pop()
@@ -2155,7 +2125,9 @@ fn replace_var_function(
         TokenResolution::NotHandled => return TokenResolution::NotHandled,
     };
     let name = match trim_whitespace(&substituted_first) {
-        [value] => value.ident_string().filter(|name| name.starts_with_ascii("--")),
+        [value] => value
+            .ident_string()
+            .filter(|name| name.starts_with(&[u16::from(b'-'); 2])),
         _ => None,
     };
     if let Some(name) = name {
@@ -2190,7 +2162,9 @@ fn replace_inherit_function(
         TokenResolution::NotHandled => return TokenResolution::NotHandled,
     };
     let name = match trim_whitespace(&substituted_first) {
-        [value] => value.ident_string().filter(|name| name.starts_with_ascii("--")),
+        [value] => value
+            .ident_string()
+            .filter(|name| name.starts_with(&[u16::from(b'-'); 2])),
         _ => None,
     };
     if let Some(name) = name {
@@ -2268,7 +2242,7 @@ fn replace_env_function(
 
     let variable = ENVIRONMENT_VARIABLES
         .iter()
-        .find(|(known_name, _, _)| name.eq_ignore_ascii_case(known_name));
+        .find(|(known_name, _, _)| utf16_eq_ignore_ascii_case(name, known_name));
     if let Some((_, dimension_count, value_type)) = variable
         && *dimension_count == indices.len()
     {
@@ -2318,7 +2292,7 @@ fn parse_boolean_expression<'a>(
     if tokens
         .first()
         .and_then(ComponentValue::ident)
-        .is_some_and(|keyword| keyword.eq_ignore_ascii_case("not"))
+        .is_some_and(|keyword| utf16_eq_ignore_ascii_case(keyword, "not"))
     {
         return Some(ParsedBooleanExpression::Not(Box::new(parse_boolean_group(
             &tokens[1..],
@@ -2331,8 +2305,8 @@ fn parse_boolean_expression<'a>(
     let mut group_start = 0;
     for (index, token) in tokens.iter().enumerate() {
         let current = match token.ident() {
-            Some(keyword) if keyword.eq_ignore_ascii_case("and") => Some(true),
-            Some(keyword) if keyword.eq_ignore_ascii_case("or") => Some(false),
+            Some(keyword) if utf16_eq_ignore_ascii_case(keyword, "and") => Some(true),
+            Some(keyword) if utf16_eq_ignore_ascii_case(keyword, "or") => Some(false),
             _ => None,
         };
         if let Some(current) = current {
@@ -2692,7 +2666,7 @@ fn evaluate_named_style_feature(
     context: &mut ASFResolutionContext,
     recursion_depth: u32,
 ) -> ConditionEvaluation {
-    if !name.starts_with_ascii("--") {
+    if !name.starts_with(&[u16::from(b'-'); 2]) {
         return ConditionEvaluation::Match(false);
     }
 
@@ -2734,11 +2708,12 @@ fn evaluate_named_style_feature(
     let query = trim_whitespace(query);
 
     if let Some(keyword) = single_css_wide_keyword(query) {
-        if keyword.eq_ignore_ascii_case("revert") || keyword.eq_ignore_ascii_case("revert-layer") {
+        if utf16_eq_ignore_ascii_case(keyword, "revert") || utf16_eq_ignore_ascii_case(keyword, "revert-layer") {
             return ConditionEvaluation::Match(false);
         }
-        let expected = if keyword.eq_ignore_ascii_case("initial")
-            || keyword.eq_ignore_ascii_case("unset") && registration.is_some_and(|registration| !registration.inherits)
+        let expected = if utf16_eq_ignore_ascii_case(keyword, "initial")
+            || utf16_eq_ignore_ascii_case(keyword, "unset")
+                && registration.is_some_and(|registration| !registration.inherits)
         {
             local_registration
                 .as_ref()
@@ -2830,7 +2805,7 @@ pub(crate) fn evaluate_retained_container_style_feature(
         StyleFeature::Boolean(name) => evaluate_named_style_feature(store, registry, name, None, &mut context, 0),
         // The value is computed with respect to the query container, as the property it is compared with was.
         StyleFeature::Plain { name, value, .. }
-            if name.starts_with_ascii("--") && contains_arbitrary_substitution_function(value) =>
+            if name.starts_with(&[u16::from(b'-'); 2]) && contains_arbitrary_substitution_function(value) =>
         {
             match substitute_tokens(store, registry, value.as_slice(), &mut context, 0) {
                 TokenResolution::Resolved(query) => {
@@ -2886,7 +2861,7 @@ fn validate_if_test(tokens: &[ComponentValue]) -> bool {
     let Some((name, values)) = test.function() else {
         return false;
     };
-    if name.eq_ignore_ascii_case("style") {
+    if utf16_eq_ignore_ascii_case(name, "style") {
         return parse_boolean_expression(values, &mut validate_style_feature).is_some();
     }
     true
@@ -2899,7 +2874,7 @@ fn evaluate_if_condition(
     context: &mut ASFResolutionContext,
     recursion_depth: u32,
 ) -> ConditionEvaluation {
-    if matches!(trim_whitespace(tokens), [value] if value.ident().is_some_and(|keyword| keyword.eq_ignore_ascii_case("else")))
+    if matches!(trim_whitespace(tokens), [value] if value.ident().is_some_and(|keyword| utf16_eq_ignore_ascii_case(keyword, "else")))
     {
         return ConditionEvaluation::Match(true);
     }
@@ -2909,10 +2884,10 @@ fn evaluate_if_condition(
     evaluate_parsed_boolean_expression(&expression, &mut |test| {
         let test = trim_whitespace(test);
         let (name, values) = test[0].function().expect("validated if condition test");
-        if name.eq_ignore_ascii_case("style") {
+        if utf16_eq_ignore_ascii_case(name, "style") {
             return evaluate_style_query(store, registry, values, context, recursion_depth + 1);
         }
-        if name.eq_ignore_ascii_case("media") {
+        if utf16_eq_ignore_ascii_case(name, "media") {
             let Some(environment) = context.media_environment else {
                 return ConditionEvaluation::NotHandled;
             };
@@ -2923,7 +2898,7 @@ fn evaluate_if_condition(
                 None => ConditionEvaluation::Invalid,
             };
         }
-        if name.eq_ignore_ascii_case("supports") {
+        if utf16_eq_ignore_ascii_case(name, "supports") {
             let Some(parse_context) = context.parse_context else {
                 return ConditionEvaluation::NotHandled;
             };
@@ -3363,9 +3338,9 @@ fn parse_attr_type(rest: &[ComponentValue]) -> Result<AttrSyntax, AttrSyntaxPars
         return Ok(AttrSyntax::Omitted);
     }
     if let Some(syntax) = rest[0].ident() {
-        let syntax = if syntax.eq_ignore_ascii_case("raw-string") {
+        let syntax = if utf16_eq_ignore_ascii_case(syntax, "raw-string") {
             AttrSyntax::RawString
-        } else if syntax.eq_ignore_ascii_case("number") {
+        } else if utf16_eq_ignore_ascii_case(syntax, "number") {
             AttrSyntax::Number
         } else if crate::css::parser::value_parser::is_dimension_unit(syntax) {
             AttrSyntax::Unit(syntax.to_vec())
@@ -3384,7 +3359,7 @@ fn parse_attr_type(rest: &[ComponentValue]) -> Result<AttrSyntax, AttrSyntaxPars
         return Ok(AttrSyntax::Unit(vec![u16::from(b'%')]));
     }
     if let Some((function, values)) = rest[0].function()
-        && function.eq_ignore_ascii_case("type")
+        && utf16_eq_ignore_ascii_case(function, "type")
     {
         let Some(syntax) = parse_syntax_values(values, false) else {
             return Err(AttrSyntaxParseFailure::SyntaxOmitted);
@@ -3501,7 +3476,12 @@ fn replace_attr_function(
             context.attribute_names_are_ascii_case_insensitive.then(|| {
                 attributes
                     .iter()
-                    .find(|(name, _)| name.eq_ignore_ascii_case_utf16(&attribute_name))
+                    .find(|(name, _)| {
+                        equals_ignoring_ascii_case(
+                            Utf16StringUnits::Utf16(name),
+                            Utf16StringUnits::Utf16(&attribute_name),
+                        )
+                    })
                     .map(|(_, value)| value)
             })?
         })
@@ -3588,19 +3568,19 @@ fn replace_attr_function(
 }
 
 fn is_substitution_function(name: &[u16]) -> bool {
-    name.starts_with_ascii("--")
-        || name.eq_ignore_ascii_case("var")
-        || name.eq_ignore_ascii_case("attr")
-        || name.eq_ignore_ascii_case("env")
-        || name.eq_ignore_ascii_case("if")
-        || name.eq_ignore_ascii_case("inherit")
+    name.starts_with(&[u16::from(b'-'); 2])
+        || utf16_eq_ignore_ascii_case(name, "var")
+        || utf16_eq_ignore_ascii_case(name, "attr")
+        || utf16_eq_ignore_ascii_case(name, "env")
+        || utf16_eq_ignore_ascii_case(name, "if")
+        || utf16_eq_ignore_ascii_case(name, "inherit")
 }
 
 /// Whether a function's arguments are, or are made into, a URL.
 fn function_takes_a_url(name: &[u16]) -> bool {
     ["url", "src", "image", "image-set", "-webkit-image-set"]
         .iter()
-        .any(|url_function| name.eq_ignore_ascii_case(url_function))
+        .any(|url_function| utf16_eq_ignore_ascii_case(name, url_function))
 }
 
 fn component_contains_url(value: &ComponentValue) -> bool {
@@ -3652,22 +3632,22 @@ fn substitute_tokens<'a>(
         let in_url_function = context.in_url_function;
         context.in_url_function |= name.is_some_and(function_takes_a_url);
         let resolved = match name {
-            Some(name) if name.eq_ignore_ascii_case("var") => {
+            Some(name) if utf16_eq_ignore_ascii_case(name, "var") => {
                 replace_var_function(store, registry, contents, context, recursion_depth)
             }
-            Some(name) if name.eq_ignore_ascii_case("attr") => {
+            Some(name) if utf16_eq_ignore_ascii_case(name, "attr") => {
                 replace_attr_function(store, registry, contents, context, recursion_depth)
             }
-            Some(name) if name.eq_ignore_ascii_case("inherit") => {
+            Some(name) if utf16_eq_ignore_ascii_case(name, "inherit") => {
                 replace_inherit_function(store, registry, contents, context, recursion_depth)
             }
-            Some(name) if name.eq_ignore_ascii_case("env") => {
+            Some(name) if utf16_eq_ignore_ascii_case(name, "env") => {
                 replace_env_function(store, registry, contents, context, recursion_depth)
             }
-            Some(name) if name.eq_ignore_ascii_case("if") => {
+            Some(name) if utf16_eq_ignore_ascii_case(name, "if") => {
                 replace_if_function(store, registry, contents, context, recursion_depth)
             }
-            Some(name) if name.starts_with_ascii("--") => {
+            Some(name) if name.starts_with(&[u16::from(b'-'); 2]) => {
                 replace_a_dashed_function(store, registry, name, contents, context, recursion_depth)
             }
             _ => substitute_tokens(store, registry, contents, context, recursion_depth + 1),

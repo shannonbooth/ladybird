@@ -123,6 +123,15 @@ pub(crate) enum TokenizerInput<'a> {
     Utf16(&'a [u16]),
 }
 
+impl<'a> From<TokenizerInput<'a>> for ak::Utf16View<'a> {
+    fn from(input: TokenizerInput<'a>) -> Self {
+        match input {
+            TokenizerInput::Latin1(code_units) => Self::Latin1(code_units),
+            TokenizerInput::Utf16(code_units) => Self::Utf16(code_units),
+        }
+    }
+}
+
 impl Default for TokenizerInput<'_> {
     fn default() -> Self {
         Self::Latin1(&[])

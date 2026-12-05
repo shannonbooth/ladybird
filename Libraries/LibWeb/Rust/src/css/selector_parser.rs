@@ -30,6 +30,7 @@ use super::selector_tree::{
 use crate::css::retained_fly_string::RetainedUtf16FlyString;
 use crate::css::style::AtomLease;
 use crate::css::style::index::StyleAtomID;
+use ak::utf16_eq_ignore_ascii_case;
 
 const MAXIMUM_SELECTOR_NESTING_DEPTH: usize = 128;
 
@@ -48,16 +49,8 @@ pub(crate) enum SelectorParsingMode {
     Forgiving,
 }
 
-fn ascii_eq(value: &[u16], expected: &str) -> bool {
-    value.len() == expected.len()
-        && value
-            .iter()
-            .zip(expected.bytes())
-            .all(|(&unit, byte)| ascii_lowercase(unit) == u16::from(byte.to_ascii_lowercase()))
-}
-
 fn ascii_starts_with(value: &[u16], expected: &str) -> bool {
-    value.len() >= expected.len() && ascii_eq(&value[..expected.len()], expected)
+    value.len() >= expected.len() && utf16_eq_ignore_ascii_case(&value[..expected.len()], expected)
 }
 
 fn lowercase(value: &[u16]) -> SelectorString {
@@ -95,7 +88,7 @@ fn split_on_commas(mut values: Values<'_>) -> Vec<Values<'_>> {
 fn is_css_wide_keyword(value: &[u16]) -> bool {
     ["initial", "inherit", "unset", "revert", "revert-layer"]
         .iter()
-        .any(|keyword| ascii_eq(value, keyword))
+        .any(|keyword| utf16_eq_ignore_ascii_case(value, keyword))
 }
 
 fn clamp_integer(value: f64) -> i32 {
@@ -108,7 +101,7 @@ fn next_is_ident(stream: &mut Values<'_>, expected: &str) -> bool {
     stream
         .next()
         .and_then(|value| value.ident())
-        .is_some_and(|ident| ascii_eq(&ident, expected))
+        .is_some_and(|ident| utf16_eq_ignore_ascii_case(&ident, expected))
 }
 
 fn integer(value: Cv<'_>) -> Option<(i32, bool)> {
@@ -182,7 +175,7 @@ fn parse_an_plus_b(stream: &mut Values<'_>) -> Option<AnPlusBPattern> {
     if stream
         .peek()
         .and_then(|value| value.ident())
-        .is_some_and(|ident| ascii_eq(&ident, "odd"))
+        .is_some_and(|ident| utf16_eq_ignore_ascii_case(&ident, "odd"))
     {
         stream.skip();
         return Some(AnPlusBPattern {
@@ -193,7 +186,7 @@ fn parse_an_plus_b(stream: &mut Values<'_>) -> Option<AnPlusBPattern> {
     if stream
         .peek()
         .and_then(|value| value.ident())
-        .is_some_and(|ident| ascii_eq(&ident, "even"))
+        .is_some_and(|ident| utf16_eq_ignore_ascii_case(&ident, "even"))
     {
         stream.skip();
         return Some(AnPlusBPattern {
@@ -206,11 +199,11 @@ fn parse_an_plus_b(stream: &mut Values<'_>) -> Option<AnPlusBPattern> {
         return Some(AnPlusBPattern { step_size: 0, offset });
     }
     if let Some((step_size, unit)) = stream.peek().and_then(dimension) {
-        if ascii_eq(&unit, "n") {
+        if utf16_eq_ignore_ascii_case(&unit, "n") {
             stream.skip();
             return Some(parse_an_plus_b_tail(stream, step_size));
         }
-        if ascii_eq(&unit, "n-") {
+        if utf16_eq_ignore_ascii_case(&unit, "n-") {
             stream.skip();
             if let Some((offset, false)) = stream.peek().and_then(integer) {
                 stream.skip();
@@ -234,11 +227,11 @@ fn parse_an_plus_b(stream: &mut Values<'_>) -> Option<AnPlusBPattern> {
             stream.skip();
             return Some(AnPlusBPattern { step_size: -1, offset });
         }
-        if ascii_eq(&ident, "-n") {
+        if utf16_eq_ignore_ascii_case(&ident, "-n") {
             stream.skip();
             return Some(parse_an_plus_b_tail(stream, -1));
         }
-        if ascii_eq(&ident, "-n-") {
+        if utf16_eq_ignore_ascii_case(&ident, "-n-") {
             stream.skip();
             stream.discard_whitespace();
             if let Some((offset, false)) = stream.peek().and_then(integer) {
@@ -258,10 +251,10 @@ fn parse_an_plus_b(stream: &mut Values<'_>) -> Option<AnPlusBPattern> {
     }
     let ident = stream.next().and_then(|value| value.ident());
     let ident = ident.as_deref();
-    if ident.is_some_and(|ident| ascii_eq(ident, "n")) {
+    if ident.is_some_and(|ident| utf16_eq_ignore_ascii_case(ident, "n")) {
         return Some(parse_an_plus_b_tail(stream, 1));
     }
-    if ident.is_some_and(|ident| ascii_eq(ident, "n-")) {
+    if ident.is_some_and(|ident| utf16_eq_ignore_ascii_case(ident, "n-")) {
         stream.discard_whitespace();
         if let Some((offset, false)) = stream.peek().and_then(integer) {
             stream.skip();
@@ -785,8 +778,20 @@ impl<'a> SelectorParser<'a> {
         stream.discard_whitespace();
         let case_type = match stream.next() {
             None => AttributeCaseType::Default,
-            Some(value) if value.ident().is_some_and(|ident| ascii_eq(&ident, "i")) => AttributeCaseType::Insensitive,
-            Some(value) if value.ident().is_some_and(|ident| ascii_eq(&ident, "s")) => AttributeCaseType::Sensitive,
+            Some(value)
+                if value
+                    .ident()
+                    .is_some_and(|ident| utf16_eq_ignore_ascii_case(&ident, "i")) =>
+            {
+                AttributeCaseType::Insensitive
+            }
+            Some(value)
+                if value
+                    .ident()
+                    .is_some_and(|ident| utf16_eq_ignore_ascii_case(&ident, "s")) =>
+            {
+                AttributeCaseType::Sensitive
+            }
             Some(_) => return Err(()),
         };
         stream.discard_whitespace();
@@ -929,9 +934,9 @@ impl<'a> SelectorParser<'a> {
                 if !stream.is_empty() {
                     return Err(());
                 }
-                selector.direction = Some(if ascii_eq(&ident, "ltr") {
+                selector.direction = Some(if utf16_eq_ignore_ascii_case(&ident, "ltr") {
                     Direction::LeftToRight
-                } else if ascii_eq(&ident, "rtl") {
+                } else if utf16_eq_ignore_ascii_case(&ident, "rtl") {
                     Direction::RightToLeft
                 } else {
                     Direction::Other
@@ -1095,7 +1100,7 @@ impl<'a> SelectorParser<'a> {
                     PseudoElementValue::Universal
                 } else {
                     let name = argument.ident().ok_or(())?;
-                    if is_css_wide_keyword(&name) || ascii_eq(&name, "default") {
+                    if is_css_wide_keyword(&name) || utf16_eq_ignore_ascii_case(&name, "default") {
                         return Err(());
                     }
                     PseudoElementValue::Identifiers(Box::new([name.as_slice().into()]))
@@ -1133,7 +1138,7 @@ impl<'a> SelectorParser<'a> {
             PseudoElementParameterType::PTNameAndClassSelector => {
                 fn custom_ident(value: Option<Cv<'_>>) -> Result<SelectorString, ()> {
                     let ident = value.and_then(|value| value.ident()).ok_or(())?;
-                    if is_css_wide_keyword(&ident) || ascii_eq(&ident, "default") {
+                    if is_css_wide_keyword(&ident) || utf16_eq_ignore_ascii_case(&ident, "default") {
                         return Err(());
                     }
                     Ok(ident.as_slice().into())

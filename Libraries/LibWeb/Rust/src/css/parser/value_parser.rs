@@ -6914,13 +6914,7 @@ pub(crate) fn parse_entire_css_primitive_from_source(
 
 pub(crate) fn is_valid_animation_name(source: TokenizerInput<'_>) -> bool {
     is_valid_custom_ident_matching(
-        |expected| {
-            source.len() == expected.len()
-                && expected.bytes().enumerate().all(|(index, expected)| {
-                    u8::try_from(source.code_unit_at(index))
-                        .is_ok_and(|code_unit| code_unit.eq_ignore_ascii_case(&expected))
-                })
-        },
+        |expected| ak::Utf16View::from(source).eq_ignore_ascii_case(expected),
         &["none"],
     )
 }
