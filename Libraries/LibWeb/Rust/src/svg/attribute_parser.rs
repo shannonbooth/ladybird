@@ -6,6 +6,7 @@
 
 use super::parser::{Input, Parser};
 use crate::css::ffi_support::FfiUtf16View;
+use ak::Utf16View;
 use std::ffi::c_void;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -105,14 +106,6 @@ fn token(parser: &mut Parser<'_>) -> Vec<u16> {
     token
 }
 
-fn ascii_token_equals(token: &[u16], expected: &[u8]) -> bool {
-    token.len() == expected.len()
-        && token
-            .iter()
-            .zip(expected)
-            .all(|(unit, expected)| *unit == u16::from(*expected))
-}
-
 // https://svgwg.org/svg2-draft/coords.html#PreserveAspectRatioAttribute
 fn parse_preserve_aspect_ratio(input: Input<'_>) -> Option<(u8, u8)> {
     let mut parser = Parser::new(input);
@@ -125,22 +118,14 @@ fn parse_preserve_aspect_ratio(input: Input<'_>) -> Option<(u8, u8)> {
     let meet_or_slice = token(&mut parser);
 
     let align = [
-        b"none".as_slice(),
-        b"xMinYMin",
-        b"xMidYMin",
-        b"xMaxYMin",
-        b"xMinYMid",
-        b"xMidYMid",
-        b"xMaxYMid",
-        b"xMinYMax",
-        b"xMidYMax",
-        b"xMaxYMax",
+        "none", "xMinYMin", "xMidYMin", "xMaxYMin", "xMinYMid", "xMidYMid", "xMaxYMid", "xMinYMax", "xMidYMax",
+        "xMaxYMax",
     ]
     .iter()
-    .position(|expected| ascii_token_equals(&align, expected))? as u8;
-    let meet_or_slice = if meet_or_slice.is_empty() || ascii_token_equals(&meet_or_slice, b"meet") {
+    .position(|expected| Utf16View::Utf16(&align) == *expected)? as u8;
+    let meet_or_slice = if meet_or_slice.is_empty() || Utf16View::Utf16(&meet_or_slice) == "meet" {
         0
-    } else if ascii_token_equals(&meet_or_slice, b"slice") {
+    } else if Utf16View::Utf16(&meet_or_slice) == "slice" {
         1
     } else {
         return None;
@@ -152,9 +137,9 @@ fn parse_units(input: Input<'_>) -> Option<u8> {
     let mut parser = Parser::new(input);
     parser.parse_whitespace();
     let units = token(&mut parser);
-    if ascii_token_equals(&units, b"objectBoundingBox") {
+    if Utf16View::Utf16(&units) == "objectBoundingBox" {
         Some(0)
-    } else if ascii_token_equals(&units, b"userSpaceOnUse") {
+    } else if Utf16View::Utf16(&units) == "userSpaceOnUse" {
         Some(1)
     } else {
         None
@@ -165,11 +150,11 @@ fn parse_spread_method(input: Input<'_>) -> Option<u8> {
     let mut parser = Parser::new(input);
     parser.parse_whitespace();
     let method = token(&mut parser);
-    if ascii_token_equals(&method, b"pad") {
+    if Utf16View::Utf16(&method) == "pad" {
         Some(0)
-    } else if ascii_token_equals(&method, b"repeat") {
+    } else if Utf16View::Utf16(&method) == "repeat" {
         Some(1)
-    } else if ascii_token_equals(&method, b"reflect") {
+    } else if Utf16View::Utf16(&method) == "reflect" {
         Some(2)
     } else {
         None

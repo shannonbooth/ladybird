@@ -17,7 +17,7 @@
 use super::{
     AtRule, Declaration, FfiSyntaxDiagnostic, FfiSyntaxDiagnosticCode, Nested, OuterRuleName, QualifiedRule,
     QualifiedRuleResult, Rule, RuleContext, context_for_at_rule, is_accepted_position_try_property,
-    is_font_feature_value_rule_name, is_margin_rule_name, starts_with_ascii,
+    is_font_feature_value_rule_name, is_margin_rule_name,
 };
 use crate::css::css_tokenizer::{
     CssNumberType, ParserSource, ParserString, ParserTokenKind, SourcePosition, SourceStorage, TokenizerInput,
@@ -342,7 +342,7 @@ impl<'a, U: Unit> Stream<'a, U> {
     /// Whether the name of `token` starts with two U+002D HYPHEN-MINUS (-).
     fn name_starts_with_dashes(&self, token: Token) -> bool {
         if token.has(flag::ESCAPED) {
-            return starts_with_ascii(&self.name(token), b"--");
+            return self.name(token).starts_with(&[u16::from(b'-'); 2]);
         }
         let (start, end) = token.name_range();
         end - start >= 2 && self.units[start].code() == 0x2D && self.units[start + 1].code() == 0x2D

@@ -1161,14 +1161,6 @@ where
     }
 }
 
-fn starts_with_ascii(value: &[u16], expected: &[u8]) -> bool {
-    value.len() >= expected.len()
-        && value
-            .iter()
-            .zip(expected)
-            .all(|(&left, &right)| u8::try_from(left) == Ok(right))
-}
-
 fn utf16_from_ascii(value: &[u8]) -> ParserString {
     value
         .iter()

@@ -22,6 +22,7 @@ use crate::css::parser::value_parser::{
 use crate::css::property_metadata::property_id;
 use crate::css::serialize::{StringUnits, TextSink, serialize_an_identifier};
 use crate::css::style_value::{CssString, StyleValueData};
+use ak::Utf16View;
 use std::ffi::c_void;
 use std::sync::Arc;
 
@@ -122,33 +123,25 @@ fn is_single_syntax_component(syntax: &SyntaxNode) -> bool {
     }
 }
 
-fn equals_ascii(value: &[u16], expected: &[u8]) -> bool {
-    value.len() == expected.len()
-        && value
-            .iter()
-            .zip(expected)
-            .all(|(&left, &right)| u8::try_from(left) == Ok(right))
-}
-
 fn syntax_type(name: &[u16]) -> Option<SyntaxType> {
     [
-        (b"angle".as_slice(), SyntaxType::Angle),
-        (b"color".as_slice(), SyntaxType::Color),
-        (b"custom-ident".as_slice(), SyntaxType::CustomIdent),
-        (b"image".as_slice(), SyntaxType::Image),
-        (b"integer".as_slice(), SyntaxType::Integer),
-        (b"length".as_slice(), SyntaxType::Length),
-        (b"length-percentage".as_slice(), SyntaxType::LengthPercentage),
-        (b"number".as_slice(), SyntaxType::Number),
-        (b"percentage".as_slice(), SyntaxType::Percentage),
-        (b"resolution".as_slice(), SyntaxType::Resolution),
-        (b"string".as_slice(), SyntaxType::String),
-        (b"time".as_slice(), SyntaxType::Time),
-        (b"url".as_slice(), SyntaxType::Url),
-        (b"transform-function".as_slice(), SyntaxType::TransformFunction),
+        ("angle", SyntaxType::Angle),
+        ("color", SyntaxType::Color),
+        ("custom-ident", SyntaxType::CustomIdent),
+        ("image", SyntaxType::Image),
+        ("integer", SyntaxType::Integer),
+        ("length", SyntaxType::Length),
+        ("length-percentage", SyntaxType::LengthPercentage),
+        ("number", SyntaxType::Number),
+        ("percentage", SyntaxType::Percentage),
+        ("resolution", SyntaxType::Resolution),
+        ("string", SyntaxType::String),
+        ("time", SyntaxType::Time),
+        ("url", SyntaxType::Url),
+        ("transform-function", SyntaxType::TransformFunction),
     ]
     .into_iter()
-    .find_map(|(expected, syntax_type)| equals_ascii(name, expected).then_some(syntax_type))
+    .find_map(|(expected, syntax_type)| (Utf16View::Utf16(name) == expected).then_some(syntax_type))
 }
 
 fn discard_whitespace(values: &[ComponentValue], position: &mut usize) {
@@ -215,7 +208,7 @@ fn parse_component(
         && values
             .get(*position + 1)
             .and_then(data_type_name)
-            .is_some_and(|name| equals_ascii(name, b"transform-list"))
+            .is_some_and(|name| Utf16View::Utf16(name) == "transform-list")
         && values.get(*position + 2).is_some_and(|value| value.is_delim(b'>'))
     {
         *position += 3;
