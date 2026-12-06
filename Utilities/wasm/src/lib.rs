@@ -858,17 +858,26 @@ struct Linker<'a> {
     benchmark_timings: bool,
 }
 
+/// Whether `--export-noop` can stub `import` with a stub that takes values of the types `params` and makes values of
+/// the types `results`.
+fn can_stub(import: &Import, params: &[ValType], results: &[ValType]) -> bool {
+    // NB: A module's concrete types have no identity in the store until it is instantiated.
+    if params.iter().chain(results).any(names_a_concrete_type) {
+        eprintln!(
+            "Cannot stub import {} of a type that names a type of its module",
+            import.name
+        );
+        return false;
+    }
+    true
+}
+
 impl Linker<'_> {
     fn stub(&self, runtime: &mut Runtime<'_>, module: &Module, import: &Import) -> Option<ExternValue> {
         match &import.description {
             ImportDescription::Function(type_index) => {
                 let ty = module.types.get(*type_index as usize)?.as_func()?;
-                // NB: A module's concrete types have no identity in the store until it is instantiated.
-                if ty.params.iter().chain(&ty.results).any(names_a_concrete_type) {
-                    eprintln!(
-                        "Cannot stub import {} of a type that names a type of its module",
-                        import.name
-                    );
+                if !can_stub(import, &ty.params, &ty.results) {
                     return None;
                 }
                 let function = stub_function(import.name.clone(), ty.clone());
@@ -876,11 +885,21 @@ impl Linker<'_> {
                     runtime.store.allocate_host_function(ty.clone(), function),
                 ))
             }
-            ImportDescription::Table(ty) => runtime.store.allocate_table(*ty, 0).map(ExternValue::Table),
+            ImportDescription::Table(ty) => {
+                if !can_stub(import, &[], &[ValType::Ref(ty.element)]) {
+                    return None;
+                }
+                runtime.store.allocate_table(*ty, 0).map(ExternValue::Table)
+            }
             ImportDescription::Memory(ty) => runtime.store.allocate_memory(*ty).map(ExternValue::Memory),
-            ImportDescription::Global(ty) => Some(ExternValue::Global(
-                runtime.store.allocate_global(*ty, Value::default_for(ty.value)),
-            )),
+            ImportDescription::Global(ty) => {
+                if !can_stub(import, &[], &[ty.value]) {
+                    return None;
+                }
+                Some(ExternValue::Global(
+                    runtime.store.allocate_global(*ty, Value::default_for(ty.value)),
+                ))
+            }
             ImportDescription::Tag(_) => None,
         }
     }
