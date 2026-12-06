@@ -16,6 +16,7 @@ use std::ffi::c_void;
 use std::ops::Range;
 
 use RenderedTextBoundary::{End, Start};
+use ak::character_types::is_ascii_space;
 
 crate::render_state::held_node_entries!();
 
@@ -397,7 +398,7 @@ impl SearchTextBuilder {
                 node,
                 offset: offset + 1,
             };
-            if collapse && matches!(unit, 0x09 | 0x0b..=0x0d | 0x20) {
+            if collapse && is_ascii_space(unit) {
                 self.pending_space.get_or_insert((start, end)).1 = end;
                 continue;
             }
