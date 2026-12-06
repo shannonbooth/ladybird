@@ -49,6 +49,8 @@ struct State {
     roots: Vec<ForeignCellRoot>,
     /// The cell of each host value, which equal values share.
     host_values: HashMap<u64, CellRoot<EmbedderCell<HostValue>>>,
+    /// The functions given to the tests, by the number that stands for each.
+    functions: HashMap<u64, FunctionAddress>,
 }
 
 thread_local! {
@@ -555,7 +557,7 @@ fn reference_to_js_value(vm: &Vm, bits: u64, ty: RefType) -> JsValue {
         let function = store(vm)
             .function_from_reference(bits)
             .expect("a function reference is a function's");
-        return JsValue::from_f64(function.cell() as u64 as f64);
+        return function_token(function);
     }
     JsValue::UNDEFINED
 }
@@ -577,9 +579,24 @@ fn to_js_value(vm: &Vm, value: Value, ty: ValType) -> ThrowCompletionOr<JsValue>
     })
 }
 
-fn function_entity(number: f64) -> FunctionAddress {
-    // SAFETY: The tests pass addresses of functions that getExport() gave them.
-    unsafe { Handle::from_cell(number as u64 as usize as *mut c_void) }.expect("the address is a function's")
+/// The number that stands for `function` in the tests, which keeps the function alive.
+fn function_token(function: FunctionAddress) -> JsValue {
+    // NB: A function's address is exact in a double.
+    let token = function.cell() as u64;
+    let newly_given = STATE.with_borrow_mut(|state| state.functions.insert(token, function).is_none());
+    if newly_given {
+        keep(function);
+    }
+    JsValue::from_f64(token as f64)
+}
+
+fn function_entity(vm: &Vm, number: f64) -> ThrowCompletionOr<FunctionAddress> {
+    let token = number as u64;
+    let function = STATE.with_borrow(|state| state.functions.get(&token).copied());
+    match function {
+        Some(function) if token as f64 == number => Ok(function),
+        _ => type_error(vm, "Not a function that the tests were given"),
+    }
 }
 
 fn get_export(vm: &Vm, _: &()) -> ThrowCompletionOr<JsValue> {
@@ -599,8 +616,7 @@ fn get_export(vm: &Vm, _: &()) -> ThrowCompletionOr<JsValue> {
         );
     };
     match value {
-        // NB: A function is its entity's address, which a double holds exactly.
-        ExternValue::Function(function) => Ok(JsValue::from_f64(function.cell() as u64 as f64)),
+        ExternValue::Function(function) => Ok(function_token(function)),
         ExternValue::Global(global) => {
             let global = store.global(global);
             Ok(match global.get() {
@@ -628,7 +644,7 @@ fn get_export(vm: &Vm, _: &()) -> ThrowCompletionOr<JsValue> {
 }
 
 fn wasm_invoke(vm: &Vm, _: &()) -> ThrowCompletionOr<JsValue> {
-    let address = function_entity(vm.argument(0).to_double(vm)?);
+    let address = function_entity(vm, vm.argument(0).to_double(vm)?)?;
     let store = store(vm);
     let ty = store.function(address).ty.clone();
 
@@ -670,7 +686,7 @@ fn wasm_invoke(vm: &Vm, _: &()) -> ThrowCompletionOr<JsValue> {
             }
             ValType::Ref(_) if argument.is_null() => Value::Ref(0),
             ValType::Ref(reference) => match reference.heap {
-                HeapType::Func => Value::Ref(store.function_reference(function_entity(double_value))),
+                HeapType::Func => Value::Ref(store.function_reference(function_entity(vm, double_value)?)),
                 HeapType::Extern | HeapType::Any => Value::Ref(host_reference_bits(vm, double_value as u64)),
                 _ => return type_error(vm, "GC Heap references are not supported"),
             },
