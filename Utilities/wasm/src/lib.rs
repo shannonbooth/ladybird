@@ -606,14 +606,10 @@ fn split_argument(bytes: &[u8], separator: u8) -> Option<(&[u8], &[u8])> {
     Some((&bytes[..index], &bytes[index + 1..]))
 }
 
-fn title_of(path: &[u8]) -> &[u8] {
-    let basename = path
-        .rsplit(|&byte| byte == b'/')
-        .find(|part| !part.is_empty())
-        .unwrap_or(path);
-    match basename.iter().rposition(|&byte| byte == b'.') {
-        Some(dot) if dot != 0 => &basename[..dot],
-        _ => basename,
+fn title_of(path: &[u8]) -> Vec<u8> {
+    match argument_path(path).file_stem() {
+        Some(stem) => stem.as_encoded_bytes().to_vec(),
+        None => path.to_vec(),
     }
 }
 
@@ -730,7 +726,7 @@ struct Options<'a> {
     exported_function_to_execute: &'a [u8],
     values_to_push: MarkedValues,
     /// The modules to link in, and the module name importers know each by.
-    modules_to_link_in: Vec<(&'a [u8], &'a [u8])>,
+    modules_to_link_in: Vec<(Vec<u8>, &'a [u8])>,
     wasi_preopened_mappings: Vec<&'a [u8]>,
 }
 
@@ -797,7 +793,10 @@ fn ladybird_main<'a>(arguments: impl Iterator<Item = &'a [u8]>) -> c_int {
                 if value.is_empty() {
                     return false;
                 }
-                let module = split_argument(value, b'=').unwrap_or_else(|| (title_of(value), value));
+                let module = match split_argument(value, b'=') {
+                    Some((module_name, name)) => (module_name.to_vec(), name),
+                    None => (title_of(value), value),
+                };
                 options.modules_to_link_in.push(module);
             }
             OptionTarget::Arg => match parse_value(&String::from_utf8_lossy(value)) {
@@ -1028,7 +1027,7 @@ fn run(
     };
 
     // Each linked module's exports resolve the imports of the modules after it.
-    for &(module_name, name) in &options.modules_to_link_in {
+    for (module_name, name) in &options.modules_to_link_in {
         let Some(linked_module) = timed(benchmark_timings, &mut linker.timings.parse, || compile(name)) else {
             warn_with_argument("Failed to compile linked module '", name, format_args!("'"));
             return 1;
@@ -1036,7 +1035,7 @@ fn run(
         let Some(instance) = linker.instantiate(runtime, &linked_module, name) else {
             return 1;
         };
-        let exports = linker.linked_exports.entry(module_name.to_vec()).or_default();
+        let exports = linker.linked_exports.entry(module_name.clone()).or_default();
         for (export_name, &value) in &runtime.store.instance(instance).exports {
             exports.insert(export_name.as_bytes().to_vec(), value);
         }

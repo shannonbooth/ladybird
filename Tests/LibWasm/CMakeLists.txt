@@ -32,3 +32,11 @@ add_test(
     COMMAND wasm --export-js "env.f()=(() => { throw Symbol(); })()" --execute run "${CMAKE_CURRENT_SOURCE_DIR}/Fixtures/call-import.wasm"
 )
 set_tests_properties(wasm-export-js-throws-symbol PROPERTIES PASS_REGULAR_EXPRESSION "JS exception: Symbol\\(\\)\nExecution trapped: JS exception\n")
+
+# The default name of a linked module is the title of its file, in the platform's own path syntax.
+file(TO_NATIVE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/Fixtures/link-provider.wasm" link_provider_path)
+add_test(
+    NAME wasm-link-default-name
+    COMMAND wasm --link "${link_provider_path}" --execute run "${CMAKE_CURRENT_SOURCE_DIR}/Fixtures/link-consumer.wasm"
+)
+set_tests_properties(wasm-link-default-name PROPERTIES PASS_REGULAR_EXPRESSION "Returned:\n  -> 42\n")
