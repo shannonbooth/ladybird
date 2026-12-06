@@ -330,10 +330,19 @@ fn bytes_of_typed_array(vm: &Vm, value: JsValue, function_name: &str) -> ThrowCo
     else {
         return type_error(vm, format!("Expected a Uint8Array argument to {function_name}"));
     };
-    let record = make_typed_array_with_buffer_witness_record(&array, ArrayBufferOrder::SeqCst);
-    Ok(array
+    Ok(viewed_bytes(&array))
+}
+
+/// The bytes `array` views, which are none where it is out of bounds.
+fn viewed_bytes(array: &Gc<TypedArrayBase>) -> Vec<u8> {
+    let record = make_typed_array_with_buffer_witness_record(array, ArrayBufferOrder::SeqCst);
+    let byte_length = typed_array_byte_length(&record);
+    if byte_length == 0 {
+        return Vec::new();
+    }
+    array
         .viewed_array_buffer()
-        .copy_to_byte_buffer(array.byte_offset(), typed_array_byte_length(&record)))
+        .copy_to_byte_buffer(array.byte_offset(), byte_length)
 }
 
 fn compile(vm: &Vm, bytes: &[u8]) -> ThrowCompletionOr<Module> {
@@ -424,20 +433,7 @@ fn typed_array_argument(vm: &Vm, index: usize) -> ThrowCompletionOr<Gc<TypedArra
 fn compare_typed_arrays(vm: &Vm) -> ThrowCompletionOr<JsValue> {
     let lhs = typed_array_argument(vm, 0)?;
     let rhs = typed_array_argument(vm, 1)?;
-    let lhs_record = make_typed_array_with_buffer_witness_record(&lhs, ArrayBufferOrder::SeqCst);
-    let rhs_record = make_typed_array_with_buffer_witness_record(&rhs, ArrayBufferOrder::SeqCst);
-    let lhs_byte_length = typed_array_byte_length(&lhs_record);
-    let rhs_byte_length = typed_array_byte_length(&rhs_record);
-    if lhs_byte_length != rhs_byte_length {
-        return Ok(JsValue::from_bool(false));
-    }
-    let lhs_bytes = lhs
-        .viewed_array_buffer()
-        .copy_to_byte_buffer(lhs.byte_offset(), lhs_byte_length);
-    let rhs_bytes = rhs
-        .viewed_array_buffer()
-        .copy_to_byte_buffer(rhs.byte_offset(), rhs_byte_length);
-    Ok(JsValue::from_bool(lhs_bytes == rhs_bytes))
+    Ok(JsValue::from_bool(viewed_bytes(&lhs) == viewed_bytes(&rhs)))
 }
 
 fn is_canonical_nan32_bits(value: u32) -> bool {
