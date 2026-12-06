@@ -677,7 +677,7 @@ fn wasm_invoke(vm: &Vm, _: &()) -> ThrowCompletionOr<JsValue> {
             ValType::F64 if argument.is_bigint() => Value::F64(argument.to_bigint_uint64(vm)?),
             ValType::F64 => Value::F64(double_value.to_bits()),
             ValType::V128 => {
-                let object = argument.to_object(vm).must();
+                let object = argument.to_object(vm)?;
                 let Some(array) = object.downcast::<TypedArrayBase>() else {
                     return type_error(vm, "Expected typed array");
                 };
