@@ -3046,6 +3046,10 @@ impl Request {
             self.release_transfer_lease();
         }
 
+        previous_client.post(request_client::messages::RequestTransferred {
+            request_id: previous_request_id,
+        });
+
         if let Some(body_reader) = body_reader {
             self.client.post(request_client::messages::RequestStarted {
                 request_id: self.request_id,
@@ -3077,9 +3081,6 @@ impl Request {
                 network_error,
             });
         }
-        previous_client.post(request_client::messages::RequestTransferred {
-            request_id: previous_request_id,
-        });
 
         // NB: A pending cookie lookup names the previous client and request IDs, so its response will be ignored after
         //     the transfer. Start a new lookup for the request's new owner instead of leaving it stuck in
