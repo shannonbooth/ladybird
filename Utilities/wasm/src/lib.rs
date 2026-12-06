@@ -830,18 +830,18 @@ fn timed<R>(enabled: bool, phase: &mut Vec<f64>, callback: impl FnOnce() -> R) -
     result
 }
 
-/// A function of `--export-noop`, which reports its calls.
+/// A function of `--export-noop`, which reports its calls and returns the default value of each result type.
 fn stub_function(name: String, ty: FuncType) -> Rc<dyn HostFunction> {
     Rc::new(
-        move |_: &mut Store, arguments: &[Value]| -> Result<MarkedValues, Trap> {
+        move |store: &mut Store, arguments: &[Value]| -> Result<MarkedValues, Trap> {
             let arguments: Vec<String> = arguments.iter().map(|&argument| format_value(argument)).collect();
             eprintln!(
                 "[wasm runtime] Stub function {name} was called with the following arguments: {}",
                 arguments.join(", ")
             );
-            let mut results = MarkedValues::default();
-            for _ in &ty.results {
-                results.push(Value::I32(0), heap::TRACE_NONE);
+            let mut results = MarkedValues::new(store);
+            for &result in &ty.results {
+                results.push(Value::default_for(result), store.trace_of(result));
             }
             Ok(results)
         },
@@ -867,6 +867,10 @@ fn can_stub(import: &Import, params: &[ValType], results: &[ValType]) -> bool {
             "Cannot stub import {} of a type that names a type of its module",
             import.name
         );
+        return false;
+    }
+    if !results.iter().all(|ty| ty.is_defaultable()) {
+        eprintln!("Cannot stub import {} of a type that has no default value", import.name);
         return false;
     }
     true

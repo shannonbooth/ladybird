@@ -14,3 +14,15 @@ add_test(
     COMMAND wasm --export-noop --instantiate "${CMAKE_CURRENT_SOURCE_DIR}/Fixtures/export-noop-concrete-types.wasm"
 )
 set_tests_properties(wasm-export-noop-concrete-types PROPERTIES PASS_REGULAR_EXPRESSION "Cannot stub import global of a type that names a type of its module\nMissing import 'env::global'\nCannot stub import table of a type that names a type of its module\nMissing import 'env::table'\n")
+
+add_test(
+    NAME wasm-export-noop
+    COMMAND wasm --export-noop --execute run "${CMAKE_CURRENT_SOURCE_DIR}/Fixtures/export-noop-results.wasm"
+)
+set_tests_properties(wasm-export-noop PROPERTIES PASS_REGULAR_EXPRESSION "Returned:\n  -> 0\n  -> 0\n  -> 0\n  -> addr\\(null\\)\n")
+
+add_test(
+    NAME wasm-export-noop-non-defaultable
+    COMMAND wasm --export-noop --instantiate "${CMAKE_CURRENT_SOURCE_DIR}/Fixtures/export-noop-non-defaultable.wasm"
+)
+set_tests_properties(wasm-export-noop-non-defaultable PROPERTIES PASS_REGULAR_EXPRESSION "Cannot stub import function of a type that has no default value\nMissing import 'env::function'\nCannot stub import global of a type that has no default value\nMissing import 'env::global'\nCannot stub import table of a type that has no default value\nMissing import 'env::table'\n")
