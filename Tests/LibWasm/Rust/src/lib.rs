@@ -362,7 +362,7 @@ fn parse_webassembly_module(vm: &Vm) -> ThrowCompletionOr<JsValue> {
         let keys = import_object.ordinary_own_property_keys(vm)?;
         for &property_key_value in keys.values().iter() {
             let property_key = PropertyKey::from_value(vm, property_key_value).must();
-            if !property_key.is_string() {
+            if property_key.is_symbol() {
                 continue;
             }
             let module_value = import_object.get_without_side_effects(vm, &property_key);
@@ -373,7 +373,7 @@ fn parse_webassembly_module(vm: &Vm) -> ThrowCompletionOr<JsValue> {
             else {
                 continue;
             };
-            if let Some(name) = Utf16View::of_fly_string(property_key.as_string()).to_utf8_if_well_formed() {
+            if let Some(name) = Utf16View::of_string(&property_key.to_utf16_string()).to_utf8_if_well_formed() {
                 registered.insert(name, module_object.instance);
             }
         }
