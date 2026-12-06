@@ -456,20 +456,24 @@ fn is_canonical_nan64(vm: &Vm) -> ThrowCompletionOr<JsValue> {
     Ok(JsValue::from_bool(is_canonical_nan64_bits(value)))
 }
 
+fn is_arithmetic_nan32_bits(bits: u32) -> bool {
+    let payload = bits & 0x007F_FFFF;
+    (bits & 0x7F80_0000) == 0x7F80_0000 && payload >= 0x0040_0000
+}
+
+fn is_arithmetic_nan64_bits(bits: u64) -> bool {
+    let payload = bits & 0x000F_FFFF_FFFF_FFFF;
+    (bits & 0x7FF0_0000_0000_0000) == 0x7FF0_0000_0000_0000 && payload >= 0x0008_0000_0000_0000
+}
+
 fn is_arithmetic_nan32(vm: &Vm) -> ThrowCompletionOr<JsValue> {
     let bits = vm.argument(0).to_u32(vm)?;
-    let payload = bits & 0x007F_FFFF;
-    Ok(JsValue::from_bool(
-        (bits & 0x7F80_0000) == 0x7F80_0000 && payload >= 0x0040_0000,
-    ))
+    Ok(JsValue::from_bool(is_arithmetic_nan32_bits(bits)))
 }
 
 fn is_arithmetic_nan64(vm: &Vm) -> ThrowCompletionOr<JsValue> {
     let bits = vm.argument(0).to_bigint_uint64(vm)?;
-    let payload = bits & 0x000F_FFFF_FFFF_FFFF;
-    Ok(JsValue::from_bool(
-        (bits & 0x7FF0_0000_0000_0000) == 0x7FF0_0000_0000_0000 && payload >= 0x0008_0000_0000_0000,
-    ))
+    Ok(JsValue::from_bool(is_arithmetic_nan64_bits(bits)))
 }
 
 fn u64_of(vm: &Vm, value: JsValue) -> ThrowCompletionOr<u64> {
@@ -514,9 +518,9 @@ fn test_simd_vector(vm: &Vm) -> ThrowCompletionOr<JsValue> {
                 }
                 "nan:arithmetic" => {
                     let is_arithmetic = if element_size == 32 {
-                        f32::from_bits(got as u32).is_nan()
+                        is_arithmetic_nan32_bits(got as u32)
                     } else {
-                        f64::from_bits(got).is_nan()
+                        is_arithmetic_nan64_bits(got)
                     };
                     if !is_arithmetic {
                         return Ok(JsValue::from_bool(false));
