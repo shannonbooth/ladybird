@@ -26,3 +26,9 @@ add_test(
     COMMAND wasm --export-noop --instantiate "${CMAKE_CURRENT_SOURCE_DIR}/Fixtures/export-noop-non-defaultable.wasm"
 )
 set_tests_properties(wasm-export-noop-non-defaultable PROPERTIES PASS_REGULAR_EXPRESSION "Cannot stub import function of a type that has no default value\nMissing import 'env::function'\nCannot stub import global of a type that has no default value\nMissing import 'env::global'\nCannot stub import table of a type that has no default value\nMissing import 'env::table'\n")
+
+add_test(
+    NAME wasm-export-js-throws-symbol
+    COMMAND wasm --export-js "env.f()=(() => { throw Symbol(); })()" --execute run "${CMAKE_CURRENT_SOURCE_DIR}/Fixtures/call-import.wasm"
+)
+set_tests_properties(wasm-export-js-throws-symbol PROPERTIES PASS_REGULAR_EXPRESSION "JS exception: Symbol\\(\\)\nExecution trapped: JS exception\n")

@@ -492,7 +492,10 @@ impl HostFunction for JsExport {
         let result = match call(vm, function, JsValue::from_object(reentry_this), &js_arguments.values()) {
             Ok(result) => result,
             Err(throw) => {
-                let message = throw.value().to_utf16_string(vm).must();
+                let message = throw
+                    .value()
+                    .to_utf16_string(vm)
+                    .unwrap_or_else(|_| throw.value().to_utf16_string_without_side_effects());
                 eprintln!("JS exception: {}", Utf16View::of_string(&message).to_utf8());
                 return Err(Trap::Host("JS exception".to_string()));
             }
