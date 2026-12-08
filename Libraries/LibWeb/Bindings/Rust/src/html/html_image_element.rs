@@ -10,8 +10,8 @@
 use ak::Utf16String;
 
 use crate::bindings::dom_node::{
-    DomNode, LegacyFactoryFunctionElement, create_element_for_legacy_factory_function,
-    current_global_object_associated_document, set_an_attribute_value,
+    DomNode, HTMLElementLocalName, create_an_html_element, current_global_object_associated_document,
+    set_an_attribute_value,
 };
 use crate::bindings::{CallContext, WebIdlResult};
 
@@ -21,7 +21,7 @@ pub(crate) fn image(cx: &mut CallContext, width: Option<u32>, height: Option<u32
     let document = current_global_object_associated_document(cx);
 
     // 2. Let img be the result of creating an element given document, "img", and the HTML namespace.
-    let img = create_element_for_legacy_factory_function(document, LegacyFactoryFunctionElement::Image);
+    let img = create_an_html_element(document, HTMLElementLocalName::Image);
 
     // 3. If width is given, then set an attribute value for img using "width" and width.
     if let Some(width) = width {
