@@ -21,6 +21,7 @@ use libweb_rust::dom::node::NodeCell;
 use libweb_rust::web_animations::TimelineRecordRef;
 
 use super::document_or_shadow_root::{NodeCollection, node_collection};
+use super::dom_implementation::DOMImplementation;
 use super::fragment_directive::FragmentDirective;
 use super::node::node_of;
 pub(crate) use super::node::{
@@ -58,6 +59,8 @@ use crate::x_path::x_path_result::XPathResult;
 
 unsafe extern "C" {
     fn web_dom_document_create_for_constructor(window: *mut c_void) -> *mut c_void;
+    fn web_dom_document_set_content_type(document: *mut c_void, content_type: usize);
+    fn web_dom_document_set_origin_to_that_of(document: *mut c_void, other: *mut c_void);
     fn web_bindings_is_a_registrable_domain_suffix_of_or_is_equal_to(
         host_suffix_string: usize,
         original_host: *const FfiUrlHost,
@@ -1017,8 +1020,24 @@ fn set_document_string(this: &DomNode, which: DocumentSetString, value: &Utf16St
 }
 
 /// https://dom.spec.whatwg.org/#dom-document-implementation
-pub(crate) fn implementation(this: &DomNode, cx: &mut CallContext) -> WebIdlResult<CppInterface> {
-    Ok(document_object(this, cx, DocumentObject::Implementation).expect("a document has a DOMImplementation"))
+pub(crate) fn implementation(this: &DomNode, _: &mut CallContext) -> WebIdlResult<Ref<DOMImplementation>> {
+    // SAFETY: The node is a live document, which keeps its DOMImplementation.
+    let implementation = unsafe { web_dom_document_object(document_ptr(this), DocumentObject::Implementation) };
+    // SAFETY: LibWeb returns the cell of a live DOMImplementation.
+    Ok(unsafe { cell_from_abi(implementation) })
+}
+
+/// Sets the content type of the document. https://dom.spec.whatwg.org/#concept-document-content-type
+pub(crate) fn set_content_type(document: &DomNode, content_type: &str) {
+    let content_type = Utf16String::from_utf8(content_type);
+    // SAFETY: The node is a live document, and the string is lent for the call.
+    unsafe { web_dom_document_set_content_type(document_ptr(document), content_type.raw_identity()) };
+}
+
+/// Sets the origin of the document to that of other. https://dom.spec.whatwg.org/#concept-document-origin
+pub(crate) fn set_origin_to_that_of(document: &DomNode, other: &DomNode) {
+    // SAFETY: The nodes are live documents.
+    unsafe { web_dom_document_set_origin_to_that_of(document_ptr(document), document_ptr(other)) };
 }
 
 /// https://dom.spec.whatwg.org/#dom-document-compatmode
@@ -1133,7 +1152,7 @@ pub(crate) fn fonts(this: &DomNode, _: &mut CallContext) -> WebIdlResult<Ref<Fon
     Ok(unsafe { cell_from_abi(fonts) })
 }
 
-fn create_an_element(
+pub(crate) fn create_an_element(
     this: &DomNode,
     namespace: Option<Option<&Utf16String>>,
     name: &Utf16String,
