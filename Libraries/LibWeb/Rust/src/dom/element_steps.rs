@@ -648,7 +648,13 @@ const LISTED_CLASSES: &[(NodeClassId, ElementSteps)] = &[
     ),
     (
         NodeClassId::HTMLScriptElement,
-        ElementSteps::NONE.with_attribute_change_steps(script::attribute_change_steps),
+        ElementSteps::NONE
+            .with_payload(&script::PAYLOAD)
+            .with_attribute_change_steps(script::attribute_change_steps)
+            .with_post_connection_steps(script::post_connection_steps)
+            .with_children_changed_steps(script::children_changed_steps)
+            .with_adopting_steps(script::adopting_steps)
+            .with_cloning_steps(script::cloning_steps),
     ),
     (
         NodeClassId::HTMLSelectElement,
@@ -771,6 +777,15 @@ const LISTED_CLASSES: &[(NodeClassId, ElementSteps)] = &[
         NodeClassId::SVGUseElement,
         ElementSteps::box_kind(ElementBoxKind::SvgGraphics),
     ),
+    (
+        NodeClassId::SVGScriptElement,
+        ElementSteps::box_kind(ElementBoxKind::NoBox)
+            .with_attribute_change_steps(script::svg_attribute_change_steps)
+            .with_post_connection_steps(script::post_connection_steps)
+            .with_children_changed_steps(script::children_changed_steps)
+            .with_adopting_steps(script::adopting_steps)
+            .with_cloning_steps(script::cloning_steps),
+    ),
 ];
 
 static ELEMENT_STEPS: [ElementSteps; NODE_CLASS_ID_COUNT] = ELEMENT_STEPS_BY_CLASS;
@@ -879,8 +894,13 @@ fn element_steps(class: NodeClassId) -> &'static ElementSteps {
 pub(super) fn verify_class_steps() {
     for index in 0..NODE_CLASS_ID_COUNT {
         let cxx_steps = NodeClassId::from_index(index).cxx_steps();
+        // NB: The attribute change steps of every SVG element run in C++, before those that Rust has for its class.
+        let inherited_steps = match NodeClassId::from_index(index).is_a(NodeClassId::SVGElement) {
+            true => NODE_CLASS_HAS_ATTRIBUTE_CHANGE_STEPS,
+            false => 0,
+        };
         assert!(
-            cxx_steps & RUST_CLASS_STEPS[index] == 0,
+            cxx_steps & RUST_CLASS_STEPS[index] & !inherited_steps == 0,
             "a class has a step both in Rust and in C++"
         );
         assert!(

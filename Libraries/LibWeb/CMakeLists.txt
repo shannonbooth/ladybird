@@ -310,7 +310,6 @@ set(SOURCES
     HTML/HTMLObjectElement.cpp
     HTML/HTMLOptionsCollection.cpp
     HTML/HTMLOrSVGOrMathMLElement.cpp
-    HTML/HTMLOrSVGScriptElement.cpp
     HTML/HTMLScriptElement.cpp
     HTML/HTMLStyleElement.cpp
     HTML/HTMLTextAreaElement.cpp
@@ -520,7 +519,6 @@ set(SOURCES
     SVG/SVGMPathElement.cpp
     SVG/SVGPatternElement.cpp
     SVG/SVGResourceDocument.cpp
-    SVG/SVGScriptElement.cpp
     SVG/SVGSetElement.cpp
     SVG/SVGStyleElement.cpp
     SVG/SVGSVGElement.cpp
@@ -736,6 +734,7 @@ sync_rust_crate_ffi_headers(
         HTML/HTMLPreElement.h
         HTML/HTMLProgressElement.h
         HTML/HTMLQuoteElement.h
+        HTML/HTMLScriptElement.h
         HTML/HTMLSelectElement.h
         HTML/HTMLSelectedContentElement.h
         HTML/HTMLSlotElement.h
@@ -796,6 +795,7 @@ sync_rust_crate_ffi_headers(
         SVG/SVGPolylineElement.h
         SVG/SVGRadialGradientElement.h
         SVG/SVGRectElement.h
+        SVG/SVGScriptElement.h
         SVG/SVGStopElement.h
         SVG/SVGSwitchElement.h
         SVG/SVGTextPathElement.h
