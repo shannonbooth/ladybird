@@ -58,6 +58,7 @@ use super::dispatch::event_composed_path as dispatch_event_composed_path;
 use super::dispatch::retarget_node;
 use super::document as document_steps;
 pub use super::document::CreateElementError;
+pub use super::document::ImportNodeError;
 pub use super::event::EventCell;
 use super::event::EventRef;
 use super::event_listeners::callback_object_identity;
@@ -4217,6 +4218,36 @@ pub unsafe fn create_element_ns(
     let options = unsafe { options.to_dictionary() };
     document_steps::internal_create_element_ns(&mut main_thread, document, namespace.as_ref(), &qualified_name, options)
         .map(|element| NonNull::from(element.cell()))
+}
+
+/// https://dom.spec.whatwg.org/#dom-document-importnode
+///
+/// # Safety
+///
+/// `custom_element_registry` must be null or live, and `exception` must hold no exception. The returned node is only
+/// guaranteed to stay alive until the caller next calls into C++, so the caller must root it before then.
+pub unsafe fn import_node<'a>(
+    cx: impl OnMainThread,
+    this: &'a NodeCell,
+    node: &NodeCell,
+    custom_element_registry: RawCustomElementRegistry,
+    self_only: bool,
+    exception: &mut HookException,
+) -> Result<&'a NodeCell, ImportNodeError> {
+    let (mut main_thread, document) = main_thread_and_node(cx, this);
+    let node = self::node(cx, node);
+    let options = document_steps::ImportNodeOptions {
+        // SAFETY: Guaranteed by the caller.
+        custom_element_registry: unsafe { custom_element_registry.get() },
+        self_only,
+    };
+    // SAFETY: `cx` proves the call runs on the main thread.
+    unsafe {
+        with_rooted_node_list(|copies| {
+            document_steps::import_node(&mut main_thread, document, node, &options, exception, copies)
+        })
+    }
+    .map(|copy| cell_of(this, copy))
 }
 
 /// Why adoptNode() threw.
