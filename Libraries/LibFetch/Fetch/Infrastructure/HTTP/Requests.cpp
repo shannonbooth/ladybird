@@ -5,7 +5,6 @@
  */
 
 #include <AK/Array.h>
-#include <AK/CharacterTypes.h>
 #include <LibFetch/Export.h>
 #include <LibFetch/Fetch/Infrastructure/HTTP/Requests.h>
 #include <LibFetch/Fetch/Infrastructure/HTTP/Responses.h>
@@ -671,26 +670,13 @@ Utf16FlyString initiator_type_to_string(Request::InitiatorType initiator_type)
     VERIFY_NOT_REACHED();
 }
 
-static bool equals_ignoring_ascii_case(Utf16View string, StringView ascii_string)
-{
-    if (string.length_in_code_units() != ascii_string.length())
-        return false;
-
-    for (size_t i = 0; i < string.length_in_code_units(); ++i) {
-        if (AK::to_ascii_lowercase(string.code_unit_at(i)) != AK::to_ascii_lowercase(ascii_string[i]))
-            return false;
-    }
-
-    return true;
-}
-
 Optional<Request::Priority> request_priority_from_string(Utf16View string)
 {
-    if (equals_ignoring_ascii_case(string, "high"sv))
+    if (string.equals_ignoring_ascii_case("high"sv))
         return Request::Priority::High;
-    if (equals_ignoring_ascii_case(string, "low"sv))
+    if (string.equals_ignoring_ascii_case("low"sv))
         return Request::Priority::Low;
-    if (equals_ignoring_ascii_case(string, "auto"sv))
+    if (string.equals_ignoring_ascii_case("auto"sv))
         return Request::Priority::Auto;
     return {};
 }
