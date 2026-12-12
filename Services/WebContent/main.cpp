@@ -11,7 +11,6 @@
 #include <LibCore/CrashHandler.h>
 #include <LibCore/Environment.h>
 #include <LibCore/EventLoop.h>
-#include <LibCore/InheritedHandles.h>
 #include <LibCore/LocalServer.h>
 #include <LibCore/Platform/TaskRole.h>
 #include <LibCore/Platform/ThreadQoS.h>
@@ -184,7 +183,6 @@ NEVER_INLINE static ErrorOr<ProcessState> initialize_process(Main::Arguments arg
 
     StringView mach_server_name {};
     Vector<ByteString> certificates;
-    int crash_report_fd = -1;
     bool enable_test_mode = false;
     bool expose_experimental_interfaces = false;
     bool expose_internals_object = false;
@@ -203,7 +201,6 @@ NEVER_INLINE static ErrorOr<ProcessState> initialize_process(Main::Arguments arg
     StringView stats_log_directory;
     Core::ArgsParser args_parser;
     args_parser.add_option(stats_log_directory, "Directory for process statistics (JSON lines)", "stats-log-dir", 0, "path");
-    args_parser.add_option(crash_report_fd, "Descriptor for anonymous crash diagnostics", "crash-report-fd", 0, "fd");
     args_parser.add_option(enable_test_mode, "Enable test mode", "test-mode");
     args_parser.add_option(expose_experimental_interfaces, "Expose experimental IDL interfaces", "expose-experimental-interfaces");
     args_parser.add_option(expose_internals_object, "Expose internals object", "expose-internals-object");
@@ -238,18 +235,7 @@ NEVER_INLINE static ErrorOr<ProcessState> initialize_process(Main::Arguments arg
 
     auto stats_log = TRY(Core::StatsLog::create(stats_log_directory, "ladybird-render"sv));
 
-#if defined(AK_OS_WINDOWS)
-    if (auto crash_report = Core::take_inherited_handle("crash-report"sv); !crash_report.is_error()) {
-        if (auto result = Core::CrashHandler::initialize(crash_report.value()); result.is_error())
-            warnln("Could not install crash report handler: {}", result.error());
-        (void)crash_report.release_value().release();
-    }
-#else
-    if (crash_report_fd >= 0) {
-        if (auto result = Core::CrashHandler::initialize(crash_report_fd); result.is_error())
-            warnln("Could not install crash report handler: {}", result.error());
-    }
-#endif
+    Core::CrashHandler::initialize_for_child_process();
 
     if (wait_for_debugger) {
         Core::Process::wait_for_debugger_and_break();

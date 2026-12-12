@@ -28,7 +28,7 @@ int crash_child_running(WebView::CrashReport& report, Crash crash)
     if (pid == 0) {
         struct rlimit limit { 0, 0 };
         setrlimit(RLIMIT_CORE, &limit);
-        MUST(Core::CrashHandler::initialize(report.fd()));
+        MUST(Core::CrashHandler::initialize(report.handle()));
         crash();
         _exit(0);
     }

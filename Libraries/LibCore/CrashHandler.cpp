@@ -5,7 +5,9 @@
  */
 
 #include <AK/AssertionFailure.h>
+#include <LibCore/CrashHandler.h>
 #include <LibCore/CrashHandlerPlatform.h>
+#include <LibCore/InheritedHandles.h>
 
 namespace Core::CrashHandler {
 
@@ -23,6 +25,19 @@ static thread_local u32 s_captured_backtrace_generation;
 static thread_local bool s_writing_backtrace;
 static ReportHeader s_crash_header;
 static constexpr int provisional_header_state = 3;
+
+void initialize_for_child_process()
+{
+    auto report = take_inherited_handle("crash-report"sv);
+    if (report.is_error())
+        return;
+
+    if (auto result = initialize(report.value()); result.is_error())
+        warnln("Could not install crash report handler: {}", result.error());
+
+    // The crash handler borrows the handle for the lifetime of the process.
+    (void)report.release_value().release();
+}
 
 void set_executable(BinaryID const& executable)
 {

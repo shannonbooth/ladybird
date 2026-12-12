@@ -295,11 +295,7 @@ NO_SANITIZE_ADDRESS void CrashHandler::handle_sandbox_violation(siginfo_t* info,
 
 ErrorOr<void> CrashHandler::initialize(Handle const& report)
 {
-    return initialize(report.fd());
-}
-
-ErrorOr<void> CrashHandler::initialize(int fd)
-{
+    auto fd = report.fd();
     TRY(Core::System::set_close_on_exec(fd, true));
     s_report_fd = fd;
 #if defined(AK_OS_LINUX)

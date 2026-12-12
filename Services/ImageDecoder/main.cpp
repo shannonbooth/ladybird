@@ -11,7 +11,6 @@
 #include <LibCore/ArgsParser.h>
 #include <LibCore/CrashHandler.h>
 #include <LibCore/EventLoop.h>
-#include <LibCore/InheritedHandles.h>
 #include <LibCore/Platform/TaskRole.h>
 #include <LibCore/Platform/ThreadQoS.h>
 #include <LibCore/Process.h>
@@ -28,11 +27,9 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
 
     AK::set_rich_debug_enabled(true);
 
-    int crash_report_fd = -1;
     StringView stats_log_directory;
     Core::ArgsParser args_parser;
     args_parser.add_option(stats_log_directory, "Directory for process statistics (JSON lines)", "stats-log-dir", 0, "path");
-    args_parser.add_option(crash_report_fd, "Descriptor for anonymous crash diagnostics", "crash-report-fd", 0, "fd");
     StringView mach_server_name;
     bool wait_for_debugger = false;
     bool disable_sandbox = false;
@@ -44,18 +41,7 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
 
     auto stats_log = TRY(Core::StatsLog::create(stats_log_directory, "ladybird-image"sv));
 
-#if defined(AK_OS_WINDOWS)
-    if (auto crash_report = Core::take_inherited_handle("crash-report"sv); !crash_report.is_error()) {
-        if (auto result = Core::CrashHandler::initialize(crash_report.value()); result.is_error())
-            warnln("Could not install crash report handler: {}", result.error());
-        (void)crash_report.release_value().release();
-    }
-#else
-    if (crash_report_fd >= 0) {
-        if (auto result = Core::CrashHandler::initialize(crash_report_fd); result.is_error())
-            warnln("Could not install crash report handler: {}", result.error());
-    }
-#endif
+    Core::CrashHandler::initialize_for_child_process();
 
     if (wait_for_debugger)
         Core::Process::wait_for_debugger_and_break();

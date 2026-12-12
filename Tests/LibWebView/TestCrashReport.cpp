@@ -378,7 +378,7 @@ static ByteString assertion_report(AK::AssertionFailureKind kind, char const* me
         }
         struct rlimit limit { 0, 0 };
         setrlimit(RLIMIT_CORE, &limit);
-        MUST(Core::CrashHandler::initialize(report->fd()));
+        MUST(Core::CrashHandler::initialize(report->handle()));
         if (kind == AK::AssertionFailureKind::Verification)
             ak_verification_failed(message);
         ak_assertion_failed(message);

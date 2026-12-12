@@ -20,9 +20,9 @@ namespace Core::CrashHandler {
 // Install before sandboxing. The caller owns the handle and must keep it
 // open for the process lifetime. Only bounded native diagnostics and assertion text are written.
 CORE_API ErrorOr<void> initialize(Handle const&);
-#if !defined(AK_OS_WINDOWS)
-CORE_API ErrorOr<void> initialize(int fd);
-#endif
+
+// Install before sandboxing if the parent passed a crash report handle.
+CORE_API void initialize_for_child_process();
 
 // Call after loading libraries late, such as drivers and dlopen'd codecs, so that their frames are attributed to them.
 CORE_API void refresh_loaded_images();
