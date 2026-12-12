@@ -14,49 +14,24 @@
 #include <LibUnicode/Collator.h>
 #include <LibUnicode/DateTimeFormat.h>
 #include <LibUnicode/DisplayNames.h>
+#include <LibUnicode/IntlExportHelpers.h>
 #include <LibUnicode/ListFormat.h>
 #include <LibUnicode/Locale.h>
 #include <LibUnicode/Segmenter.h>
 #include <LibUnicode/TimeZone.h>
 #include <LibUnicode/UnicodeKeywords.h>
 
-static Utf16View text_view(UnicodeIntlText text)
-{
-    if (text.latin1)
-        return Utf16View::from_latin1({ text.latin1, text.length }, text.is_ascii);
-    if (text.utf16)
-        return Utf16View { reinterpret_cast<char16_t const*>(text.utf16), text.length };
-    VERIFY(text.length == 0);
-    return {};
-}
-
 static ByteString ascii_byte_string(UnicodeIntlText text)
 {
-    auto view = text_view(text);
+    auto view = Unicode::text_view(text);
     VERIFY(view.is_ascii());
     return MUST(view.to_byte_string());
-}
-
-static void with_code_units(Utf16View text, auto&& callback)
-{
-    Vector<u16, 32> code_units;
-    code_units.ensure_capacity(text.length_in_code_units());
-    for (size_t i = 0; i < text.length_in_code_units(); ++i)
-        code_units.unchecked_append(text.code_unit_at(i));
-    callback(code_units.data(), code_units.size());
-}
-
-static void write_utf16_to(UnicodeTextMappingOutput output, Utf16View text)
-{
-    auto* destination = output.allocate_text(output.context, text.length_in_code_units());
-    for (size_t i = 0; i < text.length_in_code_units(); ++i)
-        destination[i] = text.code_unit_at(i);
 }
 
 static void append_strings(Vector<Utf16String> const& strings, void* context, UnicodeAppendString append)
 {
     for (auto const& string : strings) {
-        with_code_units(string.utf16_view(), [&](u16 const* code_units, size_t length) {
+        Unicode::with_code_units(string.utf16_view(), [&](u16 const* code_units, size_t length) {
             append(context, code_units, length);
         });
     }
@@ -64,7 +39,7 @@ static void append_strings(Vector<Utf16String> const& strings, void* context, Un
 
 static void append_locale_id_part(void* context, UnicodeAppendLocaleIDPart append_part, UnicodeLocaleIDPart part, Utf16View text)
 {
-    with_code_units(text, [&](u16 const* code_units, size_t length) {
+    Unicode::with_code_units(text, [&](u16 const* code_units, size_t length) {
         append_part(context, to_underlying(part), code_units, length);
     });
 }
@@ -85,7 +60,7 @@ static void append_language_id_parts(Unicode::LanguageID const& language_id, voi
 
 extern "C" bool unicode_parse_unicode_locale_id(UnicodeIntlText locale, void* context, UnicodeAppendLocaleIDPart append_part)
 {
-    auto locale_id = Unicode::parse_unicode_locale_id(text_view(locale));
+    auto locale_id = Unicode::parse_unicode_locale_id(Unicode::text_view(locale));
     if (!locale_id.has_value())
         return false;
 
@@ -128,55 +103,55 @@ extern "C" bool unicode_parse_unicode_locale_id(UnicodeIntlText locale, void* co
 
 extern "C" bool unicode_is_unicode_language_id(UnicodeIntlText language)
 {
-    return Unicode::parse_unicode_language_id(text_view(language)).has_value();
+    return Unicode::parse_unicode_language_id(Unicode::text_view(language)).has_value();
 }
 
 extern "C" bool unicode_is_type_identifier(UnicodeIntlText identifier)
 {
-    return Unicode::is_type_identifier(text_view(identifier));
+    return Unicode::is_type_identifier(Unicode::text_view(identifier));
 }
 
 extern "C" bool unicode_canonicalize_unicode_locale_id(UnicodeIntlText locale, UnicodeTextMappingOutput output)
 {
-    auto canonicalized = Unicode::canonicalize_unicode_locale_id(text_view(locale));
+    auto canonicalized = Unicode::canonicalize_unicode_locale_id(Unicode::text_view(locale));
     if (!canonicalized.has_value())
         return false;
-    write_utf16_to(output, canonicalized->utf16_view());
+    Unicode::write_utf16_to(output, canonicalized->utf16_view());
     return true;
 }
 
 extern "C" void unicode_canonicalize_unicode_extension_values(UnicodeIntlText key, UnicodeIntlText value, UnicodeTextMappingOutput output)
 {
-    auto canonicalized = Unicode::canonicalize_unicode_extension_values(StringView { text_view(key).ascii_bytes() }, text_view(value));
-    write_utf16_to(output, canonicalized.utf16_view());
+    auto canonicalized = Unicode::canonicalize_unicode_extension_values(StringView { Unicode::text_view(key).ascii_bytes() }, Unicode::text_view(value));
+    Unicode::write_utf16_to(output, canonicalized.utf16_view());
 }
 
 extern "C" bool unicode_is_locale_available(UnicodeIntlText locale)
 {
-    return Unicode::is_locale_available(StringView { text_view(locale).ascii_bytes() });
+    return Unicode::is_locale_available(StringView { Unicode::text_view(locale).ascii_bytes() });
 }
 
 extern "C" bool unicode_add_likely_subtags(UnicodeIntlText locale, UnicodeTextMappingOutput output)
 {
-    auto maximal = Unicode::add_likely_subtags(text_view(locale));
+    auto maximal = Unicode::add_likely_subtags(Unicode::text_view(locale));
     if (!maximal.has_value())
         return false;
-    write_utf16_to(output, maximal->utf16_view());
+    Unicode::write_utf16_to(output, maximal->utf16_view());
     return true;
 }
 
 extern "C" bool unicode_remove_likely_subtags(UnicodeIntlText locale, UnicodeTextMappingOutput output)
 {
-    auto minimal = Unicode::remove_likely_subtags(text_view(locale));
+    auto minimal = Unicode::remove_likely_subtags(Unicode::text_view(locale));
     if (!minimal.has_value())
         return false;
-    write_utf16_to(output, minimal->utf16_view());
+    Unicode::write_utf16_to(output, minimal->utf16_view());
     return true;
 }
 
 extern "C" bool unicode_is_script_right_to_left(UnicodeIntlText script, bool* right_to_left)
 {
-    auto result = Unicode::is_script_right_to_left(text_view(script));
+    auto result = Unicode::is_script_right_to_left(Unicode::text_view(script));
     if (!result.has_value())
         return false;
     *right_to_left = *result;
@@ -185,7 +160,7 @@ extern "C" bool unicode_is_script_right_to_left(UnicodeIntlText script, bool* ri
 
 extern "C" void unicode_available_keyword_values(UnicodeIntlText locale, UnicodeIntlText key, void* context, UnicodeAppendString append)
 {
-    append_strings(Unicode::available_keyword_values(text_view(locale), text_view(key)), context, append);
+    append_strings(Unicode::available_keyword_values(Unicode::text_view(locale), Unicode::text_view(key)), context, append);
 }
 
 extern "C" void unicode_available_calendars(void* context, UnicodeAppendString append)
@@ -195,7 +170,7 @@ extern "C" void unicode_available_calendars(void* context, UnicodeAppendString a
 
 extern "C" void unicode_available_calendars_of_locale(UnicodeIntlText locale, void* context, UnicodeAppendString append)
 {
-    append_strings(Unicode::available_calendars(text_view(locale)), context, append);
+    append_strings(Unicode::available_calendars(Unicode::text_view(locale)), context, append);
 }
 
 extern "C" void unicode_available_currencies(void* context, UnicodeAppendString append)
@@ -210,12 +185,12 @@ extern "C" void unicode_available_collations(void* context, UnicodeAppendString 
 
 extern "C" void unicode_available_collations_of_locale(UnicodeIntlText locale, void* context, UnicodeAppendString append)
 {
-    append_strings(Unicode::available_collations(text_view(locale)), context, append);
+    append_strings(Unicode::available_collations(Unicode::text_view(locale)), context, append);
 }
 
 extern "C" void unicode_available_hour_cycles_of_locale(UnicodeIntlText locale, void* context, UnicodeAppendString append)
 {
-    append_strings(Unicode::available_hour_cycles(text_view(locale)), context, append);
+    append_strings(Unicode::available_hour_cycles(Unicode::text_view(locale)), context, append);
 }
 
 extern "C" void unicode_available_number_systems(void* context, UnicodeAppendString append)
@@ -225,17 +200,17 @@ extern "C" void unicode_available_number_systems(void* context, UnicodeAppendStr
 
 extern "C" void unicode_available_number_systems_of_locale(UnicodeIntlText locale, void* context, UnicodeAppendString append)
 {
-    append_strings(Unicode::available_number_systems(text_view(locale)), context, append);
+    append_strings(Unicode::available_number_systems(Unicode::text_view(locale)), context, append);
 }
 
 extern "C" void unicode_available_time_zones_in_region(UnicodeIntlText region, void* context, UnicodeAppendString append)
 {
-    append_strings(Unicode::available_time_zones_in_region(text_view(region)), context, append);
+    append_strings(Unicode::available_time_zones_in_region(Unicode::text_view(region)), context, append);
 }
 
 extern "C" void unicode_week_info_of_locale(UnicodeIntlText locale, bool* has_first_day_of_week, u8* first_day_of_week, u8* weekend_days, size_t* weekend_day_count)
 {
-    auto week_info = Unicode::week_info_of_locale(text_view(locale));
+    auto week_info = Unicode::week_info_of_locale(Unicode::text_view(locale));
 
     *has_first_day_of_week = week_info.first_day_of_week.has_value();
     *first_day_of_week = to_underlying(week_info.first_day_of_week.value_or(Unicode::Weekday::Sunday));
@@ -253,9 +228,9 @@ extern "C" void* unicode_collator_create(UnicodeIntlText locale, u8 usage, Unico
     VERIFY(case_first <= to_underlying(Unicode::CaseFirst::False));
 
     auto collator = Unicode::Collator::create(
-        text_view(locale),
+        Unicode::text_view(locale),
         static_cast<Unicode::Usage>(usage),
-        text_view(collation),
+        Unicode::text_view(collation),
         has_sensitivity ? Optional<Unicode::Sensitivity> { static_cast<Unicode::Sensitivity>(sensitivity) } : OptionalNone {},
         static_cast<Unicode::CaseFirst>(case_first),
         numeric,
@@ -266,7 +241,7 @@ extern "C" void* unicode_collator_create(UnicodeIntlText locale, u8 usage, Unico
 extern "C" u8 unicode_collator_compare(void const* collator, UnicodeIntlText lhs, UnicodeIntlText rhs)
 {
     VERIFY(collator);
-    return to_underlying(static_cast<Unicode::Collator const*>(collator)->compare(text_view(lhs), text_view(rhs)));
+    return to_underlying(static_cast<Unicode::Collator const*>(collator)->compare(Unicode::text_view(lhs), Unicode::text_view(rhs)));
 }
 
 extern "C" u8 unicode_collator_sensitivity(void const* collator)
@@ -290,7 +265,7 @@ extern "C" void unicode_collator_destroy(void* collator)
 extern "C" void* unicode_collator_create_substring_searcher(void const* collator, UnicodeIntlText haystack, UnicodeIntlText needle)
 {
     VERIFY(collator);
-    return static_cast<Unicode::Collator const*>(collator)->create_substring_searcher(text_view(haystack), text_view(needle)).leak_ptr();
+    return static_cast<Unicode::Collator const*>(collator)->create_substring_searcher(Unicode::text_view(haystack), Unicode::text_view(needle)).leak_ptr();
 }
 
 extern "C" bool unicode_substring_searcher_find_from(void* searcher, size_t offset, size_t* start, size_t* end)
@@ -315,7 +290,7 @@ static Vector<Utf16String> string_list(UnicodeIntlText const* list, size_t list_
     Vector<Utf16String> strings;
     strings.ensure_capacity(list_size);
     for (size_t i = 0; i < list_size; ++i)
-        strings.unchecked_append(Utf16String::from_utf16(text_view(list[i])));
+        strings.unchecked_append(Utf16String::from_utf16(Unicode::text_view(list[i])));
     return strings;
 }
 
@@ -324,7 +299,7 @@ extern "C" void* unicode_list_format_create(UnicodeIntlText locale, u8 type, u8 
     VERIFY(type <= to_underlying(Unicode::ListFormatType::Unit));
     VERIFY(style <= to_underlying(Unicode::Style::Narrow));
 
-    auto list_format = Unicode::ListFormat::create(text_view(locale), static_cast<Unicode::ListFormatType>(type), static_cast<Unicode::Style>(style));
+    auto list_format = Unicode::ListFormat::create(Unicode::text_view(locale), static_cast<Unicode::ListFormatType>(type), static_cast<Unicode::Style>(style));
     return list_format.leak_ptr();
 }
 
@@ -332,7 +307,7 @@ extern "C" void unicode_list_format_format(void const* list_format, UnicodeIntlT
 {
     VERIFY(list_format);
     auto formatted = static_cast<Unicode::ListFormat const*>(list_format)->format(string_list(list, list_size));
-    write_utf16_to(output, formatted.utf16_view());
+    Unicode::write_utf16_to(output, formatted.utf16_view());
 }
 
 extern "C" void unicode_list_format_format_to_parts(void const* list_format, UnicodeIntlText const* list, size_t list_size, void* context, UnicodeAppendListFormatPart append_part)
@@ -340,8 +315,8 @@ extern "C" void unicode_list_format_format_to_parts(void const* list_format, Uni
     VERIFY(list_format);
     auto parts = static_cast<Unicode::ListFormat const*>(list_format)->format_to_parts(string_list(list, list_size));
     for (auto const& part : parts) {
-        with_code_units(part.type.utf16_view(), [&](u16 const* type, size_t type_length) {
-            with_code_units(part.value.utf16_view(), [&](u16 const* value, size_t value_length) {
+        Unicode::with_code_units(part.type.utf16_view(), [&](u16 const* type, size_t type_length) {
+            Unicode::with_code_units(part.value.utf16_view(), [&](u16 const* value, size_t value_length) {
                 append_part(context, type, type_length, value, value_length);
             });
         });
@@ -358,7 +333,7 @@ static bool write_display_name_to(UnicodeTextMappingOutput output, Optional<Utf1
 {
     if (!display_name.has_value())
         return false;
-    write_utf16_to(output, display_name->utf16_view());
+    Unicode::write_utf16_to(output, display_name->utf16_view());
     return true;
 }
 
@@ -399,7 +374,7 @@ extern "C" bool unicode_date_time_field_display_name(UnicodeIntlText locale, Uni
 extern "C" void* unicode_segmenter_create(UnicodeIntlText locale, u8 granularity)
 {
     VERIFY(granularity <= to_underlying(Unicode::SegmenterGranularity::Word));
-    auto segmenter = Unicode::Segmenter::create(text_view(locale), static_cast<Unicode::SegmenterGranularity>(granularity));
+    auto segmenter = Unicode::Segmenter::create(Unicode::text_view(locale), static_cast<Unicode::SegmenterGranularity>(granularity));
     return segmenter.leak_ptr();
 }
 
@@ -412,7 +387,7 @@ extern "C" void* unicode_segmenter_clone(void const* segmenter)
 extern "C" void unicode_segmenter_set_segmented_text(void* segmenter, UnicodeIntlText text)
 {
     VERIFY(segmenter);
-    static_cast<Unicode::Segmenter*>(segmenter)->set_segmented_text(text_view(text));
+    static_cast<Unicode::Segmenter*>(segmenter)->set_segmented_text(Unicode::text_view(text));
 }
 
 extern "C" size_t unicode_segmenter_current_boundary(void* segmenter)

@@ -12,40 +12,15 @@
 #include <AK/Vector.h>
 #include <LibUnicode/CurrencyCode.h>
 #include <LibUnicode/DurationFormat.h>
+#include <LibUnicode/IntlExportHelpers.h>
 #include <LibUnicode/Locale.h>
 #include <LibUnicode/NumberFormat.h>
 #include <LibUnicode/PluralRules.h>
 
-static Utf16View text_view(UnicodeIntlText text)
-{
-    if (text.latin1)
-        return Utf16View::from_latin1({ text.latin1, text.length }, text.is_ascii);
-    if (text.utf16)
-        return Utf16View { reinterpret_cast<char16_t const*>(text.utf16), text.length };
-    VERIFY(text.length == 0);
-    return {};
-}
-
-static void with_code_units(Utf16View text, auto&& callback)
-{
-    Vector<u16, 32> code_units;
-    code_units.ensure_capacity(text.length_in_code_units());
-    for (size_t i = 0; i < text.length_in_code_units(); ++i)
-        code_units.unchecked_append(text.code_unit_at(i));
-    callback(code_units.data(), code_units.size());
-}
-
-static void write_utf16_to(UnicodeTextMappingOutput output, Utf16View text)
-{
-    auto* destination = output.allocate_text(output.context, text.length_in_code_units());
-    for (size_t i = 0; i < text.length_in_code_units(); ++i)
-        destination[i] = text.code_unit_at(i);
-}
-
 static Unicode::NumberFormat::Value number_format_value(UnicodeNumberFormatValue value)
 {
     if (value.is_string)
-        return Utf16String::from_utf16(text_view(value.string));
+        return Utf16String::from_utf16(Unicode::text_view(value.string));
     return value.number;
 }
 
@@ -68,13 +43,13 @@ static Unicode::DisplayOptions display_options_from(UnicodeNumberFormatDisplayOp
         display_options.compact_display = static_cast<Unicode::CompactDisplay>(options.compact_display);
     display_options.grouping = static_cast<Unicode::Grouping>(options.grouping);
     if (options.has_currency)
-        display_options.currency = Utf16String::from_utf16(text_view(options.currency));
+        display_options.currency = Utf16String::from_utf16(Unicode::text_view(options.currency));
     if (options.has_currency_display)
         display_options.currency_display = static_cast<Unicode::CurrencyDisplay>(options.currency_display);
     if (options.has_currency_sign)
         display_options.currency_sign = static_cast<Unicode::CurrencySign>(options.currency_sign);
     if (options.has_unit)
-        display_options.unit = Utf16String::from_utf16(text_view(options.unit));
+        display_options.unit = Utf16String::from_utf16(Unicode::text_view(options.unit));
     if (options.has_unit_display)
         display_options.unit_display = static_cast<Unicode::Style>(options.unit_display);
     return display_options;
@@ -106,9 +81,9 @@ static Unicode::RoundingOptions rounding_options_from(UnicodeNumberFormatRoundin
 static void append_partitions(Vector<Unicode::NumberFormat::Partition> const& partitions, void* context, UnicodeAppendNumberFormatPart append_part)
 {
     for (auto const& partition : partitions) {
-        with_code_units(partition.type.utf16_view(), [&](u16 const* type, size_t type_length) {
-            with_code_units(partition.value.utf16_view(), [&](u16 const* value, size_t value_length) {
-                with_code_units(partition.source.utf16_view(), [&](u16 const* source, size_t source_length) {
+        Unicode::with_code_units(partition.type.utf16_view(), [&](u16 const* type, size_t type_length) {
+            Unicode::with_code_units(partition.value.utf16_view(), [&](u16 const* value, size_t value_length) {
+                Unicode::with_code_units(partition.source.utf16_view(), [&](u16 const* source, size_t source_length) {
                     append_part(context, type, type_length, value, value_length, source, source_length);
                 });
             });
@@ -128,7 +103,7 @@ extern "C" void* unicode_number_format_create(UnicodeIntlText locale, UnicodeNum
     VERIFY(rounding_options);
 
     auto number_format = Unicode::NumberFormat::create(
-        text_view(locale),
+        Unicode::text_view(locale),
         display_options_from(*display_options),
         rounding_options_from(*rounding_options));
     return number_format.leak_ptr();
@@ -137,7 +112,7 @@ extern "C" void* unicode_number_format_create(UnicodeIntlText locale, UnicodeNum
 extern "C" void unicode_number_format_format(void const* number_format, UnicodeNumberFormatValue value, UnicodeTextMappingOutput output)
 {
     auto formatted = number_format_from(number_format).format(number_format_value(value));
-    write_utf16_to(output, formatted.utf16_view());
+    Unicode::write_utf16_to(output, formatted.utf16_view());
 }
 
 extern "C" void unicode_number_format_format_to_parts(void const* number_format, UnicodeNumberFormatValue value, void* context, UnicodeAppendNumberFormatPart append_part)
@@ -149,7 +124,7 @@ extern "C" void unicode_number_format_format_to_parts(void const* number_format,
 extern "C" void unicode_number_format_format_range(void const* number_format, UnicodeNumberFormatValue start, UnicodeNumberFormatValue end, UnicodeTextMappingOutput output)
 {
     auto formatted = number_format_from(number_format).format_range(number_format_value(start), number_format_value(end));
-    write_utf16_to(output, formatted.utf16_view());
+    Unicode::write_utf16_to(output, formatted.utf16_view());
 }
 
 extern "C" void unicode_number_format_format_range_to_parts(void const* number_format, UnicodeNumberFormatValue start, UnicodeNumberFormatValue end, void* context, UnicodeAppendNumberFormatPart append_part)
@@ -189,7 +164,7 @@ extern "C" void unicode_number_format_destroy(void* number_format)
 
 extern "C" bool unicode_get_currency_code(UnicodeIntlText currency, bool* has_minor_unit, i32* minor_unit)
 {
-    auto currency_code = Unicode::get_currency_code(text_view(currency).ascii_bytes());
+    auto currency_code = Unicode::get_currency_code(Unicode::text_view(currency).ascii_bytes());
     if (!currency_code.has_value())
         return false;
 
@@ -200,8 +175,8 @@ extern "C" bool unicode_get_currency_code(UnicodeIntlText currency, bool* has_mi
 
 extern "C" void unicode_digital_format(UnicodeIntlText locale, UnicodeTextMappingOutput hours_minutes_separator, UnicodeTextMappingOutput minutes_seconds_separator, bool* uses_two_digit_hours)
 {
-    auto digital_format = Unicode::digital_format(text_view(locale));
-    write_utf16_to(hours_minutes_separator, digital_format.hours_minutes_separator.utf16_view());
-    write_utf16_to(minutes_seconds_separator, digital_format.minutes_seconds_separator.utf16_view());
+    auto digital_format = Unicode::digital_format(Unicode::text_view(locale));
+    Unicode::write_utf16_to(hours_minutes_separator, digital_format.hours_minutes_separator.utf16_view());
+    Unicode::write_utf16_to(minutes_seconds_separator, digital_format.minutes_seconds_separator.utf16_view());
     *uses_two_digit_hours = digital_format.uses_two_digit_hours;
 }

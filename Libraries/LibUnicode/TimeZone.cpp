@@ -10,6 +10,7 @@
 #include <AK/NonnullOwnPtr.h>
 #include <AK/QuickSort.h>
 #include <LibUnicode/ICU.h>
+#include <LibUnicode/IntlExportHelpers.h>
 #include <LibUnicode/TextMapping.h>
 #include <LibUnicode/TimeZone.h>
 
@@ -327,17 +328,10 @@ static UnixDateTime unix_date_time_from_parts(i64 seconds, u32 nanoseconds)
     return UnixDateTime::from_seconds_since_epoch(seconds) + AK::Duration::from_nanoseconds(nanoseconds);
 }
 
-static void write_utf16_to(UnicodeTextMappingOutput output, Utf16View text)
-{
-    auto* destination = output.allocate_text(output.context, text.length_in_code_units());
-    for (size_t i = 0; i < text.length_in_code_units(); ++i)
-        destination[i] = text.code_unit_at(i);
-}
-
 extern "C" void unicode_current_time_zone(UnicodeTextMappingOutput output)
 {
     auto time_zone = Unicode::current_time_zone();
-    write_utf16_to(output, time_zone.utf16_view());
+    Unicode::write_utf16_to(output, time_zone.utf16_view());
 }
 
 extern "C" bool unicode_set_current_time_zone(u16 const* time_zone, size_t length)
@@ -362,7 +356,7 @@ extern "C" bool unicode_resolve_primary_time_zone(u16 const* time_zone, size_t l
     auto primary = Unicode::resolve_primary_time_zone(Utf16View { reinterpret_cast<char16_t const*>(time_zone), length });
     if (!primary.has_value())
         return false;
-    write_utf16_to(output, primary->utf16_view());
+    Unicode::write_utf16_to(output, primary->utf16_view());
     return true;
 }
 

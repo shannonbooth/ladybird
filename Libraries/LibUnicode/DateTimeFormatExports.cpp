@@ -12,32 +12,7 @@
 #include <AK/Utf16View.h>
 #include <AK/Vector.h>
 #include <LibUnicode/DateTimeFormat.h>
-
-static Utf16View text_view(UnicodeIntlText text)
-{
-    if (text.latin1)
-        return Utf16View::from_latin1({ text.latin1, text.length }, text.is_ascii);
-    if (text.utf16)
-        return Utf16View { reinterpret_cast<char16_t const*>(text.utf16), text.length };
-    VERIFY(text.length == 0);
-    return {};
-}
-
-static void with_code_units(Utf16View text, auto&& callback)
-{
-    Vector<u16, 32> code_units;
-    code_units.ensure_capacity(text.length_in_code_units());
-    for (size_t i = 0; i < text.length_in_code_units(); ++i)
-        code_units.unchecked_append(text.code_unit_at(i));
-    callback(code_units.data(), code_units.size());
-}
-
-static void write_utf16_to(UnicodeTextMappingOutput output, Utf16View text)
-{
-    auto* destination = output.allocate_text(output.context, text.length_in_code_units());
-    for (size_t i = 0; i < text.length_in_code_units(); ++i)
-        destination[i] = text.code_unit_at(i);
-}
+#include <LibUnicode/IntlExportHelpers.h>
 
 template<typename Enum>
 static Optional<Enum> optional_enum(u8 value, Enum last)
@@ -117,9 +92,9 @@ static Unicode::DateTimeFormat const& date_time_format_of(void const* date_time_
 static void append_parts(Vector<Unicode::DateTimeFormat::Partition> const& parts, void* context, UnicodeAppendDateTimeFormatPart append_part)
 {
     for (auto const& part : parts) {
-        with_code_units(part.type.utf16_view(), [&](u16 const* type, size_t type_length) {
-            with_code_units(part.value.utf16_view(), [&](u16 const* value, size_t value_length) {
-                with_code_units(part.source.utf16_view(), [&](u16 const* source, size_t source_length) {
+        Unicode::with_code_units(part.type.utf16_view(), [&](u16 const* type, size_t type_length) {
+            Unicode::with_code_units(part.value.utf16_view(), [&](u16 const* value, size_t value_length) {
+                Unicode::with_code_units(part.source.utf16_view(), [&](u16 const* source, size_t source_length) {
                     append_part(context, type, type_length, value, value_length, source, source_length);
                 });
             });
@@ -129,7 +104,7 @@ static void append_parts(Vector<Unicode::DateTimeFormat::Partition> const& parts
 
 extern "C" bool unicode_default_hour_cycle(UnicodeIntlText locale, u8* hour_cycle)
 {
-    auto default_hour_cycle = Unicode::default_hour_cycle(text_view(locale));
+    auto default_hour_cycle = Unicode::default_hour_cycle(Unicode::text_view(locale));
     if (!default_hour_cycle.has_value())
         return false;
     *hour_cycle = to_underlying(*default_hour_cycle);
@@ -139,8 +114,8 @@ extern "C" bool unicode_default_hour_cycle(UnicodeIntlText locale, u8* hour_cycl
 extern "C" void* unicode_date_time_format_create_for_date_and_time_style(UnicodeIntlText locale, UnicodeIntlText time_zone_identifier, u8 hour_cycle, u8 hour12, u8 date_style, u8 time_style)
 {
     auto date_time_format = Unicode::DateTimeFormat::create_for_date_and_time_style(
-        text_view(locale),
-        text_view(time_zone_identifier),
+        Unicode::text_view(locale),
+        Unicode::text_view(time_zone_identifier),
         optional_enum(hour_cycle, Unicode::HourCycle::H24),
         optional_bool(hour12),
         optional_enum(date_style, Unicode::DateTimeStyle::Short),
@@ -152,9 +127,9 @@ extern "C" void* unicode_date_time_format_create_for_pattern_options(UnicodeIntl
 {
     auto calendar_pattern = calendar_pattern_from_fields(options);
     if (has_pattern)
-        calendar_pattern.pattern = MUST(text_view(pattern).to_utf8());
+        calendar_pattern.pattern = MUST(Unicode::text_view(pattern).to_utf8());
 
-    auto date_time_format = Unicode::DateTimeFormat::create_for_pattern_options(text_view(locale), text_view(time_zone_identifier), calendar_pattern);
+    auto date_time_format = Unicode::DateTimeFormat::create_for_pattern_options(Unicode::text_view(locale), Unicode::text_view(time_zone_identifier), calendar_pattern);
     return date_time_format.leak_ptr();
 }
 
@@ -165,13 +140,13 @@ extern "C" void unicode_date_time_format_chosen_pattern(void const* date_time_fo
 
     VERIFY(chosen_pattern.pattern.has_value());
     auto pattern_string = Utf16String::from_utf8(*chosen_pattern.pattern);
-    write_utf16_to(pattern, pattern_string.utf16_view());
+    Unicode::write_utf16_to(pattern, pattern_string.utf16_view());
 }
 
 extern "C" void unicode_date_time_format_format(void const* date_time_format, double time, UnicodeTextMappingOutput output)
 {
     auto formatted = date_time_format_of(date_time_format).format(time);
-    write_utf16_to(output, formatted.utf16_view());
+    Unicode::write_utf16_to(output, formatted.utf16_view());
 }
 
 extern "C" void unicode_date_time_format_format_to_parts(void const* date_time_format, double time, void* context, UnicodeAppendDateTimeFormatPart append_part)
@@ -182,7 +157,7 @@ extern "C" void unicode_date_time_format_format_to_parts(void const* date_time_f
 extern "C" void unicode_date_time_format_format_range(void const* date_time_format, double start, double end, UnicodeTextMappingOutput output)
 {
     auto formatted = date_time_format_of(date_time_format).format_range(start, end);
-    write_utf16_to(output, formatted.utf16_view());
+    Unicode::write_utf16_to(output, formatted.utf16_view());
 }
 
 extern "C" void unicode_date_time_format_format_range_to_parts(void const* date_time_format, double start, double end, void* context, UnicodeAppendDateTimeFormatPart append_part)
