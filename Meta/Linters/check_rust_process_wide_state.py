@@ -17,8 +17,8 @@ renders. A thread other than the document's either shares a `static` with it or 
 fresh `thread_local!` of its own, and either can be wrong, so every one there has to be listed
 below with the reason it is fine on another thread.
 
-The check is a line-based heuristic, not a parser: it misses a static whose type starts on the next
-line or hides its interior mutability behind a type alias.
+The check is a line-based heuristic, not a parser: it misses a static whose type hides its interior
+mutability, behind an alias or in a struct, unless its initializer names it.
 """
 
 import pathlib
@@ -275,6 +275,11 @@ STATE = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?static\s+(mut\s+)?([A-Z_][A-Z0
 # constant data, not state. A `thread_local!` value is only writable through one of these too.
 INTERIOR_MUTABILITY = re.compile(r"Cell|Atomic|Mutex|RwLock|Once|Lazy|Condvar")
 
+# A comment, or a string, byte string or character literal.
+COMMENT_OR_LITERAL = re.compile(
+    r"""//[^\n]*|/\*.*?\*/|\bb?r(#*)".*?"\1|"(?:\\.|[^"\\])*"|'(?:\\.[^'\n]*|[^'\\\n])'""", re.S
+)
+
 
 def tracked_files(root, pattern):
     output = subprocess.run(["git", "ls-files", "--", pattern], cwd=root, capture_output=True, text=True, check=True)
@@ -308,13 +313,28 @@ def crates_compiled_into_more_than_one_library(manifests):
     return set(dependents) - set(IN_ONE_LIBRARY)
 
 
+def rest_of_declaration(source):
+    """The code that `source` starts with, up to the semicolon that ends the declaration it is in."""
+    code = COMMENT_OR_LITERAL.sub(" ", source)
+    depth = 0
+    for index, character in enumerate(code):
+        if character in "([{":
+            depth += 1
+        elif character in ")]}":
+            depth -= 1
+        if depth < 0 or (depth == 0 and character == ";"):
+            return code[:index]
+    return code
+
+
 def state_in(root, source_directory, every_thread_local=False):
     """Yields `(relative path, line number, name)` for every writable static in the crate's sources, and
     every `thread_local!` where `every_thread_local`, whatever its type."""
     for source in sorted(source_directory.glob("**/*.rs")):
         relative = source.relative_to(root).as_posix()
         in_thread_local = False
-        for number, line in enumerate(source.read_text().splitlines(), start=1):
+        lines = source.read_text().splitlines()
+        for number, line in enumerate(lines, start=1):
             if re.match(r"^\s*thread_local!\s*\{", line):
                 in_thread_local = True
                 continue
@@ -326,7 +346,9 @@ def state_in(root, source_directory, every_thread_local=False):
             # A shared reference to constant data is not state: nothing can write it.
             if match.group(3).lstrip().startswith("&"):
                 continue
-            if match.group(1) or INTERIOR_MUTABILITY.search(match.group(3)) or (every_thread_local and in_thread_local):
+            # The initializer can name the interior mutability that the type hides.
+            declaration = rest_of_declaration("\n".join([match.group(3), *lines[number:]]))
+            if match.group(1) or INTERIOR_MUTABILITY.search(declaration) or (every_thread_local and in_thread_local):
                 yield relative, number, match.group(2)
 
 
