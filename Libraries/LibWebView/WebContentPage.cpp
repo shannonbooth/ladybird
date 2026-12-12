@@ -2433,35 +2433,6 @@ void WebContentPage::did_request_date_picker(Utf16String input_type, Utf16String
     view().did_request_date_picker({}, *this, move(input_type), move(value), move(minimum), move(maximum));
 }
 
-static Optional<Web::Permissions::PermissionName> permission_name_from(Utf16String const& name)
-{
-    if (name == "camera"_utf16)
-        return Web::Permissions::PermissionName::Camera;
-    if (name == "geolocation"_utf16)
-        return Web::Permissions::PermissionName::Geolocation;
-    if (name == "microphone"_utf16)
-        return Web::Permissions::PermissionName::Microphone;
-    if (name == "notifications"_utf16)
-        return Web::Permissions::PermissionName::Notifications;
-    return {};
-}
-
-// The policy-controlled feature that gates a permission, for the permissions that have one.
-static Optional<Web::PermissionsPolicy::PolicyControlledFeature> policy_controlled_feature_for(Web::Permissions::PermissionName name)
-{
-    switch (name) {
-    case Web::Permissions::PermissionName::Camera:
-        return Web::PermissionsPolicy::PolicyControlledFeature::Camera;
-    case Web::Permissions::PermissionName::Geolocation:
-        return Web::PermissionsPolicy::PolicyControlledFeature::Geolocation;
-    case Web::Permissions::PermissionName::Microphone:
-        return Web::PermissionsPolicy::PolicyControlledFeature::Microphone;
-    case Web::Permissions::PermissionName::Notifications:
-        return {};
-    }
-    VERIFY_NOT_REACHED();
-}
-
 bool WebContentPage::hosts_a_document_allowed_to_use(Web::PermissionsPolicy::PolicyControlledFeature feature) const
 {
     auto is_allowed = false;
@@ -2499,7 +2470,7 @@ bool WebContentPage::document_may_use(Web::HTML::CrossProcessId document_id, Web
     auto top_level_origin = document->top_level_origin();
     if (!top_level_origin.has_value())
         return false;
-    if (auto feature = policy_controlled_feature_for(name); feature.has_value() && Web::PermissionsPolicy::check_permissions_policy(document->permissions_policy(), *feature, document->origin(), document->origin()) != Web::PermissionsPolicy::FeatureValue::Enabled)
+    if (auto feature = Web::Permissions::policy_controlled_feature_for(name); feature.has_value() && Web::PermissionsPolicy::check_permissions_policy(document->permissions_policy(), *feature, document->origin(), document->origin()) != Web::PermissionsPolicy::FeatureValue::Enabled)
         return false;
     if (!permission_reaches_document(name, *document, *top_level_origin))
         return false;
@@ -2555,7 +2526,7 @@ RefPtr<CanonicalDocument> WebContentPage::hosted_document_with_id(Web::HTML::Cro
 
 void WebContentPage::did_request_permission(u64 request_id, Web::HTML::CrossProcessId document_id, Utf16String name, bool names_device)
 {
-    auto permission_name = permission_name_from(name);
+    auto permission_name = Web::Permissions::permission_name_from_string(name.utf16_view());
     if (!permission_name.has_value()) {
         client().did_misbehave("did_request_permission"sv, "unknown permission name"sv);
         return;
@@ -2577,7 +2548,7 @@ void WebContentPage::did_request_permission(u64 request_id, Web::HTML::CrossProc
         return;
     }
 
-    if (auto feature = policy_controlled_feature_for(*permission_name); feature.has_value()) {
+    if (auto feature = Web::Permissions::policy_controlled_feature_for(*permission_name); feature.has_value()) {
         auto policy = Web::PermissionsPolicy::check_permissions_policy(document->permissions_policy(), *feature, document->origin(), document->origin());
         if (policy != Web::PermissionsPolicy::FeatureValue::Enabled) {
             deny();

@@ -9,10 +9,12 @@
 #include <AK/Array.h>
 #include <AK/Optional.h>
 #include <AK/StringView.h>
+#include <AK/Utf16View.h>
 #include <AK/Vector.h>
 #include <LibIPC/Forward.h>
 #include <LibURL/Origin.h>
 #include <LibWebCommon/Export.h>
+#include <LibWebCommon/PermissionsPolicy/PermissionsPolicy.h>
 
 namespace Web::Permissions {
 
@@ -32,7 +34,9 @@ constexpr inline Array PERMISSION_NAMES {
 };
 
 WEBCOMMON_API Optional<PermissionName> permission_name_from_string(StringView);
+WEBCOMMON_API Optional<PermissionName> permission_name_from_string(Utf16View);
 WEBCOMMON_API StringView to_string(PermissionName);
+WEBCOMMON_API Optional<PermissionsPolicy::PolicyControlledFeature> policy_controlled_feature_for(PermissionName);
 
 // What a site gets for a permission once every input is applied: the stored decision, an embargo, the global setting,
 // and for location, the operating system's own authorization.

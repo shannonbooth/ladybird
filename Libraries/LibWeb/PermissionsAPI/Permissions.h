@@ -22,8 +22,6 @@ namespace Web::PermissionsAPI {
 
 using PermissionState = Bindings::PermissionState;
 
-Optional<Web::Permissions::PermissionName> permission_name_from(Utf16View);
-
 PermissionState permission_state(Web::Permissions::PermissionName, Optional<HTML::EnvironmentSettingsObject&> settings = {});
 
 // Asks the user when the state is "prompt"; the callback runs once a state other than "prompt" is known.

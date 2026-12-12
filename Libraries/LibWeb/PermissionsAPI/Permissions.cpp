@@ -15,35 +15,6 @@
 
 namespace Web::PermissionsAPI {
 
-Optional<Web::Permissions::PermissionName> permission_name_from(Utf16View name)
-{
-    if (name == "camera"_utf16)
-        return Web::Permissions::PermissionName::Camera;
-    if (name == "geolocation"_utf16)
-        return Web::Permissions::PermissionName::Geolocation;
-    if (name == "microphone"_utf16)
-        return Web::Permissions::PermissionName::Microphone;
-    if (name == "notifications"_utf16)
-        return Web::Permissions::PermissionName::Notifications;
-    return {};
-}
-
-static Optional<PermissionsPolicy::PolicyControlledFeature> policy_controlled_feature_for(Web::Permissions::PermissionName name)
-{
-    switch (name) {
-    case Web::Permissions::PermissionName::Camera:
-        return PermissionsPolicy::PolicyControlledFeature::Camera;
-    case Web::Permissions::PermissionName::Geolocation:
-        return PermissionsPolicy::PolicyControlledFeature::Geolocation;
-    case Web::Permissions::PermissionName::Microphone:
-        return PermissionsPolicy::PolicyControlledFeature::Microphone;
-    case Web::Permissions::PermissionName::Notifications:
-        // Notifications is a powerful feature, but not a policy-controlled one.
-        return {};
-    }
-    VERIFY_NOT_REACHED();
-}
-
 static PermissionState permission_state_from(Web::Permissions::EffectiveState state)
 {
     switch (state) {
@@ -132,7 +103,7 @@ PermissionState permission_state(Web::Permissions::PermissionName name, Optional
     auto feature = name;
 
     // 4. If there exists a policy-controlled feature for feature and settings' relevant global object has an associated Document run the following step:
-    auto policy_controlled_feature = policy_controlled_feature_for(feature);
+    auto policy_controlled_feature = Web::Permissions::policy_controlled_feature_for(feature);
     if (auto* window = as_if<HTML::Window>(settings_object.global_object_impl()); policy_controlled_feature.has_value() && window) {
         // 1. Let document be settings' relevant global object's associated Document.
         auto& document = window->associated_document();

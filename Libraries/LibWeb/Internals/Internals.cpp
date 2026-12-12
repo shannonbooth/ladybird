@@ -2792,7 +2792,7 @@ void Internals::set_geolocation_emulated_position_unavailable()
 
 WebIDL::ExceptionOr<GC::Ref<WebIDL::Promise>> Internals::request_permission(Utf16String const& name)
 {
-    auto permission_name = PermissionsAPI::permission_name_from(name);
+    auto permission_name = Web::Permissions::permission_name_from_string(name.utf16_view());
     if (!permission_name.has_value())
         return WebIDL::SimpleException { .type = WebIDL::SimpleExceptionType::TypeError, .message = Utf16String::formatted("Unknown permission: '{}'", name) };
 

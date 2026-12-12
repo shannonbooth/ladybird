@@ -10,17 +10,23 @@
 
 namespace Web::Permissions {
 
+static Optional<PermissionName> parse_permission_name(auto name)
+{
+    for (auto permission : PERMISSION_NAMES) {
+        if (name == to_string(permission))
+            return permission;
+    }
+    return {};
+}
+
 Optional<PermissionName> permission_name_from_string(StringView name)
 {
-    if (name == "camera"sv)
-        return PermissionName::Camera;
-    if (name == "geolocation"sv)
-        return PermissionName::Geolocation;
-    if (name == "microphone"sv)
-        return PermissionName::Microphone;
-    if (name == "notifications"sv)
-        return PermissionName::Notifications;
-    return {};
+    return parse_permission_name(name);
+}
+
+Optional<PermissionName> permission_name_from_string(Utf16View name)
+{
+    return parse_permission_name(name);
 }
 
 StringView to_string(PermissionName name)
@@ -34,6 +40,22 @@ StringView to_string(PermissionName name)
         return "microphone"sv;
     case PermissionName::Notifications:
         return "notifications"sv;
+    }
+    VERIFY_NOT_REACHED();
+}
+
+Optional<PermissionsPolicy::PolicyControlledFeature> policy_controlled_feature_for(PermissionName name)
+{
+    switch (name) {
+    case PermissionName::Camera:
+        return PermissionsPolicy::PolicyControlledFeature::Camera;
+    case PermissionName::Geolocation:
+        return PermissionsPolicy::PolicyControlledFeature::Geolocation;
+    case PermissionName::Microphone:
+        return PermissionsPolicy::PolicyControlledFeature::Microphone;
+    case PermissionName::Notifications:
+        // Notifications is a powerful feature, but not a policy-controlled one.
+        return {};
     }
     VERIFY_NOT_REACHED();
 }
