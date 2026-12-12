@@ -23,6 +23,7 @@ use ak::{Column, RowBlock, Zone};
 
 use crate::ir::Float64Function;
 use crate::ir::Locations;
+use crate::ir::TypedArrayElement;
 
 use crate::bytecode::EnvironmentCoordinate;
 use crate::bytecode::ExceptionHandler;
@@ -2572,4 +2573,21 @@ pub struct RuntimeLayout {
     /// `i64 asm_try_put_by_id_cache(VM*, u32 pc, Op::PutById const*, Op::PutById::Values&)`:
     /// stores through any entry of the running executable's cache, returning 0 if it did.
     pub try_put_by_id_cache: u64,
+}
+
+impl RuntimeLayout {
+    /// The `TypedArrayBase::Kind` value of `element`.
+    pub(crate) fn typed_array_kind_value(&self, element: TypedArrayElement) -> u8 {
+        match element {
+            TypedArrayElement::Uint8 => self.typed_array_kind_uint8,
+            TypedArrayElement::Uint8Clamped => self.typed_array_kind_uint8_clamped,
+            TypedArrayElement::Int8 => self.typed_array_kind_int8,
+            TypedArrayElement::Uint16 => self.typed_array_kind_uint16,
+            TypedArrayElement::Int16 => self.typed_array_kind_int16,
+            TypedArrayElement::Int32 => self.typed_array_kind_int32,
+            TypedArrayElement::Uint32 => self.typed_array_kind_uint32,
+            TypedArrayElement::Float32 => self.typed_array_kind_float32,
+            TypedArrayElement::Float64 => self.typed_array_kind_float64,
+        }
+    }
 }

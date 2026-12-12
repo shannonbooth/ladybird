@@ -45,7 +45,7 @@ impl GraphBuilder<'_, '_> {
     /// The typed array element kinds keyed feedback `bits` saw.
     pub(super) fn typed_array_elements_seen(&self, bits: u32) -> impl Iterator<Item = TypedArrayElement> + '_ {
         TypedArrayElement::ALL.into_iter().filter(move |element| {
-            bits & (1 << (TYPED_ARRAY_SHIFT + u32::from(self.typed_array_kind_value(*element)))) != 0
+            bits & (1 << (TYPED_ARRAY_SHIFT + u32::from(self.runtime.layout.typed_array_kind_value(*element)))) != 0
         })
     }
 
@@ -67,21 +67,6 @@ impl GraphBuilder<'_, '_> {
         };
         let gates = [ExitKind::BadElements, ExitKind::OutOfBounds, ExitKind::NotInt32];
         gates.into_iter().all(|kind| self.may_speculate(kind)).then_some(kind)
-    }
-
-    pub(super) fn typed_array_kind_value(&self, element: TypedArrayElement) -> u8 {
-        let layout = &self.runtime.layout;
-        match element {
-            TypedArrayElement::Uint8 => layout.typed_array_kind_uint8,
-            TypedArrayElement::Uint8Clamped => layout.typed_array_kind_uint8_clamped,
-            TypedArrayElement::Int8 => layout.typed_array_kind_int8,
-            TypedArrayElement::Uint16 => layout.typed_array_kind_uint16,
-            TypedArrayElement::Int16 => layout.typed_array_kind_int16,
-            TypedArrayElement::Int32 => layout.typed_array_kind_int32,
-            TypedArrayElement::Uint32 => layout.typed_array_kind_uint32,
-            TypedArrayElement::Float32 => layout.typed_array_kind_float32,
-            TypedArrayElement::Float64 => layout.typed_array_kind_float64,
-        }
     }
 
     /// The storage of the elements of `kind` of the object at `address`,

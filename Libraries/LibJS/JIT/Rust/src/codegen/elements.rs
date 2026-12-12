@@ -31,22 +31,6 @@ pub(super) fn scale(element: TypedArrayElement) -> Scale {
 }
 
 impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
-    /// The `TypedArrayBase::Kind` value of `element`.
-    pub(super) fn typed_array_kind_value(&self, element: TypedArrayElement) -> u8 {
-        let layout = &self.runtime.layout;
-        match element {
-            TypedArrayElement::Uint8 => layout.typed_array_kind_uint8,
-            TypedArrayElement::Uint8Clamped => layout.typed_array_kind_uint8_clamped,
-            TypedArrayElement::Int8 => layout.typed_array_kind_int8,
-            TypedArrayElement::Uint16 => layout.typed_array_kind_uint16,
-            TypedArrayElement::Int16 => layout.typed_array_kind_int16,
-            TypedArrayElement::Int32 => layout.typed_array_kind_int32,
-            TypedArrayElement::Uint32 => layout.typed_array_kind_uint32,
-            TypedArrayElement::Float32 => layout.typed_array_kind_float32,
-            TypedArrayElement::Float64 => layout.typed_array_kind_float64,
-        }
-    }
-
     /// Continues where `value` is a typed array, of any kind, with its
     /// address in `object`, and branches to `fail` otherwise.
     fn branch_unless_typed_array(&mut self, value: Gpr, object: Gpr, fail: Label) {
@@ -72,7 +56,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             self.branch_unless_typed_array(value, object, fail);
             self.masm
                 .load8(scratch, &Address::new(object, layout.typed_array_kind as i32));
-            let kind_value = self.typed_array_kind_value(element);
+            let kind_value = self.runtime.layout.typed_array_kind_value(element);
             self.masm
                 .branch32_imm(Condition::NotEqual, scratch, i32::from(kind_value), fail);
             return;
