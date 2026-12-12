@@ -223,6 +223,20 @@ static void add_aggregated_origin_entries(StringView folded_query, Vector<Histor
     }
 }
 
+static void sort_and_limit_suggestions(Vector<AutocompleteSuggestion>& suggestions, size_t limit)
+{
+    quick_sort(suggestions, [](auto const& left, auto const& right) {
+        if (left.relevance != right.relevance)
+            return left.relevance > right.relevance;
+        if (left.match_class != right.match_class)
+            return static_cast<u8>(left.match_class) < static_cast<u8>(right.match_class);
+        return left.text < right.text;
+    });
+
+    if (suggestions.size() > limit)
+        suggestions.resize(limit);
+}
+
 Vector<AutocompleteSuggestion> rank_history_suggestions(StringView query, Vector<HistoryEntry> history_entries, size_t limit, UnixDateTime now)
 {
     auto query_string = MUST(String::from_utf8(query));
@@ -305,16 +319,7 @@ Vector<AutocompleteSuggestion> rank_history_suggestions(StringView query, Vector
         });
     }
 
-    quick_sort(suggestions, [](auto const& left, auto const& right) {
-        if (left.relevance != right.relevance)
-            return left.relevance > right.relevance;
-        if (left.match_class != right.match_class)
-            return static_cast<u8>(left.match_class) < static_cast<u8>(right.match_class);
-        return left.text < right.text;
-    });
-
-    if (suggestions.size() > limit)
-        suggestions.resize(limit);
+    sort_and_limit_suggestions(suggestions, limit);
     return suggestions;
 }
 
@@ -401,16 +406,7 @@ Vector<AutocompleteSuggestion> rank_bookmark_suggestions(StringView query, Vecto
         });
     }
 
-    quick_sort(suggestions, [](auto const& left, auto const& right) {
-        if (left.relevance != right.relevance)
-            return left.relevance > right.relevance;
-        if (left.match_class != right.match_class)
-            return static_cast<u8>(left.match_class) < static_cast<u8>(right.match_class);
-        return left.text < right.text;
-    });
-
-    if (suggestions.size() > limit)
-        suggestions.resize(limit);
+    sort_and_limit_suggestions(suggestions, limit);
     return suggestions;
 }
 
@@ -516,15 +512,7 @@ Vector<AutocompleteSuggestion> rank_engagement_suggestions(StringView query, Vec
         });
     }
 
-    quick_sort(suggestions, [](auto const& left, auto const& right) {
-        if (left.relevance != right.relevance)
-            return left.relevance > right.relevance;
-        if (left.match_class != right.match_class)
-            return static_cast<u8>(left.match_class) < static_cast<u8>(right.match_class);
-        return left.text < right.text;
-    });
-    if (suggestions.size() > limit)
-        suggestions.resize(limit);
+    sort_and_limit_suggestions(suggestions, limit);
     return suggestions;
 }
 
