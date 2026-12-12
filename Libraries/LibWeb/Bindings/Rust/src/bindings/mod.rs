@@ -60,8 +60,10 @@ pub(crate) mod wrapper;
 
 use ak::Utf16String;
 use libjs_rust::api::{ErrorKind, Gc, Realm, Throw, ThrowCompletionOr, Value, Vm};
+use libweb_rust::dom::bindings::{
+    OnMainThreadByContract, pop_element_queue_and_invoke_custom_element_reactions, push_element_queue,
+};
 
-use crate::bindings::services::{web_bindings_pop_element_queue_and_invoke_reactions, web_bindings_push_element_queue};
 use crate::bindings::world::BrandedCallContext;
 use crate::webidl::dom_exception::{self, DOMExceptionFields};
 
@@ -72,9 +74,11 @@ use crate::webidl::dom_exception::{self, DOMExceptionFields};
     allow(dead_code, reason = "only the generated bindings use the function")
 )]
 pub(crate) fn with_custom_element_reactions<R>(original_steps: impl FnOnce() -> R) -> R {
-    // 1. Push a new element queue onto this object's relevant agent's custom element reactions stack.
     // SAFETY: The bindings run on the main thread.
-    let reactions_stack = unsafe { web_bindings_push_element_queue() };
+    let cx = unsafe { OnMainThreadByContract::new() };
+
+    // 1. Push a new element queue onto this object's relevant agent's custom element reactions stack.
+    push_element_queue(cx);
 
     // 2. Run the originally-specified steps for this construct, catching any exceptions. If the steps return a value,
     //    let value be the returned value. If they throw an exception, let exception be the thrown exception.
@@ -82,8 +86,7 @@ pub(crate) fn with_custom_element_reactions<R>(original_steps: impl FnOnce() -> 
 
     // 3. Let queue be the result of popping from this object's relevant agent's custom element reactions stack.
     // 4. Invoke custom element reactions in queue.
-    // SAFETY: The bindings run on the main thread, and the queue is the one this function pushed.
-    unsafe { web_bindings_pop_element_queue_and_invoke_reactions(reactions_stack) };
+    pop_element_queue_and_invoke_custom_element_reactions(cx);
 
     // 5. If an exception exception was thrown by the original steps, rethrow exception.
     // 6. If a value value was returned from the original steps, return value.

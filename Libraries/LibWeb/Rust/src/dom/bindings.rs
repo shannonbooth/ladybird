@@ -187,6 +187,12 @@ pub use crate::html::constraint_validation::{
     VALIDITY_RANGE_UNDERFLOW, VALIDITY_STEP_MISMATCH, VALIDITY_STOP_AT_FIRST, VALIDITY_TOO_LONG, VALIDITY_TOO_SHORT,
     VALIDITY_TYPE_MISMATCH, VALIDITY_VALUE_MISSING,
 };
+use crate::html::custom_element_algorithms;
+pub use crate::html::custom_element_algorithms::AutonomousCustomElementError;
+use crate::html::custom_element_reactions;
+use crate::html::custom_element_registry;
+pub use crate::html::custom_element_registry::InitializeError;
+use crate::html::custom_element_registry::RawCustomElementDefinition;
 use crate::html::custom_element_registry::RawCustomElementRegistry;
 use crate::html::dialog;
 pub use crate::html::dialog::DialogException;
@@ -4156,6 +4162,174 @@ pub unsafe fn create_attribute_ns<'a>(
     // NB: The reference to the name that validating and extracting passes on passes to the attribute.
     let attr = create_attr(&mut main_thread, document, name, ak::Utf16String::default(), None);
     Ok(cell_of(this, attr))
+}
+
+/// Pushes a new element queue onto the custom element reactions stack.
+/// https://html.spec.whatwg.org/multipage/custom-elements.html#cereactions
+///
+/// pop_element_queue_and_invoke_custom_element_reactions() must be called after it.
+#[inline(always)]
+pub fn push_element_queue(cx: impl OnMainThread) {
+    custom_element_reactions::push_element_queue(&mut main_thread(cx));
+}
+
+/// Pops the element queue from the custom element reactions stack, and invokes the custom element reactions in it.
+/// https://html.spec.whatwg.org/multipage/custom-elements.html#cereactions
+///
+/// The queue is the one that the last call to push_element_queue() pushed. It may run script.
+#[inline(always)]
+pub fn pop_element_queue_and_invoke_custom_element_reactions(cx: impl OnMainThread) {
+    custom_element_reactions::pop_element_queue_and_invoke_reactions(&mut main_thread(cx));
+}
+
+/// Steps 1 to 5 of https://html.spec.whatwg.org/multipage/custom-elements.html#concept-upgrade-an-element
+///
+/// Returns false if step 1 returns.
+///
+/// # Safety
+///
+/// `definition` must be live.
+pub unsafe fn begin_upgrading_an_element(
+    cx: impl OnMainThread,
+    element: &NodeCell,
+    definition: RawCustomElementDefinition,
+) -> bool {
+    let (mut main_thread, element) = main_thread_and_node(cx, element);
+    // SAFETY: Guaranteed by the caller.
+    let definition = unsafe { definition.get() }.expect("an element is upgraded with a definition");
+    custom_element_algorithms::begin_upgrading_an_element(&mut main_thread, element, definition)
+}
+
+/// The custom element registry of `element`, or null.
+pub fn custom_element_registry_of_element(cx: impl OnMainThread, element: &NodeCell) -> RawCustomElementRegistry {
+    custom_element_registry::look_up_a_custom_element_registry(node(cx, element)).into()
+}
+
+/// Step 9.2 of https://html.spec.whatwg.org/multipage/custom-elements.html#concept-upgrade-an-element
+pub fn precustomize_an_element(cx: impl OnMainThread, element: &NodeCell) {
+    let (mut main_thread, element) = main_thread_and_node(cx, element);
+    custom_element_algorithms::precustomize_an_element(&mut main_thread, element);
+}
+
+/// The steps of upgrading an element where the steps that construct it threw an exception, but for rethrowing it.
+/// https://html.spec.whatwg.org/multipage/custom-elements.html#concept-upgrade-an-element
+pub fn fail_to_upgrade_an_element(cx: impl OnMainThread, element: &NodeCell) {
+    custom_element_algorithms::fail_to_upgrade_an_element(node(cx, element));
+}
+
+/// Steps 10 and 11 of https://html.spec.whatwg.org/multipage/custom-elements.html#concept-upgrade-an-element
+pub fn finish_upgrading_an_element(cx: impl OnMainThread, element: &NodeCell) {
+    let (mut main_thread, element) = main_thread_and_node(cx, element);
+    custom_element_algorithms::finish_upgrading_an_element(&mut main_thread, element);
+}
+
+/// Steps 5.1.3.3 to 5.1.3.11 of https://dom.spec.whatwg.org/#concept-create-element
+///
+/// # Safety
+///
+/// `registry` must be null or live.
+pub unsafe fn finish_constructing_an_autonomous_custom_element(
+    cx: impl OnMainThread,
+    result: &NodeCell,
+    document: &NodeCell,
+    local_name: &ak::Utf16FlyString,
+    prefix: Option<&ak::Utf16FlyString>,
+    registry: RawCustomElementRegistry,
+) -> Result<(), AutonomousCustomElementError> {
+    let (mut main_thread, result) = main_thread_and_node(cx, result);
+    let document = node(cx, document);
+    // SAFETY: Guaranteed by the caller.
+    let registry = unsafe { registry.get() };
+    custom_element_algorithms::finish_constructing_an_autonomous_custom_element(
+        &mut main_thread,
+        result,
+        document,
+        local_name,
+        prefix,
+        registry,
+    )
+}
+
+/// Steps 9.6 to 9.9 of https://html.spec.whatwg.org/multipage/dom.html#html-element-constructors
+///
+/// # Safety
+///
+/// `registry` must be null or live, and `definition` live.
+pub unsafe fn finish_html_element_constructor(
+    cx: impl OnMainThread,
+    element: &NodeCell,
+    registry: RawCustomElementRegistry,
+    definition: RawCustomElementDefinition,
+    is_value: Option<&ak::Utf16FlyString>,
+) {
+    let (mut main_thread, element) = main_thread_and_node(cx, element);
+    // SAFETY: Guaranteed by the caller.
+    let (registry, definition) = unsafe { (registry.get(), definition.get()) };
+    custom_element_algorithms::finish_html_element_constructor(
+        &mut main_thread,
+        element,
+        registry,
+        definition.expect("a constructor has a definition"),
+        is_value,
+    );
+}
+
+/// https://html.spec.whatwg.org/multipage/custom-elements.html#upgrade-particular-elements-within-a-document
+///
+/// # Safety
+///
+/// `registry` and `definition` must be live.
+pub unsafe fn upgrade_particular_elements_within_a_document(
+    cx: impl OnMainThread,
+    registry: RawCustomElementRegistry,
+    document: &NodeCell,
+    definition: RawCustomElementDefinition,
+    local_name: &ak::Utf16FlyString,
+    name: Option<&ak::Utf16FlyString>,
+) {
+    let (mut main_thread, document) = main_thread_and_node(cx, document);
+    // SAFETY: Guaranteed by the caller.
+    let (registry, definition) = unsafe { (registry.get(), definition.get()) };
+    custom_element_registry::upgrade_particular_elements_within_a_document(
+        &mut main_thread,
+        registry.expect("the caller passes a registry"),
+        document,
+        definition.expect("the caller passes a definition"),
+        local_name,
+        name,
+    );
+}
+
+/// https://html.spec.whatwg.org/multipage/custom-elements.html#dom-customelementregistry-upgrade
+///
+/// # Safety
+///
+/// `registry` must be live.
+pub unsafe fn custom_element_registry_upgrade(
+    cx: impl OnMainThread,
+    registry: RawCustomElementRegistry,
+    root: &NodeCell,
+) {
+    let (mut main_thread, root) = main_thread_and_node(cx, root);
+    // SAFETY: Guaranteed by the caller.
+    let registry = unsafe { registry.get() }.expect("the caller passes a registry");
+    custom_element_registry::upgrade(&mut main_thread, registry, root);
+}
+
+/// https://html.spec.whatwg.org/multipage/custom-elements.html#dom-customelementregistry-initialize
+///
+/// # Safety
+///
+/// `registry` must be live.
+pub unsafe fn custom_element_registry_initialize(
+    cx: impl OnMainThread,
+    registry: RawCustomElementRegistry,
+    root: &NodeCell,
+) -> Result<(), InitializeError> {
+    let (mut main_thread, root) = main_thread_and_node(cx, root);
+    // SAFETY: Guaranteed by the caller.
+    let registry = unsafe { registry.get() }.expect("the caller passes a registry");
+    custom_element_registry::initialize(&mut main_thread, registry, root)
 }
 
 /// The options that createElement() and createElementNS() get.
