@@ -44,8 +44,8 @@ use crate::css::parser::sheet_source_text::SheetSourceText;
 use crate::css::parser::stylesheet_cache::{CachedParseMetadata, parse_with_cache};
 use crate::css::parser::syntax::{SyntaxNode, parse_syntax, parse_with_syntax};
 use crate::css::parser::value_parser::{
-    FfiValueParsingContext, FfiValueParsingContextKind, ParseContext, ParseOutcome, is_valid_custom_ident,
-    parse_css_value_with_utf16_source, parse_url_value,
+    FfiValueParsingContext, FfiValueParsingContextKind, ParseContext, ParseOutcome, equals_ascii_case_insensitive,
+    is_valid_custom_ident, parse_css_value_with_utf16_source, parse_url_value,
 };
 use crate::css::property_metadata::{property_id, property_id_from_name};
 use crate::css::property_rule::PropertyRuleData;
@@ -1167,14 +1167,6 @@ where
         (Rule::At(_), ParsedRuleKind::Unknown | ParsedRuleKind::IgnoredVendor) => ParsedRulePrelude::Unparsed,
         (_, kind) => unreachable!("no prelude grammar for rule kind {kind:?}"),
     }
-}
-
-fn equals_ascii_case_insensitive(value: &[u16], expected: &[u8]) -> bool {
-    value.len() == expected.len()
-        && value
-            .iter()
-            .zip(expected)
-            .all(|(&left, &right)| u8::try_from(left).is_ok_and(|left| left.eq_ignore_ascii_case(&right)))
 }
 
 fn starts_with_ascii(value: &[u16], expected: &[u8]) -> bool {

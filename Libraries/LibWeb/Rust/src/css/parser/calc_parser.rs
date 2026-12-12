@@ -11,7 +11,7 @@
 
 use super::value_parser::{
     ANGLE_UNIT_NAMES, FLEX_UNIT_NAMES, FREQUENCY_UNIT_NAMES, NumericRange, ParseContext, RESOLUTION_UNIT_NAMES,
-    RandomFunctionIndex, TIME_UNIT_NAMES, context_allows_tree_counting_functions,
+    RandomFunctionIndex, TIME_UNIT_NAMES, context_allows_tree_counting_functions, equals_ascii_case_insensitive,
     parse_calculated_numeric_value_with_ranges,
 };
 use crate::css::calc::{
@@ -67,14 +67,6 @@ impl CalcParserContext<'_> {
             parse_context: None,
         }
     }
-}
-
-fn equals_ascii_case_insensitive(value: &[u16], expected: &[u8]) -> bool {
-    value.len() == expected.len()
-        && value
-            .iter()
-            .zip(expected)
-            .all(|(&left, &right)| u8::try_from(left).is_ok_and(|left| left.eq_ignore_ascii_case(&right)))
 }
 
 fn unit_index(unit: &[u16], names: &[&str]) -> Option<u8> {
