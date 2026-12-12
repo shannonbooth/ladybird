@@ -3218,6 +3218,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     generate_ffi_header_strict(
         dom_config,
         &[
+            manifest_dir.join("src/dom/document.rs"),
             manifest_dir.join("src/dom/element_core.rs"),
             manifest_dir.join("src/dom/element_factory.rs"),
             manifest_dir.join("src/dom/element_objects.rs"),

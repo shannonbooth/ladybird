@@ -4736,6 +4736,7 @@ static constexpr RustFFI::InsertionHooks s_rust_insertion_hooks {
 //     Libraries/LibWeb/Bindings/Rust/src/html.
 extern "C" {
 HTML::CustomElementDefinition* web_rust_custom_element_registry_definition_with_name_and_local_name(HTML::CustomElementRegistry*, size_t name, size_t local_name);
+bool web_rust_custom_element_registry_is_scoped(HTML::CustomElementRegistry*);
 size_t web_rust_custom_element_definition_name(HTML::CustomElementDefinition*, RustFFI::DefinitionName);
 bool web_html_upgrade_an_element_and_report(Node* element, HTML::CustomElementDefinition*);
 Node* web_html_construct_autonomous_custom_element_and_report(Node* document, size_t local_name, size_t prefix, HTML::CustomElementRegistry*, HTML::CustomElementDefinition*);
@@ -4917,7 +4918,6 @@ static constexpr RustFFI::DomHooks s_rust_dom_hooks {
     .editing = {
         .dispatch_history_input_event = Editing::RustEditingHooks::dispatch_history_input_event,
         .editing_history_state_changed = Editing::RustEditingHooks::editing_history_state_changed,
-        .create_element_named = Editing::RustEditingHooks::create_element_named,
         .set_inline_style_property = Editing::RustEditingHooks::set_inline_style_property,
         .parse_a_css_color = Editing::RustEditingHooks::parse_a_css_color,
         .author_style_sheet_sets_white_space = Editing::RustEditingHooks::author_style_sheet_sets_white_space,
@@ -4957,6 +4957,7 @@ static constexpr RustFFI::DomHooks s_rust_dom_hooks {
     },
     .custom_elements = {
         .definition_with_name_and_local_name = web_rust_custom_element_registry_definition_with_name_and_local_name,
+        .is_scoped = web_rust_custom_element_registry_is_scoped,
         .definition_name = web_rust_custom_element_definition_name,
         .upgrade_an_element_and_report = web_html_upgrade_an_element_and_report,
         .construct_autonomous_custom_element_and_report = web_html_construct_autonomous_custom_element_and_report,

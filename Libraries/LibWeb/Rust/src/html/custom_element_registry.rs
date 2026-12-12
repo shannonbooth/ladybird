@@ -59,6 +59,12 @@ impl CustomElementRegistry {
         unsafe { web_dom_document_custom_element_registry(NonNull::from(document.cell())).get() }
     }
 
+    /// https://html.spec.whatwg.org/multipage/custom-elements.html#is-scoped
+    pub(crate) fn is_scoped(self) -> bool {
+        // SAFETY: The registry is live.
+        unsafe { (custom_element_hooks().is_scoped)(Some(self).into()) }
+    }
+
     /// The definition in the custom element definition set of this whose name is `name` and whose local name is
     /// `local_name`, the raw words of live interned strings, if any.
     fn definition_with_name_and_local_name(self, name: usize, local_name: usize) -> Option<CustomElementDefinition> {
@@ -92,6 +98,14 @@ impl RawCustomElementRegistry {
     /// The registry must be null or live, and live for as long as what this returns is used.
     pub(crate) unsafe fn get(self) -> Option<CustomElementRegistry> {
         NonNull::new(self.0).map(CustomElementRegistry)
+    }
+}
+
+impl RawCustomElementRegistry {
+    /// The custom element registry at `registry`, or null.
+    #[inline(always)]
+    pub const fn from_raw(registry: *mut c_void) -> Self {
+        Self(registry)
     }
 }
 
