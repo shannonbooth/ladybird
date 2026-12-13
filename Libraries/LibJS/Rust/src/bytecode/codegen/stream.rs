@@ -29,10 +29,8 @@ use crate::bytecode::constant_fold::try_constant_fold_unary;
 use crate::bytecode::executable_data::ConstantValue;
 use crate::bytecode::executable_data::ExceptionHandler;
 use crate::bytecode::executable_data::StrictRange;
-use crate::bytecode::instruction::Instruction;
 use crate::bytecode::instruction::OpCode;
 use crate::bytecode::instruction::instruction_length_from_bytes;
-use crate::bytecode::instruction::specialize_instruction;
 use crate::bytecode::instruction::typed as op;
 use crate::bytecode::instruction::typed::TypedInstruction;
 use crate::bytecode::instruction::visit_operands_from_bytes;
@@ -924,7 +922,7 @@ impl Generator<'_> {
     }
 
     #[inline(always)]
-    fn encode_into_stream(&mut self, encode: impl FnOnce(&mut BlockEncoder<'_>), watched: Operand) -> u32 {
+    fn encode_into_stream(&mut self, instruction: &impl TypedInstruction, watched: Operand) -> u32 {
         let context = &mut *self.context;
         let stream = &mut context.stream;
         let segment = &mut stream.current;
@@ -941,7 +939,9 @@ impl Generator<'_> {
             &mut stream.number_of_arguments,
             watched,
         );
-        encode(&mut encoder);
+        if !instruction.encode_specialized(&context.constants.values, &mut encoder) {
+            instruction.encode(&mut encoder);
+        }
         encoder.watched_position
     }
 
@@ -957,22 +957,11 @@ impl Generator<'_> {
             return UNBOUND;
         }
         instruction.for_each_label(|label| self.context.stream.reference_label(label));
-        let position = if instruction.may_specialize() {
-            self.put_specialized(&instruction.to_instruction(), watched)
-        } else {
-            self.encode_into_stream(|encoder| instruction.encode(encoder), watched)
-        };
+        let position = self.encode_into_stream(&instruction, watched);
         if !I::CAN_FALL_THROUGH {
             self.context.stream.current.dead = true;
         }
         position
-    }
-
-    #[inline(never)]
-    fn put_specialized(&mut self, instruction: &Instruction, watched: Operand) -> u32 {
-        let specialized = specialize_instruction(instruction, &self.context.constants.values);
-        let instruction = specialized.as_ref().unwrap_or(instruction);
-        self.encode_into_stream(|encoder| instruction.encode_into_block(encoder), watched)
     }
 
     /// Emits an instruction with a destination that the next thing to happen may redirect.

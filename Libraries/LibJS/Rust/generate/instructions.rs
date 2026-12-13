@@ -12,15 +12,10 @@
 use flapc::metadata::Field;
 use flapc::metadata::InstructionDefinition;
 use flapc::metadata::Specialization;
-use flapc::metadata::SpecializationConstraint;
 use flapc::metadata::SpecializedInstruction;
-use flapc::metadata::SpecializedParameterBinding;
-use flapc::rust_bytecode::ArrayFields;
 use flapc::rust_bytecode::InstructionSet;
 use flapc::rust_bytecode::count_field_name;
-use flapc::rust_bytecode::generate_encode_method;
 use flapc::rust_bytecode::generate_field_reads;
-use flapc::rust_bytecode::generate_instruction_enum;
 use flapc::rust_bytecode::generate_instruction_is_terminator_from_opcode;
 use flapc::rust_bytecode::generate_instruction_length_from_bytes;
 use flapc::rust_bytecode::generate_instruction_name_from_opcode;
@@ -50,146 +45,21 @@ fn generate_rust_code(
 
     generate_opcode_enum(&mut w, ops)?;
     generate_num_opcodes_const(&mut w, ops)?;
-    generate_instruction_enum(&mut w, ops, "Debug, Clone", ArrayFields::Owned)?;
-    generate_instruction_impl(&mut w, ops)?;
     generate_instruction_length_from_bytes(&mut w, ops, "super::operand::InstructionLengthError")?;
     generate_instruction_name_from_opcode(&mut w, ops)?;
     generate_instruction_dump_from_bytes(&mut w, ops)?;
     generate_visit_labels_from_bytes(&mut w, ops)?;
     generate_visit_operands_from_bytes(&mut w, ops)?;
     generate_instruction_is_terminator_from_opcode(&mut w, ops)?;
-    generate_specialization_selector(&mut w, ops, specializations, specialized_ops)?;
     generate_typed_instructions(
         &mut w,
         ops,
         "typed",
         "crate::bytecode::codegen::emitter::BlockEncoder<'_>",
-        &|name| specializable_operands(name, specializations),
+        specializations,
+        specialized_ops,
     )?;
 
-    Ok(())
-}
-
-/// The operands of the instruction called `name` that a specialization looks at.
-fn specializable_operands(name: &str, specializations: &[Specialization]) -> Vec<String> {
-    let mut operands = Vec::new();
-    for specialization in specializations {
-        if name != "Mov" && specialization.bytecode == name {
-            for parameter in &specialization.parameters {
-                let operand = rust_field_name(&parameter.name);
-                if !operands.contains(&operand) {
-                    operands.push(operand);
-                }
-            }
-        }
-    }
-    operands
-}
-
-fn generate_specialization_selector(
-    mut w: impl Write,
-    ops: &[InstructionDefinition],
-    specializations: &[Specialization],
-    specialized_ops: &[SpecializedInstruction],
-) -> Result<(), Box<dyn std::error::Error>> {
-    let mut order = (0..specializations.len()).collect::<Vec<_>>();
-    order.sort_by_key(|index| std::cmp::Reverse(specializations[*index].parameters.len()));
-
-    writeln!(w, "#[allow(unused_variables)]")?;
-    writeln!(w, "#[allow(clippy::clone_on_copy)]")?;
-    writeln!(w, "#[allow(clippy::collapsible_if)]")?;
-    writeln!(w, "#[allow(clippy::redundant_clone)]")?;
-    writeln!(w, "#[allow(clippy::unnecessary_unwrap)]")?;
-    writeln!(
-        w,
-        "pub fn specialize_instruction(instruction: &Instruction, constants: &[super::executable_data::ConstantValue]) -> Option<Instruction> {{"
-    )?;
-    for index in order {
-        let specialization = &specializations[index];
-        let specialized_op = &specialized_ops[index];
-        let op = &specialization.bytecode;
-        let base_op = ops
-            .iter()
-            .find(|definition| definition.name == *op)
-            .expect("specialization bytecodes are validated");
-        let bindings = base_op
-            .fields
-            .iter()
-            .map(|field| rust_field_name(&field.name))
-            .collect::<Vec<_>>();
-        writeln!(
-            w,
-            "    if let Instruction::{op} {{ {} }} = instruction {{",
-            bindings.join(", ")
-        )?;
-
-        let mut conditions = Vec::new();
-        let mut extracted_values = Vec::new();
-        for parameter in &specialization.parameters {
-            let operand = &parameter.name;
-            match &parameter.constraint {
-                SpecializationConstraint::Int32 => {
-                    let value = format!("specialized_{operand}");
-                    writeln!(
-                        w,
-                        "            let {value} = constants.get({operand}.index() as usize).and_then(|constant| match constant {{"
-                    )?;
-                    writeln!(
-                        w,
-                        "                super::executable_data::ConstantValue::Number(number) if number.fract() == 0.0 && *number >= i32::MIN as f64 && *number <= i32::MAX as f64 && number.to_bits() != (-0.0_f64).to_bits() => Some(*number as i32),"
-                    )?;
-                    writeln!(w, "                _ => None,")?;
-                    writeln!(w, "            }});")?;
-                    conditions.push(format!("{operand}.is_constant() && {value}.is_some()"));
-                    extracted_values.push(value);
-                }
-                SpecializationConstraint::Undefined => {
-                    conditions.push(format!(
-                        "{operand}.is_constant() && matches!(constants.get({operand}.index() as usize), Some(super::executable_data::ConstantValue::Undefined))"
-                    ));
-                }
-            }
-        }
-
-        if !conditions.is_empty() {
-            writeln!(w, "            if {} {{", conditions.join(" && "))?;
-        }
-        for value in &extracted_values {
-            writeln!(w, "                let {value} = {value}.unwrap();")?;
-        }
-        writeln!(
-            w,
-            "                return Some(Instruction::{} {{",
-            specialized_op.definition.name
-        )?;
-        for field in &specialized_op.definition.fields {
-            let field_name = rust_field_name(&field.name);
-            let parameter = specialized_op
-                .parameters
-                .iter()
-                .find_map(|(parameter, binding)| {
-                    (binding == &SpecializedParameterBinding::Field(field_name.clone())).then_some(parameter)
-                })
-                .expect("every specialized field has a source");
-            let is_int32 = specialization.parameters.iter().any(|specialized| {
-                &specialized.name == parameter && matches!(specialized.constraint, SpecializationConstraint::Int32)
-            });
-            let source = if is_int32 {
-                format!("specialized_{parameter}")
-            } else {
-                format!("(*{parameter}).clone()")
-            };
-            writeln!(w, "                    {field_name}: {source},")?;
-        }
-        writeln!(w, "                }});")?;
-        if !conditions.is_empty() {
-            writeln!(w, "            }}")?;
-        }
-        writeln!(w, "    }}")?;
-    }
-    writeln!(w, "    None")?;
-    writeln!(w, "}}")?;
-    writeln!(w)?;
     Ok(())
 }
 
@@ -471,22 +341,6 @@ fn generate_visit_labels_from_bytes(
     writeln!(w, "    }}")?;
     writeln!(w, "}}")?;
     writeln!(w)?;
-    Ok(())
-}
-
-fn generate_instruction_impl(
-    mut w: impl Write,
-    ops: &[InstructionDefinition],
-) -> Result<(), Box<dyn std::error::Error>> {
-    writeln!(w, "impl Instruction {{")?;
-    generate_encode_method(
-        &mut w,
-        ops,
-        "encode_into_block",
-        "crate::bytecode::codegen::emitter::BlockEncoder<'_>",
-        ArrayFields::Owned,
-    )?;
-    writeln!(w, "}}")?;
     Ok(())
 }
 

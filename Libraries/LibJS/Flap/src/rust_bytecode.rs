@@ -24,6 +24,7 @@ use crate::metadata::Field;
 use crate::metadata::InstructionDefinition;
 use crate::metadata::OPERAND_SIZE;
 use crate::metadata::Specialization;
+use crate::metadata::SpecializationConstraint;
 use crate::metadata::SpecializedInstruction;
 use crate::metadata::field_type_info;
 use std::error::Error;
@@ -280,31 +281,14 @@ pub fn generate_instruction_length_from_bytes(
     Ok(())
 }
 
-/// How the `Instruction` enum holds the trailing array of an instruction.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum ArrayFields {
-    /// A `Vec` of the elements: `Instruction` owns them.
-    Owned,
-    /// A slice of the elements: `Instruction<'a>` borrows them for `'a`.
-    Borrowed,
-}
-
 /// Emit the `Instruction` enum with one variant per opcode. `derives` is the
 /// list of traits to derive, for example `"Debug, Clone"`.
-pub fn generate_instruction_enum(
-    mut w: impl Write,
-    ops: &[InstructionDefinition],
-    derives: &str,
-    arrays: ArrayFields,
-) -> GeneratorResult {
+pub fn generate_instruction_enum(mut w: impl Write, ops: &[InstructionDefinition], derives: &str) -> GeneratorResult {
     writeln!(w, "/// A bytecode instruction with typed fields.")?;
     writeln!(w, "///")?;
     writeln!(w, "/// Each variant corresponds to one instruction definition.")?;
     writeln!(w, "#[derive({derives})]")?;
-    match arrays {
-        ArrayFields::Owned => writeln!(w, "pub enum Instruction {{")?,
-        ArrayFields::Borrowed => writeln!(w, "pub enum Instruction<'a> {{")?,
-    }
+    writeln!(w, "pub enum Instruction<'a> {{")?;
     for op in ops {
         let fields = &op.fields;
         if fields.is_empty() {
@@ -314,9 +298,7 @@ pub fn generate_instruction_enum(
             for f in fields {
                 let info = field_type_info(&f.ty);
                 let r_name = rust_field_name(&f.name);
-                if f.is_array && arrays == ArrayFields::Owned {
-                    writeln!(w, "        {}: Vec<{}>,", r_name, info.rust_type)?;
-                } else if f.is_array {
+                if f.is_array {
                     writeln!(w, "        {}: &'a [{}],", r_name, info.rust_type)?;
                 } else {
                     writeln!(w, "        {}: {},", r_name, info.rust_type)?;
@@ -473,7 +455,6 @@ pub fn generate_encode_method(
     ops: &[InstructionDefinition],
     method_name: &str,
     encoder_type: &str,
-    arrays: ArrayFields,
 ) -> GeneratorResult {
     writeln!(
         w,
@@ -496,11 +477,9 @@ pub fn generate_encode_method(
                 op.name,
                 bindings.join(", ")
             )?;
-            if arrays == ArrayFields::Borrowed {
-                for f in fields.iter().filter(|f| f.is_array) {
-                    let name = rust_field_name(&f.name);
-                    writeln!(w, "                let {name} = *{name};")?;
-                }
+            for f in fields.iter().filter(|f| f.is_array) {
+                let name = rust_field_name(&f.name);
+                writeln!(w, "                let {name} = *{name};")?;
             }
         }
 
@@ -618,30 +597,34 @@ fn generate_encode_body(mut w: impl Write, op: &InstructionDefinition) -> Genera
     Ok(())
 }
 
-/// Emit a module with a plain struct for every instruction, for code that knows which instruction it writes: the fields
-/// are those of `Instruction`, with a slice for a trailing array, so writing one takes no allocation and no enum.
-/// `specializable_operands` names the operands of an instruction whose value may select a specialized form.
+/// Emit a module with a plain struct for every instruction, for code that knows which instruction it writes. A trailing
+/// array is a slice, so writing one takes no allocation and no enum.
 pub fn generate_typed_instructions(
     mut w: impl Write,
     ops: &[InstructionDefinition],
     module_name: &str,
     encoder_type: &str,
-    specializable_operands: &dyn Fn(&str) -> Vec<String>,
+    specializations: &[Specialization],
+    specialized_ops: &[SpecializedInstruction],
 ) -> GeneratorResult {
     writeln!(w, "pub mod {module_name} {{")?;
     writeln!(w, "use super::*;")?;
+    writeln!(w, "use crate::bytecode::executable_data::ConstantValue;")?;
     writeln!(w)?;
     writeln!(w, "pub trait TypedInstruction {{")?;
     writeln!(w, "    const OPCODE: OpCode;")?;
     writeln!(w, "    const CAN_FALL_THROUGH: bool;")?;
-    writeln!(
-        w,
-        "    /// Whether an operand that is a constant may select a specialized form."
-    )?;
-    writeln!(w, "    fn may_specialize(&self) -> bool;")?;
     writeln!(w, "    fn for_each_label(&self, visit: impl FnMut(Label));")?;
     writeln!(w, "    fn encode(&self, encoder: &mut {encoder_type});")?;
-    writeln!(w, "    fn to_instruction(&self) -> Instruction;")?;
+    writeln!(
+        w,
+        "    /// Writes the specialized form that the constants among the operands select, if there is one."
+    )?;
+    writeln!(w, "    #[inline(always)]")?;
+    writeln!(
+        w,
+        "    fn encode_specialized(&self, _constants: &[ConstantValue], _encoder: &mut {encoder_type}) -> bool {{ false }}"
+    )?;
     writeln!(w, "}}")?;
     writeln!(w)?;
     for op in ops {
@@ -668,17 +651,6 @@ pub fn generate_typed_instructions(
         writeln!(w, "impl TypedInstruction for {}{anonymous_lifetime} {{", op.name)?;
         writeln!(w, "    const OPCODE: OpCode = OpCode::{};", op.name)?;
         writeln!(w, "    const CAN_FALL_THROUGH: bool = {};", op.can_fall_through())?;
-        let operands = specializable_operands(&op.name);
-        writeln!(w, "    #[inline(always)]")?;
-        if operands.is_empty() {
-            writeln!(w, "    fn may_specialize(&self) -> bool {{ false }}")?;
-        } else {
-            let tests = operands
-                .iter()
-                .map(|operand| format!("self.{operand}.is_constant()"))
-                .collect::<Vec<_>>();
-            writeln!(w, "    fn may_specialize(&self) -> bool {{ {} }}", tests.join(" || "))?;
-        }
         writeln!(w, "    #[inline(always)]")?;
         writeln!(w, "    #[allow(unused_mut, unused_variables)]")?;
         writeln!(w, "    fn for_each_label(&self, mut visit: impl FnMut(Label)) {{")?;
@@ -707,29 +679,75 @@ pub fn generate_typed_instructions(
         }
         generate_encode_body(&mut w, op)?;
         writeln!(w, "    }}")?;
-        writeln!(w, "    #[inline(always)]")?;
-        writeln!(w, "    fn to_instruction(&self) -> Instruction {{")?;
-        if fields.is_empty() {
-            writeln!(w, "        Instruction::{}", op.name)?;
-        } else {
-            let values: Vec<String> = fields
-                .iter()
-                .map(|f| {
-                    let name = rust_field_name(&f.name);
-                    if f.is_array {
-                        format!("{name}: self.{name}.to_vec()")
-                    } else {
-                        format!("{name}: self.{name}")
-                    }
-                })
-                .collect();
-            writeln!(w, "        Instruction::{} {{ {} }}", op.name, values.join(", "))?;
-        }
-        writeln!(w, "    }}")?;
+        generate_encode_specialized_method(&mut w, op, encoder_type, specializations, specialized_ops)?;
         writeln!(w, "}}")?;
     }
     writeln!(w, "}}")?;
     writeln!(w)?;
+    Ok(())
+}
+
+/// Emit `TypedInstruction::encode_specialized()` for `op`, if it has specialized forms for constants that are an Int32.
+fn generate_encode_specialized_method(
+    mut w: impl Write,
+    op: &InstructionDefinition,
+    encoder_type: &str,
+    specializations: &[Specialization],
+    specialized_ops: &[SpecializedInstruction],
+) -> GeneratorResult {
+    let mut forms = specializations
+        .iter()
+        .zip(specialized_ops)
+        .filter(|(specialization, _)| {
+            specialization.bytecode == op.name
+                && specialization
+                    .parameters
+                    .iter()
+                    .all(|parameter| parameter.constraint == SpecializationConstraint::Int32)
+        })
+        .collect::<Vec<_>>();
+    if forms.is_empty() {
+        return Ok(());
+    }
+    forms.sort_by_key(|(specialization, _)| std::cmp::Reverse(specialization.parameters.len()));
+
+    writeln!(w, "    #[inline(always)]")?;
+    writeln!(
+        w,
+        "    fn encode_specialized(&self, constants: &[ConstantValue], encoder: &mut {encoder_type}) -> bool {{"
+    )?;
+    for (specialization, specialized) in forms {
+        let is_constant = |name: &str| specialization.parameters.iter().any(|parameter| parameter.name == name);
+        let conditions = specialization
+            .parameters
+            .iter()
+            .map(|parameter| format!("let Some({0}) = int32_constant(constants, self.{0})", parameter.name))
+            .collect::<Vec<_>>();
+        let values = specialized
+            .definition
+            .fields
+            .iter()
+            .map(|field| rust_field_name(&field.name))
+            .map(|name| {
+                if is_constant(&name) {
+                    name
+                } else {
+                    format!("{name}: self.{name}")
+                }
+            })
+            .collect::<Vec<_>>();
+        writeln!(w, "        if {} {{", conditions.join(" && "))?;
+        writeln!(
+            w,
+            "            {} {{ {} }}.encode(encoder);",
+            specialized.definition.name,
+            values.join(", ")
+        )?;
+        writeln!(w, "            return true;")?;
+        writeln!(w, "        }}")?;
+    }
+    writeln!(w, "        false")?;
+    writeln!(w, "    }}")?;
     Ok(())
 }
 
