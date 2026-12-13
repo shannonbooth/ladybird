@@ -167,9 +167,9 @@ impl Generator<'_> {
         self.current_source_offset = SourceOffset(tree.node_pos(statement));
         let (value, _) = self.pop_operand();
         // NB: Whatever comes after this may still see the binding uninitialized, in a function that got called early.
-        self.target_of_declaration(ident);
+        self.target_of_declaration(ident, DeclarationKind::Let);
         let target = self.pop_value();
-        self.store_to_target(target, value, true);
+        self.store_to_target(target, value);
         self.end_of_statement();
         Ok(())
     }
@@ -1524,7 +1524,7 @@ impl Generator<'_> {
             (_, PatternMode::Assigns) => {
                 let reference = self.pop_value();
                 self.check_target_is_initialized(reference);
-                self.store_to_target(reference, value, false);
+                self.store_to_target(reference, value);
                 Ok(())
             }
             (_, PatternMode::Declares(kind)) => {
