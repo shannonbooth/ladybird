@@ -728,15 +728,7 @@ impl Generator<'_> {
         let parent = self.current_lexical_environment();
         let held = self.hold_registers();
         let register = register.unwrap_or_else(|| self.held_register());
-        let shape_cache = self.next_environment_shape_cache();
-        self.put(op::CreateLexicalEnvironment {
-            dst: register,
-            parent,
-            capacity: bindings.captured_count,
-            shape_cache,
-            is_catch_environment: is_catch,
-        });
-        self.push_static_lexical_environment(register);
+        self.create_lexical_environment(register, bindings.captured_count, is_catch);
         self.context.scope.scope_environment_depth += 1;
         self.for_each_scope_binding(bindings, |generator, binding| {
             if binding.is_captured {
@@ -840,12 +832,7 @@ impl Generator<'_> {
                 let first_temporary = generator.next_temporary();
                 let identifier = generator.intern_identifier(name);
                 let value = initial_value(generator);
-                generator.put(op::CreateVariable {
-                    identifier,
-                    mode: libjs_abi::EnvironmentMode::Var as u8,
-                    is_immutable: false,
-                    is_strict: false,
-                });
+                generator.create_variable_binding(identifier);
                 emit_initialize_variable_binding(generator, identifier, value);
                 generator.release_temporaries_from(first_temporary);
             });
@@ -886,12 +873,7 @@ impl Generator<'_> {
     fn create_lexical_variable(&mut self, binding: ScopeBinding) {
         let identifier = self.intern_identifier(binding.name);
         let is_const = binding.kind == BindingKind::Const;
-        self.put(op::CreateVariable {
-            identifier,
-            mode: libjs_abi::EnvironmentMode::Lexical as u8,
-            is_immutable: is_const,
-            is_strict: is_const,
-        });
+        self.create_lexical_binding(identifier, is_const, is_const);
     }
 
     /// Allocate a lexical binding, either from the early bindings summary or at its declaration.
@@ -1043,12 +1025,7 @@ impl Generator<'_> {
                     if creates_bindings {
                         generator.record_environment_binding_created_elsewhere(identifier);
                     } else {
-                        generator.put(op::CreateVariable {
-                            identifier,
-                            mode: libjs_abi::EnvironmentMode::Lexical as u8,
-                            is_immutable: false,
-                            is_strict: false,
-                        });
+                        generator.create_lexical_binding(identifier, false, false);
                     }
                     generator.context.scope.environment_binding_count += 1;
                 }
@@ -1108,12 +1085,7 @@ impl Generator<'_> {
                     emit_set_lexical_binding(generator, identifier, Operand::argument(index));
                     return;
                 }
-                generator.put(op::CreateVariable {
-                    identifier,
-                    mode: libjs_abi::EnvironmentMode::Lexical as u8,
-                    is_immutable: false,
-                    is_strict: false,
-                });
+                generator.create_lexical_binding(identifier, false, false);
                 emit_initialize_lexical_binding(generator, identifier, Operand::argument(index));
             });
             if !is_duplicate {
@@ -1156,12 +1128,7 @@ impl Generator<'_> {
         let location = if is_captured {
             self.in_head(|generator| {
                 let identifier = generator.intern_identifier(name);
-                generator.put(op::CreateVariable {
-                    identifier,
-                    mode: libjs_abi::EnvironmentMode::Lexical as u8,
-                    is_immutable: false,
-                    is_strict: false,
-                });
+                generator.create_lexical_binding(identifier, false, false);
             });
             self.context.scope.environment_binding_count += 1;
             Location::Environment
@@ -1247,6 +1214,9 @@ impl Generator<'_> {
             _ => None,
         };
         self.in_head(|generator| {
+            if dst.is_none() {
+                generator.record_environment_binding(ak::Utf16FlyString::from_utf8("arguments"));
+            }
             generator.put(op::CreateArguments {
                 dst,
                 kind: kind as u8,
@@ -1737,23 +1707,10 @@ impl Generator<'_> {
         let parent = self.current_lexical_environment();
         let held = self.hold_registers();
         let register = self.held_register();
-        let shape_cache = self.next_environment_shape_cache();
-        self.put(op::CreateLexicalEnvironment {
-            dst: register,
-            parent,
-            capacity: 1,
-            shape_cache,
-            is_catch_environment: false,
-        });
-        self.push_static_lexical_environment(register);
+        self.create_lexical_environment(register, 1, false);
         self.context.scope.scope_environment_depth += 1;
         let identifier = self.intern_identifier(name);
-        self.put(op::CreateVariable {
-            identifier,
-            mode: libjs_abi::EnvironmentMode::Lexical as u8,
-            is_immutable: true,
-            is_strict: false,
-        });
+        self.create_lexical_binding(identifier, true, false);
         let shared_function_data_index = self.register_nested_function(row, None);
         self.put_new_function(dst, shared_function_data_index, None);
         emit_initialize_lexical_binding(self, identifier, dst);
@@ -1905,15 +1862,7 @@ impl Generator<'_> {
         let parent = self.current_lexical_environment();
         let held = self.hold_registers();
         let register = self.held_register();
-        let shape_cache = self.next_environment_shape_cache();
-        self.put(op::CreateLexicalEnvironment {
-            dst: register,
-            parent,
-            capacity: 1,
-            shape_cache,
-            is_catch_environment: false,
-        });
-        self.push_static_lexical_environment(register);
+        self.create_lexical_environment(register, 1, false);
         let scope = &mut self.context.scope;
         scope.scope_environment_depth += 1;
         scope.block_begin();
