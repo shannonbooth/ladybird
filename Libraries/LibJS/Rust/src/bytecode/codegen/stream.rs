@@ -1279,7 +1279,8 @@ impl Generator<'_> {
 
     /// A `using` or `await using` declaration comes up, whose resource goes when control leaves the code it is directly
     /// in. Nothing can be there to dispose of before the first of them, so that is where that starts.
-    pub(super) fn begin_disposal(&mut self, resource_is_async: bool) {
+    pub(super) fn begin_disposal(&mut self, hint: DisposableResourceKind) {
+        let resource_is_async = hint == DisposableResourceKind::AsyncDispose;
         if let Some(Control::Disposal { is_async, .. }) = self.context.stream.controls.last_mut() {
             *is_async |= resource_is_async;
             return;
@@ -1296,19 +1297,14 @@ impl Generator<'_> {
     }
 
     /// Adds `value` to the resources of the code around.
-    pub(super) fn add_disposable_resource(&mut self, value: Operand, is_async: bool) {
+    pub(super) fn add_disposable_resource(&mut self, value: Operand, hint: DisposableResourceKind) {
         let Some(&Control::Disposal { stack, .. }) = self.context.stream.controls.last() else {
             unreachable!("a resource comes after begin_disposal()")
-        };
-        let kind = if is_async {
-            DisposableResourceKind::AsyncDispose
-        } else {
-            DisposableResourceKind::SyncDispose
         };
         self.put(op::AddDisposableResource {
             stack,
             value,
-            hint: kind as u32,
+            hint: hint as u32,
         });
     }
 
@@ -3806,12 +3802,12 @@ impl Generator<'_> {
         target_ident: Identifier,
         has_initializer: bool,
         kind: DeclarationKind,
-        resource: Option<bool>,
+        resource: Option<DisposableResourceKind>,
     ) {
         if has_initializer {
             let (value, _) = self.pop_operand();
-            if let Some(is_async) = resource {
-                self.add_disposable_resource(value, is_async);
+            if let Some(hint) = resource {
+                self.add_disposable_resource(value, hint);
             }
             let target = self.pop_value();
             self.store_to_target(target, value, kind != DeclarationKind::Var);
