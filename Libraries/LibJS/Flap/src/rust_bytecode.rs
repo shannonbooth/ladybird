@@ -639,6 +639,7 @@ pub fn generate_typed_instructions(
         "    /// Whether an operand that is a constant may select a specialized form."
     )?;
     writeln!(w, "    fn may_specialize(&self) -> bool;")?;
+    writeln!(w, "    fn for_each_label(&self, visit: impl FnMut(Label));")?;
     writeln!(w, "    fn encode(&self, encoder: &mut {encoder_type});")?;
     writeln!(w, "    fn to_instruction(&self) -> Instruction;")?;
     writeln!(w, "}}")?;
@@ -678,6 +679,22 @@ pub fn generate_typed_instructions(
                 .collect::<Vec<_>>();
             writeln!(w, "    fn may_specialize(&self) -> bool {{ {} }}", tests.join(" || "))?;
         }
+        writeln!(w, "    #[inline(always)]")?;
+        writeln!(w, "    #[allow(unused_mut, unused_variables)]")?;
+        writeln!(w, "    fn for_each_label(&self, mut visit: impl FnMut(Label)) {{")?;
+        for f in fields {
+            let name = rust_field_name(&f.name);
+            match f.ty.trim() {
+                "Label" if f.is_array => writeln!(w, "        self.{name}.iter().copied().for_each(&mut visit);")?,
+                "Label" => writeln!(w, "        visit(self.{name});")?,
+                "Optional<Label>" if f.is_array => {
+                    writeln!(w, "        self.{name}.iter().copied().flatten().for_each(&mut visit);")?;
+                }
+                "Optional<Label>" => writeln!(w, "        self.{name}.into_iter().for_each(&mut visit);")?,
+                _ => {}
+            }
+        }
+        writeln!(w, "    }}")?;
         writeln!(w, "    #[inline(always)]")?;
         writeln!(w, "    fn encode(&self, encoder: &mut {encoder_type}) {{")?;
         if !fields.is_empty() {
