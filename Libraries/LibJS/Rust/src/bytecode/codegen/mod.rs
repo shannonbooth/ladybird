@@ -121,7 +121,6 @@ pub fn compile_program(input: &ProgramInput<'_>) -> Result<ExecutableData, OutOf
     };
     let mut generator = Generator::new(&tree, EnclosingCode::of_program(parsed), input.stack_limit);
     generator.strict = parsed.is_strict_mode();
-    generator.eager_compile_direct_iifes = true;
     generator.enclosing_environment_scope = input.enclosing_environment_scope.clone();
     // A module with top-level await runs like an async function.
     let is_async_module = parsed.has_top_level_await();

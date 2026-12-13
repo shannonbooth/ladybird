@@ -592,7 +592,7 @@ impl Generator<'_> {
 
     fn sweep_function_expression(&mut self, node: NodeId, row: usize) {
         let tree = self.tree;
-        if self.eager_compile_direct_iifes && is_called_right_away(tree, row) {
+        if self.context.scope.is_program() && is_called_right_away(tree, row) {
             self.note_next_function_is_eager();
         }
         let function_row = tree.node_b(node);
