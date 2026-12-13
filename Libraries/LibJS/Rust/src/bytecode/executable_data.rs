@@ -59,11 +59,10 @@ pub struct PendingSharedFunctionData {
     /// The name of the class field whose initializer the function is, and whether the name is private.
     pub class_field_initializer_name: Option<Box<(Utf16String, bool)>>,
     pub should_eager_compile: bool,
-    pub precompiled_function: Option<Arc<PrecompiledFunction>>,
 }
 
 // NB: Code has these bytes for every function it creates, until the code is linked for the last time.
-const _: () = assert!(size_of::<PendingSharedFunctionData>() == 40);
+const _: () = assert!(size_of::<PendingSharedFunctionData>() == 32);
 
 /// Metadata computed from scope analysis for a SharedFunctionInstanceData.
 #[derive(Clone)]
@@ -78,7 +77,7 @@ pub struct FunctionSfdMetadata {
     pub contains_eval: bool,
 }
 
-/// GC-free compiled bytecode for a function that top-level code will immediately invoke.
+/// GC-free compiled bytecode for a function.
 pub struct PrecompiledFunction {
     pub executable: Arc<ExecutableData>,
     pub metadata: FunctionSfdMetadata,

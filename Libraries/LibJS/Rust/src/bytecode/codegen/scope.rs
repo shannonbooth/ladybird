@@ -1963,7 +1963,6 @@ impl Generator<'_> {
                 ),
                 class_field_initializer_name: field_name,
                 should_eager_compile: is_eager,
-                precompiled_function: None,
             }
         }));
 

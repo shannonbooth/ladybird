@@ -204,7 +204,7 @@ impl NativeJavaScriptBackedFunction {
         if should_dump_bytecode() {
             rust_executable.dump();
         }
-        shared_data.clear_compile_inputs();
+        shared_data.clear_payload();
         Ok(rust_executable)
     }
 
