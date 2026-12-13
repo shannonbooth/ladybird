@@ -1360,7 +1360,7 @@ fn object_property_iterator_next_step(
         // Invariant 2: a property deleted before the iterator reaches it is skipped.
         let mut object = Some(receiver);
         let mut visited: Option<SeenObjects> = None;
-        let enumerable = loop {
+        let exists = loop {
             let Some(current) = object else { break false };
             // A prototype cycle passes through an object with its own [[GetPrototypeOf]].
             if !current.has_ordinary_get_prototype_of() {
@@ -1370,14 +1370,15 @@ fn object_property_iterator_next_step(
                 }
                 visited.set(current);
             }
-            if let Some(descriptor) =
-                current.internal_get_own_property_with_parts(vm, &entry, WantedAccessorParts::Neither)?
+            if current
+                .internal_get_own_property_with_parts(vm, &entry, WantedAccessorParts::Neither)?
+                .is_some()
             {
-                break descriptor.enumerable == Some(true);
+                break true;
             }
             object = current.internal_get_prototype_of(vm)?;
         };
-        if !enumerable {
+        if !exists {
             continue;
         }
 
