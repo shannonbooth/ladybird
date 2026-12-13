@@ -105,11 +105,35 @@ pub enum UnaryOp {
     Delete = 6,
 }
 
+impl UnaryOp {
+    pub(crate) fn from_token(token: u32) -> Self {
+        match token {
+            token if token == T::Not as u32 => Self::Not,
+            token if token == T::Tilde as u32 => Self::BitwiseNot,
+            token if token == T::Plus as u32 => Self::Plus,
+            token if token == T::Minus as u32 => Self::Minus,
+            token if token == T::KTypeof as u32 => Self::Typeof,
+            token if token == T::KVoid as u32 => Self::Void,
+            _ => Self::Delete,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 #[repr(u8)]
 pub enum UpdateOp {
     Increment = 0,
     Decrement = 1,
+}
+
+impl UpdateOp {
+    pub(crate) fn from_token(token: u32) -> Self {
+        if token == T::Inc as u32 {
+            Self::Increment
+        } else {
+            Self::Decrement
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2503,27 +2527,12 @@ impl<'a> Expression<'a> {
                 consequent: Expression::new(tree, tree.extra(b)),
                 alternate: Expression::new(tree, tree.extra(b + 1)),
             }),
-            tag::UNARY => {
-                let op = match b {
-                    token if token == T::Not as u32 => UnaryOp::Not,
-                    token if token == T::Tilde as u32 => UnaryOp::BitwiseNot,
-                    token if token == T::Plus as u32 => UnaryOp::Plus,
-                    token if token == T::Minus as u32 => UnaryOp::Minus,
-                    token if token == T::KTypeof as u32 => UnaryOp::Typeof,
-                    token if token == T::KVoid as u32 => UnaryOp::Void,
-                    _ => UnaryOp::Delete,
-                };
-                ExpressionKind::Unary {
-                    op,
-                    operand: Expression::new(tree, a),
-                }
-            }
+            tag::UNARY => ExpressionKind::Unary {
+                op: UnaryOp::from_token(b),
+                operand: Expression::new(tree, a),
+            },
             tag::PREFIX_UPDATE | tag::POSTFIX_UPDATE => ExpressionKind::Update(UpdateExpressionData {
-                op: if b == T::Inc as u32 {
-                    UpdateOp::Increment
-                } else {
-                    UpdateOp::Decrement
-                },
+                op: UpdateOp::from_token(b),
                 argument: Expression::new(tree, a),
                 prefixed: node_tag == tag::PREFIX_UPDATE,
             }),

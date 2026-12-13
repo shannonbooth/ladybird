@@ -20,6 +20,7 @@ use crate::ast::LogicalOp;
 use crate::ast::Name;
 use crate::ast::SyntaxTree;
 use crate::ast::UnaryOp;
+use crate::ast::UpdateOp;
 use crate::bytecode::instruction::typed as op;
 use crate::bytecode::operand::DisposableResourceKind;
 use crate::bytecode::operand::IdentifierTableIndex;
@@ -319,7 +320,7 @@ impl Generator<'_> {
                     self.logical_assignment_after_read(logical_operator_of_assignment(a as u8));
                 }
                 tag::UNARY => {
-                    let operator = tree.unary_operator(node);
+                    let operator = UnaryOp::from_token(b);
                     match operator {
                         UnaryOp::Typeof if tree.node_tag(tree.skip_parens(NodeId(a))) == tag::IDENT_TYPEOF => {}
                         UnaryOp::Delete => match tree.node_tag(tree.skip_parens(NodeId(a))) {
@@ -343,7 +344,7 @@ impl Generator<'_> {
                     }
                     let value_is_used = (next_tag(tags, row) != tag::EXPR_STMT || self.tracks_completion())
                         && !self.is_unused_value_row(row);
-                    self.update(tree.update_operator(node), row_tag == tag::PREFIX_UPDATE, value_is_used);
+                    self.update(UpdateOp::from_token(b), row_tag == tag::PREFIX_UPDATE, value_is_used);
                 }
                 tag::CONDITIONAL => self.end_branch_expression(),
                 tag::MARK_CONDITIONAL_TEST => self.conditional_after_test(pending_logical.take()),
