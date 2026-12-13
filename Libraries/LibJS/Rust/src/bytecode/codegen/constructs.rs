@@ -41,7 +41,6 @@ use super::scope::ScopeBindings;
 use super::stream::ClassPrivateEnvironment;
 use super::stream::Control;
 use super::stream::Handler;
-use super::stream::LoopKind;
 use super::stream::OpenIterator;
 use super::stream::ScopeEnvironment;
 use super::stream::TargetBinding;
@@ -693,12 +692,11 @@ impl Generator<'_> {
             self.jump(test_label);
         }
         self.bind_reachable_label(body_label);
-        let break_depth = self.control_depth() + 1;
         self.push_control(Control::Loop {
+            head: body_label,
             continue_label,
             break_label: end_label,
-            break_depth,
-            kind: LoopKind::Structured,
+            iterator: None,
         });
         self.sweep_rows(row, body as usize + 1)?;
         self.pop_control();
@@ -1104,12 +1102,11 @@ impl Generator<'_> {
         });
         self.jump_if(done, end_label);
 
-        let break_depth = self.control_depth() + 1;
         self.push_control(Control::Loop {
+            head: update_label,
             continue_label: update_label,
             break_label: end_label,
-            break_depth,
-            kind: LoopKind::Structured,
+            iterator: None,
         });
         self.sweep_loop_body(statement, target, bindings, value)?;
         self.pop_control();
@@ -1170,13 +1167,11 @@ impl Generator<'_> {
             outer_handler,
             is_async: is_await,
         };
-        let iterator_depth = self.control_depth();
-        self.push_control(Control::Iterator(iterator));
         self.push_control(Control::Loop {
+            head: update_label,
             continue_label: update_label,
             break_label: end_label,
-            break_depth: iterator_depth,
-            kind: LoopKind::Structured,
+            iterator: Some(iterator),
         });
 
         self.bind_reachable_label(update_label);
@@ -1216,7 +1211,6 @@ impl Generator<'_> {
         self.set_handler(Some(close_handler));
         self.sweep_loop_body(statement, target, bindings, value)?;
         self.jump_back(update_label);
-        self.pop_control();
         self.pop_control();
         self.set_handler(outer_handler);
 
