@@ -330,12 +330,9 @@ impl SyntaxTree<'_> {
             tag::NUM | tag::NUM_KEY => StringLiteralText::Processed(crate::host::js_number_to_utf16(
                 literals::parse_numeric_value(self.source_range_units(self.node_pos(key), self.node_a(key))),
             )),
-            _ => {
-                let literal = self.source_range_units(self.node_pos(key), self.node_a(key)).to_utf8();
-                let value = crate::bytecode::constant_fold::parse_bigint(literal.trim_end_matches('n'))
-                    .expect("the lexer only accepts valid BigInts");
-                StringLiteralText::Processed(Utf16String::from_utf8(&value.to_string()))
-            }
+            _ => StringLiteralText::Processed(literals::bigint_property_key(
+                self.source_range_units(self.node_pos(key), self.node_a(key)),
+            )),
         }
     }
 

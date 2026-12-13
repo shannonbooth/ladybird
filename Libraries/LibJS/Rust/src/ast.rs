@@ -1301,12 +1301,7 @@ impl PropertyKey<'_> {
             tag::NUM => crate::host::js_number_to_utf16(literals::parse_numeric_value(
                 tree.source_units(tree.pos(key), tree.a(key)),
             )),
-            _ => {
-                let literal = tree.source_units(tree.pos(key), tree.a(key)).to_utf8();
-                let value = crate::bytecode::constant_fold::parse_bigint(literal.trim_end_matches('n'))
-                    .expect("the lexer only accepts valid BigInts");
-                Utf16String::from_utf8(&value.to_string())
-            }
+            _ => literals::bigint_property_key(tree.source_units(tree.pos(key), tree.a(key))),
         }
     }
 
