@@ -218,11 +218,9 @@ pub struct CodeScope {
     environment_binding_count: u32,
     /// Simple parameters in source order, including duplicates for mapped arguments.
     simple_parameters: Vec<SimpleParameter>,
-    /// Whether the body has a scope of its own, apart from the parameters.
-    has_parameter_scope: bool,
     /// hasParamExprs of FunctionDeclarationInstantiation: whether a parameter has a default or a computed key.
     has_parameter_expressions: bool,
-    /// During parameter initialization, argument slots from this index onward are still in their dead zone.
+    /// Set while initializing non-simple parameters. Argument slots from this index onward are in their dead zone.
     pub(super) current_parameter: Option<u32>,
     is_in_parameters: bool,
     has_function_in_parameters: bool,
@@ -243,8 +241,6 @@ pub struct CodeScope {
     has_function_environment: bool,
     /// Whether the lexical declarations of the function have an environment of their own.
     has_lexical_environment: bool,
-    /// Whether the parameters have an environment of their own, for what an `eval` in them declares.
-    has_parameter_expressions_with_eval: bool,
     /// How many of the bindings are in the function environment, if the body has a variable environment of its own.
     function_environment_binding_count: Option<u32>,
     /// The scopes with bindings that exist from their start, by position.
@@ -576,7 +572,6 @@ impl Generator<'_> {
         scope.next_block = BlockId::default();
         scope.current_block = BlockId::default();
         scope.environment_binding_count = 0;
-        scope.has_parameter_scope = false;
         scope.has_parameter_expressions = false;
         scope.current_parameter = None;
         scope.is_in_parameters = false;
@@ -589,7 +584,6 @@ impl Generator<'_> {
         scope.has_function_environment = false;
         scope.has_mapped_parameters = false;
         scope.deferred_early_bindings = None;
-        scope.has_parameter_expressions_with_eval = false;
         scope.has_lexical_environment = false;
         scope.function_environment_binding_count = None;
         scope.next_bit = 0;
@@ -951,13 +945,11 @@ impl Generator<'_> {
         let is_mapped = needs_arguments_object && !self.strict && is_simple;
         if !is_simple {
             let has_expressions = shapes.iter().any(|shape| shape.has_expression);
-            self.context.scope.has_parameter_scope = true;
             self.context.scope.has_parameter_expressions = has_expressions;
             self.context.scope.current_parameter = Some(0);
             if self.contains_direct_call_to_eval_in_non_strict_mode && has_expressions {
                 // NB: What an `eval` in the parameters declares stays out of the environment of the parameters.
                 self.note_creates_environment();
-                self.context.scope.has_parameter_expressions_with_eval = true;
                 let capacity = u32_from_usize(shapes.len());
                 self.in_head(|generator| {
                     generator.push_new_lexical_environment(capacity);
@@ -1209,7 +1201,7 @@ impl Generator<'_> {
     fn read_arguments_from_frame(&mut self, kind: ArgumentsKind) {
         let scope = &mut self.context.scope;
         scope.arguments_from_frame = Some(kind);
-        let in_parameters = scope.has_parameter_scope;
+        let in_parameters = scope.current_parameter.is_some();
         scope.add_binding(Binding {
             name: Name(N_ARGUMENTS),
             location: Location::Frame,
@@ -1262,7 +1254,7 @@ impl Generator<'_> {
                 creates_parameter_bindings: creates_bindings,
             });
         });
-        let in_parameters = self.context.scope.has_parameter_scope;
+        let in_parameters = self.context.scope.current_parameter.is_some();
         self.context.scope.add_binding(Binding {
             name,
             location,
@@ -1281,7 +1273,7 @@ impl Generator<'_> {
     /// comes after this. If something could see the bindings of the body from the parameters, they get an environment.
     pub(super) fn end_of_parameters(&mut self) {
         let scope = &mut self.context.scope;
-        scope.current_parameter = None;
+        let has_parameter_scope = scope.current_parameter.take().is_some();
         scope.is_in_parameters = false;
         // NB: The functions in the parameters do not see what the body declares, which comes after this.
         let function_count = scope.nested_functions.len();
@@ -1294,7 +1286,6 @@ impl Generator<'_> {
         let Some((early_start, early_end)) = scope.deferred_early_bindings.take() else {
             return;
         };
-        let has_parameter_scope = scope.has_parameter_scope;
         if has_parameter_scope {
             self.begin_body_head();
         }
@@ -1307,10 +1298,9 @@ impl Generator<'_> {
         //     a. NOTE: A separate Environment Record is needed to ensure that closures created by expressions in the formal parameter list do not have visibility of declarations in the function body.
         //     b. Let variableEnv be NewDeclarativeEnvironment(envRecord).
         // NB: Only when something can tell the two environments apart.
-        let needs_variable_environment = scope.has_parameter_expressions_with_eval
-            || (scope.has_parameter_expressions
-                && captured_count != 0
-                && (scope.has_function_in_parameters || parameters_have_environment));
+        let needs_variable_environment = scope.has_parameter_expressions
+            && (self.contains_direct_call_to_eval_in_non_strict_mode
+                || (captured_count != 0 && (scope.has_function_in_parameters || parameters_have_environment)));
         if needs_variable_environment {
             self.note_creates_environment();
             self.keeps_own_environments = true;
@@ -1323,7 +1313,7 @@ impl Generator<'_> {
             });
             self.push_static_variable_environment(environment);
             let scope = &mut self.context.scope;
-            if scope.has_parameter_expressions_with_eval {
+            if self.contains_direct_call_to_eval_in_non_strict_mode {
                 // NB: The parameters have an environment of their own, so the function environment only gets what an
                 //     `eval` in them declares.
                 scope.environment_binding_count = 0;
