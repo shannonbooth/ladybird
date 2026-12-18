@@ -1340,8 +1340,13 @@ void CanonicalTraversable::did_not_receive_reply(OwedReply const& owed)
     switch (owed.kind) {
     case OwedReply::Kind::BeforeunloadCheck: {
         auto check = m_pending_beforeunload_checks.find(owed.id);
-        if (check == m_pending_beforeunload_checks.end() || (check->value.target_entry && awaits_crash_recovery))
+        if (check == m_pending_beforeunload_checks.end())
             return;
+        if (check->value.target_entry && awaits_crash_recovery) {
+            // Losing the displayed page also rejects any close that took over the traversal's check.
+            m_pending_beforeunload_checks.remove(check);
+            return;
+        }
         auto preflight = move(check->value.close_preflight);
         if (check->value.navigation_id.has_value() && check->value.next_group == check->value.groups.size())
             check->value.final_status = Web::HTML::CheckIfUnloadingIsCanceledResult::CanceledByNavigate;
@@ -3001,6 +3006,9 @@ void CanonicalTraversable::request_close_preflight(Function<void(bool)> on_compl
     if (m_beforeunload_prompt_check_id.has_value()) {
         auto check = m_pending_beforeunload_checks.find(*m_beforeunload_prompt_check_id);
         if (check != m_pending_beforeunload_checks.end() && !check->value.close_preflight) {
+            // A later Back or Forward can supersede the traversal while the close still needs the page's reply.
+            if (auto* traversal = ongoing_browser_history_traversal(); traversal && traversal->beforeunload_check_id == check->key)
+                traversal->beforeunload_check_id.clear();
             check->value.close_preflight = move(on_complete);
             return;
         }

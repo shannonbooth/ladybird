@@ -158,6 +158,37 @@ TEST_CASE(before_unload)
     VERIFY(view_is_at(source_url));
     VERIFY(prompt_count == prompt_count_before_adoption + 1);
 
+    // Forward can supersede Back with the prompt still open, or after Leave but before the page replies.
+    // In both cases the close must get the answer exactly once.
+    for (bool accept : { false, true }) {
+        Function<void(bool)> answer;
+        view->on_request_before_unload = [&](auto const&, auto respond) {
+            VERIFY(!answer);
+            answer = move(respond);
+        };
+        bool back_finished = false;
+        view->traverse_the_history_by_delta(-1, WebView::CheckForCancelation::Yes, [&] { back_finished = true; });
+        Core::EventLoop::current().spin_until([&] { return !!answer; });
+
+        Optional<bool> approved;
+        view->request_close_preflight([&](bool result) {
+            VERIFY(!approved.has_value());
+            approved = result;
+        });
+        if (accept)
+            answer(true);
+        view->traverse_the_history_by_delta(1);
+        VERIFY(back_finished);
+        VERIFY(!approved.has_value());
+        if (!accept)
+            answer(false);
+
+        Core::EventLoop::current().spin_until([&] { return !view->traversable().is_checking_if_unloading_is_canceled(); });
+        VERIFY(approved == accept);
+        VERIFY(view_is_at(source_url));
+    }
+    view->on_request_before_unload = {};
+
     bool closed = false;
     view->on_close = [&] { closed = true; };
     auto close_without_prompting = view->prepare_for_close_without_prompting();
