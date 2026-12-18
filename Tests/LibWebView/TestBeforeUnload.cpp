@@ -228,9 +228,44 @@ TEST_CASE(before_unload_in_remote_frame)
     Core::EventLoop::current().spin_until([&] { return finished; });
     VERIFY(view->url() == parent_url);
     VERIFY(prompts == 1);
-    view->run_javascript("frames[0].postMessage('counts', '*')"_string);
-    Core::EventLoop::current().spin_until([&] { return title != "activated"sv; });
-    VERIFY(title == "1/1"sv);
+    auto check_counts = [&](StringView expected) {
+        title = {};
+        view->run_javascript("frames[0].postMessage('counts', '*')"_string);
+        Core::EventLoop::current().spin_until([&] { return !title.is_empty(); });
+        VERIFY(title == expected);
+    };
+    check_counts("1/1"sv);
+
+    // Adopt the child's prompt. Leave approves the close, but must not resume the navigation.
+    Optional<bool> approved;
+    view->on_request_before_unload = [&](auto const&, auto respond) {
+        ++prompts;
+        view->request_close_preflight([&](bool result) { approved = result; });
+        respond(true);
+    };
+    finished = false;
+    view->load_from_browser_ui(server.url("127.0.0.1"sv, "/next"sv));
+    Core::EventLoop::current().spin_until([&] { return finished && approved.has_value(); });
+    VERIFY(*approved);
+    VERIFY(prompts == 2);
+    VERIFY(view->url() == parent_url);
+    check_counts("2/2"sv);
+
+    // Window close and quit must consult a remote child even when it has the only handler.
+    view->run_javascript("onbeforeunload = null; document.title = 'ready'"_string);
+    Core::EventLoop::current().spin_until([&] { return title == "ready"sv; });
+    for (bool accept : { false, true }) {
+        approved.clear();
+        view->on_request_before_unload = [&, accept](auto const&, auto respond) {
+            ++prompts;
+            respond(accept);
+        };
+        view->request_close_preflight([&](bool result) { approved = result; });
+        Core::EventLoop::current().spin_until([&] { return approved.has_value(); });
+        VERIFY(*approved == accept);
+    }
+    VERIFY(prompts == 4);
+    check_counts("2/4"sv);
 }
 
 TEST_CASE(sidebar_denies_fullscreen_and_retries_a_canceled_navigation)

@@ -763,7 +763,7 @@ void ConnectionFromClient::run_beforeunload_check(Web::PageId page_id, Web::HTML
         return;
     }
 
-    page->page().history_executor().run_ui_beforeunload_check(move(navigable_ids), move(navigation_id), move(target_entry), user_involvement_for_navigate_event, unload_prompt_shown, GC::create_function(Web::HTML::main_thread_event_loop().heap(), GC::captures(make_weak_ptr<ConnectionFromClient>(), page_id, check_id), [](auto& connection, auto& page_id, auto& check_id, Web::HTML::CheckIfUnloadingIsCanceledResult result, Web::HTML::UnloadPromptShown unload_prompt_shown) {
+    page->page().history_executor().run_ui_beforeunload_check(check_id, move(navigable_ids), move(navigation_id), move(target_entry), user_involvement_for_navigate_event, unload_prompt_shown, GC::create_function(Web::HTML::main_thread_event_loop().heap(), GC::captures(make_weak_ptr<ConnectionFromClient>(), page_id, check_id), [](auto& connection, auto& page_id, auto& check_id, Web::HTML::CheckIfUnloadingIsCanceledResult result, Web::HTML::UnloadPromptShown unload_prompt_shown) {
         if (!connection)
             return;
         connection->async_beforeunload_check_result(page_id, check_id, result, unload_prompt_shown);
@@ -4364,27 +4364,6 @@ void ConnectionFromClient::request_close(Web::PageId page_id)
         else
             discard_embedded_page(page_id);
     }
-}
-
-void ConnectionFromClient::request_close_preflight(Web::PageId page_id, u64 request_id)
-{
-    auto page = this->page(page_id);
-    if (!page.has_value()) {
-        async_did_complete_close_preflight(page_id, request_id, false);
-        return;
-    }
-
-    auto* traversable = as_if<Web::HTML::LocalTraversableNavigable>(page->page().top_level_traversable().ptr());
-    if (!traversable) {
-        async_did_complete_close_preflight(page_id, request_id, true);
-        return;
-    }
-
-    traversable->request_close_preflight(GC::create_function(GC::Heap::the(), GC::captures(make_weak_ptr<ConnectionFromClient>(), page_id, request_id), [](auto& connection, auto& page_id, auto& request_id, bool approved) {
-        if (!connection)
-            return;
-        connection->async_did_complete_close_preflight(page_id, request_id, approved);
-    }));
 }
 
 void ConnectionFromClient::request_close_without_prompting(Web::PageId page_id)

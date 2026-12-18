@@ -102,7 +102,13 @@ public:
     bool is_checking_if_unloading_is_canceled() const { return !m_pending_beforeunload_checks.is_empty(); }
     // Whether a document of the tab shows a dialog, which blocks the whole tab.
     bool has_open_dialog() const { return m_dialog_page != nullptr; }
-    void set_dialog_page(WebContentPage const* page) { m_dialog_page = page; }
+    void set_dialog_page(WebContentPage const* page, Optional<Web::HTML::CrossProcessId> check_id = {})
+    {
+        m_dialog_page = page;
+        m_beforeunload_prompt_check_id = check_id;
+    }
+    void request_close_preflight(Function<void(bool)>);
+    bool answer_beforeunload_prompt(Web::HTML::CrossProcessId, bool accepted);
     void run_webdriver_commands_waiting_for_a_document();
     void did_receive_changing_navigable_history_job_ready(WebContentPage& source_page, Web::HTML::CrossProcessId operation_id, Web::HTML::CrossProcessId navigable_id, Web::HTML::ChangingNavigableHistoryStepJobDisposition, bool update_only);
     void did_receive_changing_navigable_history_job_reached_population(WebContentPage& source_page, Web::HTML::CrossProcessId operation_id, Web::HTML::CrossProcessId navigable_id, Web::HTML::NavigationSourceSnapshot active_document_source_snapshot_params);
@@ -213,7 +219,7 @@ public:
 private:
     ViewImplementation* m_view { nullptr };
     void session_history_changed();
-    void check_if_unloading_is_canceled(ApplyHistoryStep&, Vector<Web::HTML::CrossProcessId> navigables_that_need_before_unload, NonnullRefPtr<CanonicalSessionHistoryEntry> target_entry, Web::HTML::UserNavigationInvolvement user_involvement_for_navigate_event, Function<void(Web::HTML::CheckIfUnloadingIsCanceledResult)> on_complete);
+    void check_if_unloading_is_canceled(ApplyHistoryStep&, Vector<Web::HTML::CrossProcessId> navigables_that_need_before_unload, Function<void(Web::HTML::CheckIfUnloadingIsCanceledResult)> on_complete);
     void queue_navigation_api_state_clear_task(ApplyHistoryStep&, ChangingNavigable&);
     bool run_changing_navigable_history_step_job(ApplyHistoryStep&, ChangingNavigable&);
     bool update_nonchanging_navigable_history_step_state(ApplyHistoryStep&, Web::HTML::CrossProcessId navigable_id, Web::HTML::HistoryObjectLengthAndIndex);
@@ -297,24 +303,25 @@ private:
     struct BeforeunloadGroup {
         NonnullRefPtr<WebContentPage> endpoint;
         Vector<Web::HTML::CrossProcessId> navigable_ids;
-        bool is_traversable_host { false };
+        Optional<Web::HTML::UserNavigationInvolvement> user_involvement_for_navigate_event {};
     };
     struct PendingBeforeunloadCheck {
         Optional<Utf16String> navigation_id;
         RefPtr<CanonicalSessionHistoryEntry> target_entry;
-        Optional<Web::HTML::UserNavigationInvolvement> user_involvement_for_navigate_event;
         Vector<BeforeunloadGroup> groups;
+        size_t next_group { 0 };
+        Function<void(bool)> close_preflight;
         Web::HTML::UnloadPromptShown unload_prompt_shown { Web::HTML::UnloadPromptShown::No };
         Web::HTML::CheckIfUnloadingIsCanceledResult final_status { Web::HTML::CheckIfUnloadingIsCanceledResult::Continue };
-        bool awaits_traversable_host { false };
         Function<void(Web::HTML::CheckIfUnloadingIsCanceledResult)> on_complete;
     };
     HashMap<Web::HTML::CrossProcessId, PendingBeforeunloadCheck> m_pending_beforeunload_checks;
-    Optional<Web::HTML::CrossProcessId> check_if_unloading_is_canceled(Vector<Web::HTML::CrossProcessId>, PendingBeforeunloadCheck);
+    Optional<Web::HTML::CrossProcessId> check_if_unloading_is_canceled(Vector<Web::HTML::CrossProcessId>, PendingBeforeunloadCheck, ApplyHistoryStep const* traversal = nullptr);
     void dispatch_next_beforeunload_group(Web::HTML::CrossProcessId check_id);
 
     // NB: Only compared, never dereferenced: it is cleared as the page is lost.
     WebContentPage const* m_dialog_page { nullptr };
+    Optional<Web::HTML::CrossProcessId> m_beforeunload_prompt_check_id;
 
     // https://html.spec.whatwg.org/multipage/document-sequences.html#is-created-by-web-content
     bool m_is_created_by_web_content { false };
