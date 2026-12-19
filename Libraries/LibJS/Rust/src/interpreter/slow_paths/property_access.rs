@@ -23,8 +23,7 @@ use crate::bytecode::op;
 use crate::bytecode::operand::NO_CACHE_INDEX;
 use crate::bytecode::property_access::{
     self, CachedPut, GetByIdMode, Strict, base_object_for_get, call_cached_getter, get_by_value_with_keyed_cache,
-    get_with_property_lookup_cache, property_addition_is_cacheable, put_by_property_key, put_through_cache,
-    throw_if_nullish_put_base,
+    property_addition_is_cacheable, put_by_property_key, put_through_cache, throw_if_nullish_put_base,
 };
 use crate::gc::class::GcCell;
 use crate::gc::class::class_of;
@@ -44,7 +43,8 @@ use crate::runtime::error::ErrorKind;
 use crate::runtime::error_types::ErrorType;
 use crate::runtime::object::{
     CacheableGetPropertyMetadata, CacheableGetPropertyMetadataType, CacheableSetPropertyMetadata,
-    CacheableSetPropertyMetadataType, IndexedStorageKind, Object, SeenObjects, WantedAccessorParts,
+    CacheableSetPropertyMetadataType, IndexedStorageKind, Object, PropertyLookupPhase, SeenObjects,
+    WantedAccessorParts,
 };
 use crate::runtime::private_environment::PrivateEnvironment;
 use crate::runtime::property_attributes::{Attribute, DEFAULT_ATTRIBUTES, PropertyAttributes};
@@ -323,8 +323,15 @@ fn get_by_value_with_site_cache(
     cache: &PropertyLookupCache,
     cache_key: u64,
 ) -> ThrowCompletionOr<Value> {
-    if property_key.is_symbol() {
-        return get_with_property_lookup_cache(vm, object, property_key, base, cache, cache_key);
+    // NB: A proxy always runs [[Get]], so no cache holds its lookups.
+    if object.is_proxy_object() {
+        return object.internal_get(vm, property_key, base, None, PropertyLookupPhase::OwnProperty);
+    }
+    // OPTIMIZATION: The fast paths leave the accessors that the instruction's cache holds to this slow path.
+    if property_key.is_symbol()
+        && let Some(value) = property_access::cached_property_slot(object, cache, cache_key)
+    {
+        return property_access::get_cached_property_value(vm, value, base);
     }
     get_by_value_with_keyed_cache(vm, object, base, property_key, Some((cache, cache_key)))
 }
@@ -604,10 +611,9 @@ fn put_by_value_with_keyed_store_cache(
     site_cache: Option<&PropertyLookupCache>,
 ) -> ThrowCompletionOr<()> {
     let object = base.as_object();
-    let name = property_key.as_string();
     let shape = object.shape();
     let store_cache = vm.keyed_property_store_cache();
-    let index = KeyedPropertyLookupCache::entry_index_for(shape, name);
+    let index = KeyedPropertyLookupCache::entry_index_for(shape, property_key.raw_bits());
     let put = || property_access::put_on_cache_miss(vm, base, object, base, value, property_key, strict_at(vm, pc));
     let shape_key = ShapeKey::of(shape);
     // NB: The instruction's own cache learns the puts this cache makes for it, like the caches of megamorphic gets do
@@ -623,7 +629,7 @@ fn put_by_value_with_keyed_store_cache(
             });
         }
     };
-    if let Some(entry) = store_cache.lookup(index, shape, name)
+    if let Some(entry) = store_cache.lookup(index, shape, property_key.raw_bits())
         && entry.shape_key() == Some(shape_key)
     {
         match entry.entry_type {
@@ -673,7 +679,7 @@ fn put_by_value_with_keyed_store_cache(
             _ => {}
         }
     }
-    store_cache.set_entry(index, lookup, name);
+    store_cache.set_entry(index, lookup, property_key);
     Ok(())
 }
 

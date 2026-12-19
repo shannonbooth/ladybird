@@ -107,9 +107,10 @@ fn can_use_keyed_slot(value: Value) -> bool {
 /// hold (see MAX_MEGAMORPHIC_VM_CACHE_LESSONS).
 pub fn remember_vm_cache_get(vm: &Vm, object: Gc<Object>, site_cache: &PropertyLookupCache, name_identity: usize) {
     let shape = object.shape();
+    let entry_index = KeyedPropertyLookupCache::entry_index_for(shape, name_identity);
     let Some(entry) = vm
         .keyed_property_lookup_cache()
-        .lookup_by_name_identity(shape, name_identity)
+        .lookup(entry_index, shape, name_identity)
     else {
         return;
     };
@@ -128,9 +129,9 @@ pub fn remember_vm_cache_get(vm: &Vm, object: Gc<Object>, site_cache: &PropertyL
     }
 }
 
-/// Gets a property by a key that is not known statically. Lookups of string keys are cached in the VM's keyed property
-/// lookup cache, and also in `site_cache` under its key if one is given, so that the instruction can find them again
-/// by the identity of its key Value.
+/// Gets a property by a key that is not known statically. Lookups of string and symbol keys are cached in the VM's
+/// keyed property lookup cache, and also in `site_cache` under its key if one is given, so that the instruction can
+/// find them again by the identity of its key Value.
 pub fn get_by_value_with_keyed_cache(
     vm: &Vm,
     base_object: Gc<Object>,
@@ -138,20 +139,19 @@ pub fn get_by_value_with_keyed_cache(
     property_key: &PropertyKey,
     site_cache: Option<(&PropertyLookupCache, u64)>,
 ) -> ThrowCompletionOr<Value> {
-    if !property_key.is_string() || !base_object.is_cacheable_across_realms() {
+    if property_key.is_number() || !base_object.is_cacheable_across_realms() {
         return base_object.internal_get(vm, property_key, this_value, None, PropertyLookupPhase::OwnProperty);
     }
 
-    let property_name = property_key.as_string();
     let shape = base_object.shape();
     let keyed_property_lookup_cache = vm.keyed_property_lookup_cache();
-    let entry_index = KeyedPropertyLookupCache::entry_index_for(shape, property_name);
+    let entry_index = KeyedPropertyLookupCache::entry_index_for(shape, property_key.raw_bits());
     let remember = |entry: &KeyedPropertyLookup| {
         if let Some((site_cache, site_cache_key)) = site_cache {
             remember_keyed_lookup(site_cache, site_cache_key, entry);
         }
     };
-    if let Some(entry) = keyed_property_lookup_cache.lookup(entry_index, shape, property_name)
+    if let Some(entry) = keyed_property_lookup_cache.lookup(entry_index, shape, property_key.raw_bits())
         && entry.shape_key() == Some(ShapeKey::of(shape))
     {
         let prototype_chain_validity_is_valid = entry
@@ -242,7 +242,7 @@ pub fn get_by_value_with_keyed_cache(
         CacheableGetPropertyMetadataType::NotCacheable => unreachable!("an uncacheable lookup returned above"),
     }
     remember(&entry);
-    keyed_property_lookup_cache.set_entry(entry_index, entry, property_name);
+    keyed_property_lookup_cache.set_entry(entry_index, entry, property_key);
     Ok(value)
 }
 

@@ -169,8 +169,8 @@ fn has_own_string_property(vm: &Vm, object: Gc<Object>, name: &Utf16FlyString) -
     }
     let shape = object.shape();
     let cache = vm.keyed_property_lookup_cache();
-    let index = KeyedPropertyLookupCache::entry_index_for(shape, name);
-    if let Some(entry) = cache.lookup(index, shape, name)
+    let index = KeyedPropertyLookupCache::entry_index_for(shape, name.raw_identity());
+    if let Some(entry) = cache.lookup(index, shape, name.raw_identity())
         && entry.shape_key() == Some(ShapeKey::of(shape))
     {
         // NB: Only names that are no array indices have entries, since the shape does not hold indexed properties.
@@ -199,7 +199,7 @@ fn has_own_string_property(vm: &Vm, object: Gc<Object>, name: &Utf16FlyString) -
             property_offset: metadata.map_or(0, |metadata| metadata.offset),
             ..KeyedPropertyLookup::for_shape(ShapeKey::of(shape))
         },
-        name,
+        &key,
     );
     Some(metadata.is_some())
 }
