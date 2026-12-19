@@ -239,7 +239,7 @@ void ApplyHistoryStep::end_changing_navigable_job(ChangingNavigable& changing_na
     if (m_continuation_being_applied == &changing_navigable)
         m_continuation_being_applied = nullptr;
 
-    // 14.12.6. Increment completedChangeJobs.
+    // 14.13.6. Increment completedChangeJobs.
     // NB: Also for a job that ends without its continuation being applied.
     m_completed_change_jobs++;
 }
@@ -395,7 +395,9 @@ void ApplyHistoryStep::process_changing_navigable_continuations()
             .entries_for_navigation_api = entries_for_navigation_api.release_value(),
         };
 
-        // 10. If changingNavigableContinuation's update-only is true, or targetEntry's document is displayedDocument:
+        // FIXME: 10. Let stickyActivationToCarryOver be false.
+
+        // 11. If changingNavigableContinuation's update-only is true, or targetEntry's document is displayedDocument:
         auto target_document = changing_navigable_continuation.target_document(*m_traversable.changing_job_endpoint(changing_navigable_continuation));
         if (changing_navigable_continuation.update_only || target_document == changing_navigable_continuation.displayed_document) {
             // 1. Set navigable's ongoing navigation to null.
@@ -406,7 +408,7 @@ void ApplyHistoryStep::process_changing_navigable_continuations()
             //    perform afterPotentialUnloads.
             m_traversable.send_changing_navigable_continuation_task(m_operation, changing_navigable_continuation);
         }
-        // 11. Otherwise:
+        // 12. Otherwise:
         else {
             // 1. Assert: navigationType is not null.
             // AD-HOC: Except for a navigable created by a document repopulated for its entry, which displays its initial
@@ -414,7 +416,16 @@ void ApplyHistoryStep::process_changing_navigable_continuations()
             //         history kept. See https://github.com/whatwg/html/issues/12724.
             VERIFY(m_navigation_type.has_value() || navigable.active_document().is_initial_about_blank());
 
-            // 2. Deactivate displayedDocument, given userInvolvement, targetEntry, navigationType, and
+            // FIXME: 2. If all of the following are true:
+            //           - displayedDocument's relevant global object has sticky activation;
+            //           - displayedDocument's origin is same origin with targetEntry's document's origin;
+            //           - targetEntry's document's was created via cross-origin redirects is false; and
+            //           - navigationType is "reload", or both of the following are true:
+            //             - targetEntry's document state's initiator origin is not null and is same origin with targetEntry's document's origin; and
+            //             - targetEntry's document state's was created via cross-origin redirects is false,
+            //           then set stickyActivationToCarryOver to true.
+
+            // 3. Deactivate displayedDocument, given userInvolvement, targetEntry, navigationType, and
             //    afterPotentialUnloads.
             m_traversable.deactivate_a_document_for_cross_document_navigation(m_operation, changing_navigable_continuation);
         }
