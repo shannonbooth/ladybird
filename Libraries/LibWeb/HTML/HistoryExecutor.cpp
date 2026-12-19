@@ -306,7 +306,7 @@ void HistoryExecutor::run_ui_beforeunload_check(CrossProcessId check_id, Vector<
     if (target_entry_descriptor.has_value() && m_page->has_top_level_traversable()) {
         auto* traversable = as_if<LocalTraversableNavigable>(*m_page->top_level_traversable());
         if (traversable && !traversable->has_been_destroyed() && traversable->active_window()) {
-            auto target_entry = traversable->resolve_local_session_history_entry(target_entry_descriptor.release_value());
+            auto target_entry = SessionHistoryEntryReconstructionState(*traversable).resolve(target_entry_descriptor.release_value());
             state->run_traversal_steps(*traversable, move(target_entry), user_involvement_for_navigate_event.value(), !navigables.is_empty());
             return;
         }
@@ -411,7 +411,7 @@ NonnullRefPtr<SessionHistoryEntry> HistoryExecutor::claim_ui_target_entry(LocalN
         apply_session_history_entry_descriptor_from_ui_process(*local_target_entry, target_entry_descriptor, navigable.active_session_history_entry());
         apply_session_history_document_state_descriptor_from_ui_process(*local_target_entry->document_state(), target_entry_descriptor.document_state, navigable.active_session_history_entry());
     } else {
-        local_target_entry = navigable.resolve_local_session_history_entry(move(target_entry_descriptor));
+        local_target_entry = SessionHistoryEntryReconstructionState(navigable).resolve(move(target_entry_descriptor));
     }
 
     // 8.1. Let targetEntry be the result of getting the target history entry given navigable and targetStep.
@@ -698,16 +698,17 @@ Optional<HistoryExecutor::DequeuedChangingNavigableContinuation> HistoryExecutor
             return;
         }
 
-        auto entries_for_navigation_api = navigable->session_history_entries_for_navigation_api_from_ui_process(move(continuation->entries_for_navigation_api), *target_entry);
-
-        // AD-HOC: Follow a replacement that jumped the queue (https://github.com/whatwg/html/issues/12961).
-        if (target_entry->navigation_api_id() != target_entry_navigation_api_id) {
-            auto updated_target_entry = entries_for_navigation_api.find_if([&](auto const& entry) {
-                return entry->navigation_api_id() == target_entry_navigation_api_id;
-            });
-            VERIFY(updated_target_entry != entries_for_navigation_api.end());
-            target_entry = *updated_target_entry;
+        SessionHistoryEntryReconstructionState reconstruction { *navigable, target_entry };
+        Vector<NonnullRefPtr<SessionHistoryEntry>> entries_for_navigation_api;
+        entries_for_navigation_api.ensure_capacity(continuation->entries_for_navigation_api.size());
+        for (auto& descriptor : continuation->entries_for_navigation_api) {
+            auto entry = reconstruction.resolve(move(descriptor));
+            // AD-HOC: Follow a replacement that jumped the queue (https://github.com/whatwg/html/issues/12961).
+            if (entry->navigation_api_id() == target_entry_navigation_api_id)
+                target_entry = entry;
+            entries_for_navigation_api.unchecked_append(move(entry));
         }
+        VERIFY(target_entry->navigation_api_id() == target_entry_navigation_api_id);
 
         // NB: Only step 14.11 applies a same-document push or replace.
         if (is_same_document_push_or_replace(navigation_type, *target_entry, displayed_document)

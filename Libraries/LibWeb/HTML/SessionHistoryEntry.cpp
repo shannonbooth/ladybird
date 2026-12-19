@@ -9,9 +9,12 @@
 #include <LibIPC/Encoder.h>
 #include <LibWeb/Crypto/Crypto.h>
 #include <LibWeb/HTML/DocumentState.h>
+#include <LibWeb/HTML/LocalNavigable.h>
+#include <LibWeb/HTML/Navigation.h>
 #include <LibWeb/HTML/SameDocumentNavigationEntry.h>
 #include <LibWeb/HTML/SessionHistoryEntry.h>
 #include <LibWeb/HTML/StructuredSerialize.h>
+#include <LibWeb/HTML/Window.h>
 
 namespace Web::HTML {
 
@@ -225,33 +228,40 @@ void apply_session_history_document_state_descriptor_from_ui_process(DocumentSta
         document_state.set_navigable_target_name(document_state_descriptor.navigable_target_name);
 }
 
-RefPtr<DocumentState> get_or_create_document_state_from_ui_process(SessionHistoryDocumentStateDescriptor const& document_state_descriptor, SessionHistoryEntryReconstructionState& reconstruction_state)
+SessionHistoryEntryReconstructionState::SessionHistoryEntryReconstructionState(LocalNavigable& navigable, RefPtr<SessionHistoryEntry> const& target_entry)
+    : m_active_entry(navigable.active_session_history_entry())
 {
-    RefPtr<DocumentState> document_state;
-    if (auto existing_document_state = reconstruction_state.document_states.get(document_state_descriptor.id); existing_document_state.has_value())
-        document_state = *existing_document_state;
+    Function<void(SessionHistoryEntry&)> retain = [&](SessionHistoryEntry& entry) {
+        m_entries.set(entry.navigation_api_id(), entry);
+        if (auto state = entry.document_state())
+            m_document_states.set(state->cross_process_id(), *state);
+    };
 
-    if (!document_state) {
-        document_state = DocumentState::create(document_state_descriptor.id);
-        reconstruction_state.document_states.set(document_state_descriptor.id, document_state);
-    }
+    if (auto window = navigable.active_window())
+        window->navigation()->for_each_entry(retain);
+    if (m_active_entry)
+        retain(*m_active_entry);
+    if (auto current_entry = navigable.current_session_history_entry())
+        retain(*current_entry);
 
-    apply_session_history_document_state_descriptor_from_ui_process(*document_state, document_state_descriptor, reconstruction_state.active_entry);
-    return document_state;
+    // NB: A synchronous navigation can replace the current entry while the job retains its target.
+    if (target_entry)
+        retain(*target_entry);
 }
 
-NonnullRefPtr<SessionHistoryEntry> create_session_history_entry_from_ui_process(SessionHistoryEntryDescriptor entry_descriptor, SessionHistoryEntryReconstructionState& reconstruction_state)
+NonnullRefPtr<SessionHistoryEntry> SessionHistoryEntryReconstructionState::resolve(SessionHistoryEntryDescriptor descriptor)
 {
-    auto& directive_state = reconstruction_state.directive_states.ensure(entry_descriptor.directive_state_id, [&] {
-        return DirectiveState::create(entry_descriptor.directive_state_id, entry_descriptor.directive_state_value);
+    // NB: A redirect replaces the document state while keeping the session history entry.
+    auto& entry = m_entries.ensure(descriptor.navigation_api_id, [&] {
+        return SessionHistoryEntry::create(DirectiveState::create(descriptor.directive_state_id));
     });
-    directive_state->set_value(entry_descriptor.directive_state_value);
-    auto entry = SessionHistoryEntry::create(directive_state);
-    apply_session_history_entry_descriptor_from_ui_process(*entry, entry_descriptor, reconstruction_state.active_entry);
+    auto& document_state = m_document_states.ensure(descriptor.document_state.id, [&] {
+        return DocumentState::create(descriptor.document_state.id);
+    });
 
-    auto document_state = get_or_create_document_state_from_ui_process(entry_descriptor.document_state, reconstruction_state);
-    VERIFY(document_state);
-    entry->set_document_state(move(document_state));
+    apply_session_history_entry_descriptor_from_ui_process(*entry, descriptor, m_active_entry);
+    apply_session_history_document_state_descriptor_from_ui_process(*document_state, descriptor.document_state, m_active_entry);
+    entry->set_document_state(document_state);
     return entry;
 }
 

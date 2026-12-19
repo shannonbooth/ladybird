@@ -128,19 +128,21 @@ WEB_API PendingSessionHistoryEntryDescriptor create_pending_session_history_entr
 WEB_API Optional<SessionHistoryEntryPersistedState> create_session_history_entry_persisted_state(SessionHistoryEntry const&);
 WEB_API SessionHistoryEntryIdentity session_history_entry_identity(SessionHistoryEntry const&);
 
-// Document states already reconstructed from the UI process's descriptors, so entries that share a document state
-// there share one here too.
-struct SessionHistoryEntryReconstructionState {
-    RefPtr<SessionHistoryEntry> active_entry;
-    HashMap<CrossProcessId, RefPtr<DocumentState>> document_states;
-    HashMap<CrossProcessId, NonnullRefPtr<DirectiveState>> directive_states;
+class SessionHistoryEntryReconstructionState {
+public:
+    explicit SessionHistoryEntryReconstructionState(LocalNavigable&, RefPtr<SessionHistoryEntry> const& target_entry = {});
+
+    NonnullRefPtr<SessionHistoryEntry> resolve(SessionHistoryEntryDescriptor);
+
+private:
+    RefPtr<SessionHistoryEntry> m_active_entry;
+    HashMap<Utf16String, NonnullRefPtr<SessionHistoryEntry>> m_entries;
+    HashMap<CrossProcessId, NonnullRefPtr<DocumentState>> m_document_states;
 };
 
 // Script changes the active entry's scroll restoration mode, navigation API state and navigable target name here first,
 // so these leave them as they are for active_entry.
 WEB_API void apply_session_history_entry_descriptor_from_ui_process(SessionHistoryEntry&, SessionHistoryEntryDescriptor&, RefPtr<SessionHistoryEntry> const& active_entry);
 WEB_API void apply_session_history_document_state_descriptor_from_ui_process(DocumentState&, SessionHistoryDocumentStateDescriptor const&, RefPtr<SessionHistoryEntry> const& active_entry);
-WEB_API RefPtr<DocumentState> get_or_create_document_state_from_ui_process(SessionHistoryDocumentStateDescriptor const&, SessionHistoryEntryReconstructionState&);
-WEB_API NonnullRefPtr<SessionHistoryEntry> create_session_history_entry_from_ui_process(SessionHistoryEntryDescriptor, SessionHistoryEntryReconstructionState&);
 
 }
