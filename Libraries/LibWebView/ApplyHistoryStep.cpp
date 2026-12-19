@@ -366,6 +366,13 @@ void ApplyHistoryStep::process_changing_navigable_continuations()
             }
         }
 
+        // INTEROP: A successful reload rebuilds the nested histories from the new document.
+        if (m_navigation_type == Web::Bindings::NavigationType::Reload && changing_navigable_continuation.target_entry_reload_pending
+            && changing_navigable_continuation.populated_document && !changing_navigable_continuation.update_only) {
+            changing_navigable_continuation.target_entry->document_state->nested_histories.clear();
+            m_target_step = m_session_history.get_the_used_step(m_step);
+        }
+
         // 7. Let (scriptHistoryLength, scriptHistoryIndex) be the result of getting the history object length and
         //    index given traversable and targetStep.
         auto history_object_length_and_index = m_session_history.get_the_history_object_length_and_index(m_target_step);

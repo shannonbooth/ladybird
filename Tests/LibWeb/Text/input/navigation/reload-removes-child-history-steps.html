@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        const server = httpTestServer();
+        const noContent = await server.createEcho("GET", "/no-content", {
+            status: 204,
+            headers: { "Cache-Control": "no-store" },
+        });
+        const replacement = await server.createEcho("GET", "/replacement", {
+            status: 200,
+            headers: { "Content-Type": "text/html" },
+            body: "<!DOCTYPE html><script>window.initialLength = history.length;<\/script>",
+        });
+        const iframe = document.createElement("iframe");
+        const loaded = new Promise(resolve => iframe.onload = resolve);
+        iframe.src = await server.createEcho("GET", "/with-child", {
+            status: 200,
+            headers: { "Content-Type": "text/html" },
+            body: '<!DOCTYPE html><iframe srcdoc="child"></iframe>',
+        });
+        document.body.append(iframe);
+        await loaded;
+        const frame = iframe.contentWindow;
+        frame.history.replaceState(null, "", noContent);
+        await internals.flushSessionHistoryTraversalQueue();
+        const initialLength = history.length;
+        frame.frames[0].history.pushState(null, "");
+        await internals.flushSessionHistoryTraversalQueue();
+        println(`Extra steps after child push: ${history.length - initialLength}`);
+
+        frame.location.reload();
+        await server.waitForRequest(noContent);
+        await internals.flushSessionHistoryTraversalQueue();
+        println(`Extra steps after 204: ${history.length - initialLength}`);
+
+        frame.history.replaceState(null, "", replacement);
+        await internals.flushSessionHistoryTraversalQueue();
+        const reloaded = new Promise(resolve => iframe.onload = resolve);
+        frame.location.reload();
+        await reloaded;
+        await internals.flushSessionHistoryTraversalQueue();
+        println(`Extra steps in first script: ${frame.initialLength - initialLength}`);
+        println(`Extra steps in frame: ${frame.history.length - initialLength}`);
+        println(`Extra steps in parent: ${history.length - initialLength}`);
+        iframe.remove();
+    });
+</script>

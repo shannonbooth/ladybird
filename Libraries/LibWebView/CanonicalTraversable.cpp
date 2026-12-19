@@ -1675,17 +1675,6 @@ void CanonicalTraversable::send_displayed_document_unload_task(HistoryOperation&
     VERIFY(changing_navigable.continuation.has_value());
     auto endpoint = changing_job_endpoint(changing_navigable);
 
-    auto const& document_state = *changing_navigable.target_entry->document_state;
-    if (changing_navigable.target_entry_reload_pending && operation.parameters.has<Web::ReloadHistoryOperationParameters>()) {
-        // INTEROP: Reloading rebuilds the child history tree from the replacement document, as in WebKit.
-        //          Keep the old entries until population succeeds so an abandoned reload preserves them.
-        Vector<Web::HTML::CrossProcessId> nested_history_ids;
-        for (auto const& nested_history : document_state.nested_histories)
-            nested_history_ids.append(nested_history.id);
-        for (auto nested_history_id : nested_history_ids)
-            remove_nested_history(changing_navigable.navigable(), document_state.id, nested_history_id);
-    }
-
     auto continuation = *changing_navigable.continuation;
     changing_navigable.hold_parser_start = changing_navigable.populated_document && ExtensionWebNavigation::hold_parser_start(operation.operation_id, changing_navigable.navigable(), *endpoint, *changing_navigable.populated_document);
     endpoint->owe_reply({ OwedReply::Kind::ContinuationApplied, operation.operation_id, changing_navigable.id });
