@@ -1,0 +1,2 @@
+First navigation aborted
+Original document still active: true

@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        const server = httpTestServer();
+        const token = uniqueID();
+        const slow = await server.createEcho("GET", "/slow", {
+            status: 200,
+            headers: { "Content-Type": "text/html" },
+            body: "<!DOCTYPE html>slow",
+            wait_for_unblock: token,
+        });
+
+        const iframe = document.createElement("iframe");
+        const loaded = new Promise(resolve => iframe.onload = resolve);
+        iframe.src = "../wpt-import/common/blank.html";
+        document.body.append(iframe);
+        await loaded;
+
+        const child = iframe.contentWindow;
+        const original = child.document;
+        child.navigation.onnavigate = event => {
+            if (event.destination.url === slow)
+                event.signal.onabort = () => println("First navigation aborted");
+            else
+                event.preventDefault();
+        };
+        child.location.href = slow;
+        await server.waitForRequest(slow);
+        child.location.href = new URL("/canceled", slow);
+        await internals.flushSessionHistoryTraversalQueue();
+
+        const navigated = new Promise(resolve => iframe.onload = resolve);
+        await fetch(`${server.baseURL}/unblock/${token}`);
+        await Promise.race([navigated, timeout(500)]);
+        println(`Original document still active: ${child.document === original}`);
+        iframe.remove();
+    });
+</script>

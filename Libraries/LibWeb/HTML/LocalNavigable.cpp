@@ -1252,31 +1252,23 @@ Utf16String const& LocalNavigable::target_name() const
 }
 
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#set-the-ongoing-navigation
-void LocalNavigable::set_ongoing_navigation(Variant<Empty, Traversal, Utf16String> ongoing_navigation)
+LocalNavigable::OngoingNavigation LocalNavigable::set_ongoing_navigation(OngoingNavigation new_value)
 {
     // 1. If navigable's ongoing navigation is equal to newValue, then return.
-    if (m_ongoing_navigation == ongoing_navigation)
-        return;
+    if (m_ongoing_navigation == new_value)
+        return {};
 
     // 2. Inform the navigation API about aborting navigation given navigable.
     inform_the_navigation_api_about_aborting_navigation();
 
     // 3. Set navigable's ongoing navigation to newValue.
-    set_ongoing_navigation_without_informing_navigation_api(move(ongoing_navigation));
-}
-
-void LocalNavigable::set_ongoing_navigation_without_informing_navigation_api(Variant<Empty, Traversal, Utf16String> ongoing_navigation)
-{
-    if (m_ongoing_navigation == ongoing_navigation)
-        return;
-
-    m_ongoing_navigation = ongoing_navigation;
+    // NB: Abort handlers can change which navigation this replaces.
+    return exchange(m_ongoing_navigation, move(new_value));
 }
 
 void LocalNavigable::stop_ongoing_navigation()
 {
-    auto stopped_navigation = m_ongoing_navigation;
-    set_ongoing_navigation(Empty {});
+    auto stopped_navigation = set_ongoing_navigation(Empty {});
     if (auto const* navigation_id = stopped_navigation.get_pointer<Utf16String>()) {
         stop_delaying_load_events_for_navigation(*navigation_id);
         page().client().navigation_stopped(id(), *navigation_id);
@@ -2089,7 +2081,7 @@ void LocalNavigable::begin_navigation(PreparedNavigation navigation)
     }
 
     // 21. Set the ongoing navigation for navigable to navigationId.
-    set_ongoing_navigation(navigation_id);
+    auto superseded_navigation = set_ongoing_navigation(navigation_id);
 
     // 22. If url's scheme is "javascript":
     if (url.scheme() == "javascript"sv) {
@@ -2163,16 +2155,15 @@ void LocalNavigable::begin_navigation(PreparedNavigation navigation)
 
         // 5. If continue is false, then return.
         if (!continue_) {
-            // AD-HOC: This navigation is over: the navigate event either canceled it, or intercepted it and already
-            //         committed it as a same-document navigation. In the spec, an intercepted navigation's queued
-            //         same-document finalize sets the navigable's ongoing navigation to null moments later; our
-            //         synchronous same-document commit replaces that queued step but deliberately preserves foreign
-            //         navigation IDs, so clear our own ID here. Leaving it stamped makes later same-document
-            //         traversals treat themselves as superseded and lets WebDriver wait forever for this navigation
-            //         to finish. Preserve the Navigation API state: an intercepted navigate event stays ongoing
-            //         until its handlers settle.
-            if (ongoing_navigation() == navigation_id)
+            // NB: No start request will tell the Hub which navigation step 21 superseded.
+            if (auto const* previous_id = superseded_navigation.get_pointer<Utf16String>())
+                page().client().navigation_stopped(id(), *previous_id);
+
+            // AD-HOC: Clear our ID without aborting an intercepted navigate event's handlers.
+            if (ongoing_navigation() == navigation_id) {
                 set_ongoing_navigation_without_informing_navigation_api(Empty {});
+                set_delaying_load_events(false);
+            }
             return;
         }
     }

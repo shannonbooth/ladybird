@@ -213,10 +213,10 @@ public:
         Tag
     };
 
-    Variant<Empty, Traversal, Utf16String> ongoing_navigation() const { return m_ongoing_navigation; }
-    void set_ongoing_navigation(Variant<Empty, Traversal, Utf16String> ongoing_navigation);
-    void set_ongoing_navigation_without_informing_navigation_api(Variant<Empty, Traversal, Utf16String> ongoing_navigation);
-    // Sets the ongoing navigation to null, and tells the UI process of a navigation ID that this stops.
+    using OngoingNavigation = Variant<Empty, Traversal, Utf16String>;
+    OngoingNavigation ongoing_navigation() const { return m_ongoing_navigation; }
+    OngoingNavigation set_ongoing_navigation(OngoingNavigation new_value);
+    void set_ongoing_navigation_without_informing_navigation_api(OngoingNavigation value) { m_ongoing_navigation = move(value); }
     void stop_ongoing_navigation();
     void clear_ongoing_history_traversal();
 
@@ -453,7 +453,7 @@ protected:
     virtual void finalize() override;
 
     // https://html.spec.whatwg.org/multipage/browsing-the-web.html#ongoing-navigation
-    Variant<Empty, Traversal, Utf16String> m_ongoing_navigation;
+    OngoingNavigation m_ongoing_navigation;
 
 private:
     // The hooks of the scrolls in Rust store scroll offsets and ask for repaints as the navigable does.
