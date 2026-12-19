@@ -470,7 +470,7 @@ def capture(args):
         "cpu": platform.processor() or platform.machine() or None,
         "processors": os.cpu_count(),
         "governors": cpu_governors(),
-        "affinity": sorted(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else None,
+        "affinity": sorted(os.sched_getaffinity(0)) if sys.platform == "linux" else None,
         "workers": 1,
         "seed": args.seed,
         "scenario": "stylebench" if args.stylebench_url else args.scenario,
