@@ -680,8 +680,6 @@ private:
     GC::Ptr<Fetch::Infrastructure::ResponseView> m_response_to_load;
 };
 
-void apply_history_entry_updates(SessionHistoryEntry&, HistoryEntryUpdates const&);
-
 WEB_API GC::WeakHashSet<LocalNavigable>& all_local_navigables();
 WEB_API GC::Ptr<LocalNavigable> local_navigable_with_id(CrossProcessId);
 

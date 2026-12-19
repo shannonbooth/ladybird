@@ -133,36 +133,6 @@ static void stop_response_body_delivery(GC::Ptr<Fetch::Infrastructure::ResponseV
         stop_body_delivery(response->network_transport()->handle);
 }
 
-void apply_history_entry_updates(SessionHistoryEntry& entry, HistoryEntryUpdates const& updates)
-{
-    if (updates.url.has_value())
-        entry.set_url(*updates.url);
-    if (updates.replace_fragment_directive)
-        entry.directive_state()->set_value(updates.fragment_directive);
-    if (updates.clear_classic_history_api_state)
-        entry.set_classic_history_api_state(storage_serialization_record_for_null());
-    if (updates.replacement_document_state.has_value() && entry.document_state()->cross_process_id() != updates.replacement_document_state->id) {
-        auto state = DocumentState::create(updates.replacement_document_state->id);
-        apply_session_history_document_state_descriptor_from_ui_process(*state, *updates.replacement_document_state, {});
-        entry.set_document_state(move(state));
-    }
-    auto& state = *entry.document_state();
-    if (updates.navigation_same_site_status.has_value())
-        state.set_navigation_same_site_status(*updates.navigation_same_site_status);
-    if (updates.clear_resource)
-        state.set_resource(Empty {});
-    if (updates.ever_populated)
-        state.set_ever_populated(true);
-    if (updates.origin.has_value())
-        state.set_origin(updates.origin);
-    if (updates.history_policy_container.has_value())
-        state.set_history_policy_container(*updates.history_policy_container);
-    if (updates.request_referrer.has_value())
-        state.set_request_referrer(*updates.request_referrer);
-    if (updates.clear_navigable_target_name)
-        state.set_navigable_target_name({});
-}
-
 GC::WeakHashSet<LocalNavigable>& all_local_navigables()
 {
     // NB: Worker agents have no navigables, and these are cells of the window agent's heap.
@@ -532,23 +502,11 @@ Vector<NonnullRefPtr<SessionHistoryEntry>> LocalNavigable::session_history_entri
     entries.ensure_capacity(entry_descriptors.size());
 
     for (auto& entry_descriptor : entry_descriptors) {
-        RefPtr<SessionHistoryEntry> local_entry;
-        auto entry_identity = session_history_entry_identity(entry_descriptor);
-        for (auto const& retained_entry : retained_entries) {
-            if (session_history_entry_identity(*retained_entry) == entry_identity) {
-                local_entry = retained_entry;
-                break;
-            }
-        }
-
-        if (local_entry) {
-            apply_session_history_entry_descriptor_from_ui_process(*local_entry, entry_descriptor, active_session_history_entry());
-            apply_session_history_document_state_descriptor_from_ui_process(*local_entry->document_state(), entry_descriptor.document_state, active_session_history_entry());
-            entries.append(local_entry.release_nonnull());
-            continue;
-        }
-
-        auto entry = SessionHistoryEntry::create();
+        // NB: A redirect replaces the document state while keeping the session history entry.
+        auto retained = retained_entries.find_if([&](auto const& entry) {
+            return entry->navigation_api_id() == entry_descriptor.navigation_api_id;
+        });
+        auto entry = retained == retained_entries.end() ? SessionHistoryEntry::create() : *retained;
         apply_session_history_entry_descriptor_from_ui_process(*entry, entry_descriptor, active_session_history_entry());
         entry->set_document_state(get_or_create_document_state_from_ui_process(entry_descriptor.document_state, reconstruction_state));
         entries.append(move(entry));

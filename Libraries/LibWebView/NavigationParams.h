@@ -11,6 +11,7 @@
 #include <LibFetch/Fetch/Infrastructure/HTTP/Responses.h>
 #include <LibWebCommon/HTML/NavigationPopulationRequest.h>
 #include <LibWebCommon/HTML/PolicyContainers.h>
+#include <LibWebView/CanonicalSessionHistoryEntry.h>
 #include <LibWebView/NavigationRequest.h>
 #include <LibWebView/ServiceWorkerNavigationBody.h>
 
@@ -39,7 +40,7 @@ struct NavigationParams {
 // The navigation params and changes to the pending entry, before selecting what the response creates.
 struct NavigationPopulationResult {
     Variant<Web::HTML::NavigationParamsNullOrError, NavigationParams, Web::HTML::NonFetchSchemeNavigationParams> navigation_params;
-    Web::HTML::HistoryEntryUpdates history_entry_updates {};
+    HistoryEntryUpdates history_entry_updates {};
     Optional<URL::URL> failed_url {};
     String blob_content_script_origin {};
     bool was_canceled_by_embedder { false };

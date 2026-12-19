@@ -1650,15 +1650,14 @@ void CanonicalTraversable::send_changing_navigable_continuation_task(HistoryOper
     VERIFY(changing_navigable.has_pending_job());
     VERIFY(changing_navigable.continuation.has_value());
     auto endpoint = changing_job_endpoint(changing_navigable);
-    auto continuation = *changing_navigable.continuation;
+    auto& continuation = *changing_navigable.continuation;
     changing_navigable.hold_parser_start = changing_navigable.populated_document && ExtensionWebNavigation::hold_parser_start(operation.operation_id, changing_navigable.navigable(), *endpoint, *changing_navigable.populated_document);
     endpoint->owe_reply({ OwedReply::Kind::ContinuationApplied, operation.operation_id, changing_navigable.id });
     endpoint->async_apply_changing_navigable_continuation(
-        operation.operation_id, changing_navigable.id, changing_navigable.target_entry->identity(),
+        operation.operation_id, changing_navigable.id, changing_navigable.target_entry->navigation_api_id,
         continuation.history_object_length_and_index.script_history_length,
         continuation.history_object_length_and_index.script_history_index,
         move(continuation.entries_for_navigation_api),
-        changing_navigable.history_entry_updates,
         changing_navigable.hold_parser_start);
 }
 
@@ -1675,15 +1674,14 @@ void CanonicalTraversable::send_displayed_document_unload_task(HistoryOperation&
     VERIFY(changing_navigable.continuation.has_value());
     auto endpoint = changing_job_endpoint(changing_navigable);
 
-    auto continuation = *changing_navigable.continuation;
+    auto& continuation = *changing_navigable.continuation;
     changing_navigable.hold_parser_start = changing_navigable.populated_document && ExtensionWebNavigation::hold_parser_start(operation.operation_id, changing_navigable.navigable(), *endpoint, *changing_navigable.populated_document);
     endpoint->owe_reply({ OwedReply::Kind::ContinuationApplied, operation.operation_id, changing_navigable.id });
     endpoint->async_unload_displayed_document_and_apply_changing_navigable_continuation(
-        operation.operation_id, changing_navigable.id, changing_navigable.target_entry->identity(),
+        operation.operation_id, changing_navigable.id, changing_navigable.target_entry->navigation_api_id,
         continuation.history_object_length_and_index.script_history_length,
         continuation.history_object_length_and_index.script_history_index,
         move(continuation.entries_for_navigation_api),
-        changing_navigable.history_entry_updates,
         changing_navigable.hold_parser_start);
 }
 

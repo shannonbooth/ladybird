@@ -275,8 +275,8 @@ public:
 
     // A history operation activated the entry. It commits the navigation it names, or with none named, the ongoing
     // navigation admitted before the operation's sequence number.
-    void apply_history_entry_updates(CanonicalSessionHistoryEntry&, Web::HTML::HistoryEntryUpdates const&);
-    void did_commit_navigation(CanonicalSessionHistoryEntry&, Web::HTML::HistoryEntryUpdates const&, Web::HTML::HostedNavigableState, u64 operation_sequence_number, Optional<Utf16String const&> navigation_id, RefPtr<WebContentPage> host);
+    void apply_history_entry_updates(CanonicalSessionHistoryEntry&, HistoryEntryUpdates const&);
+    void did_commit_navigation(CanonicalSessionHistoryEntry&, HistoryEntryUpdates const&, Web::HTML::HostedNavigableState, u64 operation_sequence_number, Optional<Utf16String const&> navigation_id, RefPtr<WebContentPage> host);
 
     OngoingNavigation const& ongoing_navigation() const { return m_ongoing_navigation; }
     Optional<Utf16String const&> ongoing_navigation_id() const;
@@ -322,7 +322,7 @@ private:
 
     Optional<Web::HTML::HostedNavigableState> m_hosted_state;
     void abandon_populated_document(NonnullRefPtr<CanonicalDocumentState>);
-    void activate_history_entry(CanonicalSessionHistoryEntry&, Web::HTML::HistoryEntryUpdates const&, NonnullRefPtr<CanonicalDocument>);
+    void activate_history_entry(CanonicalSessionHistoryEntry&, HistoryEntryUpdates const&, NonnullRefPtr<CanonicalDocument>);
     RefPtr<CanonicalDocumentState> m_document_state_populated_by_history_job;
     RefPtr<CanonicalSessionHistoryEntry> m_current_session_history_entry;
     RefPtr<CanonicalSessionHistoryEntry> m_active_session_history_entry;

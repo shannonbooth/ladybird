@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        const server = httpTestServer();
+        const otherOrigin = url => url.replace(location.hostname, "127.0.0.1");
+        const page = (path, body = "") => server.createEcho("GET", path, {
+            status: 200,
+            headers: { "Content-Type": "text/html", "Cache-Control": "no-store" },
+            body: `<!DOCTYPE html>${body}`,
+        });
+        const previous = await page("/previous");
+        const destination = await page("/destination", `<script>
+            parent.postMessage({
+                length: navigation.entries().length,
+                back: navigation.canGoBack,
+                current: navigation.currentEntry.url === location.href,
+                state: history.state,
+            }, "*");
+        <\/script>`);
+
+        for (const returnsToPreviousOrigin of [true, false]) {
+            const redirect = await server.createEcho("GET", `/redirect-${returnsToPreviousOrigin}`, {
+                status: 302,
+                headers: { Location: returnsToPreviousOrigin ? destination : otherOrigin(destination) },
+            });
+            const start = await page(`/start-${returnsToPreviousOrigin}`, `<script>
+                onmessage = () => {
+                    history.replaceState("before redirect", "", "${new URL(redirect).pathname}");
+                    location.reload();
+                };
+            <\/script>`);
+            const iframe = document.createElement("iframe");
+            document.body.append(iframe);
+            for (const url of [previous, returnsToPreviousOrigin ? otherOrigin(start) : start]) {
+                const loaded = new Promise(resolve => iframe.onload = resolve);
+                iframe.src = url;
+                await loaded;
+            }
+            await internals.flushSessionHistoryTraversalQueue();
+            const result = new Promise(resolve => {
+                window.addEventListener("message", event => resolve(event.data), { once: true });
+            });
+            iframe.contentWindow.postMessage("reload", "*");
+            const { length, back, current, state } = await result;
+            println(`Same origin as previous entry: ${returnsToPreviousOrigin}, entries: ${length}, canGoBack: ${back}`);
+            println(`Current entry has final URL: ${current}, history.state: ${state}`);
+            iframe.remove();
+            await internals.flushSessionHistoryTraversalQueue();
+        }
+    });
+</script>

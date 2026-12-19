@@ -1939,14 +1939,8 @@ bool CanonicalNavigable::active_document_is(CanonicalSessionHistoryEntry const& 
 // NB: The fields of entry that populating its document changed, as the UI process's population request has them.
 //     A new document state replaces entry's, as in step 19, and takes its populated document. Entries that share the
 //     replaced state keep its document until entry is activated.
-void CanonicalNavigable::apply_history_entry_updates(CanonicalSessionHistoryEntry& entry, Web::HTML::HistoryEntryUpdates const& updates)
+void CanonicalNavigable::apply_history_entry_updates(CanonicalSessionHistoryEntry& entry, HistoryEntryUpdates const& updates)
 {
-    if (updates.url.has_value())
-        entry.url = *updates.url;
-    if (updates.replace_fragment_directive)
-        entry.directive_state_value = updates.fragment_directive;
-    if (updates.clear_classic_history_api_state)
-        entry.classic_history_api_state = Web::HTML::storage_serialization_record_for_null();
     if (updates.replacement_document_state.has_value() && entry.document_state->id != updates.replacement_document_state->id) {
         auto document_state = CanonicalDocumentState::create_from_descriptor(*updates.replacement_document_state);
         document_state->populated_document = exchange(entry.document_state->populated_document, {});
@@ -1958,26 +1952,12 @@ void CanonicalNavigable::apply_history_entry_updates(CanonicalSessionHistoryEntr
             m_document_state_populated_by_history_job = document_state;
         entry.document_state = move(document_state);
     }
-    auto& state = *entry.document_state;
-    if (updates.navigation_same_site_status.has_value())
-        state.navigation_same_site_status = *updates.navigation_same_site_status;
-    if (updates.clear_resource)
-        state.resource = Empty {};
-    if (updates.ever_populated)
-        state.ever_populated = true;
-    if (updates.origin.has_value())
-        state.origin = updates.origin;
-    if (updates.history_policy_container.has_value())
-        state.history_policy_container = *updates.history_policy_container;
-    if (updates.request_referrer.has_value())
-        state.request_referrer = *updates.request_referrer;
-    if (updates.clear_navigable_target_name)
-        state.navigable_target_name = {};
+    updates.apply_to(entry, *entry.document_state);
 }
 
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#activate-history-entry
 // NB: The process hosting newDocument runs the steps that concern the document itself.
-void CanonicalNavigable::activate_history_entry(CanonicalSessionHistoryEntry& entry, Web::HTML::HistoryEntryUpdates const& updates, NonnullRefPtr<CanonicalDocument> new_document)
+void CanonicalNavigable::activate_history_entry(CanonicalSessionHistoryEntry& entry, HistoryEntryUpdates const& updates, NonnullRefPtr<CanonicalDocument> new_document)
 {
     NonnullRefPtr displaced_document_state = m_active_session_history_entry->document_state;
     auto activates_another_document = displaced_document_state->document.ptr() != new_document.ptr();
@@ -2009,7 +1989,7 @@ void CanonicalNavigable::activate_history_entry(CanonicalSessionHistoryEntry& en
     }
 }
 
-void CanonicalNavigable::did_commit_navigation(CanonicalSessionHistoryEntry& entry, Web::HTML::HistoryEntryUpdates const& updates, Web::HTML::HostedNavigableState hosted_state, u64 operation_sequence_number, Optional<Utf16String const&> navigation_id, RefPtr<WebContentPage> host)
+void CanonicalNavigable::did_commit_navigation(CanonicalSessionHistoryEntry& entry, HistoryEntryUpdates const& updates, Web::HTML::HostedNavigableState hosted_state, u64 operation_sequence_number, Optional<Utf16String const&> navigation_id, RefPtr<WebContentPage> host)
 {
     // A navigation admitted after the operation, such as one admitted during a same-document traversal, is newer than it.
     auto ongoing_navigation_id = this->ongoing_navigation_id();

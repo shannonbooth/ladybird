@@ -1,0 +1,4 @@
+Same origin as previous entry: true, entries: 2, canGoBack: true
+Current entry has final URL: true, history.state: null
+Same origin as previous entry: false, entries: 1, canGoBack: false
+Current entry has final URL: true, history.state: null

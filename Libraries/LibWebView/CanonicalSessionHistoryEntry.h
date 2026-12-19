@@ -25,6 +25,45 @@ namespace WebView {
 
 class CanonicalSessionHistoryEntry;
 
+struct HistoryEntryUpdates {
+    Optional<URL::URL> url;
+    bool replace_fragment_directive { false };
+    Optional<String> fragment_directive;
+    bool clear_classic_history_api_state { false };
+    Optional<Web::HTML::SessionHistoryDocumentStateDescriptor> replacement_document_state;
+    Optional<HTTP::Cookie::SameSiteStatus> navigation_same_site_status;
+    bool clear_resource { false };
+    bool ever_populated { false };
+    Optional<URL::Origin> origin;
+    Optional<Web::HTML::SerializedPolicyContainer> history_policy_container;
+    Optional<Web::Fetch::Infrastructure::RequestReferrerType> request_referrer;
+    bool clear_navigable_target_name { false };
+
+    void apply_to(auto& entry, auto& state) const
+    {
+        if (url.has_value())
+            entry.url = *url;
+        if (replace_fragment_directive)
+            entry.directive_state_value = fragment_directive;
+        if (clear_classic_history_api_state)
+            entry.classic_history_api_state = Web::HTML::storage_serialization_record_for_null();
+        if (navigation_same_site_status.has_value())
+            state.navigation_same_site_status = *navigation_same_site_status;
+        if (clear_resource)
+            state.resource = Empty {};
+        if (ever_populated)
+            state.ever_populated = true;
+        if (origin.has_value())
+            state.origin = origin;
+        if (history_policy_container.has_value())
+            state.history_policy_container = *history_policy_container;
+        if (request_referrer.has_value())
+            state.request_referrer = *request_referrer;
+        if (clear_navigable_target_name)
+            state.navigable_target_name = {};
+    }
+};
+
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#nested-history
 struct CanonicalNestedHistory {
     Web::HTML::CrossProcessId id;

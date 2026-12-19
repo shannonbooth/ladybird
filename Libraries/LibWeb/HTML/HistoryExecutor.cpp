@@ -39,7 +39,7 @@ struct ChangingNavigableContinuationState : public GC::Cell {
     Optional<Bindings::NavigationType> navigation_type;
 
     GC::Ptr<PendingDocument> pending_document;
-    HistoryEntryUpdates history_entry_updates;
+    Vector<SessionHistoryEntryDescriptor> entries_for_navigation_api;
     // Whether the embedder holds the parser start of targetEntry's document, if it is new, until it releases it.
     bool hold_parser_start { false };
     GC::Ptr<DOM::Document> target_document;
@@ -634,7 +634,7 @@ void HistoryExecutor::clear_ui_changing_navigable_ongoing_traversal(CrossProcess
 }
 
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#apply-the-history-step
-Optional<HistoryExecutor::DequeuedChangingNavigableContinuation> HistoryExecutor::dequeue_ui_changing_navigable_continuation(CrossProcessId operation_id, CrossProcessId navigable_id, SessionHistoryEntryIdentity target_entry_identity, HistoryObjectLengthAndIndex history_object_length_and_index, Vector<SessionHistoryEntryDescriptor> entry_descriptors_for_navigation_api, HistoryEntryUpdates updates, bool hold_parser_start, GC::Ref<OnChangingNavigableContinuationApplied> on_complete)
+Optional<HistoryExecutor::DequeuedChangingNavigableContinuation> HistoryExecutor::dequeue_ui_changing_navigable_continuation(CrossProcessId operation_id, CrossProcessId navigable_id, Utf16String target_entry_navigation_api_id, HistoryObjectLengthAndIndex history_object_length_and_index, Vector<SessionHistoryEntryDescriptor> entry_descriptors_for_navigation_api, bool hold_parser_start, GC::Ref<OnChangingNavigableContinuationApplied> on_complete)
 {
     auto* operation = find_history_operation(operation_id);
     VERIFY(operation);
@@ -668,28 +668,17 @@ Optional<HistoryExecutor::DequeuedChangingNavigableContinuation> HistoryExecutor
     auto script_history_index = history_object_length_and_index.script_history_index;
 
     // 9. Let entriesForNavigationAPI be the result of getting session history entries for the navigation API given navigable and targetStep.
-    // NB: The UI process got these, and sent their descriptors.
-    auto entries_for_navigation_api = navigable->session_history_entries_for_navigation_api_from_ui_process(move(entry_descriptors_for_navigation_api), *target_entry);
-
-    // AD-HOC: The UI process looked targetEntry up again, and follows the entry a sync navigation that jumped the queue
-    //         put in its slot. That entry is in entriesForNavigationAPI. See https://github.com/whatwg/html/issues/12961.
-    if (session_history_entry_identity(*target_entry) != target_entry_identity) {
-        auto updated_target_entry = entries_for_navigation_api.find_if([&](auto const& entry) {
-            return session_history_entry_identity(*entry) == target_entry_identity;
-        });
-        VERIFY(updated_target_entry != entries_for_navigation_api.end());
-        target_entry = *updated_target_entry;
-    }
+    // NB: Apply the populated descriptors to live entries only after unload.
+    continuation->entries_for_navigation_api = move(entry_descriptors_for_navigation_api);
 
     // 13. In both cases, let afterPotentialUnloads be the following steps:
-    continuation->history_entry_updates = move(updates);
     continuation->hold_parser_start = hold_parser_start;
     if (hold_parser_start) {
         continuations_holding_parser_start().remove_all_matching([](auto const&, auto const& held) { return !held; });
         continuations_holding_parser_start().set(navigable_id, continuation);
     }
     bool const update_only = continuation->update_only;
-    auto after_potential_unload = GC::create_function(heap(), GC::captures(navigable, update_only, target_entry, continuation, GC::Ref { *displayed_document }, script_history_length, script_history_index, move(entries_for_navigation_api), continuation->navigation_type, on_complete), [](auto& navigable, auto& update_only, auto& target_entry, auto& continuation, auto& displayed_document, auto& script_history_length, auto& script_history_index, auto& entries_for_navigation_api, auto& navigation_type, auto& on_complete) {
+    auto after_potential_unload = GC::create_function(heap(), GC::captures(navigable, update_only, target_entry, continuation, GC::Ref { *displayed_document }, script_history_length, script_history_index, move(target_entry_navigation_api_id), continuation->navigation_type, on_complete), [](auto& navigable, auto& update_only, auto& target_entry, auto& continuation, auto& displayed_document, auto& script_history_length, auto& script_history_index, auto& target_entry_navigation_api_id, auto& navigation_type, auto& on_complete) {
         if (auto held = continuations_holding_parser_start().get(navigable->id()); held.has_value() && held->ptr().ptr() == continuation.ptr())
             continuations_holding_parser_start().remove(navigable->id());
 
@@ -709,6 +698,17 @@ Optional<HistoryExecutor::DequeuedChangingNavigableContinuation> HistoryExecutor
             return;
         }
 
+        auto entries_for_navigation_api = navigable->session_history_entries_for_navigation_api_from_ui_process(move(continuation->entries_for_navigation_api), *target_entry);
+
+        // AD-HOC: Follow a replacement that jumped the queue (https://github.com/whatwg/html/issues/12961).
+        if (target_entry->navigation_api_id() != target_entry_navigation_api_id) {
+            auto updated_target_entry = entries_for_navigation_api.find_if([&](auto const& entry) {
+                return entry->navigation_api_id() == target_entry_navigation_api_id;
+            });
+            VERIFY(updated_target_entry != entries_for_navigation_api.end());
+            target_entry = *updated_target_entry;
+        }
+
         // NB: Only step 14.11 applies a same-document push or replace.
         if (is_same_document_push_or_replace(navigation_type, *target_entry, displayed_document)
             && navigable->active_session_history_entry() != target_entry) {
@@ -716,12 +716,6 @@ Optional<HistoryExecutor::DequeuedChangingNavigableContinuation> HistoryExecutor
             on_complete->function()({}, {});
             return;
         }
-
-        // AD-HOC: What populating targetEntry's document changed in it, and steps 2 and 3 of afterDocumentPopulated, which
-        //         the UI process ran, are applied after potential unloads: For a reload, targetEntry is displayedDocument's
-        //         entry. See https://github.com/whatwg/html/issues/9869.
-        if (!update_only)
-            apply_history_entry_updates(*target_entry, continuation->history_entry_updates);
 
         // A reused initial Window stays associated with displayedDocument until unload finishes.
         if (continuation->pending_target_document && !update_only) {
@@ -810,9 +804,9 @@ Optional<HistoryExecutor::DequeuedChangingNavigableContinuation> HistoryExecutor
 }
 
 // 11. If changingNavigableContinuation's update-only is true, or targetEntry's document is displayedDocument:
-void HistoryExecutor::apply_ui_changing_navigable_continuation(CrossProcessId operation_id, CrossProcessId navigable_id, SessionHistoryEntryIdentity target_entry_identity, HistoryObjectLengthAndIndex history_object_length_and_index, Vector<SessionHistoryEntryDescriptor> entries_for_navigation_api, HistoryEntryUpdates updates, bool hold_parser_start, GC::Ref<OnChangingNavigableContinuationApplied> on_complete)
+void HistoryExecutor::apply_ui_changing_navigable_continuation(CrossProcessId operation_id, CrossProcessId navigable_id, Utf16String target_entry_navigation_api_id, HistoryObjectLengthAndIndex history_object_length_and_index, Vector<SessionHistoryEntryDescriptor> entries_for_navigation_api, bool hold_parser_start, GC::Ref<OnChangingNavigableContinuationApplied> on_complete)
 {
-    auto dequeued = dequeue_ui_changing_navigable_continuation(operation_id, navigable_id, target_entry_identity, history_object_length_and_index, move(entries_for_navigation_api), move(updates), hold_parser_start, on_complete);
+    auto dequeued = dequeue_ui_changing_navigable_continuation(operation_id, navigable_id, move(target_entry_navigation_api_id), history_object_length_and_index, move(entries_for_navigation_api), hold_parser_start, on_complete);
     if (!dequeued.has_value()) {
         on_complete->function()({}, {});
         return;
@@ -832,9 +826,9 @@ void HistoryExecutor::apply_ui_changing_navigable_continuation(CrossProcessId op
 //     3. Deactivate displayedDocument, given userInvolvement, targetEntry, navigationType, and afterPotentialUnloads.
 // NB: The UI process has unloaded every descendant subtree of displayedDocument. This is the task that unload a document
 //     and its descendants queues last, for displayedDocument.
-void HistoryExecutor::unload_displayed_document_and_apply_ui_changing_navigable_continuation(CrossProcessId operation_id, CrossProcessId navigable_id, SessionHistoryEntryIdentity target_entry_identity, HistoryObjectLengthAndIndex history_object_length_and_index, Vector<SessionHistoryEntryDescriptor> entries_for_navigation_api, HistoryEntryUpdates updates, bool hold_parser_start, GC::Ref<OnChangingNavigableContinuationApplied> on_complete)
+void HistoryExecutor::unload_displayed_document_and_apply_ui_changing_navigable_continuation(CrossProcessId operation_id, CrossProcessId navigable_id, Utf16String target_entry_navigation_api_id, HistoryObjectLengthAndIndex history_object_length_and_index, Vector<SessionHistoryEntryDescriptor> entries_for_navigation_api, bool hold_parser_start, GC::Ref<OnChangingNavigableContinuationApplied> on_complete)
 {
-    auto dequeued = dequeue_ui_changing_navigable_continuation(operation_id, navigable_id, target_entry_identity, history_object_length_and_index, move(entries_for_navigation_api), move(updates), hold_parser_start, on_complete);
+    auto dequeued = dequeue_ui_changing_navigable_continuation(operation_id, navigable_id, move(target_entry_navigation_api_id), history_object_length_and_index, move(entries_for_navigation_api), hold_parser_start, on_complete);
     if (!dequeued.has_value()) {
         on_complete->function()({}, {});
         return;
