@@ -92,8 +92,8 @@ fn offsets() -> RuntimeOffsets {
         object_named_properties: offset_of!(FakeObject, named_properties) as u32,
         shape_dictionary_generation: offset_of!(FakeShape, dictionary_generation) as u32,
         prototype_chain_validity_valid: 0,
-        accessor_getter: 8,
-        accessor_setter: 16,
+        accessor_getter: offset_of!(FakeAccessor, getter) as u32,
+        accessor_setter: offset_of!(FakeAccessor, setter) as u32,
         execution_context_function: offset_of!(FakeFrameHeader, function) as u32,
         execution_context_realm_without_function: offset_of!(FakeFrameHeader, realm_without_function) as u32,
         execution_context_variable_environment: offset_of!(FakeFrameHeader, variable_environment) as u32,
@@ -297,6 +297,14 @@ struct FakeTypedArray {
     cached_data_offset: u64,
     array_length: u64,
     kind: u8,
+}
+
+/// A fake `Accessor`, whose getter and setter are compressed pointers.
+#[derive(Clone, Copy, Default)]
+#[repr(C, align(8))]
+struct FakeAccessor {
+    getter: u32,
+    setter: u32,
 }
 
 /// A fake `PrimitiveString`, with the halves of a `RopeString`, which are compressed pointers.

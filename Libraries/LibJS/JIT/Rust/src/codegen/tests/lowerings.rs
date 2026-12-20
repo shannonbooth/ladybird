@@ -1463,6 +1463,14 @@ fn compressed(cell: &[u64]) -> u64 {
     u64::from(super::fake_heap::low_compressed(cell.as_ptr() as u64))
 }
 
+/// A fake accessor whose getter is the low fake cell `getter`.
+fn accessor_with_getter(getter: &[u64]) -> FakeAccessor {
+    FakeAccessor {
+        getter: compressed(getter) as u32,
+        setter: 0,
+    }
+}
+
 /// A typed array of `kind` over `data`.
 fn fake_typed_array(kind: u8, data: &[u8], length: u32) -> Box<FakeTypedArray> {
     Box::new(FakeTypedArray {
@@ -3303,8 +3311,8 @@ fn direct_getters_check_the_receiver_even_when_the_lookup_is_megamorphic() {
         ClassIdRange, DirectGetter, DirectGetterClass, DirectGetterField, FieldKind, PropertyCacheKind,
     };
     let function = low_cell(&[0; 4]);
-    let mut accessor = [0, compressed(function)];
-    let accessor_value = value::tagged(value::ACCESSOR_TAG) | accessor.as_ptr() as u64;
+    let mut accessor = accessor_with_getter(function);
+    let accessor_value = value::tagged(value::ACCESSOR_TAG) | address(&accessor);
     let mut fake = FakeCachedObject::new(&[value::int32(10), accessor_value]);
     let mut implementation = [0_u16, 0xffff, 0, 0];
     fake.object.flags = FLAG_IS_PLATFORM_OBJECT;
@@ -3346,10 +3354,10 @@ fn direct_getters_check_the_receiver_even_when_the_lookup_is_megamorphic() {
             );
         }
         implementation[0] = 4;
-        let getter = accessor[1];
-        accessor[1] = 0;
+        let getter = accessor.getter;
+        accessor.getter = 0;
         assert_eq!(get(&fake, kind), fallback);
-        accessor[1] = getter;
+        accessor.getter = getter;
         fake.object.flags = 0;
         assert_eq!(get(&fake, kind), fallback);
         fake.object.flags = FLAG_IS_PLATFORM_OBJECT;
@@ -3408,8 +3416,8 @@ fn property_cache_uses_the_field_of_the_matching_getter() {
     };
     let first = low_cell(&[0; 4]);
     let second = low_cell(&[0; 4]);
-    let mut accessor = [0, compressed(first)];
-    let accessor_value = value::tagged(value::ACCESSOR_TAG) | accessor.as_ptr() as u64;
+    let mut accessor = accessor_with_getter(first);
+    let accessor_value = value::tagged(value::ACCESSOR_TAG) | address(&accessor);
     let mut fake = FakeCachedObject::new(&[value::int32(10), accessor_value]);
     let implementation = [1_u16, 23, 45, 0];
     fake.object.flags = FLAG_IS_PLATFORM_OBJECT;
@@ -3437,9 +3445,9 @@ fn property_cache_uses_the_field_of_the_matching_getter() {
         )
     };
     assert_eq!(read(), value::int32(23));
-    accessor[1] = compressed(second);
+    accessor = accessor_with_getter(second);
     assert_eq!(read(), value::int32(45));
-    accessor[1] = 0;
+    accessor.getter = 0;
     assert_eq!(read(), MARKER);
     std::hint::black_box((&accessor, &implementation));
 }
@@ -3559,8 +3567,8 @@ fn cached_direct_getters_need_a_current_value_or_a_fixed_field() {
     }
 
     let function = low_cell(&[0; 4]);
-    let accessor = [0, compressed(function)];
-    let accessor_value = value::tagged(value::ACCESSOR_TAG) | accessor.as_ptr() as u64;
+    let accessor = accessor_with_getter(function);
+    let accessor_value = value::tagged(value::ACCESSOR_TAG) | address(&accessor);
     let mut fake = FakeCachedObject::new(&[value::int32(10), accessor_value]);
     fake.object.flags = FLAG_IS_PLATFORM_OBJECT;
     let generation = 1_u64 << 32;
@@ -3622,8 +3630,8 @@ fn cached_direct_getters_need_a_current_value_or_a_fixed_field() {
 fn floating_point_getters_box_numbers_just_like_arithmetic() {
     use crate::snapshot::{DirectGetter, DirectGetterField, FieldKind, PropertyCacheKind};
     let function = low_cell(&[0; 4]);
-    let accessor = [0, compressed(function)];
-    let accessor_value = value::tagged(value::ACCESSOR_TAG) | accessor.as_ptr() as u64;
+    let accessor = accessor_with_getter(function);
+    let accessor_value = value::tagged(value::ACCESSOR_TAG) | address(&accessor);
     let mut fake = FakeCachedObject::new(&[value::int32(10), accessor_value]);
     fake.object.flags = FLAG_IS_PLATFORM_OBJECT;
     fake.object.host_class = 0x1234;
@@ -3661,8 +3669,8 @@ fn floating_point_getters_box_numbers_just_like_arithmetic() {
 fn direct_getters_check_the_host_class_and_unsigned_range() {
     use crate::snapshot::{DirectGetter, DirectGetterClass, DirectGetterField, FieldKind, PropertyCacheKind};
     let function = low_cell(&[0; 4]);
-    let accessor = [0, compressed(function)];
-    let accessor_value = value::tagged(value::ACCESSOR_TAG) | accessor.as_ptr() as u64;
+    let accessor = accessor_with_getter(function);
+    let accessor_value = value::tagged(value::ACCESSOR_TAG) | address(&accessor);
     let mut fake = FakeCachedObject::new(&[value::int32(10), accessor_value]);
     let parent_class = [0_u64];
     let host_class = [parent_class.as_ptr() as u64];
@@ -3747,9 +3755,8 @@ fn get_by_id_reads_direct_getter_wrappers_inline_from(compressed_field: bool, re
     // word 1. With `receiver_wrapper`, the wrapper's own implementation holds
     // it in word 1 directly.
     let function = low_cell(&[0; 4]);
-    let mut accessor = vec![0u64; 3];
-    accessor[1] = compressed(function);
-    let accessor_value = value::tagged(value::ACCESSOR_TAG) | accessor.as_ptr() as u64;
+    let accessor = accessor_with_getter(function);
+    let accessor_value = value::tagged(value::ACCESSOR_TAG) | address(&accessor);
     let mut fake = FakeCachedObject::new(&[value::int32(10), accessor_value]);
     let mut result = FakeObject::default();
     let mut result_weak = vec![0, address(&result)];
@@ -3849,9 +3856,11 @@ fn put_by_id_calls_native_setters_of_prototypes() {
     use crate::snapshot::{AccessorFunctionSnapshot, CellId, NativeCallTarget, PropertyCacheEntryType};
     // A prototype whose property 0 is an accessor with a native setter.
     let function = low_cell(&[0; 4]);
-    let mut accessor = vec![0u64; 3];
-    accessor[2] = compressed(function);
-    let accessor_value = value::tagged(value::ACCESSOR_TAG) | accessor.as_ptr() as u64;
+    let accessor = FakeAccessor {
+        getter: 0,
+        setter: compressed(function) as u32,
+    };
+    let accessor_value = value::tagged(value::ACCESSOR_TAG) | address(&accessor);
     let prototype = FakeCachedObject::new(&[accessor_value]);
     let validity = vec![1u64];
     let fake = FakeCachedObject::new(&[value::int32(10)]);
