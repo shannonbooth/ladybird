@@ -27,9 +27,6 @@ const CANONICAL_NAN: u64 = 0x7FF8_0000_0000_0000;
 const STRING_TAG: u16 = 0xFFFA;
 const SYMBOL_TAG: u16 = 0xFFFB;
 const BIGINT_TAG: u16 = 0xFFFD;
-/// The word of the fake VM that the fake jump and comparison slow paths
-/// count their calls in.
-const VM_SLOW_JUMPS_WORD: usize = 8;
 
 /// The `ArithFeedback` the instructions here run with: every kind of
 /// operand, and int32 results that did not fit, so that no instruction
@@ -42,7 +39,7 @@ const INT32_RESULTS_FEEDBACK: u8 = 1 | 1 << 1 | 1 << 3;
 const EXITED: u64 = (value::UNDEFINED_TAG as u64) << 48 | 0xE817;
 
 #[jit_abi]
-extern "C" fn marker_values(vm: *mut u64, pc: u32, dst: *mut u64, _lhs: u64, _rhs: u64) -> i64 {
+extern "C" fn marker_values(vm: *mut FakeVm, pc: u32, dst: *mut u64, _lhs: u64, _rhs: u64) -> i64 {
     // SAFETY: Compiled code passes the address of a frame slot.
     unsafe { *dst = MARKER };
     continuation_after(vm, pc)
@@ -50,7 +47,7 @@ extern "C" fn marker_values(vm: *mut u64, pc: u32, dst: *mut u64, _lhs: u64, _rh
 
 /// With records, `value` is the record, whose outputs get the marker.
 #[jit_abi]
-extern "C" fn marker_scalar(vm: *mut u64, pc: u32, instruction: *const u8, value: u64) -> SlowPathResult {
+extern "C" fn marker_scalar(vm: *mut FakeVm, pc: u32, instruction: *const u8, value: u64) -> SlowPathResult {
     // SAFETY: Compiled code passes a pointer to its instruction.
     if unsafe { slow_path_takes_record(instruction) } {
         let record = value as *mut u64;
@@ -73,22 +70,22 @@ extern "C" fn marker_scalar(vm: *mut u64, pc: u32, instruction: *const u8, value
 /// A fake `libjs_jit_call` that writes `MARKER` into the destination of the
 /// `Call`.
 #[jit_abi]
-extern "C" fn marker_call(vm: *mut u64, frame: *mut u64, pc: u32) -> i64 {
+extern "C" fn marker_call(vm: *mut FakeVm, frame: *mut FakeFrameHeader, pc: u32) -> i64 {
     let Instruction::Call { dst, .. } = decoded(vm, pc) else {
         panic!("not a Call");
     };
     // SAFETY: The frame is the fake frame of the running test.
-    unsafe { *frame.add(FRAME_HEADER_WORDS + dst.raw() as usize) = MARKER };
+    unsafe { *frame_slot(frame, dst.raw()) = MARKER };
     continuation_after(vm, pc)
 }
 
 /// Counts its calls, and writes `MARKER`.
 #[jit_abi]
-extern "C" fn marker_comparison(vm: *mut u64, pc: u32, dst: *mut u64, _lhs: u64, _rhs: u64) -> i64 {
-    // SAFETY: The fake VM has a word for this, and compiled code passes the
-    // address of a frame slot.
+extern "C" fn marker_comparison(vm: *mut FakeVm, pc: u32, dst: *mut u64, _lhs: u64, _rhs: u64) -> i64 {
+    // SAFETY: Compiled code passes the fake VM and the address of a frame
+    // slot.
     unsafe {
-        *vm.add(VM_SLOW_JUMPS_WORD) += 1;
+        (*vm).slow_jumps += 1;
         *dst = MARKER;
     };
     continuation_after(vm, pc)
@@ -107,27 +104,23 @@ extern "C" fn marker_strictly_equals(_lhs: u64, _rhs: u64) -> u64 {
 
 /// Counts its calls, and jumps to the true target.
 #[jit_abi]
-extern "C" fn marker_jump(vm: *mut u64, _pc: u32, _lhs: u64, _rhs: u64, if_true: u32, _if_false: u32) -> i64 {
-    // SAFETY: The fake VM has a word for this.
-    unsafe { *vm.add(VM_SLOW_JUMPS_WORD) += 1 };
+extern "C" fn marker_jump(vm: *mut FakeVm, _pc: u32, _lhs: u64, _rhs: u64, if_true: u32, _if_false: u32) -> i64 {
+    // SAFETY: Compiled code passes the fake VM.
+    unsafe { (*vm).slow_jumps += 1 };
     i64::from(if_true)
 }
 
-/// The word of the fake VM that the fake `PutByValue` slow path counts its
-/// calls in.
-const VM_SLOW_PUTS_WORD: usize = 9;
-
 #[jit_abi]
 extern "C" fn marker_put(
-    vm: *mut u64,
+    vm: *mut FakeVm,
     pc: u32,
     _instruction: *const u8,
     _base: u64,
     _property: u64,
     _src: u64,
 ) -> SlowPathResult {
-    // SAFETY: The tests that put by value give the fake VM this word.
-    unsafe { *vm.add(VM_SLOW_PUTS_WORD) += 1 };
+    // SAFETY: Compiled code passes the fake VM.
+    unsafe { (*vm).slow_puts += 1 };
     SlowPathResult {
         control: continuation_after(vm, pc),
         value: 0,
@@ -138,28 +131,28 @@ extern "C" fn marker_put(
 /// take over.
 #[jit_abi]
 extern "C" fn marker_throw(
-    vm: *mut u64,
+    vm: *mut FakeVm,
     _pc: u32,
     _instruction: *const u8,
     _base: u64,
     _property: u64,
     _src: u64,
 ) -> SlowPathResult {
-    // SAFETY: The tests that throw give the fake VM this word.
-    unsafe { *vm.add(VM_SLOW_PUTS_WORD) += 1 };
+    // SAFETY: Compiled code passes the fake VM.
+    unsafe { (*vm).slow_puts += 1 };
     SlowPathResult { control: -1, value: 0 }
 }
 
 /// For binding accesses, which only reach their slow paths where a binding
 /// is uninitialized: throws, and the interpreter is to take over.
 #[jit_abi]
-extern "C" fn throwing_binding_access(_vm: *mut u64, _pc: u32) -> SlowPathResult {
+extern "C" fn throwing_binding_access(_vm: *mut FakeVm, _pc: u32) -> SlowPathResult {
     SlowPathResult { control: -1, value: 0 }
 }
 
 /// For Increment and Decrement (one output) and their postfix forms (two).
 #[jit_abi]
-extern "C" fn marker_record(vm: *mut u64, pc: u32, instruction: *const u8, outputs: *mut u64, _input: u64) -> i64 {
+extern "C" fn marker_record(vm: *mut FakeVm, pc: u32, instruction: *const u8, outputs: *mut u64, _input: u64) -> i64 {
     // SAFETY: `outputs` is the record in the JIT frame, with a word per field.
     unsafe {
         *outputs = MARKER;
@@ -196,7 +189,7 @@ extern "C" fn fake_try_get_by_id_cache(base: u64, _cache: *const u64) -> u64 {
 }
 
 #[jit_abi]
-extern "C" fn fake_try_put_by_id_cache(_vm: *mut u64, _pc: u32, _instruction: *const u8, values: *const u64) -> i64 {
+extern "C" fn fake_try_put_by_id_cache(_vm: *mut FakeVm, _pc: u32, _instruction: *const u8, values: *const u64) -> i64 {
     // SAFETY: The record has the base, then the value; the tests only probe
     // with objects.
     unsafe {
@@ -360,14 +353,12 @@ fn run_compiled_program(
     prepare: impl FnOnce(&mut Machine),
 ) -> (JitResult, Machine) {
     let mut machine = Machine::new(layout(), arguments);
-    // Room for the words the fakes here use.
-    machine.vm.resize(12, 0);
     machine.executable.resize(4, 0);
-    machine.frame[4] = machine.executable.as_ptr() as u64;
+    machine.frame.executable = machine.executable.as_ptr() as u64;
     prepare(&mut machine);
     STRICT_EQUALITY_CALLS.set(0);
     let result = machine.run(snapshot, compiled);
-    machine.vm[VM_SLOW_JUMPS_WORD] += STRICT_EQUALITY_CALLS.get();
+    machine.vm.slow_jumps += STRICT_EQUALITY_CALLS.get();
     (result, machine)
 }
 
@@ -398,7 +389,7 @@ fn compile_instruction(feedback: u8, instruction: Instruction<'static>) -> impl 
 }
 
 fn instruction_result((result, machine): (JitResult, Machine)) -> (u64, u64) {
-    let slow_calls = machine.vm[VM_SLOW_JUMPS_WORD];
+    let slow_calls = machine.vm.slow_jumps;
     if result.status == crate::code::JitStatus::Resume as u64 {
         return (EXITED, slow_calls);
     }
@@ -1261,7 +1252,7 @@ fn conditional_jumps() {
                         let (result, machine) = run_compiled_program(&snapshot, &compiled, &[*lhs, *rhs_value], |_| {});
                         let expected = self::comparison(comparison, *lhs, rhs_bits, rhs_is_immediate);
                         let context = format!("{comparison:?} {lhs:#x} {rhs_bits:#x} loop {is_loop}");
-                        let slow_jumps = machine.vm[VM_SLOW_JUMPS_WORD];
+                        let slow_jumps = machine.vm.slow_jumps;
                         match expected {
                             Some(taken) => {
                                 assert_eq!(slow_jumps, 0, "{context}");
@@ -1570,7 +1561,7 @@ fn put_by_value(base: u64, index: u64, src: u64) -> u64 {
         return u64::MAX;
     }
     assert_eq!(result.status, RETURNED);
-    machine.vm[VM_SLOW_PUTS_WORD]
+    machine.vm.slow_puts
 }
 
 #[test]
@@ -1750,7 +1741,7 @@ fn typed_array_accesses_with_constant_indices() {
                 |_| {},
             );
             let context = format!("kind {kind} [{index}]");
-            assert_eq!(machine.vm[VM_SLOW_PUTS_WORD], 0, "{context}");
+            assert_eq!(machine.vm.slow_puts, 0, "{context}");
             if (0..3).contains(&index) {
                 assert_eq!(result, returned(value::int32(77)), "{context}");
                 let bytes = match kind {
@@ -1813,7 +1804,7 @@ fn storing_a_cell_dirties_only_the_card_of_the_array_slot() {
         let arguments = [array_value, value::int32(index), value];
         let (result, machine) = run_compiled_program(&snapshot, &compiled, &arguments, |_| {});
         assert_eq!(result.status, RETURNED);
-        assert_eq!(machine.vm[VM_SLOW_PUTS_WORD], 0);
+        assert_eq!(machine.vm.slow_puts, 0);
         assert_eq!(buffer[index as usize + 1], value);
     };
     store(0, value::NULL);
@@ -1989,7 +1980,7 @@ fn property_iterator_next(receiver: u64, keys: u64, cursor: u64) -> (u64, u64, u
             |_| {},
         );
         assert_eq!(result.status, RETURNED);
-        (result.value, machine.vm[VM_SLOW_PUTS_WORD])
+        (result.value, machine.vm.slow_puts)
     };
     let (value, slow_paths) = run(r(5));
     (value, run(r(6)).0, run(argument(2)).0, slow_paths)
@@ -2000,7 +1991,7 @@ fn property_iterator_next(receiver: u64, keys: u64, cursor: u64) -> (u64, u64, u
 fn property_iterator_next_exits(receiver: u64, keys: u64, cursor: u64) -> bool {
     let program = property_iterator_next_program(r(5));
     let (result, machine) = run_program(&program, &[receiver, keys, cursor], |_| {});
-    assert_eq!(machine.vm[VM_SLOW_PUTS_WORD], 0);
+    assert_eq!(machine.vm.slow_puts, 0);
     if result.status == crate::code::JitStatus::Resume as u64 {
         return true;
     }
@@ -2159,8 +2150,8 @@ fn run_with_environments(
             super::fake_heap::use_in(&mut snapshot.runtime);
         },
         |machine| {
-            machine.frame[1] = lexical.address();
-            machine.frame[12] = variable.address();
+            machine.frame.lexical_environment = lexical.address();
+            machine.frame.variable_environment = variable.address();
         },
     );
     result
@@ -2308,10 +2299,10 @@ impl FakeGlobals {
             ]
         });
         let (result, machine) = run_program(&program, arguments, |machine| {
-            machine.frame[4] = self.executable.as_ptr() as u64;
-            machine.vm[VM_CURRENT_REALM_WORD] = self.realm.as_ptr() as u64;
+            machine.frame.executable = self.executable.as_ptr() as u64;
+            machine.vm.current_realm = self.realm.as_ptr() as u64;
         });
-        (result, machine.vm[VM_SLOW_PUTS_WORD])
+        (result, machine.vm.slow_puts)
     }
 
     fn get(&self) -> u64 {
@@ -2690,7 +2681,6 @@ fn modulo_of_random_int32_values() {
         };
         let (lhs, rhs) = (value::int32(pick(&mut random)), value::int32(pick(&mut random)));
         let mut machine = Machine::new(layout(), &[lhs, rhs]);
-        machine.vm.resize(8, 0);
         let result = machine.run(&snapshot, &compiled);
         let result = if result.status == crate::code::JitStatus::Resume as u64 {
             EXITED
@@ -2723,9 +2713,9 @@ fn checks_take_the_slow_path_only_when_they_fail() {
         };
         let (result, machine) = run_program_with_snapshot(&program, &[argument], exits, |machine| {
             // The this value register.
-            machine.frame[FRAME_HEADER_WORDS + 2] = argument;
+            machine.frame.slots_mut()[2] = argument;
         });
-        let calls = machine.vm[VM_SLOW_PUTS_WORD];
+        let calls = machine.vm.slow_puts;
         // NB: The fake slow paths of the throwing checks throw.
         if calls != 0 && !matches!(instruction, Instruction::ResolveThisBinding) {
             assert_eq!(result.status, EXIT_INTERPRETER);
@@ -2774,7 +2764,7 @@ fn checks_take_the_slow_path_only_when_they_fail() {
     });
     let (result, machine) = run_program(&program, &[value::EMPTY], |_| {});
     assert_eq!(result.status, RESUME);
-    assert_eq!(machine.vm[VM_SLOW_PUTS_WORD], 0);
+    assert_eq!(machine.vm.slow_puts, 0);
 }
 
 #[test]
@@ -3024,7 +3014,7 @@ impl FakeCachedObject {
             },
             |_| {},
         );
-        (result, machine.vm[VM_SLOW_PUTS_WORD])
+        (result, machine.vm.slow_puts)
     }
 
     fn get(&self, base: u64) -> u64 {
@@ -3308,7 +3298,7 @@ fn direct_getters_check_the_receiver_even_when_the_lookup_is_megamorphic() {
     // A hit in the VM cache must teach the empty site cache about the receiver,
     // even when the accessor lives on a prototype.
     #[jit_abi]
-    extern "C" fn remember(vm: *mut u64, base: u64, cache: u64, name: u64) {
+    extern "C" fn remember(vm: *mut FakeVm, base: u64, cache: u64, name: u64) {
         test_state(vm).borrow_mut().vm_cache_lesson = Some((base, cache, name));
     }
     const NAME: u64 = 0x5001;
@@ -3781,18 +3771,13 @@ fn get_by_id_reads_direct_getter_wrappers_inline_from(compressed_field: bool, re
     std::hint::black_box((&function, &accessor, &result, &result_weak, &weak, &implementation));
 }
 
-/// The VM words where `fake_native_setter()` puts the `this` value and the
-/// argument it was called with.
-const VM_NATIVE_SETTER_CALL_WORDS: usize = 10;
-
 #[jit_abi]
-extern "C" fn fake_native_setter(vm: *mut u64) -> FakeNativeResult {
-    // SAFETY: The VM's word 0 is the running frame, the setter's own, and the
-    // fake VM has room for the words the call is recorded in.
+extern "C" fn fake_native_setter(vm: *mut FakeVm) -> FakeNativeResult {
+    // SAFETY: Compiled code passes the fake VM, whose running frame is the
+    // setter's own.
     unsafe {
-        let frame = *vm as *const u64;
-        *vm.add(VM_NATIVE_SETTER_CALL_WORDS) = *frame.add(15);
-        *vm.add(VM_NATIVE_SETTER_CALL_WORDS + 1) = *frame.add(FRAME_HEADER_WORDS);
+        let frame = (*vm).running_frame as *mut FakeFrameHeader;
+        (*vm).native_setter_call = [(*frame).this_value, *frame_slot(frame, 0)];
     }
     FakeNativeResult {
         value: value::UNDEFINED,
@@ -3857,11 +3842,8 @@ fn put_by_id_calls_native_setters_of_prototypes() {
         |_| {},
     );
     assert_eq!(result.status, RETURNED);
-    assert_eq!(machine.vm[VM_SLOW_PUTS_WORD], 0);
-    assert_eq!(
-        machine.vm[VM_NATIVE_SETTER_CALL_WORDS..VM_NATIVE_SETTER_CALL_WORDS + 2],
-        [fake.value(), value::int32(42)]
-    );
+    assert_eq!(machine.vm.slow_puts, 0);
+    assert_eq!(machine.vm.native_setter_call, [fake.value(), value::int32(42)]);
     std::hint::black_box((&function, &accessor, &validity));
 }
 
@@ -5215,19 +5197,12 @@ fn in_of_array_elements() {
     assert_eq!(has(value::int32(0), value::int32(0)), MARKER);
 }
 
-/// The words of the fake VM that the fake rope string slow path records
-/// its strings in.
-const VM_ROPE_STRINGS_WORDS: [usize; 2] = [10, 11];
-
 /// The fake `RopeAllocationInfo::slow_path`: records its strings, and
 /// returns `ROPE_FROM_RUNTIME`.
 #[jit_abi]
-extern "C" fn fake_create_rope_string(vm: *mut u64, lhs: u64, rhs: u64) -> u64 {
-    // SAFETY: The fake VM has room for the words the fakes here use.
-    unsafe {
-        vm.add(VM_ROPE_STRINGS_WORDS[0]).write(lhs);
-        vm.add(VM_ROPE_STRINGS_WORDS[1]).write(rhs);
-    }
+extern "C" fn fake_create_rope_string(vm: *mut FakeVm, lhs: u64, rhs: u64) -> u64 {
+    // SAFETY: Compiled code passes the fake VM.
+    unsafe { (*vm).rope_strings = [lhs, rhs] };
     ROPE_FROM_RUNTIME
 }
 
@@ -5289,7 +5264,7 @@ fn rope_strings_come_from_the_runtime_without_a_local_free_cell() {
             |_| {},
         );
         assert_eq!(result.status, RETURNED);
-        let strings = VM_ROPE_STRINGS_WORDS.map(|word| machine.vm[word]);
+        let strings = machine.vm.rope_strings;
         (result.value, strings, block.cell()[..6].to_vec(), address)
     };
     let pointer = |string: u64| string & ((1 << 48) - 1);

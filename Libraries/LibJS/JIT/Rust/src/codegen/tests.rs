@@ -26,68 +26,180 @@ use crate::snapshot::RuntimeOffsets;
 use crate::snapshot::Snapshot;
 use libjs_runtime_macros::jit_abi;
 use std::cell::RefCell;
+use std::mem::offset_of;
+use std::ops::Deref;
+use std::ops::DerefMut;
 
-/// Words of the fake `ExecutionContext` before its slots.
-const FRAME_HEADER_WORDS: usize = 24;
 const FUNCTION_FLAG: u16 = 1 << 3;
 const HTMLDDA_FLAG: u16 = 1 << 13;
 
 fn offsets() -> RuntimeOffsets {
     RuntimeOffsets {
-        execution_context_program_counter: 0,
-        execution_context_lexical_environment: 8,
-        execution_context_private_environment: 16,
-        execution_context_frame_initialized: 24,
-        execution_context_executable: 32,
+        execution_context_program_counter: offset_of!(FakeFrameHeader, program_counter) as u32,
+        execution_context_lexical_environment: offset_of!(FakeFrameHeader, lexical_environment) as u32,
+        execution_context_private_environment: offset_of!(FakeFrameHeader, private_environment) as u32,
+        execution_context_frame_initialized: offset_of!(FakeFrameHeader, frame_initialized) as u32,
+        execution_context_executable: offset_of!(FakeFrameHeader, executable) as u32,
         executable_idle_collection_count: 0,
-        execution_context_slots: (8 * FRAME_HEADER_WORDS) as u32,
-        vm_running_execution_context: 0,
-        vm_current_realm: 8 * VM_CURRENT_REALM_WORD as u32,
-        vm_jit_native_stack_limit: 8,
+        execution_context_slots: size_of::<FakeFrameHeader>() as u32,
+        vm_running_execution_context: offset_of!(FakeVm, running_frame) as u32,
+        vm_current_realm: offset_of!(FakeVm, current_realm) as u32,
+        vm_jit_native_stack_limit: offset_of!(FakeVm, native_stack_limit) as u32,
         private_environment_outer: 0,
         object_shape: 0,
         object_flags: 8,
-        vm_interpreter_stack_top: 24,
-        vm_interpreter_stack_limit: 32,
+        vm_interpreter_stack_top: offset_of!(FakeVm, interpreter_stack_top) as u32,
+        vm_interpreter_stack_limit: offset_of!(FakeVm, interpreter_stack_limit) as u32,
         object_named_properties: 16,
         shape_dictionary_generation: 0,
         prototype_chain_validity_valid: 0,
         accessor_getter: 8,
         accessor_setter: 16,
-        execution_context_function: 64,
-        execution_context_realm_without_function: 72,
-        execution_context_variable_environment: 96,
-        execution_context_frame_id: 104,
-        execution_context_yield_continuation: 112,
-        execution_context_suspend_kind: 118,
-        execution_context_caller_is_construct: 116,
-        execution_context_this_value: 120,
-        execution_context_caller_frame: (8 * FRAME_CALLER_WORD) as u32,
-        execution_context_passed_argument_count: 136,
-        execution_context_caller_return_pc: 140,
-        execution_context_caller_dst_raw: 144,
-        execution_context_slot_count: 148,
-        execution_context_argument_count: 152,
-        execution_context_returns_to_native_caller: 156,
-        execution_context_runs_jit_code: 157,
-        execution_context_caller_is_derived_construct: 158,
-        execution_context_returns_promise_to_caller: 159,
-        execution_context_new_target: 160,
+        execution_context_function: offset_of!(FakeFrameHeader, function) as u32,
+        execution_context_realm_without_function: offset_of!(FakeFrameHeader, realm_without_function) as u32,
+        execution_context_variable_environment: offset_of!(FakeFrameHeader, variable_environment) as u32,
+        execution_context_frame_id: offset_of!(FakeFrameHeader, frame_id) as u32,
+        execution_context_yield_continuation: offset_of!(FakeFrameHeader, yield_continuation) as u32,
+        execution_context_suspend_kind: offset_of!(FakeFrameHeader, suspend_kind) as u32,
+        execution_context_caller_is_construct: offset_of!(FakeFrameHeader, caller_is_construct) as u32,
+        execution_context_this_value: offset_of!(FakeFrameHeader, this_value) as u32,
+        execution_context_caller_frame: offset_of!(FakeFrameHeader, caller_frame) as u32,
+        execution_context_passed_argument_count: offset_of!(FakeFrameHeader, passed_argument_count) as u32,
+        execution_context_caller_return_pc: offset_of!(FakeFrameHeader, caller_return_pc) as u32,
+        execution_context_caller_dst_raw: offset_of!(FakeFrameHeader, caller_dst_raw) as u32,
+        execution_context_slot_count: offset_of!(FakeFrameHeader, slot_count) as u32,
+        execution_context_argument_count: offset_of!(FakeFrameHeader, argument_count) as u32,
+        execution_context_returns_to_native_caller: offset_of!(FakeFrameHeader, returns_to_native_caller) as u32,
+        execution_context_runs_jit_code: offset_of!(FakeFrameHeader, runs_jit_code) as u32,
+        execution_context_caller_is_derived_construct: offset_of!(FakeFrameHeader, caller_is_derived_construct) as u32,
+        execution_context_returns_promise_to_caller: offset_of!(FakeFrameHeader, returns_promise_to_caller) as u32,
+        execution_context_new_target: offset_of!(FakeFrameHeader, new_target) as u32,
         ecmascript_function_environment: 0,
         ecmascript_function_private_environment: 8,
         object_class_bits: 40,
         ecmascript_function_flag_has_rare_data: 8,
-        vm_execution_generation: 8 * VM_EXECUTION_GENERATION_WORD as u32,
+        vm_execution_generation: offset_of!(FakeVm, execution_generation) as u32,
     }
 }
 
-/// Words of the fake VM.
-const VM_EXECUTION_GENERATION_WORD: usize = 6;
-const VM_CURRENT_REALM_WORD: usize = 7;
-const VM_WORDS: usize = 9;
-#[cfg(target_arch = "x86_64")]
-/// The word of the fake VM with its native function table.
-const VM_NATIVE_FUNCTION_TABLE_WORD: usize = 8;
+/// A fake VM. Pointers are addresses.
+#[derive(Default)]
+#[repr(C)]
+struct FakeVm {
+    running_frame: u64,
+    native_stack_limit: u64,
+    interpreter_stack_top: u64,
+    interpreter_stack_limit: u64,
+    execution_generation: u32,
+    current_realm: u64,
+    native_function_table: u64,
+    /// The `TestState` of the machine.
+    test_state: u64,
+    /// How often the fake slow paths of jumps and comparisons ran.
+    slow_jumps: u64,
+    /// How often the fake slow paths of `PutByValue` and of checks ran.
+    slow_puts: u64,
+    /// The `this` value and the argument of the last native setter call.
+    native_setter_call: [u64; 2],
+    /// The strings of the last rope string the runtime created.
+    rope_strings: [u64; 2],
+}
+
+impl FakeVm {
+    fn use_interpreter_stack(&mut self, stack: &mut [u64]) {
+        let range = stack.as_mut_ptr_range();
+        self.interpreter_stack_top = range.start as u64;
+        self.interpreter_stack_limit = range.end as u64;
+    }
+}
+
+/// The fields of a fake `ExecutionContext`, which its slots follow. Pointers are addresses.
+#[derive(Clone)]
+#[repr(C)]
+struct FakeFrameHeader {
+    program_counter: u32,
+    lexical_environment: u64,
+    private_environment: u64,
+    frame_initialized: u8,
+    executable: u64,
+    caller_frame: u64,
+    function: u64,
+    realm_without_function: u64,
+    variable_environment: u64,
+    frame_id: u64,
+    yield_continuation: u32,
+    caller_is_construct: u8,
+    suspend_kind: u8,
+    this_value: u64,
+    passed_argument_count: u32,
+    caller_return_pc: u32,
+    caller_dst_raw: u32,
+    slot_count: u32,
+    argument_count: u32,
+    returns_to_native_caller: u8,
+    runs_jit_code: u8,
+    caller_is_derived_construct: u8,
+    returns_promise_to_caller: u8,
+    new_target: u64,
+}
+
+const FRAME_HEADER_WORDS: usize = size_of::<FakeFrameHeader>() / 8;
+
+/// The address of a slot of the fake frame at `frame`.
+fn frame_slot(frame: *mut FakeFrameHeader, index: u32) -> *mut u64 {
+    frame.wrapping_add(1).cast::<u64>().wrapping_add(index as usize)
+}
+
+/// The words of a fake frame: its header, then its slots.
+#[derive(Clone)]
+struct FakeFrame(Vec<u64>);
+
+impl FakeFrame {
+    fn new(slot_count: usize) -> Self {
+        Self(vec![0; FRAME_HEADER_WORDS + slot_count])
+    }
+
+    /// A copy of the frame at `frame`.
+    ///
+    /// # Safety
+    ///
+    /// `frame` must be a fake frame with its slot count in the header.
+    unsafe fn copy_of(frame: *const FakeFrameHeader) -> Self {
+        // SAFETY: The caller keeps the contract.
+        unsafe {
+            let words = FRAME_HEADER_WORDS + (*frame).slot_count as usize;
+            Self(ak::slice_from_raw_parts(frame.cast::<u64>(), words).to_vec())
+        }
+    }
+
+    fn address(&self) -> u64 {
+        self.0.as_ptr() as u64
+    }
+
+    fn slots(&self) -> &[u64] {
+        &self.0[FRAME_HEADER_WORDS..]
+    }
+
+    fn slots_mut(&mut self) -> &mut [u64] {
+        &mut self.0[FRAME_HEADER_WORDS..]
+    }
+}
+
+impl Deref for FakeFrame {
+    type Target = FakeFrameHeader;
+
+    fn deref(&self) -> &FakeFrameHeader {
+        // SAFETY: The words start with a header, whose fields take any bits.
+        unsafe { &*self.0.as_ptr().cast() }
+    }
+}
+
+impl DerefMut for FakeFrame {
+    fn deref_mut(&mut self) -> &mut FakeFrameHeader {
+        // SAFETY: The words start with a header, whose fields take any bits.
+        unsafe { &mut *self.0.as_mut_ptr().cast() }
+    }
+}
 
 /// Storage for a cell allocated by the generated code.
 #[cfg(target_arch = "x86_64")]
@@ -141,29 +253,21 @@ struct TestState {
     direct: direct_calls::DirectCallState,
 }
 
-/// Where the fake VM keeps its pointer to the `TestState`.
-const VM_TEST_STATE_WORD: usize = 2;
-
-fn test_state<'a>(vm: *mut u64) -> &'a RefCell<TestState> {
+fn test_state<'a>(vm: *mut FakeVm) -> &'a RefCell<TestState> {
     // SAFETY: The fake VM of a running test points at its machine's state.
-    unsafe { &*(*vm.add(VM_TEST_STATE_WORD) as *const RefCell<TestState>) }
+    unsafe { &*((*vm).test_state as *const RefCell<TestState>) }
 }
-
-/// The header word of a fake frame with its executable.
-const FRAME_EXECUTABLE_WORD: usize = 4;
-/// The header word of a fake frame with its caller frame.
-const FRAME_CALLER_WORD: usize = 5;
 
 /// The snapshot index of the running frame's executable: the one whose cell
 /// it runs, or the compiled one.
-fn running_executable(vm: *mut u64) -> usize {
+fn running_executable(vm: *mut FakeVm) -> usize {
     // SAFETY: The fake VM's running frame is a live fake frame.
-    let executable = unsafe { *(*vm as *const u64).add(FRAME_EXECUTABLE_WORD) };
+    let executable = unsafe { (*((*vm).running_frame as *const FakeFrameHeader)).executable };
     let state = test_state(vm).borrow();
     state.cells.iter().position(|cell| *cell == executable).unwrap_or(0)
 }
 
-fn continuation_after(vm: *mut u64, pc: u32) -> i64 {
+fn continuation_after(vm: *mut FakeVm, pc: u32) -> i64 {
     let state = test_state(vm).borrow();
     if let Some((fail_pc, control)) = state.fail
         && fail_pc == pc
@@ -176,7 +280,7 @@ fn continuation_after(vm: *mut u64, pc: u32) -> i64 {
     (CONTINUATION_BIT | u64::from(next_pc)) as i64
 }
 
-fn decoded(vm: *mut u64, pc: u32) -> Instruction<'static> {
+fn decoded(vm: *mut FakeVm, pc: u32) -> Instruction<'static> {
     decode_instruction(
         &test_state(vm).borrow().bytecodes[running_executable(vm)],
         pc,
@@ -239,7 +343,7 @@ struct SlowPathResult {
 }
 
 #[jit_abi]
-extern "C" fn add_values(vm: *mut u64, pc: u32, dst: *mut u64, lhs: u64, rhs: u64, length: u32) -> i64 {
+extern "C" fn add_values(vm: *mut FakeVm, pc: u32, dst: *mut u64, lhs: u64, rhs: u64, length: u32) -> i64 {
     let next_pc = decode_instruction(
         &test_state(vm).borrow().bytecodes[running_executable(vm)],
         pc,
@@ -257,7 +361,7 @@ extern "C" fn add_values(vm: *mut u64, pc: u32, dst: *mut u64, lhs: u64, rhs: u6
 }
 
 #[jit_abi]
-extern "C" fn jump_less_than(vm: *mut u64, pc: u32, lhs: u64, rhs: u64, if_true: u32, if_false: u32) -> i64 {
+extern "C" fn jump_less_than(vm: *mut FakeVm, pc: u32, lhs: u64, rhs: u64, if_true: u32, if_false: u32) -> i64 {
     if let Some((fail_pc, control)) = test_state(vm).borrow().fail
         && fail_pc == pc
     {
@@ -301,7 +405,7 @@ unsafe fn scalar_or_record_input(instruction: *const u8, record: *const u64, ind
 /// doubles its input. With records, `value` is the record, which has the
 /// destination and then the input.
 #[jit_abi]
-extern "C" fn to_int32(vm: *mut u64, pc: u32, instruction: *const u8, value: u64) -> SlowPathResult {
+extern "C" fn to_int32(vm: *mut FakeVm, pc: u32, instruction: *const u8, value: u64) -> SlowPathResult {
     // SAFETY: Compiled code passes a pointer to the instruction in the snapshot's bytecode.
     let opcode = unsafe { *instruction };
     assert!(opcode == OpCode::ToInt32 as u8 || opcode == OpCode::ToLength as u8);
@@ -321,7 +425,7 @@ extern "C" fn to_int32(vm: *mut u64, pc: u32, instruction: *const u8, value: u64
 
 /// A fake `Increment` slow path (scalar inputs, outputs in the record).
 #[jit_abi]
-extern "C" fn increment(vm: *mut u64, pc: u32, instruction: *const u8, outputs: *mut u64, dst: u64) -> i64 {
+extern "C" fn increment(vm: *mut FakeVm, pc: u32, instruction: *const u8, outputs: *mut u64, dst: u64) -> i64 {
     // SAFETY: See `to_int32`; `outputs` is the record in the JIT frame.
     unsafe {
         assert_eq!(*instruction, OpCode::Increment as u8);
@@ -335,7 +439,7 @@ extern "C" fn increment(vm: *mut u64, pc: u32, instruction: *const u8, outputs: 
 /// that adds its operands.
 #[jit_abi]
 extern "C" fn concat_string(
-    vm: *mut u64,
+    vm: *mut FakeVm,
     pc: u32,
     instruction: *const u8,
     outputs: *mut u64,
@@ -354,7 +458,7 @@ extern "C" fn concat_string(
 
 /// A fake `NewArray` slow path (record convention) that sums its elements.
 #[jit_abi]
-extern "C" fn new_array(vm: *mut u64, pc: u32, instruction: *const u8, values: *mut u64) -> i64 {
+extern "C" fn new_array(vm: *mut FakeVm, pc: u32, instruction: *const u8, values: *mut u64) -> i64 {
     let Instruction::NewArray { elements, .. } = decoded(vm, pc) else {
         panic!("not a NewArray");
     };
@@ -369,7 +473,7 @@ extern "C" fn new_array(vm: *mut u64, pc: u32, instruction: *const u8, values: *
 
 /// A fake `libjs_jit_call` that "calls" an int32 callee by adding the arguments to it.
 #[jit_abi]
-extern "C" fn jit_call(vm: *mut u64, frame: *mut u64, pc: u32) -> i64 {
+extern "C" fn jit_call(vm: *mut FakeVm, frame: *mut FakeFrameHeader, pc: u32) -> i64 {
     let Instruction::Call {
         dst, callee, arguments, ..
     } = decoded(vm, pc)
@@ -377,14 +481,14 @@ extern "C" fn jit_call(vm: *mut u64, frame: *mut u64, pc: u32) -> i64 {
         panic!("not a Call");
     };
     test_state(vm).borrow_mut().generic_calls += 1;
-    let slot = |operand: Operand| FRAME_HEADER_WORDS + operand.raw() as usize;
+    let slot = |operand: Operand| frame_slot(frame, operand.raw());
     // SAFETY: The frame is the fake frame of the running test.
     unsafe {
-        let mut result = int(*frame.add(slot(callee)));
+        let mut result = int(*slot(callee));
         for &argument in arguments {
-            result = result.wrapping_add(int(*frame.add(slot(argument))));
+            result = result.wrapping_add(int(*slot(argument)));
         }
-        *frame.add(slot(dst)) = value::int32(result);
+        *slot(dst) = value::int32(result);
         if let Some((address, value)) = test_state(vm).borrow().call_writes {
             *address = value;
         }
@@ -402,7 +506,7 @@ fn fake_arguments_object(mapped: bool) -> u64 {
 
 /// A fake `libjs_jit_create_arguments`.
 #[jit_abi]
-extern "C" fn create_arguments(vm: *mut u64, _frame: *mut u64, mapped: u32) -> u64 {
+extern "C" fn create_arguments(vm: *mut FakeVm, _frame: *mut FakeFrameHeader, mapped: u32) -> u64 {
     test_state(vm).borrow_mut().arguments_created += 1;
     fake_arguments_object(mapped != 0)
 }
@@ -410,20 +514,20 @@ extern "C" fn create_arguments(vm: *mut u64, _frame: *mut u64, mapped: u32) -> u
 /// A fake `libjs_jit_call_forwarding_arguments` that "calls" its function, an
 /// int32, by adding the frame's passed arguments to it.
 #[jit_abi]
-extern "C" fn call_forwarding_arguments(vm: *mut u64, frame: *mut u64, pc: u32) -> i64 {
+extern "C" fn call_forwarding_arguments(vm: *mut FakeVm, frame: *mut FakeFrameHeader, pc: u32) -> i64 {
     let Instruction::Call { dst, this_value, .. } = decoded(vm, pc) else {
         panic!("not a Call");
     };
     let layout = test_state(vm).borrow().layouts[0];
-    let slot = |index: u32| FRAME_HEADER_WORDS + index as usize;
+    let slot = |index: u32| frame_slot(frame, index);
     // SAFETY: The frame is the fake frame of the running test.
     unsafe {
-        let passed = *frame.cast::<u8>().add(136).cast::<u32>();
-        let mut result = int(*frame.add(slot(this_value.raw())));
+        let passed = (*frame).passed_argument_count;
+        let mut result = int(*slot(this_value.raw()));
         for index in 0..passed {
-            result = result.wrapping_add(int(*frame.add(slot(layout.arguments_base() + index))));
+            result = result.wrapping_add(int(*slot(layout.arguments_base() + index)));
         }
-        *frame.add(slot(dst.raw())) = value::int32(result);
+        *slot(dst.raw()) = value::int32(result);
     }
     continuation_after(vm, pc)
 }
@@ -449,7 +553,7 @@ extern "C" fn strictly_equals(lhs: u64, rhs: u64) -> u64 {
 /// A fake `libjs_jit_exit` that writes the exit's values into the frame,
 /// like the runtime does. Leaves neither count as exits nor move the pc.
 #[jit_abi]
-extern "C" fn jit_exit(vm: *mut u64, frame: *mut u64, exit_index: u32, dump: *const u64) {
+extern "C" fn jit_exit(vm: *mut FakeVm, frame: *mut FakeFrameHeader, exit_index: u32, dump: *const u64) {
     let kind = {
         let state = test_state(vm).borrow();
         Artifact::new(&state.tables, &state.layout).site(exit_index).kind()
@@ -471,7 +575,7 @@ extern "C" fn jit_exit(vm: *mut u64, frame: *mut u64, exit_index: u32, dump: *co
 /// Like the runtime's Header translation, pushes the frames of the inlined
 /// calls of a publish site on the fake interpreter stack, linked to their
 /// callers, uninitialized, with their pc.
-fn publish_frames(vm: *mut u64, exit_index: u32) {
+fn publish_frames(vm: *mut FakeVm, exit_index: u32) {
     let (tables, tables_layout, layouts, cells) = {
         let state = test_state(vm).borrow();
         (
@@ -488,14 +592,14 @@ fn publish_frames(vm: *mut u64, exit_index: u32) {
         let layout = layouts[frame_state.executable() as usize];
         // SAFETY: The fake VM and interpreter stack of the running test are alive.
         unsafe {
-            let frame = *vm.add(3) as *mut u64;
-            *frame.add(FRAME_CALLER_WORD) = *vm;
-            *frame.cast::<u32>() = frame_state.pc();
-            *frame.add(3) &= !0xff;
-            *frame.add(FRAME_EXECUTABLE_WORD) = cells[frame_state.executable() as usize];
-            *vm = frame as u64;
-            *vm.add(3) =
-                frame.add(FRAME_HEADER_WORDS + (layout.arguments_base() + layout.number_of_arguments) as usize) as u64;
+            let frame = (*vm).interpreter_stack_top as *mut FakeFrameHeader;
+            (*frame).caller_frame = (*vm).running_frame;
+            (*frame).program_counter = frame_state.pc();
+            (*frame).frame_initialized = 0;
+            (*frame).executable = cells[frame_state.executable() as usize];
+            (*vm).running_frame = frame as u64;
+            (*vm).interpreter_stack_top =
+                frame_slot(frame, layout.arguments_base() + layout.number_of_arguments) as u64;
         }
     }
 }
@@ -506,7 +610,13 @@ enum Leaving {
     Yes,
 }
 
-fn write_frame_states(vm: *mut u64, frame: *mut u64, exit_index: u32, dump: *const u64, leaving: Leaving) {
+fn write_frame_states(
+    vm: *mut FakeVm,
+    frame: *mut FakeFrameHeader,
+    exit_index: u32,
+    dump: *const u64,
+    leaving: Leaving,
+) {
     let (tables, tables_layout, heap_region_offset_mask) = {
         let state = test_state(vm).borrow();
         (state.tables.clone(), state.layout, state.heap_region_offset_mask)
@@ -556,7 +666,7 @@ fn write_frame_states(vm: *mut u64, frame: *mut u64, exit_index: u32, dump: *con
                                 }
                             }
                             // NB: Exit stubs pass the compiled function's frame.
-                            ValueLocation::Frame(slot) => *frame.add(FRAME_HEADER_WORDS + slot as usize),
+                            ValueLocation::Frame(slot) => *frame_slot(frame, slot),
                             ValueLocation::ArgumentsObject { mapped } => fake_arguments_object(mapped),
                             ValueLocation::VirtualObject(_) => unreachable!("tests make no virtual objects"),
                         };
@@ -572,22 +682,22 @@ fn write_frame_states(vm: *mut u64, frame: *mut u64, exit_index: u32, dump: *con
     // SAFETY: `frame` is the fake frame of the running test.
     unsafe {
         // NB: Like the runtime, initialize frames compiled code did not.
-        if *frame.add(3) & 0xff == 0 {
+        if (*frame).frame_initialized == 0 {
             let state = test_state(vm).borrow();
             let layout = state.layouts[0];
             for index in crate::bytecode::RESERVED_REGISTER_COUNT..layout.registers_and_locals_count {
-                *frame.add(FRAME_HEADER_WORDS + index as usize) = value::EMPTY;
+                *frame_slot(frame, index) = value::EMPTY;
             }
             for (index, constant) in state.constants[0].iter().enumerate() {
-                *frame.add(FRAME_HEADER_WORDS + layout.constants_base() as usize + index) = *constant;
+                *frame_slot(frame, layout.constants_base() + index as u32) = *constant;
             }
-            *frame.add(3) |= 1;
+            (*frame).frame_initialized = 1;
         }
         for (slot, value) in values {
-            *frame.add(FRAME_HEADER_WORDS + slot as usize) = value;
+            *frame_slot(frame, slot) = value;
         }
         if leaving == Leaving::No {
-            *frame.cast::<u32>() = pc;
+            (*frame).program_counter = pc;
         }
     }
     if leaving == Leaving::No {
@@ -602,17 +712,17 @@ fn write_frame_states(vm: *mut u64, frame: *mut u64, exit_index: u32, dump: *con
     // SAFETY: The fake frames of the running test are alive.
     unsafe {
         let mut pushed_frames = Vec::new();
-        let mut running = *vm as *mut u64;
+        let mut running = (*vm).running_frame as *mut FakeFrameHeader;
         while !running.is_null() && running != frame {
             pushed_frames.push(running);
-            running = *running.add(FRAME_CALLER_WORD) as *mut u64;
+            running = (*running).caller_frame as *mut FakeFrameHeader;
         }
         let pushed = pushed_frames.len().min(frames.len() - 1);
         for index in 0..pushed {
             let pushed_frame = pushed_frames[pushed_frames.len() - 1 - index];
             let (_, _, _, values) = &frames[frames.len() - 2 - index];
             for (slot, value) in values {
-                *pushed_frame.add(FRAME_HEADER_WORDS + *slot as usize) = *value;
+                *frame_slot(pushed_frame, *slot) = *value;
             }
         }
     }
@@ -905,8 +1015,8 @@ const EXIT_INTERPRETER: u64 = JitStatus::ExitInterpreter as u64;
 /// A fake VM, frame and executable for running compiled code.
 struct Machine {
     state: Box<RefCell<TestState>>,
-    vm: Vec<u64>,
-    frame: Vec<u64>,
+    vm: FakeVm,
+    frame: FakeFrame,
     executable: Vec<u64>,
     /// The fake interpreter stack, for the frames compiled code pushes.
     interpreter_stack: Vec<u64>,
@@ -918,31 +1028,30 @@ impl Machine {
         let slot_count = (layout.arguments_base() + layout.number_of_arguments) as usize;
         let mut machine = Self {
             state: Box::default(),
-            vm: vec![0; VM_WORDS],
-            frame: vec![0; FRAME_HEADER_WORDS + slot_count],
+            vm: FakeVm::default(),
+            frame: FakeFrame::new(slot_count),
             executable: vec![0],
             interpreter_stack: vec![0xdead_beef_dead_beef; 1024],
             layout,
         };
-        machine.frame[4] = machine.executable.as_ptr() as u64;
+        machine.frame.executable = machine.executable.as_ptr() as u64;
         for (index, argument) in arguments.iter().enumerate() {
             let slot = layout.arguments_base() as usize + index;
-            machine.frame[FRAME_HEADER_WORDS + slot] = *argument;
+            machine.frame.slots_mut()[slot] = *argument;
         }
-        machine.vm[0] = machine.frame.as_ptr() as u64;
-        machine.vm[3] = machine.interpreter_stack.as_ptr() as u64;
-        machine.vm[4] = machine.vm[3] + 8 * machine.interpreter_stack.len() as u64;
-        machine.vm[VM_TEST_STATE_WORD] = std::ptr::from_ref::<RefCell<TestState>>(&machine.state) as u64;
+        machine.vm.running_frame = machine.frame.address();
+        machine.vm.use_interpreter_stack(&mut machine.interpreter_stack);
+        machine.vm.test_state = std::ptr::from_ref::<RefCell<TestState>>(&machine.state) as u64;
         machine
     }
 
     fn slot(&self, operand: Operand) -> u64 {
-        self.frame[FRAME_HEADER_WORDS + operand.raw() as usize]
+        self.frame.slots()[operand.raw() as usize]
     }
 
     #[cfg(target_arch = "x86_64")]
     fn program_counter(&self) -> u32 {
-        self.frame[0] as u32
+        self.frame.program_counter
     }
 
     #[cfg(target_arch = "x86_64")]
@@ -986,13 +1095,13 @@ impl Machine {
         let trampoline = crate::asm::executable_code::ExecutableCode::new(
             &generate_entry_trampoline::<crate::asm::MacroAssembler>().expect("the trampoline assembles"),
         );
-        type Trampoline = extern "sysv64" fn(*mut u64, *mut u64, u64) -> JitResult;
+        type Trampoline = extern "sysv64" fn(*mut FakeVm, *mut FakeFrameHeader, u64) -> JitResult;
         // SAFETY: The trampoline implements `Trampoline`, and compiled code
         // implements the JIT entry ABI.
         let enter: Trampoline = unsafe { trampoline.function() };
         enter(
-            self.vm.as_mut_ptr(),
-            self.frame.as_mut_ptr(),
+            &raw mut self.vm,
+            &raw mut *self.frame,
             code.address() + u64::from(offset),
         )
     }
@@ -1148,7 +1257,7 @@ mod execution {
         assert_eq!(machine.slot(l(1)), value::EMPTY);
         assert_eq!(machine.slot(c(0)), value::int32(0));
         assert_eq!(machine.slot(c(1)), value::int32(10));
-        assert_eq!(machine.frame[3] & 0xff, 1, "frame_initialized");
+        assert_eq!(machine.frame.frame_initialized, 1, "frame_initialized");
         assert_eq!(machine.program_counter(), program.offsets[2]);
     }
 
@@ -1273,14 +1382,14 @@ mod execution {
             // The interpreter ran Enter and five iterations of the loop.
             let mut machine = Machine::new(test_layout(), &[value::int32(10)]);
             for (index, constant) in snapshot[snapshot.executables[0].constants].iter().enumerate() {
-                machine.frame[FRAME_HEADER_WORDS + c(index as u32).raw() as usize] = *constant;
+                machine.frame.slots_mut()[c(index as u32).raw() as usize] = *constant;
             }
             for index in crate::bytecode::RESERVED_REGISTER_COUNT..test_layout().registers_and_locals_count {
-                machine.frame[FRAME_HEADER_WORDS + index as usize] = value::EMPTY;
+                machine.frame.slots_mut()[index as usize] = value::EMPTY;
             }
-            machine.frame[3] = 1;
-            machine.frame[FRAME_HEADER_WORDS + l(0).raw() as usize] = value::int32(10);
-            machine.frame[FRAME_HEADER_WORDS + r(5).raw() as usize] = value::int32(5);
+            machine.frame.frame_initialized = 1;
+            machine.frame.slots_mut()[l(0).raw() as usize] = value::int32(10);
+            machine.frame.slots_mut()[r(5).raw() as usize] = value::int32(5);
             let result = machine.run_at(&snapshot, &compiled, offset);
             assert_eq!(result, returned(value::int32(45)));
         }
@@ -1327,15 +1436,15 @@ mod execution {
         // The interpreter ran five iterations.
         let mut machine = Machine::new(test_layout(), &[value::int32(10)]);
         for (index, constant) in snapshot[snapshot.executables[0].constants].iter().enumerate() {
-            machine.frame[FRAME_HEADER_WORDS + c(index as u32).raw() as usize] = *constant;
+            machine.frame.slots_mut()[c(index as u32).raw() as usize] = *constant;
         }
         for index in crate::bytecode::RESERVED_REGISTER_COUNT..test_layout().registers_and_locals_count {
-            machine.frame[FRAME_HEADER_WORDS + index as usize] = value::EMPTY;
+            machine.frame.slots_mut()[index as usize] = value::EMPTY;
         }
-        machine.frame[3] = 1;
-        machine.frame[FRAME_HEADER_WORDS + l(0).raw() as usize] = value::int32(10);
-        machine.frame[FRAME_HEADER_WORDS + l(1).raw() as usize] = value::int32(10);
-        machine.frame[FRAME_HEADER_WORDS + r(5).raw() as usize] = value::int32(5);
+        machine.frame.frame_initialized = 1;
+        machine.frame.slots_mut()[l(0).raw() as usize] = value::int32(10);
+        machine.frame.slots_mut()[l(1).raw() as usize] = value::int32(10);
+        machine.frame.slots_mut()[r(5).raw() as usize] = value::int32(5);
         let result = machine.run_at(&snapshot, &compiled, offset);
         assert_eq!(result, returned(value::int32(45)));
     }
@@ -1433,15 +1542,15 @@ mod execution {
         // The interpreter ran five iterations of the inner loop.
         let mut machine = Machine::new(test_layout(), &[value::int32(10)]);
         for (index, constant) in snapshot[snapshot.executables[0].constants].iter().enumerate() {
-            machine.frame[FRAME_HEADER_WORDS + c(index as u32).raw() as usize] = *constant;
+            machine.frame.slots_mut()[c(index as u32).raw() as usize] = *constant;
         }
         for index in crate::bytecode::RESERVED_REGISTER_COUNT..test_layout().registers_and_locals_count {
-            machine.frame[FRAME_HEADER_WORDS + index as usize] = value::EMPTY;
+            machine.frame.slots_mut()[index as usize] = value::EMPTY;
         }
-        machine.frame[3] = 1;
-        machine.frame[FRAME_HEADER_WORDS + l(0).raw() as usize] = value::int32(10);
-        machine.frame[FRAME_HEADER_WORDS + r(5).raw() as usize] = value::int32(5);
-        machine.frame[FRAME_HEADER_WORDS + r(6).raw() as usize] = value::int32(0);
+        machine.frame.frame_initialized = 1;
+        machine.frame.slots_mut()[l(0).raw() as usize] = value::int32(10);
+        machine.frame.slots_mut()[r(5).raw() as usize] = value::int32(5);
+        machine.frame.slots_mut()[r(6).raw() as usize] = value::int32(0);
         // The inner loop finishes, and exits where it ends.
         let result = machine.run_at(&snapshot, &compiled, offset);
         assert_eq!(result.status, RESUME);
@@ -1745,12 +1854,15 @@ mod execution {
                 fake_heap::use_in(&mut snapshot.runtime);
             });
             let mut machine = Machine::new(test_layout(), &[argument]);
-            machine.frame[1] = lexical_environment.as_ptr() as u64;
-            machine.frame[2] = private_environment.as_ptr() as u64;
+            machine.frame.lexical_environment = lexical_environment.as_ptr() as u64;
+            machine.frame.private_environment = private_environment.as_ptr() as u64;
             let result = machine.run(&snapshot, &compiled);
             assert_eq!(result, returned(expected));
-            assert_eq!(machine.frame[2], outer_private_environment.as_ptr() as u64);
-            assert_eq!(machine.frame[1], lexical_environment.as_ptr() as u64);
+            assert_eq!(
+                machine.frame.private_environment,
+                outer_private_environment.as_ptr() as u64
+            );
+            assert_eq!(machine.frame.lexical_environment, lexical_environment.as_ptr() as u64);
         }
     }
 
@@ -1895,8 +2007,8 @@ mod execution {
         heap: &mut ReferenceHeap,
     ) -> ReferenceEnd {
         let layout = machine.layout;
-        let mut slots = machine.frame[FRAME_HEADER_WORDS..].to_vec();
-        let mut environment = machine.frame[1];
+        let mut slots = machine.frame.slots().to_vec();
+        let mut environment = machine.frame.lexical_environment;
         let mask = (1u64 << 48) - 1;
         for _ in 0..5000 {
             if never_ran.contains(&pc) {
@@ -2044,7 +2156,7 @@ mod execution {
 
             let mut machine = Machine::new(layout, &arguments);
             let environment = [0u64; 2];
-            machine.frame[1] = environment.as_ptr() as u64;
+            machine.frame.lexical_environment = environment.as_ptr() as u64;
             let expected = run_reference(
                 &program,
                 &machine,
@@ -2165,7 +2277,7 @@ mod execution {
             });
             let mut machine = Machine::new(layout, &arguments);
             let environment = [0u64; 2];
-            machine.frame[1] = environment.as_ptr() as u64;
+            machine.frame.lexical_environment = environment.as_ptr() as u64;
             let mut heap = ReferenceHeap {
                 objects: (0..3)
                     .map(|index| (objects[index].as_ptr() as u64, shape(index), storages[index].clone()))
@@ -2310,15 +2422,15 @@ mod execution {
     fn stack_overflow_at_entry_resumes_in_the_interpreter() {
         let program = assemble(|_| vec![Instruction::Enter, Instruction::Return { value: a(0) }]);
         let (result, machine) = run_with(&program, test_layout(), &[value::int32(1)], &[], |machine| {
-            machine.vm[1] = u64::MAX - 1;
+            machine.vm.native_stack_limit = u64::MAX - 1;
             // NB: The code has to make the frame the running one before it resumes in the interpreter.
-            machine.vm[0] = 0;
+            machine.vm.running_frame = 0;
         });
         assert_eq!(result.status, RESUME);
-        assert_eq!(machine.frame[3], 0, "the frame was not initialized");
+        assert_eq!(machine.frame.frame_initialized, 0, "the frame was not initialized");
         assert_eq!(
-            machine.vm[0],
-            machine.frame.as_ptr() as u64,
+            machine.vm.running_frame,
+            machine.frame.address(),
             "the frame is the running one"
         );
     }
@@ -3227,7 +3339,7 @@ mod inlining {
 
     /// A fake function object: environment, private environment and script
     /// or module.
-    const FUNCTION_WORDS: [u64; 4] = [0xe0, 0xe1, 0x50, 0x51];
+    const FUNCTION_WORDS: [u64; 4] = [0xe000, 0xe100, 0x50, 0x51];
 
     fn boxed(function: &[u64]) -> u64 {
         (u64::from(value::OBJECT_TAG) << 48) | function.as_ptr() as u64
@@ -3309,15 +3421,18 @@ mod inlining {
         // the caller like an interpreter inline call and uninitialized, and
         // popped it again.
         assert!(!compiled.artifact().sites().any(|site| site.kind() == SiteKind::Publish));
-        assert_eq!(machine.vm[0], machine.frame.as_ptr() as u64);
-        assert_eq!(machine.vm[3], machine.interpreter_stack.as_ptr() as u64);
-        let pushed = &machine.interpreter_stack;
-        assert_eq!(pushed[FRAME_CALLER_WORD], machine.frame.as_ptr() as u64);
-        assert_eq!(pushed[3] & 0xff, 0, "uninitialized");
+        assert_eq!(machine.vm.running_frame, machine.frame.address());
+        assert_eq!(
+            machine.vm.interpreter_stack_top,
+            machine.interpreter_stack.as_ptr() as u64
+        );
+        let pushed = FakeFrame(machine.interpreter_stack);
+        assert_eq!(pushed.caller_frame, machine.frame.address());
+        assert_eq!(pushed.frame_initialized, 0, "uninitialized");
         // Its operands were values: compiled code wrote only the reserved
         // registers and the live arguments, which the garbage collector
         // visits.
-        let slots = &pushed[FRAME_HEADER_WORDS..];
+        let slots = pushed.slots();
         assert_eq!(slots[..5], [value::EMPTY; 5]);
         assert_eq!(slots[l(0).raw() as usize], 0xdead_beef_dead_beef);
     }
@@ -3353,8 +3468,7 @@ mod inlining {
         assert_eq!(result.status, RETURNED);
         assert_eq!(slot(&machine, l(1)), 0xdead_beef_dead_beef);
         assert_eq!(
-            machine.frame[3] & 0xff,
-            0,
+            machine.frame.frame_initialized, 0,
             "the compiled function's frame stays uninitialized"
         );
         // Not continuing, the interpreter finds every frame complete.
@@ -3403,7 +3517,10 @@ mod inlining {
             |_| {},
         );
         assert_eq!(result, returned(value::int32(25)));
-        assert_eq!(machine.vm[3], machine.interpreter_stack.as_ptr() as u64);
+        assert_eq!(
+            machine.vm.interpreter_stack_top,
+            machine.interpreter_stack.as_ptr() as u64
+        );
         assert!(!compiled.artifact().sites().any(|site| site.kind() == SiteKind::Publish));
 
         // The slow path of an Add of undefined runs in the callee's frame,
@@ -3417,8 +3534,11 @@ mod inlining {
         let (result, machine, compiled) = run_inlined(&caller(), &callee, |function| function, set_undefined, |_| {});
         assert_eq!(result, returned(value::int32(int(value::UNDEFINED).wrapping_add(20))));
         assert!(machine.state.borrow().exits_taken.is_empty());
-        assert_eq!(machine.vm[0], machine.frame.as_ptr() as u64);
-        assert_eq!(machine.vm[3], machine.interpreter_stack.as_ptr() as u64);
+        assert_eq!(machine.vm.running_frame, machine.frame.address());
+        assert_eq!(
+            machine.vm.interpreter_stack_top,
+            machine.interpreter_stack.as_ptr() as u64
+        );
         // NB: Compiled code publishes the frames, not the runtime.
         assert!(!compiled.artifact().sites().any(|site| site.kind() == SiteKind::Publish));
 
@@ -3434,13 +3554,10 @@ mod inlining {
         );
         assert_eq!(result.status, RESUME);
         assert!(machine.state.borrow().exits_taken.is_empty());
-        let pushed = machine.interpreter_stack.as_ptr() as u64;
-        assert_eq!(machine.vm[0], pushed);
-        assert_eq!(machine.interpreter_stack[0] as u32, 0x40, "the callee's pc");
-        assert_eq!(
-            machine.interpreter_stack[FRAME_CALLER_WORD],
-            machine.frame.as_ptr() as u64
-        );
+        let pushed = FakeFrame(machine.interpreter_stack);
+        assert_eq!(machine.vm.running_frame, pushed.address());
+        assert_eq!(pushed.program_counter, 0x40, "the callee's pc");
+        assert_eq!(pushed.caller_frame, machine.frame.address());
     }
 
     #[test]
@@ -3481,7 +3598,7 @@ mod inlining {
         );
         assert!(values.contains(&(r(6).raw(), value::int32(10))));
         assert_eq!(
-            machine.vm[3],
+            machine.vm.interpreter_stack_top,
             machine.interpreter_stack.as_ptr() as u64,
             "exits leave materializing to the runtime"
         );
@@ -3495,12 +3612,12 @@ mod inlining {
             |function| function,
             |_| {},
             |machine| {
-                machine.vm[3] = 1000;
-                machine.vm[4] = 1010;
+                machine.vm.interpreter_stack_top = 1000;
+                machine.vm.interpreter_stack_limit = 1010;
             },
         );
         assert_eq!(result.status, RESUME);
-        assert_eq!(machine.frame[3] & 0xff, 0, "nothing ran");
+        assert_eq!(machine.frame.frame_initialized, 0, "nothing ran");
     }
 }
 
@@ -3567,8 +3684,7 @@ mod virtual_arguments {
         let program = program();
         let (snapshot, compiled) = compile_program(&program, layout(), &[]);
         let mut machine = Machine::new(layout(), &[value::int32(10), second, index]);
-        // The passed argument count (see `offsets()`).
-        machine.frame[17] = 2;
+        machine.frame.passed_argument_count = 2;
         if let Some(control) = fail {
             machine.state.borrow_mut().fail = Some((program.offsets[4], control));
         }
@@ -3582,7 +3698,7 @@ mod virtual_arguments {
         assert_eq!(result, returned(value::int32(2 + 20 + 2)));
         assert_eq!(machine.state.borrow().arguments_created, 0);
         // NB: Nothing here needed the frame initialized, let alone the object.
-        assert_eq!(machine.frame[3] & 0xff, 0, "frame_initialized");
+        assert_eq!(machine.frame.frame_initialized, 0, "frame_initialized");
         assert_ne!(
             machine.slot(l(0)),
             fake_arguments_object(false),
@@ -3642,7 +3758,7 @@ mod direct_calls {
     const GLOBAL_THIS: u64 = 0x6000;
     /// The fake function object: environment, private environment and two
     /// words of script or module.
-    const FUNCTION_WORDS: [u64; 4] = [0xe0, 0xe1, 0x50, 0x51];
+    const FUNCTION_WORDS: [u64; 4] = [0xe000, 0xe100, 0x50, 0x51];
 
     /// Words of a fake `Executable` (see `offsets()`), and the test state
     /// pointer.
@@ -3658,7 +3774,7 @@ mod direct_calls {
     #[derive(Default)]
     pub(super) struct DirectCallState {
         /// Every callee frame a fake callee entry saw, header and slots.
-        callee_frames: Vec<Vec<u64>>,
+        callee_frames: Vec<FakeFrame>,
         /// What fake callee entries return.
         callee_result: Option<(u64, u64)>,
         /// The status of every `finish_direct_call`.
@@ -3675,17 +3791,15 @@ mod direct_calls {
     /// compiled code, it publishes the frame (which direct calls do not)
     /// unless it returns.
     #[jit_abi]
-    extern "C" fn callee_entry(vm: *mut u64, frame: *mut u64) -> JitResult {
+    extern "C" fn callee_entry(vm: *mut FakeVm, frame: *mut FakeFrameHeader) -> JitResult {
         // SAFETY: The callee frame is on the fake interpreter stack, with its
         // slot count in the header.
         unsafe {
-            let slot_count = *frame.cast::<u8>().add(148).cast::<u32>() as usize;
-            let copy = ak::slice_from_raw_parts(frame, FRAME_HEADER_WORDS + slot_count).to_vec();
             let mut state = test_state(vm).borrow_mut();
-            state.direct.callee_frames.push(copy);
+            state.direct.callee_frames.push(FakeFrame::copy_of(frame));
             let (value, status) = state.direct.callee_result.expect("a callee result");
             if status != RETURNED {
-                *vm = frame as u64;
+                (*vm).running_frame = frame as u64;
             }
             JitResult { value, status }
         }
@@ -3695,11 +3809,16 @@ mod direct_calls {
     /// completion like the interpreter: it returns into the caller's
     /// destination and pops its frame.
     #[jit_abi]
-    pub(super) extern "C" fn finish_direct_call(vm: *mut u64, frame: *mut u64, pc: u32, status: u64) -> i64 {
+    pub(super) extern "C" fn finish_direct_call(
+        vm: *mut FakeVm,
+        frame: *mut FakeFrameHeader,
+        pc: u32,
+        status: u64,
+    ) -> i64 {
         // SAFETY: The fake VM and frames are live.
         unsafe {
-            *vm.add(3) = *vm;
-            *vm = frame as u64;
+            (*vm).interpreter_stack_top = (*vm).running_frame;
+            (*vm).running_frame = frame as u64;
             let Instruction::Call { dst, .. } = decoded(vm, pc) else {
                 panic!("not a Call");
             };
@@ -3708,7 +3827,7 @@ mod direct_calls {
                 state.direct.finishes.push(status);
                 state.direct.finish_result
             };
-            *frame.add(FRAME_HEADER_WORDS + dst.raw() as usize) = result;
+            *frame_slot(frame, dst.raw()) = result;
         }
         continuation_after(vm, pc)
     }
@@ -3851,9 +3970,7 @@ mod direct_calls {
     ) -> (JitResult, Machine, CompiledCode) {
         let (snapshot, compiled) = compile_caller(target);
         let mut machine = Machine::new(caller_layout(), arguments);
-        let stack = callee.interpreter_stack.as_mut_ptr() as u64;
-        machine.vm[3] = stack;
-        machine.vm[4] = stack + 8 * callee.interpreter_stack.len() as u64;
+        machine.vm.use_interpreter_stack(&mut callee.interpreter_stack);
         callee.executable[EXECUTABLE_TEST_STATE_WORD] = std::ptr::from_ref::<RefCell<TestState>>(&machine.state) as u64;
         prepare(&mut machine);
         let result = machine.run(&snapshot, &compiled);
@@ -3919,24 +4036,25 @@ mod direct_calls {
 
             let state = machine.state.borrow();
             let frame = &state.direct.callee_frames[0];
-            let word = |offset: usize| frame[offset / 8];
-            let half = |offset: usize| (frame[offset / 8] >> (8 * (offset % 8))) as u32;
-            let byte = |offset: usize| (frame[offset / 8] >> (8 * (offset % 8))) as u8;
-            assert_eq!(word(64), callee.function.as_ptr() as u64, "function");
-            assert_eq!(word(8), FUNCTION_WORDS[0], "lexical environment");
-            assert_eq!(word(104), 0, "no frame id yet");
-            assert_eq!(half(0), 0, "program counter");
-            assert_eq!((byte(116), byte(24)), (0, 0), "not a construct call, not initialized");
-            assert_eq!(word(120), value::EMPTY, "no this value");
-            assert_eq!(word(32), callee.executable.as_ptr() as u64);
-            assert_eq!(word(8 * FRAME_CALLER_WORD), machine.frame.as_ptr() as u64);
-            assert_eq!(half(136), 2, "passed argument count");
-            assert_eq!(half(140), program.offsets[2], "return pc");
-            assert_eq!(half(144), r(5).raw());
-            assert_eq!(half(148), 9 + 3, "slot count");
-            assert_eq!(half(152), 3, "argument count");
-            assert_eq!(byte(156), 1, "returns to a native caller");
-            let slots = &frame[FRAME_HEADER_WORDS..];
+            assert_eq!(frame.function, callee.function.as_ptr() as u64, "function");
+            assert_eq!(frame.lexical_environment, FUNCTION_WORDS[0], "lexical environment");
+            assert_eq!(frame.frame_id, 0, "no frame id yet");
+            assert_eq!(frame.program_counter, 0, "program counter");
+            assert_eq!(
+                (frame.caller_is_construct, frame.frame_initialized),
+                (0, 0),
+                "not a construct call, not initialized"
+            );
+            assert_eq!(frame.this_value, value::EMPTY, "no this value");
+            assert_eq!(frame.executable, callee.executable.as_ptr() as u64);
+            assert_eq!(frame.caller_frame, machine.frame.address());
+            assert_eq!(frame.passed_argument_count, 2, "passed argument count");
+            assert_eq!(frame.caller_return_pc, program.offsets[2], "return pc");
+            assert_eq!(frame.caller_dst_raw, r(5).raw());
+            assert_eq!(frame.slot_count, 9 + 3, "slot count");
+            assert_eq!(frame.argument_count, 3, "argument count");
+            assert_eq!(frame.returns_to_native_caller, 1, "returns to a native caller");
+            let slots = frame.slots();
             assert_eq!(slots[..5], [value::EMPTY; 5]);
             assert_eq!(slots[9..12], [value::int32(7), value::int32(10), value::UNDEFINED]);
 
@@ -3944,9 +4062,12 @@ mod direct_calls {
             // The result is the call's value, which only the return register
             // holds, and the caller is still at its call.
             assert_ne!(machine.slot(r(5)), value::int32(99));
-            assert_eq!(machine.vm[0], machine.frame.as_ptr() as u64);
-            assert_eq!(machine.vm[3], callee.interpreter_stack.as_ptr() as u64);
-            assert_eq!(machine.vm[VM_EXECUTION_GENERATION_WORD], 1);
+            assert_eq!(machine.vm.running_frame, machine.frame.address());
+            assert_eq!(
+                machine.vm.interpreter_stack_top,
+                callee.interpreter_stack.as_ptr() as u64
+            );
+            assert_eq!(machine.vm.execution_generation, 1);
             assert_eq!(machine.program_counter(), program.offsets[1]);
             assert!(state.direct.finishes.is_empty());
             assert_eq!(state.generic_calls, 0);
@@ -3967,15 +4088,15 @@ mod direct_calls {
                 let state = machine.state.borrow();
                 assert_eq!(state.direct.finishes, [status]);
                 assert_eq!(state.direct.callee_frames.len(), 1);
-                assert_eq!(machine.vm[0], machine.frame.as_ptr() as u64);
+                assert_eq!(machine.vm.running_frame, machine.frame.address());
             }
         }
 
         /// The call entry of executables without JIT code, like the
         /// runtime's: publishes the frame and has the interpreter run it.
-        extern "sysv64" fn not_compiled_call_entry(vm: *mut u64, frame: *mut u64) -> JitResult {
+        extern "sysv64" fn not_compiled_call_entry(vm: *mut FakeVm, frame: *mut FakeFrameHeader) -> JitResult {
             // SAFETY: The fake VM is live.
-            unsafe { *vm = frame as u64 };
+            unsafe { (*vm).running_frame = frame as u64 };
             JitResult {
                 value: 0,
                 status: RESUME,
@@ -4015,12 +4136,15 @@ mod direct_calls {
             let target = callee.target(true, false);
             let arguments = [callee.function_value(), value::int32(7), value::NULL];
             let (result, machine, _) = run_direct(&mut callee, target, &arguments, |machine| {
-                machine.vm[4] = machine.vm[3] + 64;
+                machine.vm.interpreter_stack_limit = machine.vm.interpreter_stack_top + 64;
             });
             assert_eq!(result.status, RESUME);
             let state = machine.state.borrow();
             assert_eq!((state.generic_calls, state.direct.callee_frames.len()), (0, 0));
-            assert_eq!(machine.vm[3], callee.interpreter_stack.as_ptr() as u64);
+            assert_eq!(
+                machine.vm.interpreter_stack_top,
+                callee.interpreter_stack.as_ptr() as u64
+            );
         }
 
         /// Where a test's local free cell is, if it has one.
@@ -4095,9 +4219,7 @@ mod direct_calls {
                     caller_layout(),
                     &[callee.function_value(), value::int32(7), value::TRUE],
                 );
-                let stack = callee.interpreter_stack.as_mut_ptr() as u64;
-                machine.vm[3] = stack;
-                machine.vm[4] = stack + 8 * callee.interpreter_stack.len() as u64;
+                machine.vm.use_interpreter_stack(&mut callee.interpreter_stack);
                 callee.executable[EXECUTABLE_TEST_STATE_WORD] =
                     std::ptr::from_ref::<RefCell<TestState>>(&machine.state) as u64;
                 machine.state.borrow_mut().direct.callee_result = Some((value::int32(99), RETURNED));
@@ -4111,7 +4233,7 @@ mod direct_calls {
                     heap,
                     block,
                     free_list,
-                    machine.vm[3] == stack,
+                    machine.vm.interpreter_stack_top == callee.interpreter_stack.as_ptr() as u64,
                 )
             };
 
@@ -4134,7 +4256,10 @@ mod direct_calls {
                 }
                 // The callee's lexical and variable environments, and its `this`.
                 let frame = &frames[0];
-                assert_eq!((frame[1], frame[12], frame[15]), (address, address, value::TRUE));
+                assert_eq!(
+                    (frame.lexical_environment, frame.variable_environment, frame.this_value),
+                    (address, address, value::TRUE)
+                );
                 assert!(popped);
             }
 
@@ -4172,11 +4297,8 @@ mod direct_calls {
                 match expected {
                     Some(expected) => {
                         let frame = &state.direct.callee_frames[0];
-                        assert_eq!(frame[120 / 8], expected);
-                        assert_eq!(
-                            frame[FRAME_HEADER_WORDS + crate::bytecode::THIS_VALUE_REGISTER as usize],
-                            expected
-                        );
+                        assert_eq!(frame.this_value, expected);
+                        assert_eq!(frame.slots()[crate::bytecode::THIS_VALUE_REGISTER as usize], expected);
                     }
                     None => assert_eq!(state.generic_calls, 1, "primitives are boxed by the generic call"),
                 }
@@ -4307,10 +4429,8 @@ mod direct_calls {
             compiled: &CompiledCode,
         ) -> (JitResult, Machine) {
             let mut machine = Machine::new(caller_layout(), arguments);
-            let stack = callee.callee.interpreter_stack.as_mut_ptr() as u64;
-            machine.vm[3] = stack;
-            machine.vm[4] = stack + 8 * callee.callee.interpreter_stack.len() as u64;
-            machine.vm[VM_CURRENT_REALM_WORD] = callee.realm;
+            machine.vm.use_interpreter_stack(&mut callee.callee.interpreter_stack);
+            machine.vm.current_realm = callee.realm;
             callee.callee.executable[EXECUTABLE_TEST_STATE_WORD] =
                 std::ptr::from_ref::<RefCell<TestState>>(&machine.state) as u64;
             machine.state.borrow_mut().direct.callee_result = Some((value::int32(99), RETURNED));
@@ -4329,34 +4449,38 @@ mod direct_calls {
             let state = machine.state.borrow();
             assert_eq!(state.generic_calls, 0);
             let frame = &state.direct.callee_frames[0];
-            let word = |offset: usize| frame[offset / 8];
-            let half = |offset: usize| (frame[offset / 8] >> (8 * (offset % 8))) as u32;
-            let byte = |offset: usize| (frame[offset / 8] >> (8 * (offset % 8))) as u8;
-            assert_eq!(word(64), callee.function.as_ptr() as u64, "function");
-            assert_eq!(word(8), environment(FUNCTION_WORDS[0]), "lexical environment");
-            assert_eq!(word(104), 0, "no frame id yet");
-            assert_eq!(word(120), value::EMPTY, "no this value");
-            assert_eq!(word(32), callee.callee.executable.as_ptr() as u64);
-            assert_eq!(word(8 * FRAME_CALLER_WORD), machine.frame.as_ptr() as u64);
-            assert_eq!(half(136), 2, "passed argument count");
-            assert_eq!(half(140), program.offsets[2], "return pc");
-            assert_eq!(half(144), r(5).raw());
-            assert_eq!(half(148), 9 + 4, "slot count");
-            assert_eq!(half(152), 4, "argument count");
+            assert_eq!(frame.function, callee.function.as_ptr() as u64, "function");
             assert_eq!(
-                (byte(24), byte(156)),
+                frame.lexical_environment,
+                environment(FUNCTION_WORDS[0]),
+                "lexical environment"
+            );
+            assert_eq!(frame.frame_id, 0, "no frame id yet");
+            assert_eq!(frame.this_value, value::EMPTY, "no this value");
+            assert_eq!(frame.executable, callee.callee.executable.as_ptr() as u64);
+            assert_eq!(frame.caller_frame, machine.frame.address());
+            assert_eq!(frame.passed_argument_count, 2, "passed argument count");
+            assert_eq!(frame.caller_return_pc, program.offsets[2], "return pc");
+            assert_eq!(frame.caller_dst_raw, r(5).raw());
+            assert_eq!(frame.slot_count, 9 + 4, "slot count");
+            assert_eq!(frame.argument_count, 4, "argument count");
+            assert_eq!(
+                (frame.frame_initialized, frame.returns_to_native_caller),
                 (0, 1),
                 "not initialized, returns to a native caller"
             );
-            let slots = &frame[FRAME_HEADER_WORDS..];
+            let slots = frame.slots();
             assert_eq!(slots[..5], [value::EMPTY; 5]);
             assert_eq!(
                 slots[9..13],
                 [value::int32(7), value::int32(10), value::UNDEFINED, value::UNDEFINED]
             );
             assert_eq!(machine.slot(r(5)), value::int32(99));
-            assert_eq!(machine.vm[0], machine.frame.as_ptr() as u64);
-            assert_eq!(machine.vm[3], callee.callee.interpreter_stack.as_ptr() as u64);
+            assert_eq!(machine.vm.running_frame, machine.frame.address());
+            assert_eq!(
+                machine.vm.interpreter_stack_top,
+                callee.callee.interpreter_stack.as_ptr() as u64
+            );
             let _ = (&callee.shape, &callee.shared_data);
         }
 
@@ -4378,11 +4502,8 @@ mod direct_calls {
                 match expected {
                     Some(expected) => {
                         let frame = &state.direct.callee_frames[0];
-                        assert_eq!(frame[120 / 8], expected);
-                        assert_eq!(
-                            frame[FRAME_HEADER_WORDS + crate::bytecode::THIS_VALUE_REGISTER as usize],
-                            expected
-                        );
+                        assert_eq!(frame.this_value, expected);
+                        assert_eq!(frame.slots()[crate::bytecode::THIS_VALUE_REGISTER as usize], expected);
                     }
                     None => assert_eq!(state.generic_calls, 1),
                 }
@@ -4438,7 +4559,7 @@ mod direct_calls {
         }
 
         /// A fake `libjs_jit_prepare_call_environment`.
-        extern "sysv64" fn prepare_call_environment(vm: *mut u64, function: u64, this_argument: u64) -> JitResult {
+        extern "sysv64" fn prepare_call_environment(vm: *mut FakeVm, function: u64, this_argument: u64) -> JitResult {
             let mut state = test_state(vm).borrow_mut();
             state.direct.prepared.push((function, this_argument));
             let (value, status) = state.direct.prepared_environment;
@@ -4463,10 +4584,8 @@ mod direct_calls {
                     }]);
                 });
                 let mut machine = Machine::new(caller_layout(), &arguments);
-                let stack = callee.callee.interpreter_stack.as_mut_ptr() as u64;
-                machine.vm[3] = stack;
-                machine.vm[4] = stack + 8 * callee.callee.interpreter_stack.len() as u64;
-                machine.vm[VM_CURRENT_REALM_WORD] = callee.realm;
+                machine.vm.use_interpreter_stack(&mut callee.callee.interpreter_stack);
+                machine.vm.current_realm = callee.realm;
                 callee.callee.executable[EXECUTABLE_TEST_STATE_WORD] =
                     std::ptr::from_ref::<RefCell<TestState>>(&machine.state) as u64;
                 {
@@ -4481,20 +4600,23 @@ mod direct_calls {
                     assert_eq!(result, returned(value::int32(99)));
                     let frame = &state.direct.callee_frames[0];
                     assert_eq!(
-                        (frame[8 / 8], frame[96 / 8]),
+                        (frame.lexical_environment, frame.variable_environment),
                         (ENVIRONMENT, ENVIRONMENT),
                         "environments"
                     );
-                    assert_eq!(frame[120 / 8], value::int32(5), "this");
+                    assert_eq!(frame.this_value, value::int32(5), "this");
                     assert_eq!(
-                        frame[FRAME_HEADER_WORDS + crate::bytecode::THIS_VALUE_REGISTER as usize],
+                        frame.slots()[crate::bytecode::THIS_VALUE_REGISTER as usize],
                         value::int32(5)
                     );
                     assert_eq!(state.generic_calls, 0);
                 } else {
                     assert_eq!((state.generic_calls, state.direct.callee_frames.len()), (1, 0));
                 }
-                assert_eq!(machine.vm[3], stack);
+                assert_eq!(
+                    machine.vm.interpreter_stack_top,
+                    callee.callee.interpreter_stack.as_ptr() as u64
+                );
             }
         }
 
@@ -4577,10 +4699,8 @@ mod direct_calls {
                     }]);
                 });
                 let mut machine = Machine::new(caller_layout(), &arguments);
-                let stack = callee.callee.interpreter_stack.as_mut_ptr() as u64;
-                machine.vm[3] = stack;
-                machine.vm[4] = stack + 8 * callee.callee.interpreter_stack.len() as u64;
-                machine.vm[VM_CURRENT_REALM_WORD] = callee.realm;
+                machine.vm.use_interpreter_stack(&mut callee.callee.interpreter_stack);
+                machine.vm.current_realm = callee.realm;
                 callee.callee.executable[EXECUTABLE_TEST_STATE_WORD] =
                     std::ptr::from_ref::<RefCell<TestState>>(&machine.state) as u64;
                 {
@@ -4615,8 +4735,12 @@ mod direct_calls {
                 assert!(!from_runtime);
                 let cell = block.cell();
                 let address = cell.as_ptr() as u64;
-                assert_eq!((frame[1], frame[12]), (address, address), "environments");
-                assert_eq!(frame[120 / 8], this, "this");
+                assert_eq!(
+                    (frame.lexical_environment, frame.variable_environment),
+                    (address, address),
+                    "environments"
+                );
+                assert_eq!(frame.this_value, this, "this");
                 assert_eq!(&cell[..2], &[0x1000, 0x1001]);
                 assert_eq!(cell[2], if in_cell { address + 48 } else { 0 });
                 if in_cell {
@@ -4641,8 +4765,12 @@ mod direct_calls {
             assert!(!from_runtime);
             let cell = block.cell();
             let address = cell.as_ptr() as u64;
-            assert_eq!((frame[1], frame[12]), (address, address), "environments");
-            assert_eq!(frame[120 / 8], value::int32(3), "this");
+            assert_eq!(
+                (frame.lexical_environment, frame.variable_environment),
+                (address, address),
+                "environments"
+            );
+            assert_eq!(frame.this_value, value::int32(3), "this");
             assert_eq!(&cell[..2], &[0x1000, 0x1001]);
             assert_eq!(cell[3] as u32, FUNCTION_WORDS[0] as u32, "compressed outer environment");
             assert_eq!(&cell[4..6], &[0x5a5a, 0x5a5a]);
@@ -4662,7 +4790,10 @@ mod direct_calls {
             ] {
                 let (_, frame, from_runtime, heap, _) = run(case);
                 assert!(from_runtime);
-                assert_eq!((frame[1], frame[120 / 8]), (0xe9e9_0000, value::int32(5)));
+                assert_eq!(
+                    (frame.lexical_environment, frame.this_value),
+                    (0xe9e9_0000, value::int32(5))
+                );
                 assert_eq!(heap[0], 100);
             }
         }
@@ -4704,9 +4835,9 @@ mod direct_calls {
             assert_eq!(result, returned(value::int32(99)));
             let state = machine.state.borrow();
             let frame = &state.direct.callee_frames[0];
-            assert_eq!(frame[120 / 8], value::int32(10));
-            assert_eq!(frame[136 / 8] as u32, 2);
-            assert_eq!(frame[FRAME_HEADER_WORDS + 9..FRAME_HEADER_WORDS + 11], elements[1..]);
+            assert_eq!(frame.this_value, value::int32(10));
+            assert_eq!(frame.passed_argument_count, 2);
+            assert_eq!(frame.slots()[9..11], elements[1..]);
 
             // A length beyond the buffer must take the generic path before copying.
             array[3] = 1 | (3 << 32);
@@ -4725,12 +4856,9 @@ mod direct_calls {
             assert_eq!(result, returned(value::int32(99)));
             let state = machine.state.borrow();
             let frame = &state.direct.callee_frames[0];
-            assert_eq!(frame[120 / 8], value::int32(7), "this");
-            assert_eq!((frame[136 / 8] as u32), 1, "passed argument count");
-            assert_eq!(
-                frame[FRAME_HEADER_WORDS + 9..FRAME_HEADER_WORDS + 11],
-                [value::int32(10), value::UNDEFINED]
-            );
+            assert_eq!(frame.this_value, value::int32(7), "this");
+            assert_eq!(frame.passed_argument_count, 1, "passed argument count");
+            assert_eq!(frame.slots()[9..11], [value::int32(10), value::UNDEFINED]);
 
             // Other callees at such a site take the generic path.
             let mut callee = DynamicCallee::new(2, CAN_INLINE_CALL | STRICT);
@@ -4741,18 +4869,16 @@ mod direct_calls {
 
         /// A fake raw native function: returns the sum of its `this` value
         /// and its arguments (as int32s), and records its frame.
-        extern "sysv64" fn fake_native(vm: *mut u64) -> JitResult {
+        extern "sysv64" fn fake_native(vm: *mut FakeVm) -> JitResult {
             // SAFETY: The running frame is the native frame on the fake
             // interpreter stack.
             unsafe {
-                let frame = *vm as *mut u64;
-                let slot_count = *frame.cast::<u8>().add(148).cast::<u32>() as usize;
-                let copy = ak::slice_from_raw_parts(frame, FRAME_HEADER_WORDS + slot_count).to_vec();
-                let mut sum = int(*frame.add(120 / 8));
-                for index in 0..slot_count {
-                    sum = sum.wrapping_add(int(*frame.add(FRAME_HEADER_WORDS + index)));
+                let frame = FakeFrame::copy_of((*vm).running_frame as *const FakeFrameHeader);
+                let mut sum = int(frame.this_value);
+                for argument in frame.slots() {
+                    sum = sum.wrapping_add(int(*argument));
                 }
-                test_state(vm).borrow_mut().direct.callee_frames.push(copy);
+                test_state(vm).borrow_mut().direct.callee_frames.push(frame);
                 JitResult {
                     value: value::int32(sum),
                     status: 0,
@@ -4762,7 +4888,7 @@ mod direct_calls {
 
         /// `fake_native()` as a raw native function that gives its result through a pointer, by the C calling
         /// convention of the host.
-        extern "C" fn fake_native_through_pointer(result: *mut JitResult, vm: *mut u64) {
+        extern "C" fn fake_native_through_pointer(result: *mut JitResult, vm: *mut FakeVm) {
             // SAFETY: The caller passes room for the result.
             unsafe { result.write(fake_native(vm)) };
         }
@@ -4813,7 +4939,7 @@ mod direct_calls {
                     let layout = &mut snapshot.runtime.dynamic_calls;
                     layout.object_flag_is_raw_native_function = RAW_NATIVE_FLAG;
                     layout.raw_native_function_index = 16;
-                    layout.vm_native_function_table = (8 * VM_NATIVE_FUNCTION_TABLE_WORD) as u32;
+                    layout.vm_native_function_table = offset_of!(FakeVm, native_function_table) as u32;
                     layout.native_function_table_index_mask = 0xFFFF;
                     layout.native_function_table_entry_size = 16;
                     layout.native_function_table_entry_function = 0;
@@ -4826,22 +4952,22 @@ mod direct_calls {
                     }]);
                 });
                 let mut machine = Machine::new(caller_layout(), &arguments);
-                let stack = callee.callee.interpreter_stack.as_mut_ptr() as u64;
-                machine.vm[3] = stack;
-                machine.vm[4] = stack + 8 * callee.callee.interpreter_stack.len() as u64;
-                machine.vm[VM_CURRENT_REALM_WORD] = callee.realm;
-                machine.vm[VM_NATIVE_FUNCTION_TABLE_WORD] = table.as_ptr() as u64;
-                machine.vm[VM_CURRENT_REALM_WORD] = realm;
+                machine.vm.use_interpreter_stack(&mut callee.callee.interpreter_stack);
+                machine.vm.native_function_table = table.as_ptr() as u64;
+                machine.vm.current_realm = realm;
                 let result = machine.run(&snapshot, &compiled);
                 // this + 10, plus a1 (7) when called directly with this = 1.
                 assert_eq!(result, returned(value::int32(if through_call { 17 } else { 18 })));
                 let state = machine.state.borrow();
                 assert_eq!(state.generic_calls, 0);
                 let frame = &state.direct.callee_frames[0];
-                assert_eq!(frame[64 / 8], native.as_ptr() as u64, "function");
-                assert_eq!(frame[32 / 8], 0, "no executable");
-                assert_eq!(machine.vm[0], machine.frame.as_ptr() as u64);
-                assert_eq!(machine.vm[3], stack);
+                assert_eq!(frame.function, native.as_ptr() as u64, "function");
+                assert_eq!(frame.executable, 0, "no executable");
+                assert_eq!(machine.vm.running_frame, machine.frame.address());
+                assert_eq!(
+                    machine.vm.interpreter_stack_top,
+                    callee.callee.interpreter_stack.as_ptr() as u64
+                );
                 let _ = &callee.shape;
             }
         }
@@ -4855,7 +4981,7 @@ mod direct_calls {
             let code = crate::asm::executable_code::ExecutableCode::new(&callee_code.code);
             let mut callee = Callee::new();
             // SAFETY: Compiled code implements the JIT entry ABI.
-            let entry: extern "sysv64" fn(*mut u64, *mut u64) -> JitResult = unsafe { code.function() };
+            let entry: extern "sysv64" fn(*mut FakeVm, *mut FakeFrameHeader) -> JitResult = unsafe { code.function() };
             callee.set_entry(entry as *const () as u64);
             let mut target = callee.target(true, false);
             target.function.formal_parameter_count = callee_layout.number_of_arguments;
@@ -4864,7 +4990,7 @@ mod direct_calls {
             let arguments = [callee.function_value(), value::int32(7), value::NULL];
             let (result, machine, _) = run_direct(&mut callee, target, &arguments, |_| {});
             assert_eq!(result, returned(value::int32(7)));
-            assert_eq!(machine.vm[0], machine.frame.as_ptr() as u64);
+            assert_eq!(machine.vm.running_frame, machine.frame.address());
         }
     }
 }
