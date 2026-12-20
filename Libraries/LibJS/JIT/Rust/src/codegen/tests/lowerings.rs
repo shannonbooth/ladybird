@@ -19,6 +19,7 @@ use crate::snapshot::keyed_feedback_bits;
 use ak::math;
 use libjs_runtime_macros::jit_abi;
 use std::cell::Cell;
+use std::sync::LazyLock;
 
 /// What the fake slow paths here produce.
 const MARKER: u64 = (value::UNDEFINED_TAG as u64) << 48 | 0xDEAD_BEEF;
@@ -163,22 +164,22 @@ extern "C" fn marker_record(vm: *mut FakeVm, pc: u32, instruction: *const u8, ou
 
 static NO_PROPERTY_CACHES: [u64; 16] = [0; 16];
 
-/// The class of fake plain objects, in their word 0 (see
-/// `cell_block_mask`).
+/// The class of fake plain objects.
 const PLAIN_OBJECT_CLASS: u64 = 0x7000;
 
-/// Word 0 of fake String objects and of the fake `%String.prototype%`, like
-/// the classes of real ones.
+/// The classes of fake String objects and of the fake `%String.prototype%`.
 const STRING_OBJECT_CLASS: u64 = 0x7200;
 const STRING_PROTOTYPE_CLASS: u64 = 0x7300;
 
-/// What the fake cache probes find: objects whose word 0 is 1 have the
-/// property 42 in every cache, and accept every store into their word 1.
+/// What the fake cache probes find: objects of this class have the property
+/// 42 in every cache, and accept every store into their first inline property.
+const PROBED_CLASS: u64 = 1;
+
 #[jit_abi]
 extern "C" fn fake_try_get_by_id_cache(base: u64, _cache: *const u64) -> u64 {
-    let object = cell_address(base) as *const u64;
+    let object = cell_address(base) as *const FakeObject;
     // SAFETY: The tests only probe with objects.
-    if unsafe { *object } == 1 {
+    if unsafe { (*object).class } == PROBED_CLASS {
         value::int32(42)
     } else {
         value::EMPTY
@@ -190,9 +191,9 @@ extern "C" fn fake_try_put_by_id_cache(_vm: *mut FakeVm, _pc: u32, _instruction:
     // SAFETY: The record has the base, then the value; the tests only probe
     // with objects.
     unsafe {
-        let object = cell_address(*values) as *mut u64;
-        if *object == 1 {
-            *object.add(1) = *values.add(1);
+        let object = cell_address(*values) as *mut FakeObject;
+        if (*object).class == PROBED_CLASS {
+            (*object).inline_storage[0] = *values.add(1);
             return 0;
         }
     }
@@ -298,15 +299,11 @@ fn set_marker_runtime(snapshot: &mut Snapshot) {
     for opcode in [O::ThrowIfTDZ, O::ThrowIfNotObject, O::ThrowIfNullish] {
         set(opcode, marker_throw as *const () as u64);
     }
-    runtime.layout = fake_object_layout();
-    // Fake objects have the capacity of their inline storage at byte 40,
-    // their shape at word 6, their named properties at word 7 and inline
-    // storage from word 8 on.
-    runtime.offsets.object_shape = 48;
-    runtime.offsets.object_named_properties = 56;
-    runtime.object_allocation.inline_storage_offset = 64;
-    runtime.object_allocation.plain_inline_storage_offset = 64;
-    runtime.object_allocation.inline_capacity_offset = 40;
+    runtime.layout = lowerings_layout();
+    let inline_storage = offset_of!(FakeObject, inline_storage) as u32;
+    runtime.object_allocation.inline_storage_offset = inline_storage;
+    runtime.object_allocation.plain_inline_storage_offset = inline_storage;
+    runtime.object_allocation.inline_capacity_offset = offset_of!(FakeObject, inline_named_capacity) as u32;
     runtime.dynamic_calls.object_flag_is_ecmascript_function = FLAG_IS_ECMASCRIPT_FUNCTION;
     for opcode in [O::Increment, O::Decrement, O::PostfixIncrement, O::PostfixDecrement] {
         set(opcode, marker_record as *const () as u64);
@@ -444,9 +441,9 @@ fn values() -> Vec<u64> {
         value::UNDEFINED,
         value::NULL,
         value::EMPTY,
-        object_value(PLAIN_OBJECTS[0].as_ptr() as u64),
-        object_value(PLAIN_OBJECTS[1].as_ptr() as u64),
-        object_value(HTMLDDA_OBJECT.as_ptr() as u64),
+        object_value(address(&PLAIN_OBJECTS[0])),
+        object_value(address(&PLAIN_OBJECTS[1])),
+        object_value(address(&*HTMLDDA_OBJECT)),
         fake_string(false),
         fake_string(false),
         fake_string(true),
@@ -474,9 +471,12 @@ fn fake_string_is_interned(bits: u64) -> bool {
     unsafe { *pointer.add(FAKE_STRING_IS_INTERNED_OFFSET) != 0 }
 }
 
-/// Fake objects whose flags (at byte 8) fast paths may read.
-static PLAIN_OBJECTS: [[u64; 4]; 2] = [[0; 4]; 2];
-static HTMLDDA_OBJECT: [u64; 4] = [0, HTMLDDA_FLAG as u64, 0, 0];
+/// Fake objects whose flags fast paths may read.
+static PLAIN_OBJECTS: LazyLock<[FakeObject; 2]> = LazyLock::new(Default::default);
+static HTMLDDA_OBJECT: LazyLock<FakeObject> = LazyLock::new(|| FakeObject {
+    flags: FLAG_IS_HTMLDDA,
+    ..FakeObject::default()
+});
 
 /// The number of an int32 or a double (NaN too), which the instructions
 /// built as IR handle inline.
@@ -1274,54 +1274,17 @@ fn conditional_jumps() {
     }
 }
 
-// Keyed access, on fake objects laid out like this, in words: 1 the flags,
-// 2 the indexed elements, 3 the storage kind (byte 0) and the array-like
-// size (bytes 4-7), 4 the typed array data offset, 5 the typed array length
-// (bytes 0-3) and kind (byte 4). Strings have their length at byte 16.
+// Keyed access. Strings have their length at byte 16.
 
-const FLAG_HAS_MAGICAL_LENGTH: u16 = 1 << 2;
-const FLAG_IS_TYPED_ARRAY: u16 = 1 << 3;
-const FLAG_MAY_INTERFERE: u16 = 1 << 4;
-const FLAG_IS_EXTENSIBLE: u16 = 1 << 0;
-const FLAG_REQUIRES_SLOW_ADD_OWN_PROPERTY: u16 = 1 << 8;
-const FLAG_IS_ECMASCRIPT_FUNCTION: u16 = 1 << 6;
-const FLAG_IS_PLATFORM_OBJECT: u16 = 1 << 9;
-const FLAG_IS_GLOBAL_OBJECT: u16 = 1 << 10;
-const PACKED: u8 = 1;
-const HOLEY: u8 = 2;
-
-fn fake_object_layout() -> RuntimeLayout {
+/// The layout of the runtime of the tests here: the fake objects, and what
+/// only these tests have fakes of.
+fn lowerings_layout() -> RuntimeLayout {
     RuntimeLayout {
-        object_indexed_elements: 16,
-        object_indexed_storage_kind: 24,
-        object_indexed_array_like_size: 28,
-        indexed_elements_capacity: -8,
-        indexed_storage_kind_none: 0,
-        indexed_storage_kind_packed: PACKED,
-        indexed_storage_kind_holey: HOLEY,
-        object_flag_is_extensible: FLAG_IS_EXTENSIBLE,
-        object_flag_has_magical_length: FLAG_HAS_MAGICAL_LENGTH,
         object_class: PLAIN_OBJECT_CLASS,
         string_object_class: STRING_OBJECT_CLASS,
         string_prototype_class: STRING_PROTOTYPE_CLASS,
-        object_flag_may_interfere: FLAG_MAY_INTERFERE,
-        array_flags: 0,
-        array_flag_length_not_writable: 1,
-        array_flag_is_proxy_target: 2,
-        shape_prototype: offset_of!(FakeShape, prototype) as u32,
-        object_flag_is_typed_array: FLAG_IS_TYPED_ARRAY,
-        object_flag_is_htmldda: HTMLDDA_FLAG,
-        object_flag_is_platform_object: FLAG_IS_PLATFORM_OBJECT,
-        host_object_host_class: 72,
         host_class_parent: 0,
-        object_flag_is_global_object: FLAG_IS_GLOBAL_OBJECT,
-        object_flag_requires_slow_add_own_property: FLAG_REQUIRES_SLOW_ADD_OWN_PROPERTY,
-        named_properties_capacity: -8,
-        shape_property_count: offset_of!(FakeShape, property_count) as u32,
-        typed_array_cached_data_offset: 32,
         typed_array_cached_data_offset_invalid: u64::MAX,
-        typed_array_array_length: 40,
-        typed_array_kind: 48,
         typed_array_kind_uint8: 0,
         typed_array_kind_uint8_clamped: 1,
         typed_array_kind_uint16: 2,
@@ -1347,7 +1310,6 @@ fn fake_object_layout() -> RuntimeLayout {
         utf16_string_data_has_utf16_storage: 1,
         utf16_string_data_storage: 24,
         single_ascii_character_strings: 0,
-        function_object_builtin: 15,
         builtin_string_prototype_char_code_at: 7,
         builtin_string_prototype_char_at: 8,
         builtin_string_prototype_code_point_at: 20,
@@ -1382,7 +1344,6 @@ fn fake_object_layout() -> RuntimeLayout {
         large_numeric_string_cache_number: 0,
         large_numeric_string_cache_string: 0,
         environment_outer: 16,
-        native_function_realm: 16,
         realm_random_number_generator_state: 8,
         array_iterator_class: 0,
         array_iterator_array: 0,
@@ -1430,7 +1391,7 @@ fn fake_object_layout() -> RuntimeLayout {
         // NB: Fake cells keep their class in their first word: the mask
         //     keeps every bit, so the block of a fake cell is the cell.
         cell_block_mask: u64::MAX,
-        block_class_offset: 0,
+        block_class_offset: offset_of!(FakeObject, class) as u32,
         block_class_tail_tag: 1,
         class_cell_size: 0,
         class_object_methods: 8,
@@ -1463,13 +1424,14 @@ fn fake_object_layout() -> RuntimeLayout {
         property_lookup_cache_megamorphic_hash_multiplier: 0x9e37_79b9,
         try_get_by_id_cache: fake_try_get_by_id_cache as *const () as u64,
         try_put_by_id_cache: fake_try_put_by_id_cache as *const () as u64,
+        ..fake_object_layout()
     }
 }
 
 /// An array with `elements` in a buffer of `capacity` elements (at least
 /// as many), whose array-like size is `size`.
 struct FakeArray {
-    object: Vec<u64>,
+    object: Box<FakeObject>,
     buffer: Vec<u64>,
 }
 
@@ -1478,18 +1440,18 @@ impl FakeArray {
         let mut buffer = vec![capacity as u64];
         buffer.extend(elements);
         buffer.resize(capacity + 1, value::EMPTY);
-        let mut array = Self {
-            object: vec![0; 8],
-            buffer,
-        };
-        array.object[1] = u64::from(flags);
-        array.object[2] = array.buffer.as_ptr().wrapping_add(1) as u64;
-        array.object[3] = u64::from(kind) | u64::from(size) << 32;
-        array
+        let object = Box::new(FakeObject {
+            flags,
+            indexed_elements: buffer.as_ptr().wrapping_add(1) as u64,
+            indexed_storage_kind: kind,
+            indexed_array_like_size: size,
+            ..FakeObject::default()
+        });
+        Self { object, buffer }
     }
 
     fn value(&self) -> u64 {
-        object_value(self.object.as_ptr() as u64)
+        object_value(address(&*self.object))
     }
 }
 
@@ -1505,13 +1467,16 @@ fn compressed(cell: &[u64]) -> u64 {
 }
 
 /// A typed array of `kind` over `data`.
-fn fake_typed_array(kind: u8, data: &[u8], length: u32) -> Vec<u64> {
-    let mut object = vec![0; 8];
-    object[1] = u64::from(FLAG_IS_TYPED_ARRAY);
-    object[4] = data.as_ptr() as u64 - PRIMITIVE_STORAGE_CAGE_BASE;
-    object[5] = u64::from(length);
-    object[6] = u64::from(kind);
-    object
+fn fake_typed_array(kind: u8, data: &[u8], length: u32) -> Box<FakeTypedArray> {
+    Box::new(FakeTypedArray {
+        object: FakeObject {
+            flags: FLAG_IS_TYPED_ARRAY,
+            ..FakeObject::default()
+        },
+        cached_data_offset: data.as_ptr() as u64 - PRIMITIVE_STORAGE_CAGE_BASE,
+        array_length: u64::from(length),
+        kind,
+    })
 }
 
 fn get_by_value(base: u64, index: u64) -> u64 {
@@ -1587,7 +1552,7 @@ fn get_by_value_on_arrays() {
     assert_eq!(get_by_value(holey.value(), value::int32(1)), value::int32(11));
     assert_eq!(get_by_value(holey.value(), value::int32(2)), MARKER);
     let mut without_buffer = FakeArray::new(0, HOLEY, 4, &elements, 4);
-    without_buffer.object[2] = 0;
+    without_buffer.object.indexed_elements = 0;
     assert_eq!(get_by_value(without_buffer.value(), value::int32(1)), MARKER);
     let dictionary = FakeArray::new(0, 3, 4, &elements, 4);
     assert_eq!(get_by_value(dictionary.value(), value::int32(1)), MARKER);
@@ -1618,7 +1583,7 @@ fn arrays_without_storage_pass_the_elements_check_but_have_no_capacity() {
         });
         let exit = |flags| {
             let mut array = FakeArray::new(flags, 0, 0, &[], 0);
-            array.object[2] = 0;
+            array.object.indexed_elements = 0;
             let (_, machine) = run_compiled_program(&snapshot, &compiled, &[array.value(), value::int32(0)], |_| {});
             let site = machine.state.borrow().exits_taken[0];
             compiled.artifact().site(site).kind()
@@ -1660,13 +1625,13 @@ fn get_by_value_on_typed_arrays() {
                 _ => box_number(f64::from_bits(word(8 * index, 8))),
             };
             assert_eq!(
-                get_by_value(object_value(array.as_ptr() as u64), value::int32(index as i32)),
+                get_by_value(object_value(address(&*array)), value::int32(index as i32)),
                 expected,
                 "kind {kind} [{index}]"
             );
         }
         assert_eq!(
-            get_by_value(object_value(array.as_ptr() as u64), value::int32(3)),
+            get_by_value(object_value(address(&*array)), value::int32(3)),
             MARKER,
             "kind {kind} [3]"
         );
@@ -1679,18 +1644,15 @@ fn get_by_value_on_typed_arrays() {
         .collect::<Vec<_>>();
     let array = fake_typed_array(8, &data, 4);
     let results = (0..4)
-        .map(|index| get_by_value(object_value(array.as_ptr() as u64), value::int32(index)))
+        .map(|index| get_by_value(object_value(address(&*array)), value::int32(index)))
         .collect::<Vec<_>>();
     assert_eq!(
         results,
         [value::int32(3), NEGATIVE_ZERO, CANONICAL_NAN, 0.25f64.to_bits()]
     );
     let mut detached = fake_typed_array(0, &data, 4);
-    detached[4] = u64::MAX;
-    assert_eq!(
-        get_by_value(object_value(detached.as_ptr() as u64), value::int32(0)),
-        MARKER
-    );
+    detached.cached_data_offset = u64::MAX;
+    assert_eq!(get_by_value(object_value(address(&*detached)), value::int32(0)), MARKER);
 }
 
 #[test]
@@ -1724,7 +1686,7 @@ fn typed_array_accesses_with_constant_indices() {
             //     indices as constants, and exit out of bounds.
             let (result, machine) = run_program_with_snapshot(
                 &program,
-                &[object_value(array.as_ptr() as u64), value::int32(77)],
+                &[object_value(address(&*array)), value::int32(77)],
                 |snapshot| {
                     let constants = snapshot.executables[0].constants;
                     snapshot[constants][1] = value::int32(index);
@@ -1783,10 +1745,10 @@ fn put_by_value_on_arrays() {
 fn storing_a_cell_dirties_only_the_card_of_the_array_slot() {
     let packed = FakeArray::new(0, PACKED, 129, &[value::TRUE; 129], 129);
     let buffer = super::fake_heap::cell(&packed.buffer);
-    let array = super::fake_heap::cell(&packed.object);
+    let array = super::fake_heap::cell_of(*packed.object);
     let elements = buffer.as_mut_ptr().wrapping_add(1) as u64;
-    array[2] = elements;
-    let array_value = super::fake_heap::object_value(array.as_ptr() as u64);
+    array.indexed_elements = elements;
+    let array_value = super::fake_heap::object_value(address(array));
     let mut cards = [0u8; 3];
     let (snapshot, compiled) = compile_program(&put_by_value_program(), |snapshot| {
         // NB: Make the card containing element zero the first byte of our test table.
@@ -1851,7 +1813,7 @@ fn put_by_value_on_typed_arrays() {
         data.fill(0xAA);
         let array = fake_typed_array(kind, &data, 2);
         assert_eq!(
-            put_by_value(object_value(array.as_ptr() as u64), value::int32(1), src),
+            put_by_value(object_value(address(&*array)), value::int32(1), src),
             0,
             "kind {kind} {src:#x}"
         );
@@ -1869,7 +1831,7 @@ fn put_by_value_on_typed_arrays() {
         data.fill(0xAA);
         let array = fake_typed_array(kind, &data, 2);
         assert_eq!(
-            put_by_value(object_value(array.as_ptr() as u64), value::int32(1), src),
+            put_by_value(object_value(address(&*array)), value::int32(1), src),
             1,
             "kind {kind} {src:#x}"
         );
@@ -1877,7 +1839,7 @@ fn put_by_value_on_typed_arrays() {
     }
     let array = fake_typed_array(0, &data, 2);
     assert_eq!(
-        put_by_value(object_value(array.as_ptr() as u64), value::int32(2), value::int32(1)),
+        put_by_value(object_value(address(&*array)), value::int32(2), value::int32(1)),
         1
     );
 }
@@ -1909,8 +1871,7 @@ fn get_length() {
     assert_eq!(get_length(value::int32(1)), MARKER);
 }
 
-// Objects also have their shape at word 6 and their named properties at
-// word 7. Key snapshots of for-in loops have the fast path kind (byte 8),
+// Key snapshots of for-in loops have the fast path kind (byte 8),
 // whether the shape is a dictionary (byte 9) and its dictionary generation
 // (bytes 12-15) in word 1, the shape at word 2, the indexed property count
 // at word 3, the prototype chain validity at word 4 (both compressed), and the keys and their
@@ -1995,7 +1956,7 @@ fn property_iterator_next_exits(receiver: u64, keys: u64, cursor: u64) -> bool {
 fn property_iterator_next_reads_key_snapshots() {
     let shape = fake_heap::low_cell_of(FakeShape::default());
     let mut object = FakeArray::new(0, PACKED, 2, &[], 2);
-    object.object[6] = u64::from(fake_heap::low_compressed(address(shape)));
+    object.object.shape = fake_heap::low_compressed(address(shape));
     let keys = [value::int32(100), value::int32(101)];
     let named = FakeKeySnapshot::new(1, &shape, &keys);
     let empty = value::EMPTY;
@@ -2239,7 +2200,7 @@ fn bindings() {
 /// an executable with one global variable cache.
 struct FakeGlobals {
     realm: Vec<u64>,
-    object: Vec<u64>,
+    object: FakeObject,
     named_properties: Vec<u64>,
     shape: &'static mut FakeShape,
     environment: Box<FakeEnvironment>,
@@ -2251,7 +2212,7 @@ impl FakeGlobals {
     fn new() -> Box<Self> {
         let mut globals = Box::new(Self {
             realm: vec![0; 8],
-            object: vec![0; 8],
+            object: FakeObject::default(),
             named_properties: vec![
                 value::int32(10),
                 value::tagged(value::ACCESSOR_TAG) | 0x1000,
@@ -2265,10 +2226,10 @@ impl FakeGlobals {
             executable: FakeExecutable::default(),
             caches: vec![0; 16],
         });
-        globals.object[6] = u64::from(fake_heap::low_compressed(address(globals.shape)));
-        globals.object[7] = globals.named_properties.as_ptr() as u64;
+        globals.object.shape = fake_heap::low_compressed(address(globals.shape));
+        globals.object.named_properties = globals.named_properties.as_ptr() as u64;
         globals.environment.words[8] = 99;
-        globals.realm[3] = globals.object.as_ptr() as u64;
+        globals.realm[3] = address(&globals.object);
         globals.realm[4] = globals.environment.address();
         globals.executable.global_variable_caches = globals.caches.as_ptr() as u64;
         globals
@@ -2396,7 +2357,7 @@ fn run_with_global_cache(
         arguments,
         |snapshot| {
             snapshot.executables[0].globals = Some(crate::snapshot::GlobalsSnapshot {
-                object: crate::snapshot::CellId::from_address(globals.object.as_ptr() as u64),
+                object: cell_id(&globals.object),
                 declarative_environment: crate::snapshot::CellId::from_address(globals.environment.address()),
                 environment_serial: serial,
                 caches: snapshot.add(&[None, Some(cache)]),
@@ -2544,24 +2505,22 @@ fn instance_of_global_functions_walks_prototype_chains() {
     // Objects of the class whose shape has the prototype, with named
     // properties.
     struct Fake {
-        object: &'static mut [u64],
+        object: &'static mut FakeObject,
         shape: &'static mut FakeShape,
         properties: Vec<u64>,
     }
     let fake = |class: &[u64], prototype: Option<&Fake>, properties: Vec<u64>| {
         let fake = Box::new(Fake {
-            object: low_cell(&[0; 8]),
+            object: fake_heap::low_cell_of(FakeObject::default()),
             shape: fake_heap::low_cell_of(FakeShape {
-                prototype: prototype.map_or(0, |prototype| {
-                    fake_heap::low_compressed(prototype.object.as_ptr() as u64)
-                }),
+                prototype: prototype.map_or(0, |prototype| fake_heap::low_compressed(address(prototype.object))),
                 ..FakeShape::default()
             }),
             properties,
         });
-        fake.object[0] = class.as_ptr() as u64;
-        fake.object[6] = u64::from(fake_heap::low_compressed(address(fake.shape)));
-        fake.object[7] = fake.properties.as_ptr() as u64;
+        fake.object.class = class.as_ptr() as u64;
+        fake.object.shape = fake_heap::low_compressed(address(fake.shape));
+        fake.object.named_properties = fake.properties.as_ptr() as u64;
         fake
     };
     let base_prototype = fake(&ordinary_class, None, Vec::new());
@@ -2573,9 +2532,9 @@ fn instance_of_global_functions_walks_prototype_chains() {
     let mut function = fake(
         &ordinary_class,
         None,
-        vec![value::int32(1), object_value(prototype.object.as_ptr() as u64)],
+        vec![value::int32(1), object_value(address(prototype.object))],
     );
-    let (function_value, function_shape) = (object_value(function.object.as_ptr() as u64), address(function.shape));
+    let (function_value, function_shape) = (object_value(address(function.object)), address(function.shape));
 
     let program = assemble(|_| {
         vec![
@@ -2621,7 +2580,7 @@ fn instance_of_global_functions_walks_prototype_chains() {
             &[value],
             |snapshot| {
                 snapshot.executables[0].globals = Some(crate::snapshot::GlobalsSnapshot {
-                    object: CellId::from_address(globals.object.as_ptr() as u64),
+                    object: cell_id(&globals.object),
                     declarative_environment: CellId::from_address(globals.environment.address()),
                     environment_serial: 99,
                     caches: snapshot.add(&caches),
@@ -2635,28 +2594,25 @@ fn instance_of_global_functions_walks_prototype_chains() {
         let result = run(value, function_shape);
         assert_eq!((result.status, result.value), (RETURNED, expected), "{value:#x}");
     };
-    returned(object_value(instance.object.as_ptr() as u64), value::TRUE);
-    returned(object_value(prototype.object.as_ptr() as u64), value::FALSE);
-    returned(object_value(other.object.as_ptr() as u64), value::FALSE);
+    returned(object_value(address(instance.object)), value::TRUE);
+    returned(object_value(address(prototype.object)), value::FALSE);
+    returned(object_value(address(other.object)), value::FALSE);
     returned(value::int32(1), value::FALSE);
     returned(value::NULL, value::FALSE);
     // Exotic objects in the chain before the prototype, functions with
     // other shapes, and prototypes that are no objects exit.
+    assert_eq!(run(object_value(address(exotic.object)), function_shape).status, EXITED);
     assert_eq!(
-        run(object_value(exotic.object.as_ptr() as u64), function_shape).status,
+        run(object_value(address(behind_exotic.object)), function_shape).status,
         EXITED
     );
     assert_eq!(
-        run(object_value(behind_exotic.object.as_ptr() as u64), function_shape).status,
-        EXITED
-    );
-    assert_eq!(
-        run(object_value(instance.object.as_ptr() as u64), function_shape + 8).status,
+        run(object_value(address(instance.object)), function_shape + 8).status,
         EXITED
     );
     function.properties[1] = value::int32(2);
     assert_eq!(
-        run(object_value(instance.object.as_ptr() as u64), function_shape).status,
+        run(object_value(address(instance.object)), function_shape).status,
         EXITED
     );
 }
@@ -2929,7 +2885,7 @@ struct PrimitivePrototypes {
 }
 
 struct FakeCachedObject {
-    object: Vec<u64>,
+    object: FakeObject,
     properties: Vec<u64>,
     shape: &'static mut FakeShape,
     entry: Vec<u64>,
@@ -2947,7 +2903,7 @@ struct FakeCachedObject {
 impl FakeCachedObject {
     fn new(properties: &[u64]) -> Box<Self> {
         let mut fake = Box::new(Self {
-            object: vec![0; 11],
+            object: FakeObject::default(),
             properties: [properties.len() as u64]
                 .into_iter()
                 .chain(properties.iter().copied())
@@ -2963,9 +2919,9 @@ impl FakeCachedObject {
             keyed_lookup_cache: std::cell::Cell::new(0),
             keyed_store_cache: std::cell::Cell::new(0),
         });
-        fake.object[5] = 2;
-        fake.object[6] = u64::from(fake_heap::low_compressed(address(fake.shape)));
-        fake.object[7] = fake.properties[1..].as_ptr() as u64;
+        fake.object.inline_named_capacity = 2;
+        fake.object.shape = fake_heap::low_compressed(address(fake.shape));
+        fake.object.named_properties = fake.properties[1..].as_ptr() as u64;
         fake.caches[1] = fake.entry.as_ptr() as u64 | 1;
         fake.set_entry(2, 1, true);
         fake
@@ -2980,7 +2936,7 @@ impl FakeCachedObject {
     }
 
     fn value(&self) -> u64 {
-        object_value(self.object.as_ptr() as u64)
+        object_value(address(&self.object))
     }
 
     /// Makes the entry an `AddOwnProperty` one from the object's shape to
@@ -3132,11 +3088,11 @@ fn get_by_id_through_property_caches() {
     fake.set_entry(2, 0, false);
     fake.shape.dictionary_generation = 6;
     assert_eq!(fake.get(fake.value()), MARKER);
-    fake.object[0] = 1;
+    fake.object.class = PROBED_CLASS;
     assert_eq!(fake.get(fake.value()), value::int32(42));
     // NB: GetLength probes the cache like GetById.
     assert_eq!(fake.get_length(), value::int32(42));
-    fake.object[0] = 0;
+    fake.object.class = 0;
     fake.shape.dictionary_generation = 5;
     assert_eq!(fake.get(value::int32(1)), MARKER);
 
@@ -3144,7 +3100,7 @@ fn get_by_id_through_property_caches() {
     let prototype = FakeCachedObject::new(&[value::TRUE]);
     let mut validity = vec![1u64];
     fake.set_entry(3, 0, false);
-    fake.entry[4] = prototype.object.as_ptr() as u64;
+    fake.entry[4] = address(&prototype.object);
     fake.entry[5] = validity.as_ptr() as u64;
     assert_eq!(fake.get(fake.value()), value::TRUE);
     assert_eq!(fake.get_length(), value::TRUE);
@@ -3266,10 +3222,10 @@ fn direct_getters_check_the_receiver_even_when_the_lookup_is_megamorphic() {
     let accessor_value = value::tagged(value::ACCESSOR_TAG) | accessor.as_ptr() as u64;
     let mut fake = FakeCachedObject::new(&[value::int32(10), accessor_value]);
     let mut implementation = [0_u16, 0xffff, 0, 0];
-    fake.object[1] = u64::from(FLAG_IS_PLATFORM_OBJECT);
-    fake.object[10] = implementation.as_ptr() as u64;
+    fake.object.flags = FLAG_IS_PLATFORM_OBJECT;
+    fake.object.implementation = implementation.as_ptr() as u64;
     let fields = DirectGetter {
-        wrapper_implementation: 80,
+        wrapper_implementation: offset_of!(FakeObject, implementation) as u32,
         class: DirectGetterClass {
             ids: ClassIdRange {
                 offset: 0,
@@ -3311,9 +3267,9 @@ fn direct_getters_check_the_receiver_even_when_the_lookup_is_megamorphic() {
         accessor[1] = 0;
         assert_eq!(get(&fake, kind), fallback);
         accessor[1] = getter;
-        fake.object[1] = 0;
+        fake.object.flags = 0;
         assert_eq!(get(&fake, kind), fallback);
-        fake.object[1] = u64::from(FLAG_IS_PLATFORM_OBJECT);
+        fake.object.flags = FLAG_IS_PLATFORM_OBJECT;
     }
 
     // A hit in the VM cache must teach the empty site cache about the receiver,
@@ -3327,7 +3283,7 @@ fn direct_getters_check_the_receiver_even_when_the_lookup_is_megamorphic() {
     let prototype = FakeCachedObject::new(&[accessor_value]);
     let validity = [1u64];
     let shape = address(fake.shape);
-    let layout = fake_object_layout();
+    let layout = lowerings_layout();
     let mut storage = vec![0u64; (8 << 11) + 16];
     let alignment = storage.as_ptr().align_offset(128);
     let entries = &mut storage[alignment..];
@@ -3336,7 +3292,7 @@ fn direct_getters_check_the_receiver_even_when_the_lookup_is_megamorphic() {
         u64::from(layout.property_lookup_cache_entry_type_get_property_in_prototype_chain),
         5, // The receiver's dictionary generation.
         shape,
-        prototype.object.as_ptr() as u64,
+        address(&prototype.object),
         validity.as_ptr() as u64,
         NAME,
     ]);
@@ -3376,10 +3332,10 @@ fn property_cache_uses_the_field_of_the_matching_getter() {
     let accessor_value = value::tagged(value::ACCESSOR_TAG) | accessor.as_ptr() as u64;
     let mut fake = FakeCachedObject::new(&[value::int32(10), accessor_value]);
     let implementation = [1_u16, 23, 45, 0];
-    fake.object[1] = u64::from(FLAG_IS_PLATFORM_OBJECT);
-    fake.object[10] = implementation.as_ptr() as u64;
+    fake.object.flags = FLAG_IS_PLATFORM_OBJECT;
+    fake.object.implementation = implementation.as_ptr() as u64;
     let field = |offset| DirectGetter {
-        wrapper_implementation: 80,
+        wrapper_implementation: offset_of!(FakeObject, implementation) as u32,
         class: DirectGetterClass {
             ids: ClassIdRange {
                 offset: 0,
@@ -3415,7 +3371,7 @@ fn direct_indexed_getters_check_the_class_bounds_and_cache() {
     static GENERATION: u64 = 1 << 32;
     let getter = DirectIndexedGetter {
         classes: &[0x1234, 0x5678],
-        wrapper_implementation: 80,
+        wrapper_implementation: offset_of!(FakeObject, implementation) as u32,
         main_world_wrapper: 0,
         item_wrappers: Default::default(),
         generation: 8,
@@ -3451,48 +3407,48 @@ fn direct_indexed_getters_check_the_class_bounds_and_cache() {
                     snapshot.add(&[(program.offsets[1], crate::code::ExitKind::SlowPath)]);
             }
         });
-        let mut object = [0u64; 11];
-        let result = [0u64; 2];
-        let mut result_weak = [result.as_ptr() as u64];
+        let mut object = FakeObject::default();
+        let result = FakeObject::default();
+        let mut result_weak = [address(&result)];
         let target = low_cell(&[result_weak.as_ptr() as u64]);
         let items = [0, compressed(target) as u32];
         let mut implementation = [
-            object.as_ptr() as u64,
+            address(&object),
             GENERATION,
             2 << 32,
             0,
             items.as_ptr() as u64,
             0, // A single cached entry and its index
         ];
-        object[1] = u64::from(FLAG_IS_PLATFORM_OBJECT);
-        object[9] = getter.classes[0];
-        object[10] = implementation.as_mut_ptr() as u64;
-        let read = |object: &[u64], index| {
-            let arguments = [object_value(object.as_ptr() as u64), value::int32(index)];
+        object.flags = FLAG_IS_PLATFORM_OBJECT;
+        object.host_class = getter.classes[0];
+        object.implementation = implementation.as_mut_ptr() as u64;
+        let read = |object: &FakeObject, index| {
+            let arguments = [object_value(address(object)), value::int32(index)];
             instruction_result(run_compiled_program(&snapshot, &compiled, &arguments, |_| {})).0
         };
-        assert_eq!(read(&object, 1), object_value(result.as_ptr() as u64));
+        assert_eq!(read(&object, 1), object_value(address(&result)));
         for index in [-1, 0, 2, i32::MAX] {
             assert_eq!(read(&object, index), fallback);
         }
-        object[9] = getter.classes[1];
-        assert_eq!(read(&object, 1), object_value(result.as_ptr() as u64));
-        object[9] += 1;
+        object.host_class = getter.classes[1];
+        assert_eq!(read(&object, 1), object_value(address(&result)));
+        object.host_class += 1;
         assert_eq!(read(&object, 1), fallback);
-        object[9] -= 1;
+        object.host_class -= 1;
         implementation[1] = 0;
         assert_eq!(read(&object, 1), fallback);
         implementation[2] |= 8 << 8;
-        assert_eq!(read(&object, 1), object_value(result.as_ptr() as u64));
+        assert_eq!(read(&object, 1), object_value(address(&result)));
         assert_eq!(read(&object, 2), fallback);
         implementation[0] = 0;
         assert_eq!(read(&object, 1), fallback);
-        implementation[0] = object.as_ptr() as u64;
+        implementation[0] = address(&object);
         result_weak[0] = 0;
         assert_eq!(read(&object, 1), fallback);
 
         // A live list with no known length or no cached items needs the ordinary getter.
-        result_weak[0] = result.as_ptr() as u64;
+        result_weak[0] = address(&result);
         implementation[1] = GENERATION;
         implementation[2] = u64::from(u32::MAX) << 32;
         assert_eq!(read(&object, 1), fallback);
@@ -3500,7 +3456,7 @@ fn direct_indexed_getters_check_the_class_bounds_and_cache() {
         implementation[4] = 0;
         assert_eq!(read(&object, 1), fallback);
         implementation[5] = compressed(target) | (1 << 32);
-        assert_eq!(read(&object, 1), object_value(result.as_ptr() as u64));
+        assert_eq!(read(&object, 1), object_value(address(&result)));
         assert_eq!(read(&object, 0), fallback);
         assert_eq!(implementation[5], compressed(target) | (1 << 32));
         implementation[1] = 0;
@@ -3526,20 +3482,20 @@ fn cached_direct_getters_need_a_current_value_or_a_fixed_field() {
     let accessor = [0, compressed(function)];
     let accessor_value = value::tagged(value::ACCESSOR_TAG) | accessor.as_ptr() as u64;
     let mut fake = FakeCachedObject::new(&[value::int32(10), accessor_value]);
-    fake.object[1] = u64::from(FLAG_IS_PLATFORM_OBJECT);
+    fake.object.flags = FLAG_IS_PLATFORM_OBJECT;
     let generation = 1_u64 << 32;
     let mut implementation = Implementation {
         generation,
         length: 21,
         flags: 0,
     };
-    fake.object[10] = address(&implementation);
+    fake.object.implementation = address(&implementation);
     let fixed = Some(FixedIndexedStorage { flags: 12, mask: 8 });
-    fake.object[9] = 0x1234;
+    fake.object.host_class = 0x1234;
     let read = |fixed| {
         let storage = DirectIndexedGetter {
             classes: &[0x1234],
-            wrapper_implementation: 80,
+            wrapper_implementation: offset_of!(FakeObject, implementation) as u32,
             main_world_wrapper: 0,
             item_wrappers: Default::default(),
             generation: 0,
@@ -3551,7 +3507,7 @@ fn cached_direct_getters_need_a_current_value_or_a_fixed_field() {
             cached_index: 0,
         };
         let fields = DirectGetter {
-            wrapper_implementation: 80,
+            wrapper_implementation: offset_of!(FakeObject, implementation) as u32,
             class: DirectGetterClass {
                 host: storage.classes[0],
                 subclasses: true,
@@ -3589,8 +3545,8 @@ fn floating_point_getters_box_numbers_just_like_arithmetic() {
     let accessor = [0, compressed(function)];
     let accessor_value = value::tagged(value::ACCESSOR_TAG) | accessor.as_ptr() as u64;
     let mut fake = FakeCachedObject::new(&[value::int32(10), accessor_value]);
-    fake.object[1] = u64::from(FLAG_IS_PLATFORM_OBJECT);
-    fake.object[9] = 0x1234;
+    fake.object.flags = FLAG_IS_PLATFORM_OBJECT;
+    fake.object.host_class = 0x1234;
     for (value, bits, expected) in [
         (FieldKind::Float32, u64::from(0.75f32.to_bits()), 0.75f64.to_bits()),
         (FieldKind::Float64, 42.0f64.to_bits(), value::int32(42)),
@@ -3599,7 +3555,7 @@ fn floating_point_getters_box_numbers_just_like_arithmetic() {
         (FieldKind::Float64, u64::MAX, CANONICAL_NAN),
     ] {
         let fields = DirectGetter {
-            wrapper_implementation: 80,
+            wrapper_implementation: offset_of!(FakeObject, implementation) as u32,
             class: crate::snapshot::DirectGetterClass {
                 host: 0x1234,
                 ..Default::default()
@@ -3608,7 +3564,7 @@ fn floating_point_getters_box_numbers_just_like_arithmetic() {
             wrappers: Default::default(),
             receiver_wrapper: None,
         };
-        fake.object[10] = core::ptr::from_ref(&bits) as u64;
+        fake.object.implementation = core::ptr::from_ref(&bits) as u64;
         // Exercise both an unboxed load and the tagged result of the accessor call's inline path.
         for exit in [None, Some(crate::code::ExitKind::SlowPath)] {
             assert_eq!(
@@ -3631,12 +3587,12 @@ fn direct_getters_check_the_host_class_and_unsigned_range() {
     let parent_class = [0_u64];
     let host_class = [parent_class.as_ptr() as u64];
     let mut implementation = [0_u32];
-    fake.object[1] = u64::from(FLAG_IS_PLATFORM_OBJECT);
-    fake.object[9] = host_class.as_ptr() as u64;
-    fake.object[10] = implementation.as_ptr() as u64;
+    fake.object.flags = FLAG_IS_PLATFORM_OBJECT;
+    fake.object.host_class = host_class.as_ptr() as u64;
+    fake.object.implementation = implementation.as_ptr() as u64;
     let read = |class: &[u64], subclasses: bool, field, exit| {
         let fields = DirectGetter {
-            wrapper_implementation: 80,
+            wrapper_implementation: offset_of!(FakeObject, implementation) as u32,
             class: DirectGetterClass {
                 host: class.as_ptr() as u64,
                 subclasses,
@@ -3704,7 +3660,7 @@ fn direct_getters_check_the_host_class_and_unsigned_range() {
 fn get_by_id_reads_direct_getter_wrappers_inline_from(compressed_field: bool, receiver_wrapper: bool) {
     use crate::snapshot::{DirectGetter, DirectGetterField, FieldKind, PropertyCacheKind, WrapperOffsets};
 
-    // A wrapper whose implementation is in its word 10, with an accessor
+    // A wrapper with an accessor
     // property 1 whose getter reads the implementation's word 2 (or, as a
     // compressed pointer, the high half of it), and the main world wrapper
     // of that through the implementation's word 1 and the weak reference's
@@ -3715,26 +3671,26 @@ fn get_by_id_reads_direct_getter_wrappers_inline_from(compressed_field: bool, re
     accessor[1] = compressed(function);
     let accessor_value = value::tagged(value::ACCESSOR_TAG) | accessor.as_ptr() as u64;
     let mut fake = FakeCachedObject::new(&[value::int32(10), accessor_value]);
-    let mut result = vec![0u64; 2];
-    let mut result_weak = vec![0, result.as_ptr() as u64];
+    let mut result = FakeObject::default();
+    let mut result_weak = vec![0, address(&result)];
     let result_implementation = low_cell(&[0, result_weak.as_ptr() as u64, 0]);
     let result_implementation_field = if compressed_field {
         compressed(result_implementation) << 32
     } else {
         result_implementation.as_ptr() as u64
     };
-    let mut weak = vec![0, fake.object.as_ptr() as u64];
+    let mut weak = vec![0, address(&fake.object)];
     let wrapper_field = if receiver_wrapper {
-        fake.object.as_ptr() as u64
+        address(&fake.object)
     } else {
         weak.as_ptr() as u64
     };
     let mut implementation = vec![0, wrapper_field, result_implementation_field];
-    fake.object[1] = u64::from(FLAG_IS_PLATFORM_OBJECT);
-    fake.object[9] = 0x1234;
-    fake.object[10] = implementation.as_ptr() as u64;
+    fake.object.flags = FLAG_IS_PLATFORM_OBJECT;
+    fake.object.host_class = 0x1234;
+    fake.object.implementation = implementation.as_ptr() as u64;
     let fields = DirectGetter {
-        wrapper_implementation: 80,
+        wrapper_implementation: offset_of!(FakeObject, implementation) as u32,
         class: crate::snapshot::DirectGetterClass {
             host: 0x1234,
             ..Default::default()
@@ -3764,7 +3720,7 @@ fn get_by_id_reads_direct_getter_wrappers_inline_from(compressed_field: bool, re
             }
         );
     };
-    check(&fake, object_value(result.as_ptr() as u64));
+    check(&fake, object_value(address(&result)));
     implementation[2] = 0;
     check(&fake, value::NULL);
     implementation[2] = result_implementation_field;
@@ -3774,12 +3730,12 @@ fn get_by_id_reads_direct_getter_wrappers_inline_from(compressed_field: bool, re
     // proxy), an implementation without a main world wrapper, a receiver
     // that is not its implementation's main world wrapper, and an object
     // that is no platform object.
-    result[1] = u64::from(FLAG_IS_GLOBAL_OBJECT);
+    result.flags = FLAG_IS_GLOBAL_OBJECT;
     check(&fake, EXITED);
-    result[1] = 0;
+    result.flags = 0;
     result_weak[1] = 0;
     check(&fake, EXITED);
-    result_weak[1] = result.as_ptr() as u64;
+    result_weak[1] = address(&result);
     if receiver_wrapper {
         implementation[1] = 0x8000;
     } else {
@@ -3787,8 +3743,8 @@ fn get_by_id_reads_direct_getter_wrappers_inline_from(compressed_field: bool, re
     }
     check(&fake, EXITED);
     implementation[1] = wrapper_field;
-    weak[1] = fake.object.as_ptr() as u64;
-    fake.object[1] = 0;
+    weak[1] = address(&fake.object);
+    fake.object.flags = 0;
     check(&fake, EXITED);
     std::hint::black_box((&function, &accessor, &result, &result_weak, &weak, &implementation));
 }
@@ -3830,7 +3786,7 @@ fn put_by_id_calls_native_setters_of_prototypes() {
         address(fake.shape),
         0,
     );
-    entry.prototype = Some(CellId::from_address(prototype.object.as_ptr() as u64));
+    entry.prototype = Some(cell_id(&prototype.object));
     entry.prototype_chain_validity = Some(CellId::from_address(validity.as_ptr() as u64));
     entry.prototype_chain_valid = true;
     entry.holds_accessor = true;
@@ -3872,19 +3828,19 @@ fn put_by_id_calls_native_setters_of_prototypes() {
 #[test]
 fn put_by_id_adds_properties_through_property_caches() {
     let mut fake = FakeCachedObject::new(&[value::int32(10), value::int32(11), value::EMPTY]);
-    let old_shape = u64::from(fake_heap::low_compressed(address(fake.shape)));
+    let old_shape = fake_heap::low_compressed(address(fake.shape));
     let new_shape = fake_heap::low_cell_of(FakeShape {
         property_count: 3,
         dictionary_generation: 5,
         ..FakeShape::default()
     });
-    let new_shape_word = u64::from(fake_heap::low_compressed(address(new_shape)));
+    let new_shape_word = fake_heap::low_compressed(address(new_shape));
     fake.set_add_entry(new_shape, 2);
     let add = |fake: &mut FakeCachedObject, flags: u16| {
-        fake.object[1] = u64::from(flags);
-        fake.object[6] = old_shape;
+        fake.object.flags = flags;
+        fake.object.shape = old_shape;
         let slow_paths = fake.put(fake.value(), value::TRUE);
-        assert_eq!(fake.object[6] == new_shape_word, slow_paths == 0);
+        assert_eq!(fake.object.shape == new_shape_word, slow_paths == 0);
         slow_paths
     };
     assert_eq!(add(&mut fake, FLAG_IS_EXTENSIBLE), 0);
@@ -3921,17 +3877,17 @@ fn put_by_id_adds_properties_through_property_caches() {
 
     // Objects with their properties in inline storage, which holds as many
     // as their size class has room for.
-    fake.object[7] = fake.object[8..].as_ptr() as u64;
+    fake.object.named_properties = fake.object.inline_storage.as_ptr() as u64;
     new_shape.property_count = 2;
     fake.set_add_entry(new_shape, 1);
     assert_eq!(add(&mut fake, FLAG_IS_EXTENSIBLE), 0);
-    assert_eq!(fake.object[9], value::TRUE);
+    assert_eq!(fake.object.inline_storage[1], value::TRUE);
     new_shape.property_count = 3;
     fake.set_add_entry(new_shape, 2);
     assert_eq!(add(&mut fake, FLAG_IS_EXTENSIBLE), 1);
-    fake.object[5] = 3;
+    fake.object.inline_named_capacity = 3;
     assert_eq!(add(&mut fake, FLAG_IS_EXTENSIBLE), 0);
-    assert_eq!(fake.object[10], value::TRUE);
+    assert_eq!(fake.object.inline_storage[2], value::TRUE);
 }
 
 /// The primary and secondary table indices of the entry for `shape` and
@@ -4153,12 +4109,14 @@ fn saw_builtin(snapshot: &mut Snapshot, builtin: u8) {
     }]);
 }
 
-/// Fake function memory: its flags at byte 8, and the builtin it is plus one
-/// (if any) at byte 15, see `function_object_builtin` in the test layout.
+/// A fake function, whose class bits are the builtin it is plus one, if any.
 fn fake_function(builtin: Option<u8>) -> u64 {
-    let builtin = builtin.map_or(0, |builtin| u64::from(builtin) + 1);
-    let memory: &'static mut [u64; 2] = Box::leak(Box::new([0, u64::from(FUNCTION_FLAG) | builtin << 56]));
-    object_value(memory.as_ptr() as u64)
+    let function = Box::leak(Box::new(FakeObject {
+        flags: FLAG_IS_FUNCTION,
+        class_bits: builtin.map_or(0, |builtin| builtin + 1),
+        ..FakeObject::default()
+    }));
+    object_value(address(function))
 }
 
 #[test]
@@ -4388,16 +4346,18 @@ fn fake_float64_function(function: Float64Function) -> u64 {
 #[test]
 fn math_random_calls() {
     // NB: The words of the fake realm after its header are the state (see
-    //     `realm_random_number_generator_state` in the test layout), and the
-    //     fake function points to the realm at byte 16 (see
-    //     `native_function_realm`).
+    //     `realm_random_number_generator_state` in the test layout).
     let realm = low_cell(&[0, 0, 0]);
-    let function: &'static mut [u64; 3] = Box::leak(Box::new([
-        0,
-        u64::from(FUNCTION_FLAG) | (20 + 1) << 56,
-        compressed(realm),
-    ]));
-    let callee = object_value(function.as_ptr() as u64);
+    let function = Box::leak(Box::new(FakeNativeFunction {
+        object: FakeObject {
+            flags: FLAG_IS_FUNCTION,
+            class_bits: 20 + 1,
+            ..FakeObject::default()
+        },
+        realm: fake_heap::low_compressed(realm.as_ptr() as u64),
+        ..FakeNativeFunction::default()
+    }));
+    let callee = object_value(address(function));
     let draw = || {
         let instruction = builtin_call(argument(0), vec![]);
         let program = assemble(|_| {
@@ -4767,8 +4727,8 @@ fn typeof_of_every_kind_of_value() {
     assert_eq!(type_of(fake_string(false)), strings.string);
     assert_eq!(type_of(value::tagged(value::SYMBOL_TAG) | 0x1000), strings.symbol);
     assert_eq!(type_of(value::tagged(value::BIGINT_TAG) | 0x1000), strings.bigint);
-    assert_eq!(type_of(object_value(PLAIN_OBJECTS[0].as_ptr() as u64)), strings.object);
-    assert_eq!(type_of(object_value(HTMLDDA_OBJECT.as_ptr() as u64)), strings.undefined);
+    assert_eq!(type_of(object_value(address(&PLAIN_OBJECTS[0]))), strings.object);
+    assert_eq!(type_of(object_value(address(&*HTMLDDA_OBJECT))), strings.undefined);
     assert_eq!(type_of(fake_function(None)), strings.function);
 }
 
@@ -4955,24 +4915,24 @@ fn get_by_value_through_megamorphic_property_caches() {
 fn get_by_id_of_missing_properties_through_property_caches() {
     let mut fake = FakeCachedObject::new(&[value::int32(10)]);
     fake.set_entry(6, 0, false);
-    fake.object[0] = PLAIN_OBJECT_CLASS;
+    fake.object.class = PLAIN_OBJECT_CLASS;
     assert_eq!(fake.get(fake.value()), value::UNDEFINED);
     // Objects of other classes may have properties their shapes do not
     // describe: the probe, then the slow path. ECMAScript functions, arrays
     // and String objects only do for names whose absence is never cached.
-    fake.object[0] = 0;
+    fake.object.class = 0;
     assert_eq!(fake.get(fake.value()), MARKER);
     for flag in [FLAG_IS_ECMASCRIPT_FUNCTION, FLAG_HAS_MAGICAL_LENGTH] {
-        fake.object[1] = u64::from(flag);
+        fake.object.flags = flag;
         assert_eq!(fake.get(fake.value()), value::UNDEFINED);
     }
-    fake.object[1] = 0;
+    fake.object.flags = 0;
     for class in [STRING_OBJECT_CLASS, STRING_PROTOTYPE_CLASS] {
-        fake.object[0] = class;
+        fake.object.class = class;
         assert_eq!(fake.get(fake.value()), value::UNDEFINED);
     }
     // Shapes with a prototype need a valid prototype chain.
-    fake.object[0] = PLAIN_OBJECT_CLASS;
+    fake.object.class = PLAIN_OBJECT_CLASS;
     fake.shape.prototype = 0x8000;
     assert_eq!(fake.get(fake.value()), MARKER);
     let mut validity = vec![1u64];
@@ -4987,7 +4947,7 @@ fn get_by_id_of_missing_properties_through_property_caches() {
 fn get_by_id_of_strings_through_property_caches() {
     // The fake `%String.prototype%`, whose cache entry is for its property 1.
     let string_prototype = FakeCachedObject::new(&[value::int32(6), value::int32(7)]);
-    let address = string_prototype.object.as_ptr() as u64;
+    let address = address(&string_prototype.object);
     let string = fake_string(true);
     let get = |base: u64, with_string_prototype: bool| {
         let (result, _) = string_prototype.run_with_prototypes(
@@ -5018,7 +4978,7 @@ fn get_by_id_of_strings_through_property_caches() {
 fn get_by_id_of_numbers_and_booleans_through_property_caches() {
     // One fake prototype for both, whose cache entry is for its property 1.
     let prototype = FakeCachedObject::new(&[value::int32(6), value::int32(7)]);
-    let address = prototype.object.as_ptr() as u64;
+    let address = address(&prototype.object);
     let get = |base: u64, prototypes: PrimitivePrototypes| {
         let (result, _) = prototype.run_with_prototypes(
             Instruction::GetById {
@@ -5056,7 +5016,7 @@ fn get_by_id_of_strings_through_megamorphic_property_caches() {
     const ENTRY_WORDS: usize = 8;
     let mut string_prototype = FakeCachedObject::new(&[value::int32(6), value::int32(7)]);
     let shape = address(string_prototype.shape);
-    let address = string_prototype.object.as_ptr() as u64;
+    let address = address(&string_prototype.object);
     // An entry in the primary table, which the lookup finds after the most
     // recently used entry missed.
     let mut data = vec![0u64; ENTRY_WORDS * (1 + 2 * 16)];
@@ -5088,8 +5048,8 @@ fn get_by_id_of_strings_through_megamorphic_property_caches() {
 fn keyed_accesses_of_missing_and_added_properties_through_property_caches() {
     const ENTRY_WORDS: usize = 8;
     let mut fake = FakeCachedObject::new(&[value::int32(10), value::int32(11), value::EMPTY]);
-    fake.object[0] = PLAIN_OBJECT_CLASS;
-    fake.object[1] = u64::from(FLAG_IS_EXTENSIBLE);
+    fake.object.class = PLAIN_OBJECT_CLASS;
+    fake.object.flags = FLAG_IS_EXTENSIBLE;
     let shape = address(fake.shape);
     let key = string_value(0x5000);
     let other_key = string_value(0x6000);
@@ -5138,9 +5098,9 @@ fn keyed_accesses_of_missing_and_added_properties_through_property_caches() {
     set_entry(&mut data, 6, 0, 0, shape);
     assert_eq!(get(&fake, key), value::UNDEFINED);
     assert_eq!(get(&fake, other_key), MARKER);
-    fake.object[0] = 0;
+    fake.object.class = 0;
     assert_eq!(get(&fake, key), MARKER);
-    fake.object[0] = PLAIN_OBJECT_CLASS;
+    fake.object.class = PLAIN_OBJECT_CLASS;
 
     // Changes of existing properties.
     set_entry(&mut data, 2, 1, 0, shape);
@@ -5157,19 +5117,16 @@ fn keyed_accesses_of_missing_and_added_properties_through_property_caches() {
     set_entry(&mut data, 1, 2, new_shape_address, shape);
     assert_eq!(put(&fake, other_key, value::TRUE), 1);
     assert_eq!(put(&fake, key, value::TRUE), 0);
-    assert_eq!(fake.object[6], u64::from(fake_heap::low_compressed(address(new_shape))));
+    assert_eq!(fake.object.shape, fake_heap::low_compressed(address(new_shape)));
     assert_eq!(fake.properties[3], value::TRUE);
     // Objects that already have the new shape take the slow path.
     assert_eq!(put(&fake, key, value::FALSE), 1);
     assert_eq!(fake.properties[3], value::TRUE);
     // So do objects that may not cache additions.
-    fake.object[6] = u64::from(fake_heap::low_compressed(address(fake.shape)));
-    fake.object[1] = u64::from(FLAG_IS_EXTENSIBLE | FLAG_HAS_MAGICAL_LENGTH);
+    fake.object.shape = fake_heap::low_compressed(address(fake.shape));
+    fake.object.flags = FLAG_IS_EXTENSIBLE | FLAG_HAS_MAGICAL_LENGTH;
     assert_eq!(put(&fake, key, value::FALSE), 1);
-    assert_eq!(
-        fake.object[6],
-        u64::from(fake_heap::low_compressed(address(fake.shape)))
-    );
+    assert_eq!(fake.object.shape, fake_heap::low_compressed(address(fake.shape)));
     std::hint::black_box(&data);
 }
 
@@ -5194,9 +5151,9 @@ fn put_by_id_through_property_caches() {
     assert_eq!(fake.properties[1], value::int32(10));
     assert_eq!(fake.put(value::UNDEFINED, value::TRUE), 1);
     // A probe that handles the store.
-    fake.object[0] = 1;
+    fake.object.class = PROBED_CLASS;
     assert_eq!(fake.put(fake.value(), value::FALSE), 0);
-    assert_eq!(fake.object[1], value::FALSE);
+    assert_eq!(fake.object.inline_storage[0], value::FALSE);
 }
 
 #[test]

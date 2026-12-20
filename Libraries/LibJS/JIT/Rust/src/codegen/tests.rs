@@ -30,8 +30,21 @@ use std::mem::offset_of;
 use std::ops::Deref;
 use std::ops::DerefMut;
 
-const FUNCTION_FLAG: u16 = 1 << 3;
-const HTMLDDA_FLAG: u16 = 1 << 13;
+const FLAG_IS_EXTENSIBLE: u16 = 1 << 0;
+const FLAG_HAS_MAGICAL_LENGTH: u16 = 1 << 2;
+const FLAG_IS_FUNCTION: u16 = 1 << 3;
+const FLAG_MAY_INTERFERE: u16 = 1 << 4;
+const FLAG_IS_TYPED_ARRAY: u16 = 1 << 5;
+const FLAG_IS_ECMASCRIPT_FUNCTION: u16 = 1 << 6;
+const FLAG_IS_RAW_NATIVE_FUNCTION: u16 = 1 << 7;
+const FLAG_REQUIRES_SLOW_ADD_OWN_PROPERTY: u16 = 1 << 8;
+const FLAG_IS_PLATFORM_OBJECT: u16 = 1 << 9;
+const FLAG_IS_GLOBAL_OBJECT: u16 = 1 << 10;
+const FLAG_IS_HTMLDDA: u16 = 1 << 13;
+/// The bit of the class bits of an ECMAScript function with a private environment.
+const HAS_RARE_DATA: u8 = 8;
+const PACKED: u8 = 1;
+const HOLEY: u8 = 2;
 
 /// The address of `fake`. Fakes are `Copy`, which a `Box` or a `Vec` of one is not.
 fn address<T: Copy>(fake: &T) -> u64 {
@@ -71,11 +84,11 @@ fn offsets() -> RuntimeOffsets {
         vm_current_realm: offset_of!(FakeVm, current_realm) as u32,
         vm_jit_native_stack_limit: offset_of!(FakeVm, native_stack_limit) as u32,
         private_environment_outer: 0,
-        object_shape: 0,
-        object_flags: 8,
+        object_shape: offset_of!(FakeObject, shape) as u32,
+        object_flags: offset_of!(FakeObject, flags) as u32,
         vm_interpreter_stack_top: offset_of!(FakeVm, interpreter_stack_top) as u32,
         vm_interpreter_stack_limit: offset_of!(FakeVm, interpreter_stack_limit) as u32,
-        object_named_properties: 16,
+        object_named_properties: offset_of!(FakeObject, named_properties) as u32,
         shape_dictionary_generation: offset_of!(FakeShape, dictionary_generation) as u32,
         prototype_chain_validity_valid: 0,
         accessor_getter: 8,
@@ -99,10 +112,10 @@ fn offsets() -> RuntimeOffsets {
         execution_context_caller_is_derived_construct: offset_of!(FakeFrameHeader, caller_is_derived_construct) as u32,
         execution_context_returns_promise_to_caller: offset_of!(FakeFrameHeader, returns_promise_to_caller) as u32,
         execution_context_new_target: offset_of!(FakeFrameHeader, new_target) as u32,
-        ecmascript_function_environment: 0,
-        ecmascript_function_private_environment: 8,
-        object_class_bits: 40,
-        ecmascript_function_flag_has_rare_data: 8,
+        ecmascript_function_environment: offset_of!(FakeFunction, environment) as u32,
+        ecmascript_function_private_environment: offset_of!(FakeFunction, private_environment) as u32,
+        object_class_bits: offset_of!(FakeObject, class_bits) as u32,
+        ecmascript_function_flag_has_rare_data: HAS_RARE_DATA as u32,
         vm_execution_generation: offset_of!(FakeVm, execution_generation) as u32,
     }
 }
@@ -236,6 +249,89 @@ struct FakeShape {
     dictionary_generation: u32,
 }
 
+/// A fake `Object`, with the flags of an `Array` and the fields of a platform object. Its class is in the object,
+/// where code finds it once `cell_block_mask` makes every fake cell its own block.
+#[derive(Clone, Copy, Default)]
+#[repr(C)]
+struct FakeObject {
+    class: u64,
+    shape: u32,
+    flags: u16,
+    class_bits: u8,
+    inline_named_capacity: u8,
+    named_properties: u64,
+    indexed_elements: u64,
+    indexed_storage_kind: u8,
+    array_flags: u8,
+    indexed_array_like_size: u32,
+    inline_storage: [u64; 3],
+    host_class: u64,
+    implementation: u64,
+}
+
+/// A fake `ECMAScriptFunctionObject`, whose environments and shared data are compressed pointers.
+#[derive(Clone, Copy, Default)]
+#[repr(C)]
+struct FakeFunction {
+    object: FakeObject,
+    environment: u32,
+    private_environment: u32,
+    shared_data: u32,
+}
+
+/// A fake `NativeFunction`, with the index of a `RawNativeFunction`.
+#[derive(Clone, Copy, Default)]
+#[repr(C)]
+struct FakeNativeFunction {
+    object: FakeObject,
+    realm: u32,
+    native_function_index: u32,
+}
+
+/// A fake `TypedArrayBase`.
+#[derive(Clone, Copy, Default)]
+#[repr(C)]
+struct FakeTypedArray {
+    object: FakeObject,
+    cached_data_offset: u64,
+    array_length: u64,
+    kind: u8,
+}
+
+/// Where the fields of fake objects and shapes are, and what their flags and storage kinds are.
+fn fake_object_layout() -> RuntimeLayout {
+    RuntimeLayout {
+        object_indexed_elements: offset_of!(FakeObject, indexed_elements) as u32,
+        object_indexed_storage_kind: offset_of!(FakeObject, indexed_storage_kind) as u32,
+        object_indexed_array_like_size: offset_of!(FakeObject, indexed_array_like_size) as u32,
+        indexed_elements_capacity: -8,
+        indexed_storage_kind_none: 0,
+        indexed_storage_kind_packed: PACKED,
+        indexed_storage_kind_holey: HOLEY,
+        object_flag_is_extensible: FLAG_IS_EXTENSIBLE,
+        object_flag_has_magical_length: FLAG_HAS_MAGICAL_LENGTH,
+        object_flag_may_interfere: FLAG_MAY_INTERFERE,
+        array_flags: offset_of!(FakeObject, array_flags) as u32,
+        array_flag_length_not_writable: 1,
+        array_flag_is_proxy_target: 2,
+        shape_prototype: offset_of!(FakeShape, prototype) as u32,
+        object_flag_is_typed_array: FLAG_IS_TYPED_ARRAY,
+        object_flag_is_htmldda: FLAG_IS_HTMLDDA,
+        object_flag_is_platform_object: FLAG_IS_PLATFORM_OBJECT,
+        host_object_host_class: offset_of!(FakeObject, host_class) as u32,
+        object_flag_is_global_object: FLAG_IS_GLOBAL_OBJECT,
+        object_flag_requires_slow_add_own_property: FLAG_REQUIRES_SLOW_ADD_OWN_PROPERTY,
+        named_properties_capacity: -8,
+        shape_property_count: offset_of!(FakeShape, property_count) as u32,
+        typed_array_cached_data_offset: offset_of!(FakeTypedArray, cached_data_offset) as u32,
+        typed_array_array_length: offset_of!(FakeTypedArray, array_length) as u32,
+        typed_array_kind: offset_of!(FakeTypedArray, kind) as u32,
+        function_object_builtin: offset_of!(FakeObject, class_bits) as u32,
+        native_function_realm: offset_of!(FakeNativeFunction, realm) as u32,
+        ..RuntimeLayout::default()
+    }
+}
+
 /// A fake `Executable`.
 #[derive(Clone, Copy, Default)]
 #[repr(C)]
@@ -340,9 +436,9 @@ struct TestState {
     /// Make the slow path of the instruction at this pc return this control word.
     fail: Option<(u32, i64)>,
     /// A word `libjs_jit_call` writes, as a call may change the heap.
-    call_writes: Option<(*mut u64, u64)>,
+    call_writes: Option<(*mut u32, u32)>,
     /// A word `libjs_jit_call` flips between two values.
-    call_toggles: Option<(*mut u64, u64, u64)>,
+    call_toggles: Option<(*mut u32, u32, u32)>,
     /// How often `libjs_jit_call` ran.
     generic_calls: u32,
     /// How often `libjs_jit_create_arguments` ran.
@@ -832,15 +928,24 @@ fn write_frame_states(
 /// the offsets of their data from it.
 const PRIMITIVE_STORAGE_CAGE_BASE: u64 = 0x1000;
 
-/// The words of a fake ECMAScript function (see `offsets()`): `words` are the
-/// environment, the private environment and the script or module, of which the
-/// last two also are in its fake shared data, followed by the compressed shared
-/// data and flags saying it has rare data.
-fn fake_function_words(words: [u64; 4]) -> Vec<u64> {
-    let shared_data = fake_heap::cell(&[0, 0, 0, words[2], words[3]]);
-    let mut function = words.to_vec();
-    function.extend([u64::from(fake_heap::compressed(shared_data.as_ptr() as u64)), 8]);
-    function
+/// The environment and the private environment of fake ECMAScript functions: addresses in code that has them as
+/// constants, and compressed pointers in the functions.
+const FUNCTION_ENVIRONMENT: u64 = 0xe000;
+const FUNCTION_PRIVATE_ENVIRONMENT: u64 = 0xe100;
+const FUNCTION_SCRIPT_OR_MODULE: u64 = 0x50;
+
+/// A fake ECMAScript function with a private environment, and its fake shared data.
+fn fake_ecmascript_function() -> FakeFunction {
+    let shared_data = fake_heap::cell(&[0, 0, 0, FUNCTION_SCRIPT_OR_MODULE, 0x51]);
+    FakeFunction {
+        object: FakeObject {
+            class_bits: HAS_RARE_DATA,
+            ..FakeObject::default()
+        },
+        environment: FUNCTION_ENVIRONMENT as u32,
+        private_environment: FUNCTION_PRIVATE_ENVIRONMENT as u32,
+        shared_data: fake_heap::compressed(shared_data.as_ptr() as u64),
+    }
 }
 
 fn fake_slow_path(address: u64) -> Option<crate::snapshot::SlowPath> {
@@ -877,12 +982,11 @@ fn runtime() -> RuntimeInfo {
         heap_region_offset_mask: (1 << 48) - 1,
         primitive_storage_cage_base: PRIMITIVE_STORAGE_CAGE_BASE,
         shifted_is_cell_pattern: 0xFFF8 << 48,
-        object_flag_is_function: FUNCTION_FLAG,
+        object_flag_is_function: FLAG_IS_FUNCTION,
         offsets: offsets(),
         layout: RuntimeLayout {
-            object_flag_is_htmldda: HTMLDDA_FLAG,
             primitive_string_length: 16,
-            ..RuntimeLayout::default()
+            ..fake_object_layout()
         },
         // NB: The functions of the tests run in the realm of the compiled code.
         realm: CellId::from_address(crate::builder::tests::inlining::REALM),
@@ -1693,8 +1797,11 @@ mod execution {
             ]
         });
         // Objects are truthy unless they are [[IsHTMLDDA]].
-        let object = [0, 0u64];
-        let htmldda_object = [0, u64::from(HTMLDDA_FLAG)];
+        let object = FakeObject::default();
+        let htmldda_object = FakeObject {
+            flags: FLAG_IS_HTMLDDA,
+            ..FakeObject::default()
+        };
         // Strings are truthy unless they are empty, by their length.
         let empty_string = [0, 0, 0, 0u64];
         let string = [0, 0, 3, 0u64];
@@ -1711,8 +1818,8 @@ mod execution {
             (0.0f64.to_bits(), 0),
             ((-0.0f64).to_bits(), 0),
             (0x7FF8_0000_0000_0000, 0),
-            (object_value(object.as_ptr() as u64), 10),
-            (object_value(htmldda_object.as_ptr() as u64), 0),
+            (object_value(address(&object)), 10),
+            (object_value(address(&htmldda_object)), 0),
             (string_value(string.as_ptr() as u64), 10),
             (string_value(empty_string.as_ptr() as u64), 0),
         ] {
@@ -1953,8 +2060,11 @@ mod execution {
             0,
         ]);
         let lexical_environment = fake_heap::cell(&[0; 2]);
-        let function_object = fake_heap::cell(&[0, u64::from(FUNCTION_FLAG)]);
-        let plain_object = fake_heap::cell(&[0, 0]);
+        let function_object = fake_heap::cell_of(FakeObject {
+            flags: FLAG_IS_FUNCTION,
+            ..FakeObject::default()
+        });
+        let plain_object = fake_heap::cell_of(FakeObject::default());
         let program = assemble(|_| {
             vec![
                 Instruction::GetLexicalEnvironment { dst: r(5) },
@@ -1967,8 +2077,8 @@ mod execution {
             ]
         });
         for (argument, expected) in [
-            (object_value(function_object.as_ptr() as u64), value::TRUE),
-            (object_value(plain_object.as_ptr() as u64), value::FALSE),
+            (object_value(address(function_object)), value::TRUE),
+            (object_value(address(plain_object)), value::FALSE),
             (value::int32(1), value::FALSE),
         ] {
             let (snapshot, compiled) = compile_program_with(&program, test_layout(), &[], |snapshot| {
@@ -2345,7 +2455,7 @@ mod execution {
         // Three shapes; the caches know the first two.
         let shapes = [0; 3].map(|_| address(fake_heap::low_cell_of(FakeShape::default())));
         let shape = |index: usize| shapes[index];
-        let compressed_shape = |index: usize| u64::from(fake_heap::low_compressed(shape(index)));
+        let compressed_shape = |index: usize| fake_heap::low_compressed(shape(index));
         let cache_entries = [
             vec![(shape(0), 0), (shape(1), 0)],
             vec![(shape(0), 1), (shape(1), 2)],
@@ -2372,8 +2482,7 @@ mod execution {
             let program = ProgramGenerator::generate_with(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15), layout, true);
             let mut random = Random(seed);
             let toggles = random.chance(50);
-            // Objects: [compressed shape, flags, storage pointer] and their
-            // storage.
+            // Objects and their storage.
             let mut storages = (0..3)
                 .map(|index| {
                     (0..3)
@@ -2382,9 +2491,13 @@ mod execution {
                 })
                 .collect::<Vec<_>>();
             let mut objects = (0..3)
-                .map(|index| [compressed_shape(index), 0, storages[index].as_mut_ptr() as u64])
+                .map(|index| FakeObject {
+                    shape: compressed_shape(index),
+                    named_properties: storages[index].as_mut_ptr() as u64,
+                    ..FakeObject::default()
+                })
                 .collect::<Vec<_>>();
-            let object_value = |objects: &[[u64; 3]], index: usize| object_value(objects[index].as_ptr() as u64);
+            let object_value = |objects: &[FakeObject], index: usize| object_value(address(&objects[index]));
             let mut argument = || match random.below(4) {
                 3 => value::int32(1),
                 index => object_value(&objects, index),
@@ -2399,7 +2512,7 @@ mod execution {
             machine.frame.lexical_environment = environment.as_ptr() as u64;
             let mut heap = ReferenceHeap {
                 objects: (0..3)
-                    .map(|index| (objects[index].as_ptr() as u64, shape(index), storages[index].clone()))
+                    .map(|index| (address(&objects[index]), shape(index), storages[index].clone()))
                     .collect(),
                 caches: cache_entries.to_vec(),
                 // Calls change the first object to a shape the caches do not
@@ -2418,7 +2531,7 @@ mod execution {
             }
             if toggles {
                 machine.state.borrow_mut().call_toggles =
-                    Some((objects[0].as_mut_ptr(), compressed_shape(0), compressed_shape(2)));
+                    Some((&raw mut objects[0].shape, compressed_shape(0), compressed_shape(2)));
             }
             let result = machine.run(&snapshot, &compiled);
             // NB: Compiled code may exit before the reference interpreter
@@ -2436,10 +2549,10 @@ mod execution {
                     objects: (0..3)
                         .map(|index| {
                             (
-                                objects[index].as_ptr() as u64,
+                                address(&objects[index]),
                                 (0..3)
                                     .map(shape)
-                                    .find(|shape| u64::from(fake_heap::low_compressed(*shape)) == objects[index][0])
+                                    .find(|shape| fake_heap::low_compressed(*shape) == objects[index].shape)
                                     .expect("objects have one of the shapes"),
                                 storages[index].clone(),
                             )
@@ -2526,8 +2639,8 @@ mod execution {
             for (index, (_, shape, values)) in heap.objects.iter().enumerate() {
                 assert_eq!(&storages[index], values, "seed {seed}: object {index}");
                 assert_eq!(
-                    objects[index][0],
-                    u64::from(fake_heap::low_compressed(*shape)),
+                    objects[index].shape,
+                    fake_heap::low_compressed(*shape),
                     "seed {seed}: object {index}"
                 );
             }
@@ -2937,9 +3050,8 @@ fn missing_slow_paths_fail_compilation_cleanly() {
     );
 }
 
-/// Property access against fake objects: `[shape, flags, named property
-/// storage]`, fake shapes and validity cells `[valid]`, all in a heap region
-/// starting at address 0.
+/// Property access against fake objects, fake shapes and validity cells
+/// `[valid]`, all in a heap region starting at address 0.
 #[cfg(target_arch = "x86_64")]
 mod property_access {
     use super::*;
@@ -2982,27 +3094,23 @@ mod property_access {
     }
 
     struct Object {
-        cell: Cell,
+        object: &'static mut FakeObject,
         storage: Box<[u64]>,
     }
 
     impl Object {
         fn new(shape: &FakeShape, values: &[u64]) -> Self {
             let storage = values.to_vec().into_boxed_slice();
-            let cell = Cell::new([
-                u64::from(fake_heap::low_compressed(address(shape))),
-                0,
-                storage.as_ptr() as u64,
-            ]);
-            Self { cell, storage }
+            let object = fake_heap::low_cell_of(FakeObject {
+                shape: fake_heap::low_compressed(address(shape)),
+                named_properties: storage.as_ptr() as u64,
+                ..FakeObject::default()
+            });
+            Self { object, storage }
         }
 
         fn value(&self) -> u64 {
-            object_value(self.cell.address())
-        }
-
-        fn shape_word(&mut self) -> *mut u64 {
-            self.cell.0.as_mut_ptr()
+            object_value(address(self.object))
         }
     }
 
@@ -3014,7 +3122,7 @@ mod property_access {
         program: &Program,
         caches: Vec<PropertyCache>,
         argument: u64,
-        call_writes: Option<(*mut u64, u64)>,
+        call_writes: Option<(*mut u32, u32)>,
     ) -> (JitResult, Machine, CompiledCode) {
         let layout = test_layout();
         let (snapshot, compiled) = compile_program_with(program, layout, &[], |snapshot| {
@@ -3112,7 +3220,7 @@ mod property_access {
         let holder = Object::new(&holder_shape, &[0, value::int32(42)]);
         let validity = Cell::new([1, 0, 0]);
         let mut entry = own(GetPropertyInPrototypeChain, address(receiver_shape), 1);
-        entry.prototype = Some(holder.cell.id());
+        entry.prototype = Some(cell_id(holder.object));
         entry.prototype_chain_validity = Some(validity.id());
         entry.shape_dictionary_generation = 7;
         entry.shape_is_dictionary = true;
@@ -3138,53 +3246,35 @@ mod property_access {
         assert_eq!(exit_kinds_taken(&machine, &compiled), [ExitKind::BadShape]);
     }
 
-    /// `Array.prototype.push` against fake arrays: `[shape, flags, named
-    /// property storage, elements, storage kind (byte 0) and size (bytes
-    /// 4-7), array flags (length not writable: 1, proxy target: 2)]`.
+    /// `Array.prototype.push` against fake arrays.
     mod array_push {
         use super::*;
         use crate::snapshot::Intrinsic;
 
-        const EXTENSIBLE: u64 = 1;
-        const MAGICAL_LENGTH: u64 = 4;
-        const MAY_INTERFERE: u16 = 16;
-        const PACKED: u64 = 1;
-
         /// The fake growing helper, which leaves the value in the array's
-        /// unused named property storage word.
-        extern "sysv64" fn grow(array: *mut u64, value: u64) -> u64 {
-            // SAFETY: Compiled code passes a fake array of six words.
-            unsafe { *array.add(2) = value };
+        /// unused named properties pointer.
+        extern "sysv64" fn grow(array: *mut FakeObject, value: u64) -> u64 {
+            // SAFETY: Compiled code passes a fake array.
+            unsafe { (*array).named_properties = value };
             value::int32(99)
         }
 
-        struct FakeObject(&'static mut [u64]);
-
-        impl FakeObject {
-            fn new(shape: &FakeShape, flags: u64, elements: &[u64], size: u32) -> Self {
-                Self(fake_heap::low_cell(&[
-                    u64::from(fake_heap::low_compressed(address(shape))),
-                    flags,
-                    0,
-                    elements.as_ptr() as u64,
-                    PACKED | u64::from(size) << 32,
-                    0,
-                ]))
-            }
-
-            fn address(&self) -> u64 {
-                self.0.as_ptr() as u64
-            }
-
-            fn value(&self) -> u64 {
-                object_value(self.address())
-            }
+        /// A packed fake array of `size` `elements`, in the low fake heap.
+        fn new_object(shape: &FakeShape, flags: u16, elements: &[u64], size: u32) -> &'static mut FakeObject {
+            fake_heap::low_cell_of(FakeObject {
+                shape: fake_heap::low_compressed(address(shape)),
+                flags,
+                indexed_elements: elements.as_ptr() as u64,
+                indexed_storage_kind: PACKED,
+                indexed_array_like_size: size,
+                ..FakeObject::default()
+            })
         }
 
         struct World {
             array_shape: &'static FakeShape,
-            array_prototype: FakeObject,
-            object_prototype: FakeObject,
+            array_prototype: &'static mut FakeObject,
+            object_prototype: &'static mut FakeObject,
             validity: Cell,
             push: Cell,
             /// `%Array.prototype%`'s named properties: `push`.
@@ -3194,19 +3284,19 @@ mod property_access {
         /// A shape of objects with `prototype`.
         fn shape_with_prototype(prototype: &FakeObject) -> &'static FakeShape {
             fake_heap::low_cell_of(FakeShape {
-                prototype: fake_heap::low_compressed(prototype.address()),
+                prototype: fake_heap::low_compressed(address(prototype)),
                 ..FakeShape::default()
             })
         }
 
         impl World {
             fn new() -> Self {
-                let object_prototype = FakeObject::new(new_shape(0), EXTENSIBLE, &[], 0);
-                let array_prototype = FakeObject::new(shape_with_prototype(&object_prototype), EXTENSIBLE, &[], 0);
-                let array_shape = shape_with_prototype(&array_prototype);
+                let object_prototype = new_object(new_shape(0), FLAG_IS_EXTENSIBLE, &[], 0);
+                let array_prototype = new_object(shape_with_prototype(object_prototype), FLAG_IS_EXTENSIBLE, &[], 0);
+                let array_shape = shape_with_prototype(array_prototype);
                 let push = Cell::new([0; 3]);
                 let methods = vec![object_value(push.address())].into_boxed_slice();
-                array_prototype.0[2] = methods.as_ptr() as u64;
+                array_prototype.named_properties = methods.as_ptr() as u64;
                 Self {
                     array_shape,
                     array_prototype,
@@ -3235,7 +3325,7 @@ mod property_access {
                     ]
                 });
                 let mut entry = own(GetPropertyInPrototypeChain, address(self.array_shape), 0);
-                entry.prototype = Some(CellId::from_address(self.array_prototype.address()));
+                entry.prototype = Some(cell_id(self.array_prototype));
                 entry.prototype_chain_validity = Some(self.validity.id());
                 entry.prototype_property = Some(self.push.id());
                 entry.prototype_property_intrinsic = Some(Intrinsic::ArrayPrototypePush);
@@ -3244,25 +3334,10 @@ mod property_access {
                     snapshot.executables[0].property_caches = add_caches(snapshot, &[cache(vec![entry])]);
                     let runtime = &mut snapshot.runtime;
                     runtime.array_push = grow as *const () as u64;
-                    runtime.array_prototype = CellId::from_address(self.array_prototype.address());
-                    runtime.object_prototype = CellId::from_address(self.object_prototype.address());
-                    runtime.layout = RuntimeLayout {
-                        object_indexed_elements: 24,
-                        object_indexed_storage_kind: 32,
-                        object_indexed_array_like_size: 36,
-                        indexed_elements_capacity: -8,
-                        indexed_storage_kind_packed: PACKED as u8,
-                        object_flag_is_extensible: EXTENSIBLE as u16,
-                        object_flag_has_magical_length: MAGICAL_LENGTH as u16,
-                        object_flag_may_interfere: MAY_INTERFERE,
-                        array_flags: 40,
-                        array_flag_length_not_writable: 1,
-                        array_flag_is_proxy_target: 2,
-                        shape_prototype: offset_of!(FakeShape, prototype) as u32,
-                        ..runtime.layout
-                    };
+                    runtime.array_prototype = cell_id(self.array_prototype);
+                    runtime.object_prototype = cell_id(self.object_prototype);
                 });
-                let mut machine = Machine::new(layout, &[array.value()]);
+                let mut machine = Machine::new(layout, &[object_value(address(array))]);
                 let result = machine.run(&snapshot, &compiled);
                 (result, exit_kinds_taken(&machine, &compiled))
             }
@@ -3276,8 +3351,9 @@ mod property_access {
             buffer
         }
 
-        fn array(world: &World, buffer: &[u64], size: u32) -> FakeObject {
-            FakeObject::new(world.array_shape, EXTENSIBLE | MAGICAL_LENGTH, &buffer[1..], size)
+        fn array(world: &World, buffer: &[u64], size: u32) -> &'static mut FakeObject {
+            let flags = FLAG_IS_EXTENSIBLE | FLAG_HAS_MAGICAL_LENGTH;
+            new_object(world.array_shape, flags, &buffer[1..], size)
         }
 
         #[test]
@@ -3285,22 +3361,22 @@ mod property_access {
             let world = World::new();
             let elements = buffer(2, 4);
             let pushed = array(&world, &elements, 2);
-            assert_eq!(world.push(&pushed), (returned(value::int32(3)), vec![]));
+            assert_eq!(world.push(pushed), (returned(value::int32(3)), vec![]));
             assert_eq!(elements[3], value::int32(10));
-            assert_eq!(pushed.0[4] >> 32, 3);
+            assert_eq!(pushed.indexed_array_like_size, 3);
 
             let full = buffer(2, 2);
             let grown = array(&world, &full, 2);
-            assert_eq!(world.push(&grown), (returned(value::int32(99)), vec![]));
-            assert_eq!(grown.0[2], value::int32(10));
-            assert_eq!(grown.0[4] >> 32, 2);
+            assert_eq!(world.push(grown), (returned(value::int32(99)), vec![]));
+            assert_eq!(grown.named_properties, value::int32(10));
+            assert_eq!(grown.indexed_array_like_size, 2);
 
             // Arrays without indexed properties yet.
             let empty = array(&world, &buffer(0, 0), 0);
-            empty.0[3] = 0;
-            empty.0[4] = 0;
-            assert_eq!(world.push(&empty), (returned(value::int32(99)), vec![]));
-            assert_eq!(empty.0[2], value::int32(10));
+            empty.indexed_elements = 0;
+            empty.indexed_storage_kind = 0;
+            assert_eq!(world.push(empty), (returned(value::int32(99)), vec![]));
+            assert_eq!(empty.named_properties, value::int32(10));
         }
 
         #[test]
@@ -3308,28 +3384,28 @@ mod property_access {
             let world = World::new();
             let elements = buffer(1, 4);
             let exits = |world: &World, change: &dyn Fn(&mut FakeObject)| {
-                let mut pushed = array(world, &elements, 1);
-                change(&mut pushed);
-                let (result, exits) = world.push(&pushed);
+                let pushed = array(world, &elements, 1);
+                change(pushed);
+                let (result, exits) = world.push(pushed);
                 assert_eq!(result.status, RESUME);
-                assert_eq!(pushed.0[4] >> 32, 1);
+                assert_eq!(pushed.indexed_array_like_size, 1);
                 exits
             };
             for change in [
-                &(|array: &mut FakeObject| array.0[1] = MAGICAL_LENGTH) as &dyn Fn(&mut FakeObject),
-                &|array| array.0[1] = EXTENSIBLE,
-                &|array| array.0[1] |= u64::from(MAY_INTERFERE),
-                &|array| array.0[4] = 2 | 1 << 32,
-                &|array| array.0[5] = 1,
-                &|array| array.0[5] = 2,
+                &(|array: &mut FakeObject| array.flags = FLAG_HAS_MAGICAL_LENGTH) as &dyn Fn(&mut FakeObject),
+                &|array| array.flags = FLAG_IS_EXTENSIBLE,
+                &|array| array.flags |= FLAG_MAY_INTERFERE,
+                &|array| array.indexed_storage_kind = HOLEY,
+                &|array| array.array_flags = 1,
+                &|array| array.array_flags = 2,
             ] {
                 assert_eq!(exits(&world, change), [ExitKind::SlowPath]);
             }
             // Indexed properties on the prototype chain.
-            world.array_prototype.0[4] = PACKED | 1 << 32;
+            world.array_prototype.indexed_array_like_size = 1;
             assert_eq!(exits(&world, &|_| {}), [ExitKind::SlowPath]);
-            world.array_prototype.0[4] = PACKED;
-            world.object_prototype.0[1] |= u64::from(MAY_INTERFERE);
+            world.array_prototype.indexed_array_like_size = 0;
+            world.object_prototype.flags |= FLAG_MAY_INTERFERE;
             assert_eq!(exits(&world, &|_| {}), [ExitKind::SlowPath]);
         }
     }
@@ -3371,13 +3447,13 @@ mod property_access {
         assert_eq!(object.storage[1], value::int32(10));
 
         // The call changes the object's shape; the next get notices.
-        let mut object = Object::new(&shape, &[0, value::int32(1)]);
-        let shape_word = object.shape_word();
+        let object = Object::new(&shape, &[0, value::int32(1)]);
+        let shape_word = &raw mut object.object.shape;
         let (result, machine, compiled) = run_with_caches(
             &program,
             caches(),
             object.value(),
-            Some((shape_word, u64::from(fake_heap::low_compressed(address(other_shape))))),
+            Some((shape_word, fake_heap::low_compressed(address(other_shape)))),
         );
         assert_eq!(result.status, RESUME);
         assert_eq!(exit_kinds_taken(&machine, &compiled), [ExitKind::BadShape]);
@@ -3471,12 +3547,8 @@ mod inlining {
     use crate::code::ResumeMode;
     use crate::snapshot::CellId;
 
-    /// A fake function object: environment, private environment and script
-    /// or module.
-    const FUNCTION_WORDS: [u64; 4] = [0xe000, 0xe100, 0x50, 0x51];
-
-    fn boxed(function: &[u64]) -> u64 {
-        object_value(function.as_ptr() as u64)
+    fn boxed(function: &FakeFunction) -> u64 {
+        object_value(address(function))
     }
 
     /// `return callee(10) + r6` with the callee in a0.
@@ -3523,9 +3595,9 @@ mod inlining {
         configure: impl FnOnce(&mut Snapshot),
         prepare: impl FnOnce(&mut Machine),
     ) -> (JitResult, Machine, CompiledCode) {
-        let function_object = fake_function_words(FUNCTION_WORDS);
+        let function_object = fake_ecmascript_function();
         let mut function = function(true, false);
-        function.function = CellId::from_address(function_object.as_ptr() as u64);
+        function.function = cell_id(&function_object);
         let mut snapshot = snapshot_with_callee(caller, callee, function);
         snapshot.runtime = runtime();
         let arith = snapshot.add(&[NUMBERS_AND_STRINGS_FEEDBACK]);
@@ -3533,8 +3605,8 @@ mod inlining {
             executable.feedback.arith = arith;
             // NB: The words of a function its frames start with are constants in code.
             executable.function_fields = Some(FunctionFrameFields {
-                script_or_module: FUNCTION_WORDS[2],
-                environment: CellId::from_address(FUNCTION_WORDS[0]),
+                script_or_module: FUNCTION_SCRIPT_OR_MODULE,
+                environment: CellId::from_address(FUNCTION_ENVIRONMENT),
             });
         }
         configure(&mut snapshot);
@@ -3890,10 +3962,6 @@ mod direct_calls {
 
     const REALM: u64 = crate::builder::tests::inlining::REALM;
     const GLOBAL_THIS: u64 = 0x6000;
-    /// The fake function object: environment, private environment and two
-    /// words of script or module.
-    const FUNCTION_WORDS: [u64; 4] = [0xe000, 0xe100, 0x50, 0x51];
-
     const ENTRY_TABLE_SLOTS: usize = 4;
     /// The callee's slot in the fake JIT entry table.
     const CALLEE_SLOT: usize = 1;
@@ -3970,7 +4038,7 @@ mod direct_calls {
 
     /// The fake heap of one direct call test.
     struct Callee {
-        function: Vec<u64>,
+        function: Box<FakeFunction>,
         /// In the fake heap region, for shared data that has it compressed.
         executable: &'static mut FakeExecutable,
         entry_table: Box<FakeEntryTable>,
@@ -3980,7 +4048,7 @@ mod direct_calls {
     impl Callee {
         fn new() -> Self {
             let mut callee = Self {
-                function: fake_function_words(FUNCTION_WORDS),
+                function: Box::new(fake_ecmascript_function()),
                 executable: fake_heap::cell_of(FakeExecutable::default()),
                 entry_table: Box::default(),
                 interpreter_stack: vec![0xdead_beef_dead_beef; 512],
@@ -4010,7 +4078,7 @@ mod direct_calls {
 
         #[cfg(target_arch = "x86_64")]
         fn function_value(&self) -> u64 {
-            object_value(self.function.as_ptr() as u64)
+            object_value(address(&*self.function))
         }
 
         fn target(&self, strict: bool, uses_this: bool) -> DirectCallTarget {
@@ -4018,7 +4086,7 @@ mod direct_calls {
                 function: InlinedFunctionSnapshot {
                     super_base: None,
                     has_own_new_target: true,
-                    function: CellId::from_address(self.function.as_ptr() as u64),
+                    function: cell_id(&*self.function),
                     formal_parameter_count: 3,
                     strict,
                     uses_this,
@@ -4030,10 +4098,9 @@ mod direct_calls {
                 entry: self.entry_table.entries[CALLEE_SLOT..].as_ptr() as u64,
                 registers_and_locals_count: 7,
                 registers_and_locals_and_constants_count: 9,
-                // NB: The fake function's words (see `offsets()`).
                 function_fields: FunctionFrameFields {
-                    script_or_module: self.function[2],
-                    environment: CellId::from_address(self.function[0]),
+                    script_or_module: FUNCTION_SCRIPT_OR_MODULE,
+                    environment: CellId::from_address(FUNCTION_ENVIRONMENT),
                 },
                 environment: None,
                 closures: false,
@@ -4140,7 +4207,7 @@ mod direct_calls {
         let callee = Callee::new();
         let (_, compiled) = compile_caller(callee.target(false, true));
         for cell in [
-            callee.function.as_ptr() as u64,
+            address(&*callee.function),
             address(callee.executable),
             REALM,
             GLOBAL_THIS,
@@ -4172,8 +4239,8 @@ mod direct_calls {
 
             let state = machine.state.borrow();
             let frame = &state.direct.callee_frames[0];
-            assert_eq!(frame.function, callee.function.as_ptr() as u64, "function");
-            assert_eq!(frame.lexical_environment, FUNCTION_WORDS[0], "lexical environment");
+            assert_eq!(frame.function, address(&*callee.function), "function");
+            assert_eq!(frame.lexical_environment, FUNCTION_ENVIRONMENT, "lexical environment");
             assert_eq!(frame.frame_id, 0, "no frame id yet");
             assert_eq!(frame.program_counter, 0, "program counter");
             assert_eq!(
@@ -4438,22 +4505,19 @@ mod direct_calls {
             }
         }
 
-        /// A fake ECMAScript function for dynamic calls: compressed shape, flags, shared
-        /// data, then the words `FUNCTION_WORDS` has (see `dynamic_runtime()`),
-        /// whose environments are compressed. The function, its shared data and
-        /// its executable are in the fake heap region; shared data has the
-        /// executable compressed, then the metadata, then the compressed call
-        /// environment template.
+        /// A fake ECMAScript function for dynamic calls. The function, its
+        /// shared data and its executable are in the fake heap region; shared
+        /// data has the executable compressed, then the metadata, then the
+        /// compressed call environment template.
         struct DynamicCallee {
             callee: Callee,
-            function: &'static mut [u64],
+            function: &'static mut FakeFunction,
             shape: &'static mut FakeShape,
             /// The realm of the shape, a cell in the region.
             realm: u64,
             shared_data: &'static mut [u64],
         }
 
-        const ECMASCRIPT_FUNCTION_FLAG: u16 = 1 << 6;
         const CAN_INLINE_CALL: u64 = 1 << 32;
         const NEEDS_ENVIRONMENT: u64 = 1 << 33;
         const USES_THIS: u64 = 1 << 34;
@@ -4477,17 +4541,20 @@ mod direct_calls {
                     u64::from(fake_heap::compressed(address(callee.executable))),
                     formal_parameter_count | flags,
                     0,
-                    FUNCTION_WORDS[2],
-                    FUNCTION_WORDS[3],
+                    FUNCTION_SCRIPT_OR_MODULE,
+                    0x51,
                 ]);
-                let mut function = vec![
-                    u64::from(fake_heap::compressed(address(shape))),
-                    // NB: The top byte holds the function's flags.
-                    u64::from(ECMASCRIPT_FUNCTION_FLAG) | 8 << 56,
-                    u64::from(fake_heap::compressed(shared_data.as_ptr() as u64)),
-                ];
-                function.extend(FUNCTION_WORDS);
-                let function = fake_heap::cell(&function);
+                let function = fake_heap::cell_of(FakeFunction {
+                    object: FakeObject {
+                        shape: fake_heap::compressed(address(shape)),
+                        flags: FLAG_IS_ECMASCRIPT_FUNCTION,
+                        class_bits: HAS_RARE_DATA,
+                        ..FakeObject::default()
+                    },
+                    environment: FUNCTION_ENVIRONMENT as u32,
+                    private_environment: FUNCTION_PRIVATE_ENVIRONMENT as u32,
+                    shared_data: fake_heap::compressed(shared_data.as_ptr() as u64),
+                });
                 Self {
                     callee,
                     function,
@@ -4498,24 +4565,15 @@ mod direct_calls {
             }
 
             fn value(&self) -> u64 {
-                object_value(self.function.as_ptr() as u64)
+                object_value(address(self.function))
             }
-        }
-
-        /// The environment a compressed environment word of `FUNCTION_WORDS`
-        /// names.
-        fn environment(word: u64) -> u64 {
-            fake_heap::decompressed(word)
         }
 
         fn dynamic_runtime(runtime: &mut crate::snapshot::RuntimeInfo, callee: &DynamicCallee) {
             fake_heap::use_in(runtime);
-            runtime.offsets.ecmascript_function_environment = 24;
-            runtime.offsets.ecmascript_function_private_environment = 32;
-            runtime.offsets.object_class_bits = 15;
             runtime.dynamic_calls = crate::snapshot::DynamicCallLayout {
-                object_flag_is_ecmascript_function: ECMASCRIPT_FUNCTION_FLAG,
-                ecmascript_function_shared_data: 16,
+                object_flag_is_ecmascript_function: FLAG_IS_ECMASCRIPT_FUNCTION,
+                ecmascript_function_shared_data: offset_of!(FakeFunction, shared_data) as u32,
                 shared_data_executable: 0,
                 shared_data_asm_call_metadata: 8,
                 metadata_can_inline_call: CAN_INLINE_CALL,
@@ -4583,10 +4641,10 @@ mod direct_calls {
             let state = machine.state.borrow();
             assert_eq!(state.generic_calls, 0);
             let frame = &state.direct.callee_frames[0];
-            assert_eq!(frame.function, callee.function.as_ptr() as u64, "function");
+            assert_eq!(frame.function, address(&*callee.function), "function");
             assert_eq!(
                 frame.lexical_environment,
-                environment(FUNCTION_WORDS[0]),
+                fake_heap::decompressed(FUNCTION_ENVIRONMENT),
                 "lexical environment"
             );
             assert_eq!(frame.frame_id, 0, "no frame id yet");
@@ -4648,11 +4706,11 @@ mod direct_calls {
         fn other_callees_take_the_generic_path() {
             for (flags, function_flags) in [
                 (CAN_INLINE_CALL | STRICT, 0),
-                (STRICT, ECMASCRIPT_FUNCTION_FLAG),
-                (CAN_INLINE_CALL | NEEDS_ENVIRONMENT, ECMASCRIPT_FUNCTION_FLAG),
+                (STRICT, FLAG_IS_ECMASCRIPT_FUNCTION),
+                (CAN_INLINE_CALL | NEEDS_ENVIRONMENT, FLAG_IS_ECMASCRIPT_FUNCTION),
             ] {
                 let mut callee = DynamicCallee::new(1, flags);
-                callee.function[1] = u64::from(function_flags);
+                callee.function.object.flags = function_flags;
                 let arguments = [callee.value(), value::int32(7), value::NULL];
                 let (result, machine) = run_dynamic(&mut callee, &arguments, false);
                 let state = machine.state.borrow();
@@ -4727,7 +4785,7 @@ mod direct_calls {
                 }
                 let result = machine.run(&snapshot, &compiled);
                 let state = machine.state.borrow();
-                assert_eq!(state.direct.prepared, [(callee.function.as_ptr() as u64, value::NULL)]);
+                assert_eq!(state.direct.prepared, [(address(&*callee.function), value::NULL)]);
                 if expected {
                     assert_eq!(result, returned(value::int32(99)));
                     let frame = &state.direct.callee_frames[0];
@@ -4860,6 +4918,7 @@ mod direct_calls {
                 let in_cell = case.inline;
                 let (callee, frame, from_runtime, heap, block) = run(case);
                 assert!(!from_runtime);
+                let function = fake_heap::compressed(address(callee.function));
                 let cell = block.cell();
                 let address = cell.as_ptr() as u64;
                 assert_eq!(
@@ -4873,12 +4932,11 @@ mod direct_calls {
                 if in_cell {
                     assert_eq!(&cell[6..8], &[value::EMPTY, value::UNDEFINED]);
                 }
-                assert_eq!(cell[3] as u32, FUNCTION_WORDS[0] as u32, "compressed outer environment");
                 assert_eq!(
-                    cell[4] as u32,
-                    (callee.function.as_ptr() as u64 >> 3) as u32,
-                    "compressed function object"
+                    cell[3] as u32, FUNCTION_ENVIRONMENT as u32,
+                    "compressed outer environment"
                 );
+                assert_eq!(cell[4] as u32, function, "compressed function object");
                 assert_eq!(cell[5], if binds_this { value::int32(3) } else { 0 });
                 assert_eq!(heap, FakeHeap::new(10_000).after_allocating(64));
             }
@@ -4899,7 +4957,10 @@ mod direct_calls {
             );
             assert_eq!(frame.this_value, value::int32(3), "this");
             assert_eq!(&cell[..2], &[0x1000, 0x1001]);
-            assert_eq!(cell[3] as u32, FUNCTION_WORDS[0] as u32, "compressed outer environment");
+            assert_eq!(
+                cell[3] as u32, FUNCTION_ENVIRONMENT as u32,
+                "compressed outer environment"
+            );
             assert_eq!(&cell[4..6], &[0x5a5a, 0x5a5a]);
 
             // Sloppy callees binding primitives, callees without a template and
@@ -4938,13 +4999,6 @@ mod direct_calls {
             let apply = fake_heap::cell(&[0]).as_ptr() as u64;
             let (snapshot, compiled) = compile_program_with(&caller, caller_layout(), &[], |snapshot| {
                 dynamic_runtime(&mut snapshot.runtime, &callee);
-                let layout = &mut snapshot.runtime.layout;
-                layout.object_indexed_elements = 16;
-                layout.object_indexed_storage_kind = 24;
-                layout.object_indexed_array_like_size = 28;
-                layout.indexed_elements_capacity = -8;
-                layout.indexed_storage_kind_packed = 1;
-                layout.object_flag_has_magical_length = 2;
                 snapshot.executables[0].feedback.call = snapshot.add(&[CallFeedbackSnapshot {
                     target: Some(CellId::from_address(apply)),
                     target_intrinsic: Some(crate::snapshot::Intrinsic::FunctionPrototypeApply),
@@ -4952,10 +5006,16 @@ mod direct_calls {
                 }]);
             });
             let elements = [2, value::int32(11), value::int32(12)];
-            let array = fake_heap::cell(&[0, 2, elements[1..].as_ptr() as u64, 1 | (2 << 32)]);
+            let array = fake_heap::cell_of(FakeObject {
+                flags: FLAG_HAS_MAGICAL_LENGTH,
+                indexed_elements: elements[1..].as_ptr() as u64,
+                indexed_storage_kind: PACKED,
+                indexed_array_like_size: 2,
+                ..FakeObject::default()
+            });
             let arguments = [
                 fake_heap::object_value(apply),
-                fake_heap::object_value(array.as_ptr() as u64),
+                fake_heap::object_value(address(array)),
                 callee.value(),
             ];
             let (result, machine) = run_dynamic_code(&mut callee, &arguments, &snapshot, &compiled);
@@ -4967,7 +5027,7 @@ mod direct_calls {
             assert_eq!(frame.slots()[9..11], elements[1..]);
 
             // A length beyond the buffer must take the generic path before copying.
-            array[3] = 1 | (3 << 32);
+            array.indexed_array_like_size = 3;
             let (_, machine) = run_dynamic_code(&mut callee, &arguments, &snapshot, &compiled);
             assert_eq!(machine.state.borrow().generic_calls, 1);
         }
@@ -5024,7 +5084,6 @@ mod direct_calls {
         fn dynamic_calls_call_raw_native_functions_in_their_frame() {
             use crate::snapshot::RawNativeResult;
 
-            const RAW_NATIVE_FLAG: u16 = 1 << 7;
             let cases = [false, true].into_iter().flat_map(|through_call| {
                 [
                     (
@@ -5047,13 +5106,17 @@ mod direct_calls {
                     ..FakeShape::default()
                 });
                 // Native function index 1, with a bit above the table's index mask that the call stub drops.
-                let native = fake_heap::cell(&[
-                    u64::from(fake_heap::compressed(address(shape))),
-                    u64::from(RAW_NATIVE_FLAG),
-                    0x1_0001,
-                ]);
+                let native = fake_heap::cell_of(FakeNativeFunction {
+                    object: FakeObject {
+                        shape: fake_heap::compressed(address(shape)),
+                        flags: FLAG_IS_RAW_NATIVE_FUNCTION,
+                        ..FakeObject::default()
+                    },
+                    native_function_index: 0x1_0001,
+                    ..FakeNativeFunction::default()
+                });
                 let table = vec![0, 0, native_entry, 0];
-                let native_value = object_value(native.as_ptr() as u64);
+                let native_value = object_value(address(native));
                 let call_function = fake_heap::object_value(call_function_cell());
                 // `a0.call(a2, a1, 10)`: with Function.prototype.call in a0,
                 // the native function gets this = a1 and 10.
@@ -5067,8 +5130,8 @@ mod direct_calls {
                     snapshot.runtime.raw_native_exception = 1;
                     snapshot.runtime.raw_native_result = raw_native_result;
                     let layout = &mut snapshot.runtime.dynamic_calls;
-                    layout.object_flag_is_raw_native_function = RAW_NATIVE_FLAG;
-                    layout.raw_native_function_index = 16;
+                    layout.object_flag_is_raw_native_function = FLAG_IS_RAW_NATIVE_FUNCTION;
+                    layout.raw_native_function_index = offset_of!(FakeNativeFunction, native_function_index) as u32;
                     layout.vm_native_function_table = offset_of!(FakeVm, native_function_table) as u32;
                     layout.native_function_table_index_mask = 0xFFFF;
                     layout.native_function_table_entry_size = 16;
@@ -5091,7 +5154,7 @@ mod direct_calls {
                 let state = machine.state.borrow();
                 assert_eq!(state.generic_calls, 0);
                 let frame = &state.direct.callee_frames[0];
-                assert_eq!(frame.function, native.as_ptr() as u64, "function");
+                assert_eq!(frame.function, address(native), "function");
                 assert_eq!(frame.executable, 0, "no executable");
                 assert_eq!(machine.vm.running_frame, machine.frame.address());
                 assert_eq!(
