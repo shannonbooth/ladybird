@@ -11,13 +11,7 @@ use super::*;
 use crate::snapshot::CellId;
 use crate::snapshot::DynamicCallLayout;
 use crate::snapshot::GeneratorStepLayout;
-use core::mem::offset_of;
 use libjs_abi::CompletionType;
-
-const VM_DEBUGGER_WORD: usize = 9;
-const VM_STACK_ENTRIES_WORD: usize = 10;
-const VM_STACK_LENGTH_WORD: usize = 11;
-const VM_STACK_CAPACITY_WORD: usize = 12;
 
 const GENERATOR_CLASS: u64 = 0x5000;
 
@@ -52,38 +46,33 @@ const CONTINUATION: u32 = 40;
 const NO_CONTINUATION: u32 = u32::MAX;
 
 /// The slot of the generator's frame with the value its code returns.
-const RESULT_SLOT: usize = 5;
+const RESULT_SLOT: u32 = 5;
 /// The slot of the generator's frame that tells whether its code yields.
-const YIELDS_SLOT: usize = 6;
+const YIELDS_SLOT: u32 = 6;
 
 fn argument(index: u32) -> Operand {
     Operand::from_raw(test_layout().arguments_base() + index)
 }
 
 /// The generator's code, entered at its resume entry.
-extern "sysv64" fn generator_code(vm: *mut u64, frame: *mut u64) -> JitResult {
+extern "sysv64" fn generator_code(vm: *mut FakeVm, frame: *mut FakeFrameHeader) -> JitResult {
     // SAFETY: The stub passes the fake VM and the fake frame of the generator.
-    let (vm, frame) = unsafe {
-        (
-            ak::slice_from_raw_parts_mut(vm, VM_WORDS),
-            ak::slice_from_raw_parts_mut(frame, FRAME_HEADER_WORDS + 8),
-        )
-    };
-    assert_eq!(vm[0], frame.as_ptr() as u64, "the generator's frame is running");
-    assert_eq!(vm[VM_STACK_LENGTH_WORD], 2);
-    assert_eq!(frame[0] as u32, CONTINUATION);
-    assert_eq!(frame[14] as u32, NO_CONTINUATION);
-    assert_eq!(frame[FRAME_HEADER_WORDS], value::int32(CompletionType::Normal as i32));
-    assert_eq!(frame[FRAME_HEADER_WORDS + 3], value::UNDEFINED);
-    if frame[FRAME_HEADER_WORDS + YIELDS_SLOT] != 0 {
-        // NB: The suspend kind in the same word is 0, a yield of a value.
-        frame[14] = u64::from(CONTINUATION);
+    unsafe {
+        assert_eq!((*vm).running_frame, frame as u64, "the generator's frame is running");
+        assert_eq!((*vm).execution_context_stack_length, 2);
+        assert_eq!((*frame).program_counter, CONTINUATION);
+        assert_eq!((*frame).yield_continuation, NO_CONTINUATION);
+        assert_eq!(*frame_slot(frame, 0), value::int32(CompletionType::Normal as i32));
+        assert_eq!(*frame_slot(frame, 3), value::UNDEFINED);
+        if *frame_slot(frame, YIELDS_SLOT) != 0 {
+            (*frame).yield_continuation = CONTINUATION;
+        }
+        returned(*frame_slot(frame, RESULT_SLOT))
     }
-    returned(frame[FRAME_HEADER_WORDS + RESULT_SLOT])
 }
 
 #[jit_abi]
-extern "C" fn finish_generator_step(vm: *mut u64, pc: u32, values: *mut u64, value: u64, status: u64) -> i64 {
+extern "C" fn finish_generator_step(vm: *mut FakeVm, pc: u32, values: *mut u64, value: u64, status: u64) -> i64 {
     assert_eq!(status, RETURNED);
     // SAFETY: The stub passes on the record in the JIT frame.
     unsafe {
@@ -97,7 +86,7 @@ extern "C" fn finish_generator_step(vm: *mut u64, pc: u32, values: *mut u64, val
 }
 
 #[jit_abi]
-extern "C" fn step_generator(vm: *mut u64, pc: u32, values: *mut u64) -> i64 {
+extern "C" fn step_generator(vm: *mut FakeVm, pc: u32, values: *mut u64) -> i64 {
     // SAFETY: The stub passes on the record in the JIT frame.
     unsafe {
         assert_eq!(*values.add(1) >> 48, u64::from(value::OBJECT_TAG));
@@ -110,7 +99,7 @@ extern "C" fn step_generator(vm: *mut u64, pc: u32, values: *mut u64) -> i64 {
 
 #[jit_abi]
 extern "C" fn slow_path(
-    vm: *mut u64,
+    vm: *mut FakeVm,
     pc: u32,
     instruction: *const u8,
     record: *mut u64,
@@ -140,7 +129,7 @@ struct Step {
     builtin_next: u64,
     next: u64,
     function_realm: Option<u64>,
-    frame: Vec<u64>,
+    frame: FakeFrame,
     debugger: u64,
     continuation: u32,
     is_compiled: bool,
@@ -149,9 +138,9 @@ struct Step {
 impl Step {
     fn new(result: i32, yields: bool) -> Self {
         let builtin_next = fake_heap::cell(&[0]).as_ptr() as u64;
-        let mut frame = vec![0; FRAME_HEADER_WORDS + 8];
-        frame[FRAME_HEADER_WORDS + RESULT_SLOT] = value::int32(result);
-        frame[FRAME_HEADER_WORDS + YIELDS_SLOT] = u64::from(yields);
+        let mut frame = FakeFrame::new(8);
+        frame.slots_mut()[RESULT_SLOT as usize] = value::int32(result);
+        frame.slots_mut()[YIELDS_SLOT as usize] = u64::from(yields);
         Self {
             generator: fake_heap::cell_of(FakeGenerator {
                 class: GENERATOR_CLASS,
@@ -176,11 +165,11 @@ impl Step {
         let function = fake_heap::cell(&[fake_heap::compressed(shape.as_ptr() as u64)]);
         let executable = fake_heap::cell(&[7, 0, 0, 0, 0, 0]);
         executable[EXECUTABLE_JIT_ENTRY_SLOT_WORD] = ENTRY_SLOT as u64;
-        self.frame[3] = 1;
-        self.frame[4] = executable.as_ptr() as u64;
-        self.frame[8] = function.as_ptr() as u64;
-        self.frame[14] = u64::from(self.continuation);
-        self.generator.frame = self.frame.as_ptr() as u64;
+        self.frame.frame_initialized = 1;
+        self.frame.executable = executable.as_ptr() as u64;
+        self.frame.function = function.as_ptr() as u64;
+        self.frame.yield_continuation = self.continuation;
+        self.generator.frame = self.frame.address();
 
         let resume_entries = [
             [8, NOT_COMPILED_ENTRY],
@@ -235,10 +224,10 @@ impl Step {
                 generator_object_state: offset_of!(FakeGenerator, state) as u32,
                 state_suspended_yield: FakeGeneratorState::SuspendedYield as u8,
                 state_executing: FakeGeneratorState::Executing as u8,
-                vm_debugger: 8 * VM_DEBUGGER_WORD as u32,
-                vm_execution_context_stack_entries: 8 * VM_STACK_ENTRIES_WORD as u32,
-                vm_execution_context_stack_length: 8 * VM_STACK_LENGTH_WORD as u32,
-                vm_execution_context_stack_capacity: 8 * VM_STACK_CAPACITY_WORD as u32,
+                vm_debugger: offset_of!(FakeVm, debugger) as u32,
+                vm_execution_context_stack_entries: offset_of!(FakeVm, execution_context_stack_entries) as u32,
+                vm_execution_context_stack_length: offset_of!(FakeVm, execution_context_stack_length) as u32,
+                vm_execution_context_stack_capacity: offset_of!(FakeVm, execution_context_stack_capacity) as u32,
                 stack_entry_execution_context: offset_of!(FakeStackEntry, execution_context) as u32,
                 stack_entry_previous_running_execution_context: offset_of!(
                     FakeStackEntry,
@@ -267,16 +256,16 @@ impl Step {
         ];
         let mut machine = Machine::new(layout, &arguments);
         let mut stack_entries = [FakeStackEntry::default(); 3];
-        machine.vm[VM_CURRENT_REALM_WORD] = realm;
-        machine.vm[VM_DEBUGGER_WORD] = self.debugger;
-        machine.vm[VM_STACK_ENTRIES_WORD] = stack_entries.as_mut_ptr() as u64;
-        machine.vm[VM_STACK_LENGTH_WORD] = 1;
-        machine.vm[VM_STACK_CAPACITY_WORD] = 3;
+        machine.vm.current_realm = realm;
+        machine.vm.debugger = self.debugger;
+        machine.vm.execution_context_stack_entries = stack_entries.as_mut_ptr() as u64;
+        machine.vm.execution_context_stack_length = 1;
+        machine.vm.execution_context_stack_capacity = 3;
         let result = machine.run(&snapshot, &compiled);
         assert_eq!(result.status, RETURNED);
 
-        let caller_frame = machine.frame.as_ptr() as u64;
-        if self.frame[0] == 0 {
+        let caller_frame = machine.frame.address();
+        if self.frame.program_counter == 0 {
             assert_eq!(
                 stack_entries,
                 [FakeStackEntry::default(); 3],
@@ -285,7 +274,7 @@ impl Step {
             assert_eq!(executable[0], 7);
         } else {
             let pushed = FakeStackEntry {
-                execution_context: self.frame.as_ptr() as u64,
+                execution_context: self.frame.address(),
                 previous_running_execution_context: caller_frame,
                 previous_realm: realm,
             };
@@ -293,8 +282,8 @@ impl Step {
             assert_eq!(executable[0], 0, "the executable did not stay idle");
         }
         if self.generator.state == FakeGeneratorState::SuspendedYield {
-            assert_eq!(machine.vm[0], caller_frame);
-            assert_eq!(machine.vm[VM_STACK_LENGTH_WORD], 1);
+            assert_eq!(machine.vm.running_frame, caller_frame);
+            assert_eq!(machine.vm.execution_context_stack_length, 1);
         }
         result.value
     }
@@ -304,7 +293,10 @@ impl Step {
 fn a_generator_that_yields_is_stepped_in_compiled_code() {
     let mut step = Step::new(42, true);
     assert_eq!(step.run(), value::int32(42));
-    assert_eq!(step.frame[0] as u32, CONTINUATION, "the stub resumed the generator");
+    assert_eq!(
+        step.frame.program_counter, CONTINUATION,
+        "the stub resumed the generator"
+    );
     assert_eq!(step.generator.state, FakeGeneratorState::SuspendedYield);
 }
 
@@ -319,7 +311,7 @@ fn assert_not_resumed(value: i32, change: impl FnOnce(&mut Step)) {
     let mut step = Step::new(42, true);
     change(&mut step);
     assert_eq!(step.run(), value::int32(value));
-    assert_eq!(step.frame[0], 0, "the generator was not resumed");
+    assert_eq!(step.frame.program_counter, 0, "the generator was not resumed");
 }
 
 #[test]
