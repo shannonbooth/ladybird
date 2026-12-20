@@ -91,20 +91,8 @@ impl FunctionObject {
         self.class_bits.set(builtin.map_or(0, |builtin| builtin as u8 + 1));
     }
 
-    pub fn is_array_prototype_next_builtin(&self) -> bool {
-        self.builtin() == Some(Builtin::ArrayIteratorPrototypeNext)
-    }
-
-    pub fn is_map_prototype_next_builtin(&self) -> bool {
-        self.builtin() == Some(Builtin::MapIteratorPrototypeNext)
-    }
-
-    pub fn is_set_prototype_next_builtin(&self) -> bool {
-        self.builtin() == Some(Builtin::SetIteratorPrototypeNext)
-    }
-
-    pub fn is_string_prototype_next_builtin(&self) -> bool {
-        self.builtin() == Some(Builtin::StringIteratorPrototypeNext)
+    pub fn is_builtin_of_realm(&self, builtin: Builtin, realm: Gc<Realm>) -> bool {
+        self.builtin() == Some(builtin) && self.realm() == Some(realm)
     }
 
     // [[Realm]]

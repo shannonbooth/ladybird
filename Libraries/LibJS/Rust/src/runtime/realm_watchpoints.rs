@@ -43,6 +43,8 @@
 use core::cell::Cell;
 use core::sync::atomic::{AtomicU64, Ordering};
 
+use libjs_abi::Builtin;
+
 use crate::gc::root::MarkedVec;
 use crate::gc::visitor::{Trace, Visitor};
 use crate::interpreter::vm::Vm;
@@ -114,7 +116,7 @@ fn watch_array_iterator_next(vm: &Vm, realm: Gc<Realm>) -> Option<Gc<WatchpointS
         return None;
     }
     let next = next.as_function();
-    if !next.is_array_prototype_next_builtin() || next.realm() != Some(realm) {
+    if !next.is_builtin_of_realm(Builtin::ArrayIteratorPrototypeNext, realm) {
         return None;
     }
     // NB: A slot that property lookup caches may write to has no replacement watchpoint set. Caches write only to slots

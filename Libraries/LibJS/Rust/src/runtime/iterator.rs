@@ -476,9 +476,13 @@ fn iterator_step_impl(
 ) -> ThrowCompletionOr<IterationResult> {
     // OPTIMIZATION: Calling next can be skipped only if it would enter the current realm.
     let next_method = iterator_record.next_method();
-    if next_method.is_function() && next_method.as_function().realm() == vm.current_realm() {
+    if next_method.is_function()
+        && let Some(realm) = vm.current_realm()
+    {
         let iterator = iterator_record.iterator();
-        if let Some(builtin_iterator_next) = iterator.as_builtin_iterator_if_next_is_not_redefined(next_method) {
+        if let Some(builtin_iterator_next) =
+            iterator.as_builtin_iterator_if_next_is_not_redefined(next_method.as_function(), realm)
+        {
             let step = match builtin_iterator_next(&iterator, vm) {
                 // 7.4.6 IteratorNext ( iteratorRecord [ , value ] ), https://tc39.es/ecma262/#sec-iteratornext
                 // 3. If result is a throw completion, then

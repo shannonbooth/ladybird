@@ -290,7 +290,8 @@ fn array_iterator_next(vm: &Vm, realm: Gc<Realm>) -> Option<Gc<FunctionObject>> 
         return None;
     }
     let next = next.as_function();
-    (next.as_native_function().is_some() && next.is_array_prototype_next_builtin()).then_some(next)
+    next.is_builtin_of_realm(Builtin::ArrayIteratorPrototypeNext, realm)
+        .then_some(next)
 }
 
 /// The object the holder of a prototype chain lookup cache entry has in the property the entry describes, if the entry

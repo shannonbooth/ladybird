@@ -143,16 +143,12 @@ impl GeneratorObject {
         }
     }
 
-    fn as_builtin_iterator_if_next_is_not_redefined(_: &Object, next_method: Value) -> Option<BuiltinIteratorNext> {
-        if next_method.is_function() {
-            let next_function = next_method.as_function();
-            if let Some(realm) = next_function.realm()
-                && next_function == realm.generator_prototype_next_function()
-            {
-                return Some(GeneratorObject::builtin_next);
-            }
-        }
-        None
+    fn as_builtin_iterator_if_next_is_not_redefined(
+        _: &Object,
+        next_method: Gc<FunctionObject>,
+        realm: Gc<Realm>,
+    ) -> Option<BuiltinIteratorNext> {
+        (next_method == realm.generator_prototype_next_function()).then_some(GeneratorObject::builtin_next)
     }
 
     fn builtin_next(object: &Object, vm: &Vm) -> ThrowCompletionOr<BuiltinIteratorStep> {

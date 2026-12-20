@@ -7,6 +7,7 @@
 use core::cell::Cell;
 
 use libgc_api::Trace;
+use libjs_abi::Builtin;
 
 use crate::bytecode::executable::StaticPropertyLookupCacheSite;
 use crate::bytecode::property_access::get_own_property_without_side_effects;
@@ -47,10 +48,10 @@ pub fn set_iteration_is_unobservable(vm: &Vm, realm: Gc<Realm>, iterator_method:
         &NAMES.next,
         vm.static_property_lookup_cache(StaticPropertyLookupCacheSite::SetIterationIsUnobservableNextMethod),
     );
-    next_method.is_function() && {
-        let next_function = next_method.as_function();
-        next_function.as_native_function().is_some() && next_function.is_set_prototype_next_builtin()
-    }
+    next_method.is_function()
+        && next_method
+            .as_function()
+            .is_builtin_of_realm(Builtin::SetIteratorPrototypeNext, realm)
 }
 
 #[repr(C)]
@@ -86,14 +87,14 @@ impl SetIterator {
         })
     }
 
-    fn as_builtin_iterator_if_next_is_not_redefined(_: &Object, next_method: Value) -> Option<BuiltinIteratorNext> {
-        if next_method.is_function() {
-            let next_function = next_method.as_function();
-            if next_function.as_native_function().is_some() && next_function.is_set_prototype_next_builtin() {
-                return Some(SetIterator::builtin_next);
-            }
-        }
-        None
+    fn as_builtin_iterator_if_next_is_not_redefined(
+        _: &Object,
+        next_method: Gc<FunctionObject>,
+        realm: Gc<Realm>,
+    ) -> Option<BuiltinIteratorNext> {
+        next_method
+            .is_builtin_of_realm(Builtin::SetIteratorPrototypeNext, realm)
+            .then_some(SetIterator::builtin_next)
     }
 
     fn builtin_next(object: &Object, vm: &Vm) -> ThrowCompletionOr<BuiltinIteratorStep> {

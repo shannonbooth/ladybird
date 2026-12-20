@@ -8,6 +8,7 @@ use core::cell::Cell;
 
 use ak::Utf16String;
 use libgc_api::Trace;
+use libjs_abi::Builtin;
 
 use crate::gc::class::{GcCell, define_cell};
 use crate::interpreter::vm::Vm;
@@ -15,6 +16,7 @@ use crate::layout::cell::Gc;
 use crate::layout::object::Object;
 use crate::layout::value::Value;
 use crate::runtime::completion::ThrowCompletionOr;
+use crate::runtime::function_object::FunctionObject;
 use crate::runtime::iterator::{BuiltinIteratorNext, BuiltinIteratorStep};
 use crate::runtime::object::{MayInterfereWithIndexedPropertyAccess, ORDINARY_OBJECT_METHODS, define_object_class};
 use crate::runtime::primitive_string::PrimitiveString;
@@ -54,11 +56,12 @@ impl StringIterator {
         })
     }
 
-    fn as_builtin_iterator_if_next_is_not_redefined(_: &Object, next_method: Value) -> Option<BuiltinIteratorNext> {
-        if next_method.is_function()
-            && let Some(native_function) = next_method.as_function().as_native_function()
-            && native_function.is_string_prototype_next_builtin()
-        {
+    fn as_builtin_iterator_if_next_is_not_redefined(
+        _: &Object,
+        next_method: Gc<FunctionObject>,
+        realm: Gc<Realm>,
+    ) -> Option<BuiltinIteratorNext> {
+        if next_method.is_builtin_of_realm(Builtin::StringIteratorPrototypeNext, realm) {
             return Some(|object, vm| {
                 let mut done = false;
                 let mut value = Value::UNDEFINED;

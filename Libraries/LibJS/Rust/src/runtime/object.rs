@@ -301,7 +301,8 @@ pub struct ObjectMethods {
     pub eligible_for_own_property_enumeration_fast_path: Option<fn(&Object) -> bool>,
     /// The step of a built-in iterator whose next method is the original one, which IteratorStep takes without calling
     /// it; given the iterator and the next method of its iterator record.
-    pub as_builtin_iterator_if_next_is_not_redefined: fn(&Object, Value) -> Option<BuiltinIteratorNext>,
+    pub as_builtin_iterator_if_next_is_not_redefined:
+        fn(&Object, Gc<FunctionObject>, Gc<Realm>) -> Option<BuiltinIteratorNext>,
     /// The [[ErrorData]] internal slot, which Error objects have.
     pub error_data: fn(&Object) -> Option<&ErrorData>,
     /// Whether the objects of this class have internal slots other than [[Prototype]], [[Extensible]] and
@@ -347,7 +348,7 @@ pub static ORDINARY_OBJECT_METHODS: ObjectMethods = ObjectMethods {
     is_cacheable_for_inherited_property: |_| true,
     is_cacheable_across_realms: |_| true,
     eligible_for_own_property_enumeration_fast_path: None,
-    as_builtin_iterator_if_next_is_not_redefined: |_, _| None,
+    as_builtin_iterator_if_next_is_not_redefined: |_, _, _| None,
     error_data: error_data_of_error,
     has_internal_slots: None,
     preserve_identity: None,
@@ -2426,8 +2427,13 @@ impl Object {
         (self.methods().initialize)(self, vm, realm);
     }
 
-    pub fn as_builtin_iterator_if_next_is_not_redefined(&self, next_method: Value) -> Option<BuiltinIteratorNext> {
-        (self.methods().as_builtin_iterator_if_next_is_not_redefined)(self, next_method)
+    /// How to step the object, a builtin iterator, if `next_method` is the builtin next method of `realm` for it.
+    pub fn as_builtin_iterator_if_next_is_not_redefined(
+        &self,
+        next_method: Gc<FunctionObject>,
+        realm: Gc<Realm>,
+    ) -> Option<BuiltinIteratorNext> {
+        (self.methods().as_builtin_iterator_if_next_is_not_redefined)(self, next_method, realm)
     }
 
     pub fn error_data(&self) -> Option<&ErrorData> {

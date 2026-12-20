@@ -7,6 +7,7 @@
 use core::cell::Cell;
 
 use libgc_api::Trace;
+use libjs_abi::Builtin;
 
 use crate::gc::class::{GcCell, define_cell};
 use crate::interpreter::vm::Vm;
@@ -86,15 +87,14 @@ impl ArrayIterator {
         })
     }
 
-    fn as_builtin_iterator_if_next_is_not_redefined(_: &Object, next_method: Value) -> Option<BuiltinIteratorNext> {
-        // NB: Only functions are native functions, so this checks is_function() rather than is_object().
-        if next_method.is_function() {
-            let next_function = next_method.as_function();
-            if next_function.as_native_function().is_some() && next_function.is_array_prototype_next_builtin() {
-                return Some(ArrayIterator::builtin_next);
-            }
-        }
-        None
+    fn as_builtin_iterator_if_next_is_not_redefined(
+        _: &Object,
+        next_method: Gc<FunctionObject>,
+        realm: Gc<Realm>,
+    ) -> Option<BuiltinIteratorNext> {
+        next_method
+            .is_builtin_of_realm(Builtin::ArrayIteratorPrototypeNext, realm)
+            .then_some(ArrayIterator::builtin_next)
     }
 
     fn builtin_next(object: &Object, vm: &Vm) -> ThrowCompletionOr<BuiltinIteratorStep> {
