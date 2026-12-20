@@ -1502,7 +1502,7 @@ fn low_cell(words: &[u64]) -> &'static mut [u64] {
 
 /// The compressed pointer to the low fake cell `cell`.
 fn compressed(cell: &[u64]) -> u64 {
-    super::fake_heap::low_compressed(cell.as_ptr() as u64)
+    u64::from(super::fake_heap::low_compressed(cell.as_ptr() as u64))
 }
 
 /// A typed array of `kind` over `data`.
@@ -2111,7 +2111,7 @@ impl FakeEnvironment {
             words: super::fake_heap::cell(&[0; 10]),
             values: values.to_vec(),
         });
-        environment.words[2] = outer.map_or(0, |outer| super::fake_heap::compressed(outer.address()));
+        environment.words[2] = outer.map_or(0, |outer| u64::from(super::fake_heap::compressed(outer.address())));
         environment.words[6] = environment.values.as_ptr() as u64;
         environment
     }

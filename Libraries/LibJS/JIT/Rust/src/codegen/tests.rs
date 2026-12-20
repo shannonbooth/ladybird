@@ -824,7 +824,7 @@ const PRIMITIVE_STORAGE_CAGE_BASE: u64 = 0x1000;
 fn fake_function_words(words: [u64; 4]) -> Vec<u64> {
     let shared_data = fake_heap::cell(&[0, 0, 0, words[2], words[3]]);
     let mut function = words.to_vec();
-    function.extend([fake_heap::compressed(shared_data.as_ptr() as u64), 8]);
+    function.extend([u64::from(fake_heap::compressed(shared_data.as_ptr() as u64)), 8]);
     function
 }
 
@@ -986,9 +986,9 @@ pub(super) mod fake_heap {
     }
 
     /// The compressed pointer to the cell at `address` in the region.
-    pub fn compressed(address: u64) -> u64 {
+    pub fn compressed(address: u64) -> u32 {
         assert!(address >= base() && address - base() < REGION_SIZE as u64);
-        (address >> COMPRESSED_POINTER_SHIFT) & u64::from(u32::MAX)
+        (address >> COMPRESSED_POINTER_SHIFT) as u32
     }
 
     /// The address of the cell the compressed pointer `compressed` names.
@@ -1089,9 +1089,9 @@ pub(super) mod fake_heap {
     }
 
     /// The compressed pointer to the low fake cell at `address`.
-    pub fn low_compressed(address: u64) -> u64 {
+    pub fn low_compressed(address: u64) -> u32 {
         assert!(address < REGION_SIZE as u64 && address.is_multiple_of(8));
-        address >> COMPRESSED_POINTER_SHIFT
+        (address >> COMPRESSED_POINTER_SHIFT) as u32
     }
 }
 
@@ -1922,8 +1922,10 @@ mod execution {
         // Environments and objects are cells in the fake heap region, and a
         // private environment has its outer environment compressed.
         let outer_private_environment = fake_heap::cell(&[0; 2]);
-        let private_environment =
-            fake_heap::cell(&[fake_heap::compressed(outer_private_environment.as_ptr() as u64), 0]);
+        let private_environment = fake_heap::cell(&[
+            u64::from(fake_heap::compressed(outer_private_environment.as_ptr() as u64)),
+            0,
+        ]);
         let lexical_environment = fake_heap::cell(&[0; 2]);
         let function_object = fake_heap::cell(&[0, u64::from(FUNCTION_FLAG)]);
         let plain_object = fake_heap::cell(&[0, 0]);
@@ -2317,7 +2319,7 @@ mod execution {
         // Three shapes; the caches know the first two.
         let shapes = [0; 3].map(|_| fake_heap::low_cell(&[0]).as_ptr() as u64);
         let shape = |index: usize| shapes[index];
-        let compressed_shape = |index: usize| fake_heap::low_compressed(shape(index));
+        let compressed_shape = |index: usize| u64::from(fake_heap::low_compressed(shape(index)));
         let cache_entries = [
             vec![(shape(0), 0), (shape(1), 0)],
             vec![(shape(0), 1), (shape(1), 2)],
@@ -2411,7 +2413,7 @@ mod execution {
                                 objects[index].as_ptr() as u64,
                                 (0..3)
                                     .map(shape)
-                                    .find(|shape| fake_heap::low_compressed(*shape) == objects[index][0])
+                                    .find(|shape| u64::from(fake_heap::low_compressed(*shape)) == objects[index][0])
                                     .expect("objects have one of the shapes"),
                                 storages[index].clone(),
                             )
@@ -2499,7 +2501,7 @@ mod execution {
                 assert_eq!(&storages[index], values, "seed {seed}: object {index}");
                 assert_eq!(
                     objects[index][0],
-                    fake_heap::low_compressed(*shape),
+                    u64::from(fake_heap::low_compressed(*shape)),
                     "seed {seed}: object {index}"
                 );
             }
@@ -2953,7 +2955,11 @@ mod property_access {
     impl Object {
         fn new(shape: &Cell, values: &[u64]) -> Self {
             let storage = values.to_vec().into_boxed_slice();
-            let cell = Cell::new([fake_heap::low_compressed(shape.address()), 0, storage.as_ptr() as u64]);
+            let cell = Cell::new([
+                u64::from(fake_heap::low_compressed(shape.address())),
+                0,
+                storage.as_ptr() as u64,
+            ]);
             Self { cell, storage }
         }
 
@@ -3124,7 +3130,7 @@ mod property_access {
         impl FakeObject {
             fn new(shape: &Cell, flags: u64, elements: &[u64], size: u32) -> Self {
                 Self(fake_heap::low_cell(&[
-                    fake_heap::low_compressed(shape.address()),
+                    u64::from(fake_heap::low_compressed(shape.address())),
                     flags,
                     0,
                     elements.as_ptr() as u64,
@@ -3157,9 +3163,10 @@ mod property_access {
             fn new() -> Self {
                 let object_prototype_shape = Cell::new([0, 0, 0]);
                 let object_prototype = FakeObject::new(&object_prototype_shape, EXTENSIBLE, &[], 0);
-                let array_prototype_shape = Cell::new([0, fake_heap::low_compressed(object_prototype.address()), 0]);
+                let array_prototype_shape =
+                    Cell::new([0, u64::from(fake_heap::low_compressed(object_prototype.address())), 0]);
                 let array_prototype = FakeObject::new(&array_prototype_shape, EXTENSIBLE, &[], 0);
-                let array_shape = Cell::new([0, fake_heap::low_compressed(array_prototype.address()), 0]);
+                let array_shape = Cell::new([0, u64::from(fake_heap::low_compressed(array_prototype.address())), 0]);
                 let push = Cell::new([0; 3]);
                 let methods = vec![object_value(push.address())].into_boxed_slice();
                 array_prototype.0[2] = methods.as_ptr() as u64;
@@ -3334,7 +3341,7 @@ mod property_access {
             &program,
             caches(),
             object.value(),
-            Some((shape_word, fake_heap::low_compressed(other_shape.address()))),
+            Some((shape_word, u64::from(fake_heap::low_compressed(other_shape.address())))),
         );
         assert_eq!(result.status, RESUME);
         assert_eq!(exit_kinds_taken(&machine, &compiled), [ExitKind::BadShape]);
@@ -4426,19 +4433,19 @@ mod direct_calls {
                 let callee = Callee::new();
                 callee.executable.registers_and_locals_and_constants_count = 9;
                 let realm = fake_heap::cell(&[0]).as_ptr() as u64;
-                let shape = fake_heap::cell(&[fake_heap::compressed(realm)]);
+                let shape = fake_heap::cell(&[u64::from(fake_heap::compressed(realm))]);
                 let shared_data = fake_heap::cell(&[
-                    fake_heap::compressed(address(callee.executable)),
+                    u64::from(fake_heap::compressed(address(callee.executable))),
                     formal_parameter_count | flags,
                     0,
                     FUNCTION_WORDS[2],
                     FUNCTION_WORDS[3],
                 ]);
                 let mut function = vec![
-                    fake_heap::compressed(shape.as_ptr() as u64),
+                    u64::from(fake_heap::compressed(shape.as_ptr() as u64)),
                     // NB: The top byte holds the function's flags.
                     u64::from(ECMASCRIPT_FUNCTION_FLAG) | 8 << 56,
-                    fake_heap::compressed(shared_data.as_ptr() as u64),
+                    u64::from(fake_heap::compressed(shared_data.as_ptr() as u64)),
                 ];
                 function.extend(FUNCTION_WORDS);
                 let function = fake_heap::cell(&function);
@@ -4748,7 +4755,7 @@ mod direct_calls {
                 // NB: Bits in the other half of the word, which the stub ignores.
                 callee.shared_data[2] = (0xbad << 32)
                     | if case.template {
-                        fake_heap::compressed(template.as_ptr() as u64)
+                        u64::from(fake_heap::compressed(template.as_ptr() as u64))
                     } else {
                         0
                     };
@@ -4996,10 +5003,10 @@ mod direct_calls {
             for (through_call, raw_native_result, native_entry) in cases {
                 let mut callee = DynamicCallee::new(0, 0);
                 let realm = fake_heap::cell(&[0]).as_ptr() as u64;
-                let shape = fake_heap::cell(&[fake_heap::compressed(realm)]);
+                let shape = fake_heap::cell(&[u64::from(fake_heap::compressed(realm))]);
                 // Native function index 1, with a bit above the table's index mask that the call stub drops.
                 let native = fake_heap::cell(&[
-                    fake_heap::compressed(shape.as_ptr() as u64),
+                    u64::from(fake_heap::compressed(shape.as_ptr() as u64)),
                     u64::from(RAW_NATIVE_FLAG),
                     0x1_0001,
                 ]);
