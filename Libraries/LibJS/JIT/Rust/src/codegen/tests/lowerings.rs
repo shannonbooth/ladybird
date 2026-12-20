@@ -1337,18 +1337,18 @@ fn lowerings_layout() -> RuntimeLayout {
         large_numeric_string_cache_entry_size: 0,
         large_numeric_string_cache_number: 0,
         large_numeric_string_cache_string: 0,
-        environment_outer: 16,
-        realm_random_number_generator_state: 8,
+        environment_outer: offset_of!(FakeEnvironment, outer) as u32,
+        realm_random_number_generator_state: offset_of!(FakeRealm, random_number_generator_state) as u32,
         array_iterator_class: 0,
         array_iterator_array: 0,
         array_iterator_index: 0,
         array_iterator_kind: 0,
         array_iterator_kind_value: 0,
         proxy_object_class: 0,
-        declarative_environment_binding_values: 48,
-        declarative_environment_serial: 64,
-        realm_global_object: 24,
-        realm_global_declarative_environment: 32,
+        declarative_environment_binding_values: offset_of!(FakeEnvironment, binding_values) as u32,
+        declarative_environment_serial: offset_of!(FakeEnvironment, serial) as u32,
+        realm_global_object: offset_of!(FakeRealm, global_object) as u32,
+        realm_global_declarative_environment: offset_of!(FakeRealm, global_declarative_environment) as u32,
         executable_global_variable_caches: offset_of!(FakeExecutable, global_variable_caches) as u32,
         global_variable_cache_size: 64,
         global_variable_cache_property_offset: 4,
@@ -2046,30 +2046,39 @@ fn property_iterator_next_reads_key_snapshots() {
     );
 }
 
-// Environments have their outer environment at word 2, the binding values
-// at word 6 and the serial number at word 8. Realms
-// have the global object at word 3 and the global declarative environment
-// at word 4. The frame has the variable environment at word 12, and the
-// fake VM has the current realm at word 7.
-
+/// A fake `DeclarativeEnvironment`, whose outer environment is a compressed pointer.
+#[derive(Clone, Copy, Default)]
+#[repr(C)]
 struct FakeEnvironment {
-    words: &'static mut [u64],
+    outer: u32,
+    binding_values: u64,
+    serial: u64,
+}
+
+/// A fake `Realm`.
+#[derive(Clone, Copy, Default)]
+#[repr(C)]
+struct FakeRealm {
+    random_number_generator_state: [u64; 2],
+    global_object: u64,
+    global_declarative_environment: u64,
+}
+
+/// A fake environment in the fake heap region, and its binding values.
+struct Environment {
+    cell: &'static mut FakeEnvironment,
     values: Vec<u64>,
 }
 
-impl FakeEnvironment {
-    fn new(values: &[u64], outer: Option<&FakeEnvironment>) -> Box<Self> {
-        let environment = Box::new(Self {
-            words: super::fake_heap::cell(&[0; 10]),
-            values: values.to_vec(),
+impl Environment {
+    fn new(values: &[u64], outer: Option<&Environment>) -> Self {
+        let values = values.to_vec();
+        let cell = fake_heap::cell_of(FakeEnvironment {
+            outer: outer.map_or(0, |outer| fake_heap::compressed(address(outer.cell))),
+            binding_values: values.as_ptr() as u64,
+            ..FakeEnvironment::default()
         });
-        environment.words[2] = outer.map_or(0, |outer| u64::from(super::fake_heap::compressed(outer.address())));
-        environment.words[6] = environment.values.as_ptr() as u64;
-        environment
-    }
-
-    fn address(&self) -> u64 {
-        self.words.as_ptr() as u64
+        Self { cell, values }
     }
 }
 
@@ -2078,8 +2087,8 @@ impl FakeEnvironment {
 fn run_with_environments(
     instructions: Vec<Instruction<'static>>,
     arguments: &[u64],
-    lexical: &FakeEnvironment,
-    variable: &FakeEnvironment,
+    lexical: &Environment,
+    variable: &Environment,
     exits: &[(usize, ExitKind)],
 ) -> JitResult {
     let program = assemble(|_| instructions.clone());
@@ -2095,8 +2104,8 @@ fn run_with_environments(
             super::fake_heap::use_in(&mut snapshot.runtime);
         },
         |machine| {
-            machine.frame.lexical_environment = lexical.address();
-            machine.frame.variable_environment = variable.address();
+            machine.frame.lexical_environment = address(lexical.cell);
+            machine.frame.variable_environment = address(variable.cell);
         },
     );
     result
@@ -2108,9 +2117,9 @@ fn coordinate(hops: u32, index: u32) -> EnvironmentCoordinate {
 
 #[test]
 fn bindings() {
-    let outer = FakeEnvironment::new(&[value::int32(1), value::EMPTY, value::int32(3), value::int32(4)], None);
-    let middle = FakeEnvironment::new(&[value::int32(5)], Some(&outer));
-    let inner = FakeEnvironment::new(&[value::int32(9)], Some(&middle));
+    let outer = Environment::new(&[value::int32(1), value::EMPTY, value::int32(3), value::int32(4)], None);
+    let middle = Environment::new(&[value::int32(5)], Some(&outer));
+    let inner = Environment::new(&[value::int32(9)], Some(&middle));
     let get = |hops, index, initialized, exits: &[(usize, ExitKind)]| {
         let get = if initialized {
             Instruction::GetInitializedBinding {
@@ -2191,11 +2200,11 @@ fn bindings() {
 /// A realm with a global object and a global declarative environment, and
 /// an executable with one global variable cache.
 struct FakeGlobals {
-    realm: Vec<u64>,
+    realm: FakeRealm,
     object: FakeObject,
     named_properties: Vec<u64>,
     shape: &'static mut FakeShape,
-    environment: Box<FakeEnvironment>,
+    environment: Environment,
     executable: FakeExecutable,
     caches: Vec<u64>,
 }
@@ -2203,7 +2212,7 @@ struct FakeGlobals {
 impl FakeGlobals {
     fn new() -> Box<Self> {
         let mut globals = Box::new(Self {
-            realm: vec![0; 8],
+            realm: FakeRealm::default(),
             object: FakeObject::default(),
             named_properties: vec![
                 value::int32(10),
@@ -2214,15 +2223,15 @@ impl FakeGlobals {
                 dictionary_generation: 7,
                 ..FakeShape::default()
             }),
-            environment: FakeEnvironment::new(&[value::int32(20), value::EMPTY, value::int32(22)], None),
+            environment: Environment::new(&[value::int32(20), value::EMPTY, value::int32(22)], None),
             executable: FakeExecutable::default(),
             caches: vec![0; 16],
         });
         globals.object.shape = fake_heap::low_compressed(address(globals.shape));
         globals.object.named_properties = globals.named_properties.as_ptr() as u64;
-        globals.environment.words[8] = 99;
-        globals.realm[3] = address(&globals.object);
-        globals.realm[4] = globals.environment.address();
+        globals.environment.cell.serial = 99;
+        globals.realm.global_object = address(&globals.object);
+        globals.realm.global_declarative_environment = address(globals.environment.cell);
         globals.executable.global_variable_caches = globals.caches.as_ptr() as u64;
         globals
     }
@@ -2251,7 +2260,7 @@ impl FakeGlobals {
         });
         let (result, machine) = run_program(&program, arguments, |machine| {
             machine.frame.executable = address(&self.executable);
-            machine.vm.current_realm = self.realm.as_ptr() as u64;
+            machine.vm.current_realm = address(&self.realm);
         });
         (result, machine.vm.slow_puts)
     }
@@ -2350,7 +2359,7 @@ fn run_with_global_cache(
         |snapshot| {
             snapshot.executables[0].globals = Some(crate::snapshot::GlobalsSnapshot {
                 object: cell_id(&globals.object),
-                declarative_environment: crate::snapshot::CellId::from_address(globals.environment.address()),
+                declarative_environment: cell_id(globals.environment.cell),
                 environment_serial: serial,
                 caches: snapshot.add(&[None, Some(cache)]),
             });
@@ -2573,7 +2582,7 @@ fn instance_of_global_functions_walks_prototype_chains() {
             |snapshot| {
                 snapshot.executables[0].globals = Some(crate::snapshot::GlobalsSnapshot {
                     object: cell_id(&globals.object),
-                    declarative_environment: CellId::from_address(globals.environment.address()),
+                    declarative_environment: cell_id(globals.environment.cell),
                     environment_serial: 99,
                     caches: snapshot.add(&caches),
                 });
@@ -4326,16 +4335,14 @@ fn fake_float64_function(function: Float64Function) -> u64 {
 /// states are those of XorShift128+.
 #[test]
 fn math_random_calls() {
-    // NB: The words of the fake realm after its header are the state (see
-    //     `realm_random_number_generator_state` in the test layout).
-    let realm = low_cell(&[0, 0, 0]);
+    let realm = fake_heap::low_cell_of(FakeRealm::default());
     let function = Box::leak(Box::new(FakeNativeFunction {
         object: FakeObject {
             flags: FLAG_IS_FUNCTION,
             class_bits: 20 + 1,
             ..FakeObject::default()
         },
-        realm: fake_heap::low_compressed(realm.as_ptr() as u64),
+        realm: fake_heap::low_compressed(address(realm)),
         ..FakeNativeFunction::default()
     }));
     let callee = object_value(address(function));
@@ -4355,7 +4362,7 @@ fn math_random_calls() {
 
     // NB: A state of all zeros is one the runtime has not seeded yet. The fake function of the runtime leaves it.
     assert_eq!(draw(), box_number(0.25));
-    assert_eq!(realm[1..], [0, 0]);
+    assert_eq!(realm.random_number_generator_state, [0, 0]);
 
     for seed in [
         [1, 2],
@@ -4364,7 +4371,7 @@ fn math_random_calls() {
         [0x0123_4567_89ab_cdef, 0xfedc_ba98_7654_3210],
         [u64::MAX; 2],
     ] {
-        realm[1..].copy_from_slice(&seed);
+        realm.random_number_generator_state = seed;
         let [mut low, mut high] = seed;
         for _ in 0..4 {
             // http://vigna.di.unimi.it/ftp/papers/xorshiftplus.pdf
@@ -4377,7 +4384,7 @@ fn math_random_calls() {
             let bits = sum.wrapping_add(s1) & ((1 << 53) - 1);
             let expected = bits as f64 * (1.0 / (1u64 << 53) as f64);
             assert_eq!(draw(), box_number(expected), "after {seed:x?}");
-            assert_eq!(realm[1..], [low, high], "after {seed:x?}");
+            assert_eq!(realm.random_number_generator_state, [low, high], "after {seed:x?}");
         }
     }
 }
