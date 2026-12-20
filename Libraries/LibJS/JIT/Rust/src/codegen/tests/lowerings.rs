@@ -1286,15 +1286,15 @@ fn lowerings_layout() -> RuntimeLayout {
         string_prototype_class: STRING_PROTOTYPE_CLASS,
         host_class_parent: 0,
         typed_array_cached_data_offset_invalid: u64::MAX,
-        typed_array_kind_uint8: 0,
-        typed_array_kind_uint8_clamped: 1,
-        typed_array_kind_uint16: 2,
-        typed_array_kind_uint32: 3,
-        typed_array_kind_int8: 4,
-        typed_array_kind_int16: 5,
-        typed_array_kind_int32: 6,
-        typed_array_kind_float32: 7,
-        typed_array_kind_float64: 8,
+        typed_array_kind_uint8: UINT8,
+        typed_array_kind_uint8_clamped: UINT8_CLAMPED,
+        typed_array_kind_uint16: UINT16,
+        typed_array_kind_uint32: UINT32,
+        typed_array_kind_int8: INT8,
+        typed_array_kind_int16: INT16,
+        typed_array_kind_int32: INT32,
+        typed_array_kind_float32: FLOAT32,
+        typed_array_kind_float64: FLOAT64,
         primitive_storage_cage_offset_mask: (1 << 48) - 1,
         utf16_short_string_flag: ak::SHORT_STRING_FLAG as u8,
         utf16_short_string_byte_count_shift: ak::SHORT_STRING_BYTE_COUNT_SHIFT as u8,
@@ -1471,6 +1471,17 @@ fn accessor_with_getter(getter: &[u64]) -> FakeAccessor {
     }
 }
 
+// The kinds of fake typed arrays.
+const UINT8: u8 = 0;
+const UINT8_CLAMPED: u8 = 1;
+const UINT16: u8 = 2;
+const UINT32: u8 = 3;
+const INT8: u8 = 4;
+const INT16: u8 = 5;
+const INT32: u8 = 6;
+const FLOAT32: u8 = 7;
+const FLOAT64: u8 = 8;
+
 /// A typed array of `kind` over `data`.
 fn fake_typed_array(kind: u8, data: &[u8], length: u32) -> Box<FakeTypedArray> {
     Box::new(FakeTypedArray {
@@ -1610,23 +1621,23 @@ fn get_by_value_on_typed_arrays() {
         buffer[..size].copy_from_slice(&bytes[offset..offset + size]);
         u64::from_le_bytes(buffer)
     };
-    for kind in 0..=8u8 {
+    for kind in UINT8..=FLOAT64 {
         let array = fake_typed_array(kind, &bytes, 3);
         for index in [0usize, 2] {
             let expected = match kind {
-                0 | 1 => value::int32(i32::from(bytes[index])),
-                2 => value::int32(i32::from(word(2 * index, 2) as u16)),
-                3 => {
+                UINT8 | UINT8_CLAMPED => value::int32(i32::from(bytes[index])),
+                UINT16 => value::int32(i32::from(word(2 * index, 2) as u16)),
+                UINT32 => {
                     let element = word(4 * index, 4) as u32;
                     match i32::try_from(element) {
                         Ok(element) => value::int32(element),
                         Err(_) => f64::from(element).to_bits(),
                     }
                 }
-                4 => value::int32(i32::from(bytes[index] as i8)),
-                5 => value::int32(i32::from(word(2 * index, 2) as u16 as i16)),
-                6 => value::int32(word(4 * index, 4) as u32 as i32),
-                7 => box_number(f64::from(f32::from_bits(word(4 * index, 4) as u32))),
+                INT8 => value::int32(i32::from(bytes[index] as i8)),
+                INT16 => value::int32(i32::from(word(2 * index, 2) as u16 as i16)),
+                INT32 => value::int32(word(4 * index, 4) as u32 as i32),
+                FLOAT32 => box_number(f64::from(f32::from_bits(word(4 * index, 4) as u32))),
                 _ => box_number(f64::from_bits(word(8 * index, 8))),
             };
             assert_eq!(
@@ -1647,7 +1658,7 @@ fn get_by_value_on_typed_arrays() {
         .iter()
         .flat_map(|number| number.to_le_bytes())
         .collect::<Vec<_>>();
-    let array = fake_typed_array(8, &data, 4);
+    let array = fake_typed_array(FLOAT64, &data, 4);
     let results = (0..4)
         .map(|index| get_by_value(object_value(address(&*array)), value::int32(index)))
         .collect::<Vec<_>>();
@@ -1655,14 +1666,14 @@ fn get_by_value_on_typed_arrays() {
         results,
         [value::int32(3), NEGATIVE_ZERO, CANONICAL_NAN, 0.25f64.to_bits()]
     );
-    let mut detached = fake_typed_array(0, &data, 4);
+    let mut detached = fake_typed_array(UINT8, &data, 4);
     detached.cached_data_offset = u64::MAX;
     assert_eq!(get_by_value(object_value(address(&*detached)), value::int32(0)), MARKER);
 }
 
 #[test]
 fn typed_array_accesses_with_constant_indices() {
-    for kind in 0..=8u8 {
+    for kind in UINT8..=FLOAT64 {
         for index in [0, 2, 3, -1, i32::MAX, i32::MIN] {
             let mut data = vec![0u8; 32];
             let array = fake_typed_array(kind, &data, 3);
@@ -1707,10 +1718,10 @@ fn typed_array_accesses_with_constant_indices() {
             if (0..3).contains(&index) {
                 assert_eq!(result, returned(value::int32(77)), "{context}");
                 let bytes = match kind {
-                    0 | 1 | 4 => vec![77],
-                    2 | 5 => 77u16.to_le_bytes().to_vec(),
-                    3 | 6 => 77u32.to_le_bytes().to_vec(),
-                    7 => 77f32.to_le_bytes().to_vec(),
+                    UINT8 | UINT8_CLAMPED | INT8 => vec![77],
+                    UINT16 | INT16 => 77u16.to_le_bytes().to_vec(),
+                    UINT32 | INT32 => 77u32.to_le_bytes().to_vec(),
+                    FLOAT32 => 77f32.to_le_bytes().to_vec(),
                     _ => 77f64.to_le_bytes().to_vec(),
                 };
                 let offset = index as usize * bytes.len();
@@ -1783,37 +1794,37 @@ fn storing_a_cell_dirties_only_the_card_of_the_array_slot() {
 fn put_by_value_on_typed_arrays() {
     let mut data = vec![0u8; 32];
     for (kind, src, expected) in [
-        (0u8, value::int32(300), vec![44u8]),
-        (0, double(257.9), vec![1]),
-        (0, double(-1.9), vec![255]),
-        (0, double(f64::INFINITY), vec![0]),
-        (0, CANONICAL_NAN, vec![0]),
-        (4, value::int32(-1), vec![255]),
-        (1, value::int32(300), vec![255]),
-        (1, value::int32(-5), vec![0]),
-        (1, value::int32(77), vec![77]),
-        (1, double(-0.5), vec![0]),
-        (1, NEGATIVE_ZERO, vec![0]),
-        (1, double(0.5), vec![0]),
-        (1, double(1.5), vec![2]),
-        (1, double(2.5), vec![2]),
-        (1, double(254.5), vec![254]),
-        (1, double(255.5), vec![255]),
-        (1, double(f64::INFINITY), vec![255]),
-        (1, double(f64::NEG_INFINITY), vec![0]),
-        (1, CANONICAL_NAN, vec![0]),
-        (2, value::int32(0x12345), vec![0x45, 0x23]),
-        (5, double(-2.5), vec![0xfe, 0xff]),
-        (6, value::int32(-2), vec![0xfe, 0xff, 0xff, 0xff]),
-        (6, double(2_147_483_648.0), vec![0, 0, 0, 0x80]),
-        (6, double(1e300), vec![0, 0, 0, 0]),
-        (3, double(4_294_967_297.0), vec![1, 0, 0, 0]),
-        (8, value::int32(2), 2.0f64.to_le_bytes().to_vec()),
-        (8, double(0.5), 0.5f64.to_le_bytes().to_vec()),
-        (7, value::int32(3), 3.0f32.to_le_bytes().to_vec()),
-        (7, double(0.1), 0.1f32.to_le_bytes().to_vec()),
-        (7, CANONICAL_NAN, f32::NAN.to_le_bytes().to_vec()),
-        (8, CANONICAL_NAN, CANONICAL_NAN.to_le_bytes().to_vec()),
+        (UINT8, value::int32(300), vec![44u8]),
+        (UINT8, double(257.9), vec![1]),
+        (UINT8, double(-1.9), vec![255]),
+        (UINT8, double(f64::INFINITY), vec![0]),
+        (UINT8, CANONICAL_NAN, vec![0]),
+        (INT8, value::int32(-1), vec![255]),
+        (UINT8_CLAMPED, value::int32(300), vec![255]),
+        (UINT8_CLAMPED, value::int32(-5), vec![0]),
+        (UINT8_CLAMPED, value::int32(77), vec![77]),
+        (UINT8_CLAMPED, double(-0.5), vec![0]),
+        (UINT8_CLAMPED, NEGATIVE_ZERO, vec![0]),
+        (UINT8_CLAMPED, double(0.5), vec![0]),
+        (UINT8_CLAMPED, double(1.5), vec![2]),
+        (UINT8_CLAMPED, double(2.5), vec![2]),
+        (UINT8_CLAMPED, double(254.5), vec![254]),
+        (UINT8_CLAMPED, double(255.5), vec![255]),
+        (UINT8_CLAMPED, double(f64::INFINITY), vec![255]),
+        (UINT8_CLAMPED, double(f64::NEG_INFINITY), vec![0]),
+        (UINT8_CLAMPED, CANONICAL_NAN, vec![0]),
+        (UINT16, value::int32(0x12345), vec![0x45, 0x23]),
+        (INT16, double(-2.5), vec![0xfe, 0xff]),
+        (INT32, value::int32(-2), vec![0xfe, 0xff, 0xff, 0xff]),
+        (INT32, double(2_147_483_648.0), vec![0, 0, 0, 0x80]),
+        (INT32, double(1e300), vec![0, 0, 0, 0]),
+        (UINT32, double(4_294_967_297.0), vec![1, 0, 0, 0]),
+        (FLOAT64, value::int32(2), 2.0f64.to_le_bytes().to_vec()),
+        (FLOAT64, double(0.5), 0.5f64.to_le_bytes().to_vec()),
+        (FLOAT32, value::int32(3), 3.0f32.to_le_bytes().to_vec()),
+        (FLOAT32, double(0.1), 0.1f32.to_le_bytes().to_vec()),
+        (FLOAT32, CANONICAL_NAN, f32::NAN.to_le_bytes().to_vec()),
+        (FLOAT64, CANONICAL_NAN, CANONICAL_NAN.to_le_bytes().to_vec()),
     ] {
         data.fill(0xAA);
         let array = fake_typed_array(kind, &data, 2);
@@ -1828,10 +1839,10 @@ fn put_by_value_on_typed_arrays() {
     }
     // Non-numeric values still take the slow path.
     for (kind, src) in [
-        (0u8, value::TRUE),
-        (1, value::TRUE),
-        (7, value::UNDEFINED),
-        (0, value::UNDEFINED),
+        (UINT8, value::TRUE),
+        (UINT8_CLAMPED, value::TRUE),
+        (FLOAT32, value::UNDEFINED),
+        (UINT8, value::UNDEFINED),
     ] {
         data.fill(0xAA);
         let array = fake_typed_array(kind, &data, 2);
@@ -1842,7 +1853,7 @@ fn put_by_value_on_typed_arrays() {
         );
         assert!(data.iter().all(|byte| *byte == 0xAA), "kind {kind} {src:#x}");
     }
-    let array = fake_typed_array(0, &data, 2);
+    let array = fake_typed_array(UINT8, &data, 2);
     assert_eq!(
         put_by_value(object_value(address(&*array)), value::int32(2), value::int32(1)),
         1
