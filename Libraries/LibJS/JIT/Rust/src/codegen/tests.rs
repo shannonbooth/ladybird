@@ -934,9 +934,8 @@ const FUNCTION_ENVIRONMENT: u64 = 0xe000;
 const FUNCTION_PRIVATE_ENVIRONMENT: u64 = 0xe100;
 const FUNCTION_SCRIPT_OR_MODULE: u64 = 0x50;
 
-/// A fake ECMAScript function with a private environment, and its fake shared data.
+/// A fake ECMAScript function with a private environment.
 fn fake_ecmascript_function() -> FakeFunction {
-    let shared_data = fake_heap::cell(&[0, 0, 0, FUNCTION_SCRIPT_OR_MODULE, 0x51]);
     FakeFunction {
         object: FakeObject {
             class_bits: HAS_RARE_DATA,
@@ -944,7 +943,7 @@ fn fake_ecmascript_function() -> FakeFunction {
         },
         environment: FUNCTION_ENVIRONMENT as u32,
         private_environment: FUNCTION_PRIVATE_ENVIRONMENT as u32,
-        shared_data: fake_heap::compressed(shared_data.as_ptr() as u64),
+        ..FakeFunction::default()
     }
 }
 
@@ -4505,17 +4504,26 @@ mod direct_calls {
             }
         }
 
+        /// A fake `SharedFunctionInstanceData`, whose executable and call
+        /// environment template are compressed pointers.
+        #[derive(Clone, Copy, Default)]
+        #[repr(C)]
+        struct FakeSharedData {
+            executable: u32,
+            asm_call_metadata: u64,
+            call_environment_template: u32,
+            after_call_environment_template: u32,
+        }
+
         /// A fake ECMAScript function for dynamic calls. The function, its
-        /// shared data and its executable are in the fake heap region; shared
-        /// data has the executable compressed, then the metadata, then the
-        /// compressed call environment template.
+        /// shared data and its executable are in the fake heap region.
         struct DynamicCallee {
             callee: Callee,
             function: &'static mut FakeFunction,
             shape: &'static mut FakeShape,
             /// The realm of the shape, a cell in the region.
             realm: u64,
-            shared_data: &'static mut [u64],
+            shared_data: &'static mut FakeSharedData,
         }
 
         const CAN_INLINE_CALL: u64 = 1 << 32;
@@ -4537,24 +4545,15 @@ mod direct_calls {
                     realm: fake_heap::compressed(realm),
                     ..FakeShape::default()
                 });
-                let shared_data = fake_heap::cell(&[
-                    u64::from(fake_heap::compressed(address(callee.executable))),
-                    formal_parameter_count | flags,
-                    0,
-                    FUNCTION_SCRIPT_OR_MODULE,
-                    0x51,
-                ]);
-                let function = fake_heap::cell_of(FakeFunction {
-                    object: FakeObject {
-                        shape: fake_heap::compressed(address(shape)),
-                        flags: FLAG_IS_ECMASCRIPT_FUNCTION,
-                        class_bits: HAS_RARE_DATA,
-                        ..FakeObject::default()
-                    },
-                    environment: FUNCTION_ENVIRONMENT as u32,
-                    private_environment: FUNCTION_PRIVATE_ENVIRONMENT as u32,
-                    shared_data: fake_heap::compressed(shared_data.as_ptr() as u64),
+                let shared_data = fake_heap::cell_of(FakeSharedData {
+                    executable: fake_heap::compressed(address(callee.executable)),
+                    asm_call_metadata: formal_parameter_count | flags,
+                    ..FakeSharedData::default()
                 });
+                let function = fake_heap::cell_of(fake_ecmascript_function());
+                function.object.shape = fake_heap::compressed(address(shape));
+                function.object.flags = FLAG_IS_ECMASCRIPT_FUNCTION;
+                function.shared_data = fake_heap::compressed(address(shared_data));
                 Self {
                     callee,
                     function,
@@ -4574,8 +4573,8 @@ mod direct_calls {
             runtime.dynamic_calls = crate::snapshot::DynamicCallLayout {
                 object_flag_is_ecmascript_function: FLAG_IS_ECMASCRIPT_FUNCTION,
                 ecmascript_function_shared_data: offset_of!(FakeFunction, shared_data) as u32,
-                shared_data_executable: 0,
-                shared_data_asm_call_metadata: 8,
+                shared_data_executable: offset_of!(FakeSharedData, executable) as u32,
+                shared_data_asm_call_metadata: offset_of!(FakeSharedData, asm_call_metadata) as u32,
                 metadata_can_inline_call: CAN_INLINE_CALL,
                 metadata_function_environment_needed: NEEDS_ENVIRONMENT,
                 metadata_uses_this: USES_THIS,
@@ -4849,19 +4848,18 @@ mod direct_calls {
                 ];
                 template.extend([0x1000, 0x1001, 0, 0, 0, 0]);
                 let template = fake_heap::cell(&template);
+                if case.template {
+                    callee.shared_data.call_environment_template = fake_heap::compressed(template.as_ptr() as u64);
+                }
                 // NB: Bits in the other half of the word, which the stub ignores.
-                callee.shared_data[2] = (0xbad << 32)
-                    | if case.template {
-                        u64::from(fake_heap::compressed(template.as_ptr() as u64))
-                    } else {
-                        0
-                    };
+                callee.shared_data.after_call_environment_template = 0xbad;
                 let arguments = [callee.value(), value::int32(7), case.this_value];
                 let (snapshot, compiled) = compile_program_with(&caller(), caller_layout(), &[], |snapshot| {
                     dynamic_runtime(&mut snapshot.runtime, &callee);
                     let layout = &mut snapshot.runtime.dynamic_calls;
                     layout.prepare_call_environment = prepare_call_environment as *const () as u64;
-                    layout.shared_data_call_environment_template = 16;
+                    layout.shared_data_call_environment_template =
+                        offset_of!(FakeSharedData, call_environment_template) as u32;
                     layout.call_environment_template_size_class = 0;
                     layout.function_environment_free_lists = free_lists.as_ptr() as u64;
                     layout.function_environment_size_class_mask = 3;
