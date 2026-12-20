@@ -4659,7 +4659,8 @@ fn strict_equality_of_strings_by_length_and_storage() {
 #[test]
 fn short_string_concatenations_through_the_fly_string_cache() {
     const MULTIPLIER: u64 = 0x9e37_79b1_85eb_ca87;
-    let index = |word: u64| (word.wrapping_mul(MULTIPLIER) >> 54) as usize;
+    const SHIFT: u32 = 54;
+    let index = |word: u64| (word.wrapping_mul(MULTIPLIER) >> SHIFT) as usize;
     let cache: &'static mut [u64; 1024] = Box::leak(Box::new([0; 1024]));
     let cache_address = cache.as_ptr() as u64;
     let ab = short_string_word(b"ab");
@@ -4709,11 +4710,11 @@ fn short_string_concatenations_through_the_fly_string_cache() {
                 snapshot.runtime.rope_allocation = rope_allocation(snapshot, 1, 0, 0);
                 snapshot.runtime.layout.fly_string_cache = cache_address;
                 snapshot.runtime.layout.fly_string_hash_multiplier = MULTIPLIER;
-                snapshot.runtime.layout.fly_string_hash_shift = 54;
+                snapshot.runtime.layout.fly_string_hash_shift = SHIFT as u8;
                 snapshot.runtime.layout.numeric_string_cache = numbers_address;
-                snapshot.runtime.layout.numeric_string_cache_size = 10;
+                snapshot.runtime.layout.numeric_string_cache_size = numbers.len() as u32;
                 snapshot.runtime.layout.large_numeric_string_cache = large_numbers_address;
-                snapshot.runtime.layout.large_numeric_string_cache_mask = 3;
+                snapshot.runtime.layout.large_numeric_string_cache_mask = large_numbers.len() as u32 - 1;
                 snapshot.runtime.layout.large_numeric_string_cache_entry_size = size_of::<LargeNumber>() as u32;
                 snapshot.runtime.layout.large_numeric_string_cache_number = offset_of!(LargeNumber, number) as u32;
                 snapshot.runtime.layout.large_numeric_string_cache_string = offset_of!(LargeNumber, string) as u32;
