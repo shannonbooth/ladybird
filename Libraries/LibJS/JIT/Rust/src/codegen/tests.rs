@@ -3834,11 +3834,18 @@ mod direct_calls {
     #[cfg(target_arch = "x86_64")]
     const EXECUTABLE_TEST_STATE_WORD: usize = 3;
     const EXECUTABLE_JIT_ENTRY_SLOT_WORD: usize = 5;
-    /// The fake JIT entry table has 4 slots: entries, then owners.
-    const ENTRY_TABLE_SLOT_MASK: u32 = 3;
-    const ENTRY_TABLE_OWNERS_WORD: usize = 4;
+    const ENTRY_TABLE_SLOTS: usize = 4;
     /// The callee's slot in the fake JIT entry table.
     const CALLEE_SLOT: usize = 1;
+
+    /// A fake JIT entry table: what the frames of each slot's executable are
+    /// entered with, and that executable.
+    #[derive(Clone, Copy, Default)]
+    #[repr(C)]
+    struct FakeEntryTable {
+        entries: [u64; ENTRY_TABLE_SLOTS],
+        owners: [u64; ENTRY_TABLE_SLOTS],
+    }
 
     #[derive(Default)]
     pub(super) struct DirectCallState {
@@ -3906,7 +3913,7 @@ mod direct_calls {
         function: Vec<u64>,
         /// In the fake heap region, for shared data that has it compressed.
         executable: &'static mut [u64],
-        entry_table: Vec<u64>,
+        entry_table: Box<FakeEntryTable>,
         interpreter_stack: Vec<u64>,
     }
 
@@ -3915,18 +3922,18 @@ mod direct_calls {
             let mut callee = Self {
                 function: fake_function_words(FUNCTION_WORDS),
                 executable: fake_heap::cell(&[0; 7]),
-                entry_table: vec![0; 2 * ENTRY_TABLE_OWNERS_WORD],
+                entry_table: Box::default(),
                 interpreter_stack: vec![0xdead_beef_dead_beef; 512],
             };
             callee.executable[EXECUTABLE_JIT_ENTRY_SLOT_WORD] = CALLEE_SLOT as u64;
-            callee.entry_table[ENTRY_TABLE_OWNERS_WORD + CALLEE_SLOT] = callee.executable.as_ptr() as u64;
+            callee.entry_table.owners[CALLEE_SLOT] = callee.executable.as_ptr() as u64;
             callee.set_entry(callee_entry as *const () as u64);
             callee
         }
 
         /// Makes calls of the callee enter `entry`.
         fn set_entry(&mut self, entry: u64) {
-            self.entry_table[CALLEE_SLOT] = entry;
+            self.entry_table.entries[CALLEE_SLOT] = entry;
         }
 
         /// Makes JIT code find its dynamic callees' entries in the callee's
@@ -3935,9 +3942,10 @@ mod direct_calls {
         fn use_entry_table(&self, runtime: &mut crate::snapshot::RuntimeInfo) {
             let layout = &mut runtime.dynamic_calls;
             layout.executable_jit_entry_slot = (8 * EXECUTABLE_JIT_ENTRY_SLOT_WORD) as u32;
-            layout.jit_entry_table = self.entry_table.as_ptr() as u64;
-            layout.jit_entry_slot_mask = ENTRY_TABLE_SLOT_MASK;
-            layout.jit_entry_table_owners = (8 * ENTRY_TABLE_OWNERS_WORD) as u32;
+            layout.jit_entry_table = self.entry_table.entries.as_ptr() as u64;
+            layout.jit_entry_slot_mask = (ENTRY_TABLE_SLOTS - 1) as u32;
+            // NB: The layout has these as offsets from the entries, which come first.
+            layout.jit_entry_table_owners = offset_of!(FakeEntryTable, owners) as u32;
         }
 
         #[cfg(target_arch = "x86_64")]
@@ -3959,7 +3967,7 @@ mod direct_calls {
                     shared_data: crate::snapshot::CellId::from_address(0x5d00),
                 },
                 executable: CellId::from_address(self.executable.as_ptr() as u64),
-                entry: self.entry_table[CALLEE_SLOT..].as_ptr() as u64,
+                entry: self.entry_table.entries[CALLEE_SLOT..].as_ptr() as u64,
                 registers_and_locals_count: 7,
                 registers_and_locals_and_constants_count: 9,
                 // NB: The fake function's words (see `offsets()`).
@@ -4614,9 +4622,9 @@ mod direct_calls {
             // the call enters slot 0, which has the interpreter run the frame.
             let mut callee = DynamicCallee::new(1, CAN_INLINE_CALL);
             let table = &mut callee.callee.entry_table;
-            table[0] = not_compiled_call_entry as *const () as u64;
-            table[2] = callee_entry as *const () as u64;
-            table[ENTRY_TABLE_OWNERS_WORD + 2] = 0xbad0;
+            table.entries[0] = not_compiled_call_entry as *const () as u64;
+            table.entries[2] = callee_entry as *const () as u64;
+            table.owners[2] = 0xbad0;
             callee.callee.executable[EXECUTABLE_JIT_ENTRY_SLOT_WORD] = 2;
             let arguments = [callee.value(), value::int32(7), value::NULL];
             let (result, machine) = run_dynamic(&mut callee, &arguments, false);
