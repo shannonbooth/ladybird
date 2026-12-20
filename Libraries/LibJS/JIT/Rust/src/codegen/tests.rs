@@ -299,6 +299,16 @@ struct FakeTypedArray {
     kind: u8,
 }
 
+/// A fake `DeclarativeEnvironment`, whose outer environment is a compressed pointer.
+#[derive(Clone, Copy, Default)]
+#[repr(C)]
+struct FakeEnvironment {
+    class: u64,
+    serial: u64,
+    binding_values: u64,
+    outer: u32,
+}
+
 /// A fake `Accessor`, whose getter and setter are compressed pointers.
 #[derive(Clone, Copy, Default)]
 #[repr(C, align(8))]
@@ -437,6 +447,13 @@ impl FakeBlock {
 
     fn cell(&self) -> &[u64] {
         &self.0
+    }
+
+    /// The `T` that code made at the start of the cell.
+    fn read<T: Copy>(&self) -> T {
+        assert!(size_of::<T>() <= 8 * self.0.len() && align_of::<T>() <= 8);
+        // SAFETY: The words are long and aligned enough.
+        unsafe { self.0.as_ptr().cast::<T>().read() }
     }
 }
 
@@ -4839,11 +4856,28 @@ mod direct_calls {
 
         #[test]
         fn callees_with_a_call_environment_template_get_it_inline() {
-            // A fake template (size class, cell size, binding values offset,
-            // whether calls bind `this`, whether the environment has the
-            // fields of a function environment, then six words) and heap, and the
-            // environment's fields: binding values at 16, outer environment at
-            // 24, function object at 32 and this value at 40.
+            /// A fake `FunctionEnvironment`, whose function object is a compressed pointer.
+            #[derive(Clone, Copy, Default)]
+            #[repr(C)]
+            struct FakeFunctionEnvironment {
+                declarative: FakeEnvironment,
+                function_object: u32,
+                this_value: u64,
+            }
+            /// A fake call environment template: how calls make their
+            /// environment, and the words it starts as.
+            #[derive(Clone, Copy)]
+            #[repr(C)]
+            struct FakeEnvironmentTemplate {
+                size_class: u64,
+                cell_size: u64,
+                binding_values_offset: u32,
+                initial_values: u32,
+                binds_this: u64,
+                has_function_fields: u64,
+                words: FakeFunctionEnvironment,
+            }
+            const ENVIRONMENT_SIZE: usize = size_of::<FakeFunctionEnvironment>();
             struct Case {
                 strict: bool,
                 binds_this: bool,
@@ -4858,26 +4892,34 @@ mod direct_calls {
                 let mut callee = DynamicCallee::new(1, flags);
                 let mut heap = FakeHeap::new(10_000);
                 let block = FakeBlock::new(8, 0x5a5a);
-                let address = block.cell().as_ptr() as u64;
+                let start = block.cell().as_ptr() as u64;
                 let mut free_list = FakeFreeList {
-                    cursor: address,
-                    end: if case.free_cell { address + 64 } else { address },
+                    cursor: start,
+                    end: if case.free_cell { start + 64 } else { start },
                     stride: 64,
                 };
                 // The free lists of size classes 0 to 3: the template's size
                 // class 6 masks to 2.
                 let free_lists = vec![0, 0, &raw mut free_list as u64, 0];
-                let mut template = vec![
-                    6,
-                    64,
-                    if case.inline { 48 | (0b110u64 << 32) } else { 0 }, // Empty, undefined, end.
-                    u64::from(case.binds_this),
-                    u64::from(case.function_fields),
-                ];
-                template.extend([0x1000, 0x1001, 0, 0, 0, 0]);
-                let template = fake_heap::cell(&template);
+                let template = fake_heap::cell_of(FakeEnvironmentTemplate {
+                    size_class: 6,
+                    cell_size: 64,
+                    binding_values_offset: if case.inline { ENVIRONMENT_SIZE as u32 } else { 0 },
+                    // Empty, undefined, end.
+                    initial_values: if case.inline { 0b110 } else { 0 },
+                    binds_this: u64::from(case.binds_this),
+                    has_function_fields: u64::from(case.function_fields),
+                    words: FakeFunctionEnvironment {
+                        declarative: FakeEnvironment {
+                            class: 0x1000,
+                            serial: 0x1001,
+                            ..FakeEnvironment::default()
+                        },
+                        ..FakeFunctionEnvironment::default()
+                    },
+                });
                 if case.template {
-                    callee.shared_data.call_environment_template = fake_heap::compressed(template.as_ptr() as u64);
+                    callee.shared_data.call_environment_template = fake_heap::compressed(address(template));
                 }
                 // NB: Bits in the other half of the word, which the stub ignores.
                 callee.shared_data.after_call_environment_template = 0xbad;
@@ -4888,21 +4930,27 @@ mod direct_calls {
                     layout.prepare_call_environment = prepare_call_environment as *const () as u64;
                     layout.shared_data_call_environment_template =
                         offset_of!(FakeSharedData, call_environment_template) as u32;
-                    layout.call_environment_template_size_class = 0;
                     layout.function_environment_free_lists = free_lists.as_ptr() as u64;
                     layout.function_environment_size_class_mask = 3;
-                    layout.call_environment_template_cell_size = 8;
-                    layout.call_environment_template_binding_values_offset = 16;
-                    layout.call_environment_template_binds_this = 24;
-                    layout.call_environment_template_has_function_fields = 32;
-                    layout.call_environment_template_initial_values = 20;
-                    layout.call_environment_template_words = 40;
-                    layout.function_environment_words = 6;
-                    layout.declarative_environment_words = 4;
-                    layout.function_environment_binding_values = 16;
-                    layout.function_environment_outer = 24;
-                    layout.function_environment_function_object = 32;
-                    layout.function_environment_this_value = 40;
+                    layout.call_environment_template_size_class =
+                        offset_of!(FakeEnvironmentTemplate, size_class) as u32;
+                    layout.call_environment_template_cell_size = offset_of!(FakeEnvironmentTemplate, cell_size) as u32;
+                    layout.call_environment_template_binding_values_offset =
+                        offset_of!(FakeEnvironmentTemplate, binding_values_offset) as u32;
+                    layout.call_environment_template_initial_values =
+                        offset_of!(FakeEnvironmentTemplate, initial_values) as u32;
+                    layout.call_environment_template_binds_this =
+                        offset_of!(FakeEnvironmentTemplate, binds_this) as u32;
+                    layout.call_environment_template_has_function_fields =
+                        offset_of!(FakeEnvironmentTemplate, has_function_fields) as u32;
+                    layout.call_environment_template_words = offset_of!(FakeEnvironmentTemplate, words) as u32;
+                    layout.declarative_environment_words = (size_of::<FakeEnvironment>() / 8) as u32;
+                    layout.function_environment_words = (ENVIRONMENT_SIZE / 8) as u32;
+                    layout.function_environment_binding_values = offset_of!(FakeEnvironment, binding_values) as u32;
+                    layout.function_environment_outer = offset_of!(FakeEnvironment, outer) as u32;
+                    layout.function_environment_function_object =
+                        offset_of!(FakeFunctionEnvironment, function_object) as u32;
+                    layout.function_environment_this_value = offset_of!(FakeFunctionEnvironment, this_value) as u32;
                     use_heap(&mut snapshot.runtime, &mut heap);
                     install_call_stub(&mut snapshot.runtime);
                     snapshot.executables[0].feedback.call = snapshot.add(&[CallFeedbackSnapshot {
@@ -4953,17 +5001,20 @@ mod direct_calls {
                     "environments"
                 );
                 assert_eq!(frame.this_value, this, "this");
-                assert_eq!(&cell[..2], &[0x1000, 0x1001]);
-                assert_eq!(cell[2], if in_cell { address + 48 } else { 0 });
+                let environment: FakeFunctionEnvironment = block.read();
+                let declarative = environment.declarative;
+                assert_eq!((declarative.class, declarative.serial), (0x1000, 0x1001));
+                let values = if in_cell { address + ENVIRONMENT_SIZE as u64 } else { 0 };
+                assert_eq!(declarative.binding_values, values);
                 if in_cell {
-                    assert_eq!(&cell[6..8], &[value::EMPTY, value::UNDEFINED]);
+                    assert_eq!(&cell[ENVIRONMENT_SIZE / 8..], &[value::EMPTY, value::UNDEFINED]);
                 }
                 assert_eq!(
-                    cell[3] as u32, FUNCTION_ENVIRONMENT as u32,
+                    declarative.outer, FUNCTION_ENVIRONMENT as u32,
                     "compressed outer environment"
                 );
-                assert_eq!(cell[4] as u32, function, "compressed function object");
-                assert_eq!(cell[5], if binds_this { value::int32(3) } else { 0 });
+                assert_eq!(environment.function_object, function, "compressed function object");
+                assert_eq!(environment.this_value, if binds_this { value::int32(3) } else { 0 });
                 assert_eq!(heap, FakeHeap::new(10_000).after_allocating(64));
             }
 
@@ -4982,12 +5033,14 @@ mod direct_calls {
                 "environments"
             );
             assert_eq!(frame.this_value, value::int32(3), "this");
-            assert_eq!(&cell[..2], &[0x1000, 0x1001]);
+            let declarative: FakeEnvironment = block.read();
+            assert_eq!((declarative.class, declarative.serial), (0x1000, 0x1001));
             assert_eq!(
-                cell[3] as u32, FUNCTION_ENVIRONMENT as u32,
+                declarative.outer, FUNCTION_ENVIRONMENT as u32,
                 "compressed outer environment"
             );
-            assert_eq!(&cell[4..6], &[0x5a5a, 0x5a5a]);
+            let function_fields = size_of::<FakeEnvironment>() / 8..ENVIRONMENT_SIZE / 8;
+            assert_eq!(&cell[function_fields], &[0x5a5a, 0x5a5a]);
 
             // Sloppy callees binding primitives, callees without a template and
             // empty free lists get their environment from the runtime.

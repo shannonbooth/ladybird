@@ -2068,15 +2068,6 @@ struct FakeClass {
     object_methods: u64,
 }
 
-/// A fake `DeclarativeEnvironment`, whose outer environment is a compressed pointer.
-#[derive(Clone, Copy, Default)]
-#[repr(C)]
-struct FakeEnvironment {
-    outer: u32,
-    binding_values: u64,
-    serial: u64,
-}
-
 /// A fake `Realm`.
 #[derive(Clone, Copy, Default)]
 #[repr(C)]
