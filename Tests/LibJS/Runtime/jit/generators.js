@@ -169,6 +169,24 @@ describe("generators in compiled code", () => {
         expect(Array.from(range(0))).toEqual([]);
     });
 
+    test("throw into the loop that steps them, after several yields", () => {
+        const steps = prepared("fail", "yield 1; yield 2; if (fail) throw new RangeError('third'); yield 3;");
+        const collect = prepared(
+            "generator",
+            "values",
+            "for (const value of generator) values.push(value); yield values;"
+        );
+        compile(steps, () => [...steps(false)]);
+        compile(collect, () => collect(steps(false), []).next());
+        expect(collect(steps(false), []).next().value).toEqual([1, 2, 3]);
+
+        const generator = steps(true);
+        const values = [];
+        expect(() => collect(generator, values).next()).toThrowWithMessage(RangeError, "third");
+        expect(values).toEqual([1, 2]);
+        expect(generator.next()).toEqual({ value: undefined, done: true });
+    });
+
     test("leave compiled code where a speculation fails, and keep their state", () => {
         const add = prepared("a", "b", "let sum = a; for (let i = 0; i < 3; ++i) { sum = sum + b; yield sum; }");
         compile(add, () => [...add(1, 2)]);

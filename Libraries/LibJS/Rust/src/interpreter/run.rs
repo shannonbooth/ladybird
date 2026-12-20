@@ -118,20 +118,23 @@ impl Vm {
         }
         self.head.finish_execution_generation();
 
-        let exception = context_ref.register(register::EXCEPTION).get();
-        if exception != Value::EMPTY {
-            crate::embedding::completion::log_exception_if_enabled(self, exception);
-        }
-        let return_value = context_ref.register(register::RETURN_VALUE).get();
+        let result = self.result_of_finished_frame(context_ref);
         self.head
             .running_execution_context
             .set(previous_running_execution_context);
         self.head.current_realm.set(previous_realm);
         self.run_executable_depth().set(run_executable_depth);
+        result
+    }
+
+    /// What the code of `frame`, which left the interpreter, returned or threw.
+    fn result_of_finished_frame(&self, frame: &ExecutionContext) -> Result<Value, Value> {
+        let exception = frame.register(register::EXCEPTION).get();
         if exception != Value::EMPTY {
+            crate::embedding::completion::log_exception_if_enabled(self, exception);
             return Err(exception);
         }
-        Ok(return_value)
+        Ok(frame.register(register::RETURN_VALUE).get())
     }
 
     /// Runs the running `context` from `entry_point` in the JIT code of its executable, if it has code with an entry
@@ -318,8 +321,31 @@ impl Vm {
         frame.register(register::RETURN_VALUE).set(completion.value());
         // NB: A resumed frame continues after its Enter, so the resume counts as entering the executable.
         executable.head.idle_collection_count.set(0);
-        self.run_executable(NonNull::from(frame), executable, entry_point)
+        self.resume_in_jit_code(frame, entry_point)
+            .unwrap_or_else(|| self.run_executable(NonNull::from(frame), executable, entry_point))
             .map(|value| if value.is_empty() { Value::UNDEFINED } else { value })
+    }
+
+    /// Resumes the running `frame` at `entry_point` in its JIT code, if that has an entry there and nothing that
+    /// run_executable() does around the code is needed.
+    #[inline]
+    fn resume_in_jit_code(&self, frame: &ExecutionContext, entry_point: u32) -> Option<Result<Value, Value>> {
+        let is_outermost_bytecode_execution = self.run_executable_depth().get() == 0;
+        if is_outermost_bytecode_execution
+            || self.interrupt_requested()
+            || self.interpreter_stack().is_exhausted()
+            || self.did_reach_stack_space_limit()
+        {
+            return None;
+        }
+        let result = crate::jit::entry_exit::enter_jit_code_at_continuation(self, NonNull::from(frame), entry_point)?;
+        self.head.finish_execution_generation();
+        match result.status {
+            EntryStatus::Returned => return Some(Ok(Value::from_bits(result.value))),
+            EntryStatus::Resume => self.run_running_frame_in_interpreter(),
+            EntryStatus::ExitInterpreter => {}
+        }
+        Some(self.result_of_finished_frame(frame))
     }
 
     // 16.1.6 ScriptEvaluation ( scriptRecord ), https://tc39.es/ecma262/#sec-runtime-semantics-scriptevaluation
