@@ -4683,8 +4683,17 @@ fn short_string_concatenations_through_the_fly_string_cache() {
     let a1000 = short_string_word(b"a1000");
     let cached_a1000 = fake_string_of_length(5, a1000);
     cache[index(a1000)] = cell_address(cached_a1000);
-    let large_numbers: &'static mut [[u64; 2]; 4] = Box::leak(Box::new([[0; 2]; 4]));
-    large_numbers[0] = [1000, cell_address(fake_string_of_length(4, short_string_word(b"1000")))];
+    #[derive(Clone, Copy, Default)]
+    #[repr(C)]
+    struct LargeNumber {
+        number: u64,
+        string: u64,
+    }
+    let large_numbers: &'static mut [LargeNumber; 4] = Box::leak(Box::default());
+    large_numbers[0] = LargeNumber {
+        number: 1000,
+        string: cell_address(fake_string_of_length(4, short_string_word(b"1000"))),
+    };
     let large_numbers_address = large_numbers.as_ptr() as u64;
     let concatenate = |lhs: u64, rhs: u64| {
         let program = assemble(|_| {
@@ -4711,9 +4720,9 @@ fn short_string_concatenations_through_the_fly_string_cache() {
                 snapshot.runtime.layout.numeric_string_cache_size = 10;
                 snapshot.runtime.layout.large_numeric_string_cache = large_numbers_address;
                 snapshot.runtime.layout.large_numeric_string_cache_mask = 3;
-                snapshot.runtime.layout.large_numeric_string_cache_entry_size = 16;
-                snapshot.runtime.layout.large_numeric_string_cache_number = 0;
-                snapshot.runtime.layout.large_numeric_string_cache_string = 8;
+                snapshot.runtime.layout.large_numeric_string_cache_entry_size = size_of::<LargeNumber>() as u32;
+                snapshot.runtime.layout.large_numeric_string_cache_number = offset_of!(LargeNumber, number) as u32;
+                snapshot.runtime.layout.large_numeric_string_cache_string = offset_of!(LargeNumber, string) as u32;
                 // ArithFeedback::String and ArithFeedback::Int32.
                 snapshot.executables[0].feedback.arith = snapshot.add(&[1 << 3 | 1]);
             },
@@ -5348,13 +5357,19 @@ fn rope_strings_come_from_the_runtime_without_a_local_free_cell() {
 
 #[test]
 fn concatenations_that_are_keys_take_the_strings_the_vm_remembers() {
-    // The VM's cache of the concatenations that became keys, with entries
-    // of four words.
+    // The VM's cache of the concatenations that became keys.
+    #[derive(Clone, Copy, Default)]
+    #[repr(C, align(32))]
+    struct Entry {
+        lhs: u64,
+        rhs: u64,
+        string: u64,
+    }
     const MASK: u64 = 7;
     let index = |lhs: u64, rhs: u64| (((lhs >> 4) ^ (rhs >> 4).wrapping_mul(33)) & MASK) as usize;
     // A concatenation, which is the key of a keyed access if `key`, with a
     // local free cell for a rope string.
-    let concatenate = |cache: &[u64], lhs: u64, rhs: u64, key: bool| {
+    let concatenate = |cache: &[Entry], lhs: u64, rhs: u64, key: bool| {
         let mut heap = FakeHeap::new(10_000);
         let block = FakeBlock::new(8, 0);
         let address = block.cell().as_ptr() as u64;
@@ -5394,10 +5409,10 @@ fn concatenations_that_are_keys_take_the_strings_the_vm_remembers() {
                     rope_allocation(snapshot, &raw mut free_list as u64, 0x1234, slow_path);
                 snapshot.runtime.layout.key_concatenation_cache = cache.as_ptr() as u64;
                 snapshot.runtime.layout.key_concatenation_cache_mask = MASK as u32;
-                snapshot.runtime.layout.key_concatenation_cache_entry_size = 32;
-                snapshot.runtime.layout.key_concatenation_cache_lhs = 0;
-                snapshot.runtime.layout.key_concatenation_cache_rhs = 8;
-                snapshot.runtime.layout.key_concatenation_cache_string = 16;
+                snapshot.runtime.layout.key_concatenation_cache_entry_size = size_of::<Entry>() as u32;
+                snapshot.runtime.layout.key_concatenation_cache_lhs = offset_of!(Entry, lhs) as u32;
+                snapshot.runtime.layout.key_concatenation_cache_rhs = offset_of!(Entry, rhs) as u32;
+                snapshot.runtime.layout.key_concatenation_cache_string = offset_of!(Entry, string) as u32;
                 use_heap(&mut snapshot.runtime, &mut heap);
                 // ArithFeedback::String.
                 snapshot.executables[0].feedback.arith = snapshot.add(&[1 << 3]);
@@ -5409,23 +5424,24 @@ fn concatenations_that_are_keys_take_the_strings_the_vm_remembers() {
     };
     let (lhs, rhs) = (fake_string_of_length(5, 0), fake_string_of_length(4, 0));
     let remembered = fake_string_of_length(9, 0);
-    let mut cache = vec![0u64; 4 * (MASK as usize + 1)];
+    let mut cache = vec![Entry::default(); MASK as usize + 1];
 
     // Nothing is remembered: a rope string.
     let (result, rope) = concatenate(&cache, lhs, rhs, true);
     assert_eq!(result, rope);
 
     // The string that is remembered for both strings is the key.
-    let entry = 4 * index(lhs, rhs);
-    cache[entry..entry + 3].copy_from_slice(&[lhs, rhs, remembered]);
+    let entry = index(lhs, rhs);
+    let string = remembered;
+    cache[entry] = Entry { lhs, rhs, string };
     assert_eq!(concatenate(&cache, lhs, rhs, true).0, remembered);
 
     // Other concatenations make rope strings, and so does a key whose
     // entry remembers another string on either side.
     let (result, rope) = concatenate(&cache, lhs, rhs, false);
     assert_eq!(result, rope);
-    for other in [[rhs, rhs], [lhs, lhs]] {
-        cache[entry..entry + 2].copy_from_slice(&other);
+    for other in [rhs, lhs] {
+        (cache[entry].lhs, cache[entry].rhs) = (other, other);
         let (result, rope) = concatenate(&cache, lhs, rhs, true);
         assert_eq!(result, rope);
     }
@@ -5433,8 +5449,11 @@ fn concatenations_that_are_keys_take_the_strings_the_vm_remembers() {
     // Short strings never come from the key cache. With no fly string
     // cache, the runtime makes them directly.
     let (short_lhs, short_rhs) = (fake_string_of_length(3, 0), fake_string_of_length(4, 0));
-    let entry = 4 * index(short_lhs, short_rhs);
-    cache[entry..entry + 3].copy_from_slice(&[short_lhs, short_rhs, remembered]);
+    cache[index(short_lhs, short_rhs)] = Entry {
+        lhs: short_lhs,
+        rhs: short_rhs,
+        string,
+    };
     let from_runtime = string_value(ROPE_FROM_RUNTIME);
     for key in [false, true] {
         assert_eq!(concatenate(&cache, short_lhs, short_rhs, key).0, from_runtime);
