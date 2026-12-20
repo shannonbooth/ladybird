@@ -350,8 +350,6 @@ fn run_compiled_program(
     prepare: impl FnOnce(&mut Machine),
 ) -> (JitResult, Machine) {
     let mut machine = Machine::new(layout(), arguments);
-    machine.executable.resize(4, 0);
-    machine.frame.executable = machine.executable.as_ptr() as u64;
     prepare(&mut machine);
     STRICT_EQUALITY_CALLS.set(0);
     let result = machine.run(snapshot, compiled);
@@ -1397,7 +1395,7 @@ fn fake_object_layout() -> RuntimeLayout {
         declarative_environment_serial: 64,
         realm_global_object: 24,
         realm_global_declarative_environment: 32,
-        executable_global_variable_caches: 8,
+        executable_global_variable_caches: offset_of!(FakeExecutable, global_variable_caches) as u32,
         global_variable_cache_size: 64,
         global_variable_cache_property_offset: 4,
         global_variable_cache_dictionary_generation: 8,
@@ -2246,7 +2244,7 @@ struct FakeGlobals {
     named_properties: Vec<u64>,
     shape: &'static mut [u64],
     environment: Box<FakeEnvironment>,
-    executable: Vec<u64>,
+    executable: FakeExecutable,
     caches: Vec<u64>,
 }
 
@@ -2262,7 +2260,7 @@ impl FakeGlobals {
             ],
             shape: low_cell(&[0; 12]),
             environment: FakeEnvironment::new(&[value::int32(20), value::EMPTY, value::int32(22)], None),
-            executable: vec![0; 4],
+            executable: FakeExecutable::default(),
             caches: vec![0; 16],
         });
         globals.object[6] = compressed(globals.shape);
@@ -2271,7 +2269,7 @@ impl FakeGlobals {
         globals.environment.words[8] = 99;
         globals.realm[3] = globals.object.as_ptr() as u64;
         globals.realm[4] = globals.environment.address();
-        globals.executable[1] = globals.caches.as_ptr() as u64;
+        globals.executable.global_variable_caches = globals.caches.as_ptr() as u64;
         globals
     }
 
@@ -2298,7 +2296,7 @@ impl FakeGlobals {
             ]
         });
         let (result, machine) = run_program(&program, arguments, |machine| {
-            machine.frame.executable = self.executable.as_ptr() as u64;
+            machine.frame.executable = address(&self.executable);
             machine.vm.current_realm = self.realm.as_ptr() as u64;
         });
         (result, machine.vm.slow_puts)

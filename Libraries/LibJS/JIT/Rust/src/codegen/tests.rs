@@ -60,7 +60,7 @@ fn offsets() -> RuntimeOffsets {
         execution_context_private_environment: offset_of!(FakeFrameHeader, private_environment) as u32,
         execution_context_frame_initialized: offset_of!(FakeFrameHeader, frame_initialized) as u32,
         execution_context_executable: offset_of!(FakeFrameHeader, executable) as u32,
-        executable_idle_collection_count: 0,
+        executable_idle_collection_count: offset_of!(FakeExecutable, idle_collection_count) as u32,
         execution_context_slots: size_of::<FakeFrameHeader>() as u32,
         vm_running_execution_context: offset_of!(FakeVm, running_frame) as u32,
         vm_current_realm: offset_of!(FakeVm, current_realm) as u32,
@@ -219,6 +219,17 @@ impl DerefMut for FakeFrame {
         // SAFETY: The words start with a header, whose fields take any bits.
         unsafe { &mut *self.0.as_mut_ptr().cast() }
     }
+}
+
+/// A fake `Executable`.
+#[derive(Clone, Copy, Default)]
+#[repr(C)]
+struct FakeExecutable {
+    // NB: At offset 0, where compiled code does not clear it at its entry.
+    idle_collection_count: u8,
+    global_variable_caches: u64,
+    registers_and_locals_and_constants_count: u32,
+    jit_entry_slot: u32,
 }
 
 /// The byte counts of a fake GC heap.
@@ -957,6 +968,17 @@ pub(super) mod fake_heap {
         cell
     }
 
+    /// A fake cell in the region that holds `value`.
+    pub fn cell_of<T>(value: T) -> &'static mut T {
+        const { assert!(align_of::<T>() <= 16) };
+        let address = cell(&vec![0; size_of::<T>().div_ceil(8)]).as_mut_ptr().cast::<T>();
+        // SAFETY: The cell is large and aligned enough, and nothing else uses it.
+        unsafe {
+            address.write(value);
+            &mut *address
+        }
+    }
+
     /// The value of the object at `address`, which holds its offset into the region like the values of the runtime.
     pub fn object_value(address: u64) -> u64 {
         assert!(address >= base() && address - base() < REGION_SIZE as u64);
@@ -1091,7 +1113,7 @@ struct Machine {
     state: Box<RefCell<TestState>>,
     vm: FakeVm,
     frame: FakeFrame,
-    executable: Vec<u64>,
+    executable: Box<FakeExecutable>,
     /// The fake interpreter stack, for the frames compiled code pushes.
     interpreter_stack: Vec<u64>,
     layout: FrameLayout,
@@ -1104,11 +1126,11 @@ impl Machine {
             state: Box::default(),
             vm: FakeVm::default(),
             frame: FakeFrame::new(slot_count),
-            executable: vec![0],
+            executable: Box::default(),
             interpreter_stack: vec![0xdead_beef_dead_beef; 1024],
             layout,
         };
-        machine.frame.executable = machine.executable.as_ptr() as u64;
+        machine.frame.executable = address(&*machine.executable);
         for (index, argument) in arguments.iter().enumerate() {
             let slot = layout.arguments_base() as usize + index;
             machine.frame.slots_mut()[slot] = *argument;
@@ -3829,8 +3851,6 @@ mod direct_calls {
     /// words of script or module.
     const FUNCTION_WORDS: [u64; 4] = [0xe000, 0xe100, 0x50, 0x51];
 
-    /// The word of a fake `Executable` with its slot in the fake JIT entry table.
-    const EXECUTABLE_JIT_ENTRY_SLOT_WORD: usize = 5;
     const ENTRY_TABLE_SLOTS: usize = 4;
     /// The callee's slot in the fake JIT entry table.
     const CALLEE_SLOT: usize = 1;
@@ -3909,7 +3929,7 @@ mod direct_calls {
     struct Callee {
         function: Vec<u64>,
         /// In the fake heap region, for shared data that has it compressed.
-        executable: &'static mut [u64],
+        executable: &'static mut FakeExecutable,
         entry_table: Box<FakeEntryTable>,
         interpreter_stack: Vec<u64>,
     }
@@ -3918,12 +3938,12 @@ mod direct_calls {
         fn new() -> Self {
             let mut callee = Self {
                 function: fake_function_words(FUNCTION_WORDS),
-                executable: fake_heap::cell(&[0; 7]),
+                executable: fake_heap::cell_of(FakeExecutable::default()),
                 entry_table: Box::default(),
                 interpreter_stack: vec![0xdead_beef_dead_beef; 512],
             };
-            callee.executable[EXECUTABLE_JIT_ENTRY_SLOT_WORD] = CALLEE_SLOT as u64;
-            callee.entry_table.owners[CALLEE_SLOT] = callee.executable.as_ptr() as u64;
+            callee.executable.jit_entry_slot = CALLEE_SLOT as u32;
+            callee.entry_table.owners[CALLEE_SLOT] = address(callee.executable);
             callee.set_entry(callee_entry as *const () as u64);
             callee
         }
@@ -3938,7 +3958,7 @@ mod direct_calls {
         #[cfg(target_arch = "x86_64")]
         fn use_entry_table(&self, runtime: &mut crate::snapshot::RuntimeInfo) {
             let layout = &mut runtime.dynamic_calls;
-            layout.executable_jit_entry_slot = (8 * EXECUTABLE_JIT_ENTRY_SLOT_WORD) as u32;
+            layout.executable_jit_entry_slot = offset_of!(FakeExecutable, jit_entry_slot) as u32;
             layout.jit_entry_table = self.entry_table.entries.as_ptr() as u64;
             layout.jit_entry_slot_mask = (ENTRY_TABLE_SLOTS - 1) as u32;
             // NB: The layout has these as offsets from the entries, which come first.
@@ -3963,7 +3983,7 @@ mod direct_calls {
                     realm: CellId::from_address(REALM),
                     shared_data: crate::snapshot::CellId::from_address(0x5d00),
                 },
-                executable: CellId::from_address(self.executable.as_ptr() as u64),
+                executable: CellId::from_address(address(self.executable)),
                 entry: self.entry_table.entries[CALLEE_SLOT..].as_ptr() as u64,
                 registers_and_locals_count: 7,
                 registers_and_locals_and_constants_count: 9,
@@ -4078,7 +4098,7 @@ mod direct_calls {
         let (_, compiled) = compile_caller(callee.target(false, true));
         for cell in [
             callee.function.as_ptr() as u64,
-            callee.executable.as_ptr() as u64,
+            address(callee.executable),
             REALM,
             GLOBAL_THIS,
         ] {
@@ -4119,7 +4139,7 @@ mod direct_calls {
                 "not a construct call, not initialized"
             );
             assert_eq!(frame.this_value, value::EMPTY, "no this value");
-            assert_eq!(frame.executable, callee.executable.as_ptr() as u64);
+            assert_eq!(frame.executable, address(callee.executable));
             assert_eq!(frame.caller_frame, machine.frame.address());
             assert_eq!(frame.passed_argument_count, 2, "passed argument count");
             assert_eq!(frame.caller_return_pc, program.offsets[2], "return pc");
@@ -4395,9 +4415,6 @@ mod direct_calls {
         const NEEDS_ENVIRONMENT: u64 = 1 << 33;
         const USES_THIS: u64 = 1 << 34;
         const STRICT: u64 = 1 << 35;
-        /// The word of a fake `Executable` with the slot count before the
-        /// arguments.
-        const EXECUTABLE_ARGUMENTS_BASE_WORD: usize = 4;
         /// A fake `Function.prototype.call`, in the region so that a value can be the cell.
         fn call_function_cell() -> u64 {
             static CALL_FUNCTION: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
@@ -4407,11 +4424,11 @@ mod direct_calls {
         impl DynamicCallee {
             fn new(formal_parameter_count: u64, flags: u64) -> Self {
                 let callee = Callee::new();
-                callee.executable[EXECUTABLE_ARGUMENTS_BASE_WORD] = 9;
+                callee.executable.registers_and_locals_and_constants_count = 9;
                 let realm = fake_heap::cell(&[0]).as_ptr() as u64;
                 let shape = fake_heap::cell(&[fake_heap::compressed(realm)]);
                 let shared_data = fake_heap::cell(&[
-                    fake_heap::compressed(callee.executable.as_ptr() as u64),
+                    fake_heap::compressed(address(callee.executable)),
                     formal_parameter_count | flags,
                     0,
                     FUNCTION_WORDS[2],
@@ -4459,7 +4476,10 @@ mod direct_calls {
                 metadata_function_environment_needed: NEEDS_ENVIRONMENT,
                 metadata_uses_this: USES_THIS,
                 metadata_strict: STRICT,
-                executable_registers_and_locals_and_constants_count: (8 * EXECUTABLE_ARGUMENTS_BASE_WORD) as u32,
+                executable_registers_and_locals_and_constants_count: offset_of!(
+                    FakeExecutable,
+                    registers_and_locals_and_constants_count
+                ) as u32,
                 shape_realm: 0,
                 ..crate::snapshot::DynamicCallLayout::default()
             };
@@ -4525,7 +4545,7 @@ mod direct_calls {
             );
             assert_eq!(frame.frame_id, 0, "no frame id yet");
             assert_eq!(frame.this_value, value::EMPTY, "no this value");
-            assert_eq!(frame.executable, callee.callee.executable.as_ptr() as u64);
+            assert_eq!(frame.executable, address(callee.callee.executable));
             assert_eq!(frame.caller_frame, machine.frame.address());
             assert_eq!(frame.passed_argument_count, 2, "passed argument count");
             assert_eq!(frame.caller_return_pc, program.offsets[2], "return pc");
@@ -4617,7 +4637,7 @@ mod direct_calls {
             table.entries[0] = not_compiled_call_entry as *const () as u64;
             table.entries[2] = callee_entry as *const () as u64;
             table.owners[2] = 0xbad0;
-            callee.callee.executable[EXECUTABLE_JIT_ENTRY_SLOT_WORD] = 2;
+            callee.callee.executable.jit_entry_slot = 2;
             let arguments = [callee.value(), value::int32(7), value::NULL];
             let (result, machine) = run_dynamic(&mut callee, &arguments, false);
             assert_eq!(result, returned(value::int32(6)));
