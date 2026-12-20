@@ -1360,15 +1360,15 @@ fn lowerings_layout() -> RuntimeLayout {
             as u32,
         global_variable_cache_has_environment_binding: offset_of!(FakeGlobalVariableCache, has_environment_binding)
             as u32,
-        property_iterator_fast_path: 8,
-        property_iterator_shape_is_dictionary: 9,
-        property_iterator_shape_dictionary_generation: 12,
-        property_iterator_shape: 16,
-        property_iterator_indexed_property_count: 24,
-        property_iterator_prototype_chain_validity: 32,
-        property_iterator_property_values: 40,
-        property_iterator_property_value_count: 48,
-        property_iterator_property_offsets: 56,
+        property_iterator_fast_path: offset_of!(FakeKeySnapshot, fast_path) as u32,
+        property_iterator_shape_is_dictionary: offset_of!(FakeKeySnapshot, shape_is_dictionary) as u32,
+        property_iterator_shape_dictionary_generation: offset_of!(FakeKeySnapshot, shape_dictionary_generation) as u32,
+        property_iterator_shape: offset_of!(FakeKeySnapshot, shape) as u32,
+        property_iterator_indexed_property_count: offset_of!(FakeKeySnapshot, indexed_property_count) as u32,
+        property_iterator_prototype_chain_validity: offset_of!(FakeKeySnapshot, prototype_chain_validity) as u32,
+        property_iterator_property_values: offset_of!(FakeKeySnapshot, property_values) as u32,
+        property_iterator_property_value_count: offset_of!(FakeKeySnapshot, property_value_count) as u32,
+        property_iterator_property_offsets: offset_of!(FakeKeySnapshot, property_offsets) as u32,
         property_iterator_fast_path_plain_named: 1,
         property_iterator_fast_path_packed_indexed: 2,
         property_lookup_cache_data_pointer_mask: !3,
@@ -1866,33 +1866,36 @@ fn get_length() {
     assert_eq!(get_length(value::int32(1)), MARKER);
 }
 
-// Key snapshots of for-in loops have the fast path kind (byte 8),
-// whether the shape is a dictionary (byte 9) and its dictionary generation
-// (bytes 12-15) in word 1, the shape at word 2, the indexed property count
-// at word 3, the prototype chain validity at word 4 (both compressed), and the keys and their
-// count at words 5 and 6.
-
-/// A for-in key snapshot of `keys` for objects with `shape`.
+/// A fake key snapshot of a for-in loop, whose shape and prototype chain
+/// validity are compressed pointers.
+#[derive(Clone, Copy, Default)]
+#[repr(C)]
 struct FakeKeySnapshot {
-    words: Vec<u64>,
-    keys: Vec<u64>,
+    fast_path: u8,
+    shape_is_dictionary: bool,
+    shape_dictionary_generation: u32,
+    shape: u32,
+    indexed_property_count: u32,
+    prototype_chain_validity: u32,
+    property_values: u64,
+    property_value_count: u32,
+    property_offsets: u64,
 }
 
 impl FakeKeySnapshot {
+    /// A key snapshot of `keys`, which are leaked, for objects with `shape`.
     fn new(fast_path: u8, shape: &FakeShape, keys: &[u64]) -> Box<Self> {
-        let mut snapshot = Box::new(Self {
-            words: vec![0; 8],
-            keys: keys.to_vec(),
-        });
-        snapshot.words[1] = u64::from(fast_path);
-        snapshot.words[2] = u64::from(fake_heap::low_compressed(address(shape)));
-        snapshot.words[5] = snapshot.keys.as_ptr() as u64;
-        snapshot.words[6] = keys.len() as u64;
-        snapshot
+        Box::new(Self {
+            fast_path,
+            shape: fake_heap::low_compressed(address(shape)),
+            property_values: keys.to_vec().leak().as_ptr() as u64,
+            property_value_count: keys.len() as u32,
+            ..Self::default()
+        })
     }
 
     fn value(&self) -> u64 {
-        0xFFF8 << 48 | self.words.as_ptr() as u64
+        0xFFF8 << 48 | address(self)
     }
 }
 
@@ -1972,7 +1975,7 @@ fn property_iterator_next_reads_key_snapshots() {
     // A snapshot larger than the int32 range still has keys at i32::MAX.
     // The slow path must widen the cursor there, not report the end of the snapshot.
     let mut large = FakeKeySnapshot::new(1, &shape, &keys);
-    large.words[6] = i32::MAX as u64 + 1;
+    large.property_value_count = i32::MAX as u32 + 1;
     assert_eq!(
         property_iterator_next(object.value(), large.value(), value::int32(0)),
         (keys[0], value::FALSE, value::int32(1), 0)
@@ -2023,7 +2026,7 @@ fn property_iterator_next_reads_key_snapshots() {
     // An invalidated prototype chain is slow.
     let validity = low_cell(&[1]);
     let mut checked = FakeKeySnapshot::new(1, &shape, &keys);
-    checked.words[4] = compressed(validity);
+    checked.prototype_chain_validity = fake_heap::low_compressed(validity.as_ptr() as u64);
     assert_eq!(
         property_iterator_next(object.value(), checked.value(), value::int32(0)).3,
         0
@@ -2037,12 +2040,12 @@ fn property_iterator_next_reads_key_snapshots() {
 
     // Packed indexed snapshots need as many packed elements as they saw.
     let mut indexed = FakeKeySnapshot::new(2, &shape, &keys);
-    indexed.words[3] = 2;
+    indexed.indexed_property_count = 2;
     assert_eq!(
         property_iterator_next(object.value(), indexed.value(), value::int32(0)).3,
         0
     );
-    indexed.words[3] = 3;
+    indexed.indexed_property_count = 3;
     assert_eq!(
         property_iterator_next(object.value(), indexed.value(), value::int32(0)).3,
         1
