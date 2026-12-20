@@ -1350,14 +1350,16 @@ fn lowerings_layout() -> RuntimeLayout {
         realm_global_object: offset_of!(FakeRealm, global_object) as u32,
         realm_global_declarative_environment: offset_of!(FakeRealm, global_declarative_environment) as u32,
         executable_global_variable_caches: offset_of!(FakeExecutable, global_variable_caches) as u32,
-        global_variable_cache_size: 64,
-        global_variable_cache_property_offset: 4,
-        global_variable_cache_dictionary_generation: 8,
-        global_variable_cache_writes_data_property: 13,
-        global_variable_cache_shape: 24,
-        global_variable_cache_environment_serial: 48,
-        global_variable_cache_environment_binding_index: 56,
-        global_variable_cache_has_environment_binding: 60,
+        global_variable_cache_size: size_of::<FakeGlobalVariableCache>() as u32,
+        global_variable_cache_property_offset: offset_of!(FakeGlobalVariableCache, property_offset) as u32,
+        global_variable_cache_dictionary_generation: offset_of!(FakeGlobalVariableCache, dictionary_generation) as u32,
+        global_variable_cache_writes_data_property: offset_of!(FakeGlobalVariableCache, writes_data_property) as u32,
+        global_variable_cache_shape: offset_of!(FakeGlobalVariableCache, shape) as u32,
+        global_variable_cache_environment_serial: offset_of!(FakeGlobalVariableCache, environment_serial) as u32,
+        global_variable_cache_environment_binding_index: offset_of!(FakeGlobalVariableCache, environment_binding_index)
+            as u32,
+        global_variable_cache_has_environment_binding: offset_of!(FakeGlobalVariableCache, has_environment_binding)
+            as u32,
         property_iterator_fast_path: 8,
         property_iterator_shape_is_dictionary: 9,
         property_iterator_shape_dictionary_generation: 12,
@@ -1370,18 +1372,19 @@ fn lowerings_layout() -> RuntimeLayout {
         property_iterator_fast_path_plain_named: 1,
         property_iterator_fast_path_packed_indexed: 2,
         property_lookup_cache_data_pointer_mask: !3,
-        property_lookup_cache_entry_type: 0,
-        property_lookup_cache_entry_property_offset: 4,
-        property_lookup_cache_entry_dictionary_generation: 8,
-        property_lookup_cache_entry_writes_data_property: 13,
-        property_lookup_cache_entry_shape: 24,
-        property_lookup_cache_entry_prototype: 32,
-        property_lookup_cache_entry_prototype_chain_validity: 40,
-        property_lookup_cache_entry_type_get_missing_property: 6,
-        property_lookup_cache_entry_type_add_own_property: 1,
-        property_lookup_cache_entry_type_get_own_property: 3,
-        property_lookup_cache_entry_type_change_own_property: 2,
-        property_lookup_cache_entry_type_get_property_in_prototype_chain: 5,
+        property_lookup_cache_entry_type: offset_of!(FakeCacheEntry, entry_type) as u32,
+        property_lookup_cache_entry_property_offset: offset_of!(FakeCacheEntry, property_offset) as u32,
+        property_lookup_cache_entry_dictionary_generation: offset_of!(FakeCacheEntry, dictionary_generation) as u32,
+        property_lookup_cache_entry_writes_data_property: offset_of!(FakeCacheEntry, writes_data_property) as u32,
+        property_lookup_cache_entry_shape: offset_of!(FakeCacheEntry, shape) as u32,
+        property_lookup_cache_entry_prototype: offset_of!(FakeCacheEntry, prototype) as u32,
+        property_lookup_cache_entry_prototype_chain_validity: offset_of!(FakeCacheEntry, prototype_chain_validity)
+            as u32,
+        property_lookup_cache_entry_type_get_missing_property: GET_MISSING_PROPERTY,
+        property_lookup_cache_entry_type_add_own_property: ADD_OWN_PROPERTY,
+        property_lookup_cache_entry_type_get_own_property: GET_OWN_PROPERTY,
+        property_lookup_cache_entry_type_change_own_property: CHANGE_OWN_PROPERTY,
+        property_lookup_cache_entry_type_get_property_in_prototype_chain: GET_PROPERTY_IN_PROTOTYPE_CHAIN,
         // NB: Fake cells keep their class in their first word: the mask
         //     keeps every bit, so the block of a fake cell is the cell.
         cell_block_mask: u64::MAX,
@@ -1394,26 +1397,26 @@ fn lowerings_layout() -> RuntimeLayout {
         // NB: Tests that look in the VM's keyed lookup cache set its entries.
         keyed_lookup_cache_entries: 0,
         keyed_store_cache_entries: 0,
-        keyed_lookup_cache_index_bits: 11,
-        keyed_lookup_cache_entry_size: 64,
-        keyed_lookup_cache_entry_type: 0,
-        keyed_lookup_cache_property_offset: 4,
-        keyed_lookup_cache_dictionary_generation: 8,
-        keyed_lookup_cache_shape: 16,
-        keyed_lookup_cache_name: 40,
-        keyed_lookup_cache_prototype: 24,
-        keyed_lookup_cache_prototype_chain_validity: 32,
+        keyed_lookup_cache_index_bits: KEYED_CACHE_INDEX_BITS,
+        keyed_lookup_cache_entry_size: size_of::<FakeKeyedCacheEntry>() as u32,
+        keyed_lookup_cache_entry_type: offset_of!(FakeKeyedCacheEntry, entry_type) as u32,
+        keyed_lookup_cache_property_offset: offset_of!(FakeKeyedCacheEntry, property_offset) as u32,
+        keyed_lookup_cache_dictionary_generation: offset_of!(FakeKeyedCacheEntry, dictionary_generation) as u32,
+        keyed_lookup_cache_shape: offset_of!(FakeKeyedCacheEntry, shape) as u32,
+        keyed_lookup_cache_name: offset_of!(FakeKeyedCacheEntry, name) as u32,
+        keyed_lookup_cache_prototype: offset_of!(FakeKeyedCacheEntry, prototype) as u32,
+        keyed_lookup_cache_prototype_chain_validity: offset_of!(FakeKeyedCacheEntry, prototype_chain_validity) as u32,
         keyed_lookup_cache_new_shape: 0,
-        property_lookup_cache_polymorphic_tag: 1,
-        property_lookup_cache_polymorphic_entry_count: 4,
-        property_lookup_cache_entry_size: 64,
-        property_lookup_cache_entry_key: 48,
-        property_lookup_cache_entry_new_shape: 16,
-        property_lookup_cache_megamorphic_tag: 2,
-        property_lookup_cache_megamorphic_primary_entries: 64,
-        property_lookup_cache_megamorphic_secondary_entries: 64 + 16 * 64,
-        property_lookup_cache_megamorphic_vm_cache_lessons: 64 + 32 * 64 + 4,
-        property_lookup_cache_megamorphic_max_vm_cache_lessons: 16,
+        property_lookup_cache_polymorphic_tag: POLYMORPHIC,
+        property_lookup_cache_polymorphic_entry_count: POLYMORPHIC_ENTRY_COUNT as u32,
+        property_lookup_cache_entry_size: size_of::<FakeCacheEntry>() as u32,
+        property_lookup_cache_entry_key: offset_of!(FakeCacheEntry, key) as u32,
+        property_lookup_cache_entry_new_shape: offset_of!(FakeCacheEntry, new_shape) as u32,
+        property_lookup_cache_megamorphic_tag: MEGAMORPHIC,
+        property_lookup_cache_megamorphic_primary_entries: offset_of!(FakeMegamorphicData, primary) as u32,
+        property_lookup_cache_megamorphic_secondary_entries: offset_of!(FakeMegamorphicData, secondary) as u32,
+        property_lookup_cache_megamorphic_vm_cache_lessons: offset_of!(FakeMegamorphicData, vm_cache_lessons) as u32,
+        property_lookup_cache_megamorphic_max_vm_cache_lessons: MAX_VM_CACHE_LESSONS,
         property_lookup_cache_megamorphic_index_bits: 4,
         property_lookup_cache_megamorphic_hash_multiplier: 0x9e37_79b9,
         try_get_by_id_cache: fake_try_get_by_id_cache as *const () as u64,
@@ -2206,7 +2209,7 @@ struct FakeGlobals {
     shape: &'static mut FakeShape,
     environment: Environment,
     executable: FakeExecutable,
-    caches: Vec<u64>,
+    caches: [FakeGlobalVariableCache; 2],
 }
 
 impl FakeGlobals {
@@ -2225,7 +2228,7 @@ impl FakeGlobals {
             }),
             environment: Environment::new(&[value::int32(20), value::EMPTY, value::int32(22)], None),
             executable: FakeExecutable::default(),
-            caches: vec![0; 16],
+            caches: Default::default(),
         });
         globals.object.shape = fake_heap::low_compressed(address(globals.shape));
         globals.object.named_properties = globals.named_properties.as_ptr() as u64;
@@ -2239,15 +2242,15 @@ impl FakeGlobals {
     /// Points cache 1 at named property `offset` of the global object, or
     /// at global binding `binding` if `shape_matches` is false.
     fn set_cache(&mut self, shape_matches: bool, offset: u32, binding: Option<u32>, writes: bool) {
-        let cache = &mut self.caches[8..16];
-        cache.fill(0);
-        cache[0] = u64::from(offset) << 32;
-        cache[1] = 7 | u64::from(writes) << 40;
-        cache[3] = if shape_matches { address(self.shape) } else { 1 };
-        cache[6] = 99;
-        if let Some(binding) = binding {
-            cache[7] = u64::from(binding) | 1 << 32;
-        }
+        self.caches[1] = FakeGlobalVariableCache {
+            property_offset: offset,
+            dictionary_generation: 7,
+            writes_data_property: writes,
+            shape: if shape_matches { address(self.shape) } else { 1 },
+            environment_serial: 99,
+            environment_binding_index: binding.unwrap_or(0),
+            has_environment_binding: binding.is_some(),
+        };
     }
 
     fn run(&self, instruction: Instruction<'static>, arguments: &[u64]) -> (JitResult, u64) {
@@ -2329,7 +2332,7 @@ fn global_variables() {
 
     // Caches for another global declarative environment are slow.
     globals.set_cache(true, 2, None, true);
-    globals.caches[14] = 98;
+    globals.caches[1].environment_serial = 98;
     assert_eq!(globals.get(), MARKER);
     assert_eq!(globals.set(value::NULL), 1);
 }
@@ -2871,8 +2874,79 @@ fn every_fast_path_compiles_for_both_architectures() {
     assert!(text.contains("cvtsd2ss"), "{text}");
 }
 
-// Property lookup caches: executables have their caches at word 3. Entries
-// are laid out like `PropertyLookupCache::Entry`.
+// Property lookup caches.
+
+/// The types of cache entries.
+const ADD_OWN_PROPERTY: u32 = 1;
+const CHANGE_OWN_PROPERTY: u32 = 2;
+const GET_OWN_PROPERTY: u32 = 3;
+const GET_PROPERTY_IN_PROTOTYPE_CHAIN: u32 = 5;
+const GET_MISSING_PROPERTY: u32 = 6;
+
+/// The tags of a cache's pointer to several entries or to tables of them.
+const POLYMORPHIC: u64 = 1;
+const MEGAMORPHIC: u64 = 2;
+const POLYMORPHIC_ENTRY_COUNT: usize = 4;
+const MAX_VM_CACHE_LESSONS: u32 = 16;
+const KEYED_CACHE_INDEX_BITS: u32 = 11;
+
+/// A fake `PropertyLookupCache::Entry`.
+#[derive(Clone, Copy, Default)]
+#[repr(C, align(64))]
+struct FakeCacheEntry {
+    entry_type: u32,
+    property_offset: u32,
+    dictionary_generation: u32,
+    writes_data_property: bool,
+    new_shape: u64,
+    shape: u64,
+    prototype: u64,
+    prototype_chain_validity: u64,
+    key: u64,
+}
+
+/// The fake data of a megamorphic cache: its most recently used entry and two tables.
+#[derive(Clone, Copy, Default)]
+#[repr(C)]
+struct FakeMegamorphicData {
+    most_recent: FakeCacheEntry,
+    primary: [FakeCacheEntry; 16],
+    secondary: [FakeCacheEntry; 16],
+    vm_cache_lessons: u32,
+}
+
+/// A fake entry of the VM's keyed lookup and store caches.
+#[derive(Clone, Copy, Default)]
+#[repr(C, align(64))]
+struct FakeKeyedCacheEntry {
+    entry_type: u32,
+    property_offset: u32,
+    dictionary_generation: u32,
+    shape: u64,
+    prototype: u64,
+    prototype_chain_validity: u64,
+    name: u64,
+}
+
+/// A fake `GlobalVariableCache`.
+#[derive(Clone, Copy, Default)]
+#[repr(C, align(64))]
+struct FakeGlobalVariableCache {
+    property_offset: u32,
+    dictionary_generation: u32,
+    writes_data_property: bool,
+    shape: u64,
+    environment_serial: u64,
+    environment_binding_index: u32,
+    has_environment_binding: bool,
+}
+
+/// The entries of a fake keyed lookup or store cache of the VM, whose pairs are aligned.
+fn fake_keyed_cache() -> &'static mut [FakeKeyedCacheEntry] {
+    let storage = vec![FakeKeyedCacheEntry::default(); (1 << KEYED_CACHE_INDEX_BITS) + 1].leak();
+    let start = storage.as_ptr().align_offset(2 * size_of::<FakeKeyedCacheEntry>());
+    &mut storage[start..]
+}
 
 /// An object with `properties`, of a shape with dictionary generation 5,
 /// and an executable whose cache 1 has an entry for that shape. The
@@ -2889,7 +2963,8 @@ struct FakeCachedObject {
     object: FakeObject,
     properties: Vec<u64>,
     shape: &'static mut FakeShape,
-    entry: Vec<u64>,
+    /// The entries of cache 1, of which the tests fill the first.
+    entries: Box<[FakeCacheEntry; POLYMORPHIC_ENTRY_COUNT]>,
     caches: Vec<u64>,
     /// Whether the snapshot says cache 1 is megamorphic, which compiles
     /// lookups that start in its hash tables.
@@ -2913,7 +2988,7 @@ impl FakeCachedObject {
                 dictionary_generation: 5,
                 ..FakeShape::default()
             }),
-            entry: vec![0; 6],
+            entries: Box::default(),
             caches: vec![0; 2],
             megamorphic_in_snapshot: std::cell::Cell::new(false),
             property_key_name: 0,
@@ -2923,17 +2998,21 @@ impl FakeCachedObject {
         fake.object.inline_named_capacity = 2;
         fake.object.shape = fake_heap::low_compressed(address(fake.shape));
         fake.object.named_properties = fake.properties[1..].as_ptr() as u64;
-        fake.caches[1] = fake.entry.as_ptr() as u64 | 1;
-        fake.set_entry(2, 1, true);
+        fake.caches[1] = fake.entries.as_ptr() as u64 | POLYMORPHIC;
+        fake.set_entry(CHANGE_OWN_PROPERTY, 1, true);
         fake
     }
 
     /// Makes the entry one of `entry_type` for property `offset`.
     fn set_entry(&mut self, entry_type: u32, offset: u32, writes_data_property: bool) {
-        self.entry.fill(0);
-        self.entry[0] = u64::from(entry_type) | u64::from(offset) << 32;
-        self.entry[1] = 5 | u64::from(writes_data_property) << 40;
-        self.entry[3] = address(self.shape);
+        self.entries[0] = FakeCacheEntry {
+            entry_type,
+            property_offset: offset,
+            dictionary_generation: 5,
+            writes_data_property,
+            shape: address(self.shape),
+            ..FakeCacheEntry::default()
+        };
     }
 
     fn value(&self) -> u64 {
@@ -2943,8 +3022,8 @@ impl FakeCachedObject {
     /// Makes the entry an `AddOwnProperty` one from the object's shape to
     /// `new_shape`, for property `offset`.
     fn set_add_entry(&mut self, new_shape: &FakeShape, offset: u32) {
-        self.set_entry(1, offset, false);
-        self.entry[2] = address(new_shape);
+        self.set_entry(ADD_OWN_PROPERTY, offset, false);
+        self.entries[0].new_shape = address(new_shape);
     }
 
     fn run(&self, instruction: Instruction<'static>, arguments: &[u64]) -> (JitResult, u64) {
@@ -3062,9 +3141,11 @@ fn compiled_get_by_id_follows_changes_to_the_cache_word() {
     assert_eq!(get(&fake), value::int32(11));
     fake.caches[1] = 0;
     assert_eq!(get(&fake), MARKER);
-    let mut replacement = fake.entry.clone();
-    replacement[0] = 2; // Own property at offset 0.
-    fake.caches[1] = replacement.as_ptr() as u64;
+    let replacement = FakeCacheEntry {
+        property_offset: 0,
+        ..fake.entries[0]
+    };
+    fake.caches[1] = address(&replacement);
     assert_eq!(get(&fake), value::int32(10));
 }
 
@@ -3075,18 +3156,18 @@ fn get_by_id_through_property_caches() {
     assert_eq!(fake.get(fake.value()), value::int32(11));
     assert_eq!(fake.get_length(), value::int32(11));
     // Accessors are called by the slow path.
-    fake.set_entry(2, 2, false);
+    fake.set_entry(CHANGE_OWN_PROPERTY, 2, false);
     assert_eq!(fake.get(fake.value()), MARKER);
     assert_eq!(fake.get_length(), MARKER);
     // Missing properties, other shapes and generations go to the probe, and
     // to the slow path if it misses.
-    fake.set_entry(6, 0, false);
+    fake.set_entry(GET_MISSING_PROPERTY, 0, false);
     assert_eq!(fake.get(fake.value()), MARKER);
-    fake.set_entry(2, 0, false);
-    fake.entry[3] = 8;
+    fake.set_entry(CHANGE_OWN_PROPERTY, 0, false);
+    fake.entries[0].shape = 8;
     assert_eq!(fake.get(fake.value()), MARKER);
     assert_eq!(fake.get_length(), MARKER);
-    fake.set_entry(2, 0, false);
+    fake.set_entry(CHANGE_OWN_PROPERTY, 0, false);
     fake.shape.dictionary_generation = 6;
     assert_eq!(fake.get(fake.value()), MARKER);
     fake.object.class = PROBED_CLASS;
@@ -3100,9 +3181,9 @@ fn get_by_id_through_property_caches() {
     // Properties of a prototype, while its chain is valid.
     let prototype = FakeCachedObject::new(&[value::TRUE]);
     let mut validity = vec![1u64];
-    fake.set_entry(3, 0, false);
-    fake.entry[4] = address(&prototype.object);
-    fake.entry[5] = validity.as_ptr() as u64;
+    fake.set_entry(GET_OWN_PROPERTY, 0, false);
+    fake.entries[0].prototype = address(&prototype.object);
+    fake.entries[0].prototype_chain_validity = validity.as_ptr() as u64;
     assert_eq!(fake.get(fake.value()), value::TRUE);
     assert_eq!(fake.get_length(), value::TRUE);
     validity[0] = 0;
@@ -3240,17 +3321,15 @@ fn direct_getters_check_the_receiver_even_when_the_lookup_is_megamorphic() {
         receiver_wrapper: None,
     };
     let get = |fake: &FakeCachedObject, kind| read_direct_getter(fake, &[(function, fields)], kind, None);
-    // The cache has one recent entry, two tables of 16 entries each and a word of counters.
-    let mut megamorphic = vec![0_u64; 8 * (1 + 2 * 16) + 1];
+    let mut megamorphic = Box::new(FakeMegamorphicData::default());
     let (primary, _) = megamorphic_indices(address(fake.shape), 0);
-    let offset = 8 * (1 + primary);
-    megamorphic[offset..offset + fake.entry.len()].copy_from_slice(&fake.entry);
+    megamorphic.primary[primary] = fake.entries[0];
     for (kind, fallback) in [
         (PropertyCacheKind::Monomorphic, EXITED),
         (PropertyCacheKind::Megamorphic, MARKER),
     ] {
         if kind == PropertyCacheKind::Megamorphic {
-            fake.caches[1] = megamorphic.as_ptr() as u64 | 2;
+            fake.caches[1] = address(&*megamorphic) | MEGAMORPHIC;
         }
         for id in 2..=6 {
             implementation[0] = id;
@@ -3280,23 +3359,20 @@ fn direct_getters_check_the_receiver_even_when_the_lookup_is_megamorphic() {
         test_state(vm).borrow_mut().vm_cache_lesson = Some((base, cache, name));
     }
     const NAME: u64 = 0x5001;
-    megamorphic.fill(0);
+    *megamorphic = FakeMegamorphicData::default();
     let prototype = FakeCachedObject::new(&[accessor_value]);
     let validity = [1u64];
     let shape = address(fake.shape);
-    let layout = lowerings_layout();
-    let mut storage = vec![0u64; (8 << 11) + 16];
-    let alignment = storage.as_ptr().align_offset(128);
-    let entries = &mut storage[alignment..];
-    let start = keyed_cache_index(shape, NAME) * 8;
-    entries[start..start + 6].copy_from_slice(&[
-        u64::from(layout.property_lookup_cache_entry_type_get_property_in_prototype_chain),
-        5, // The receiver's dictionary generation.
+    let entries = fake_keyed_cache();
+    entries[keyed_cache_index(shape, NAME)] = FakeKeyedCacheEntry {
+        entry_type: GET_PROPERTY_IN_PROTOTYPE_CHAIN,
+        dictionary_generation: 5,
         shape,
-        address(&prototype.object),
-        validity.as_ptr() as u64,
-        NAME,
-    ]);
+        prototype: address(&prototype.object),
+        prototype_chain_validity: validity.as_ptr() as u64,
+        name: NAME,
+        ..FakeKeyedCacheEntry::default()
+    };
     let read = || {
         let (result, machine) = run_direct_getter(
             &fake,
@@ -3317,7 +3393,7 @@ fn direct_getters_check_the_receiver_even_when_the_lookup_is_megamorphic() {
         read(),
         Some((fake.value(), core::ptr::from_ref(&fake.caches[1]) as u64, NAME))
     );
-    *megamorphic.last_mut().unwrap() = u64::from(layout.property_lookup_cache_megamorphic_max_vm_cache_lessons) << 32;
+    megamorphic.vm_cache_lessons = MAX_VM_CACHE_LESSONS;
     assert_eq!(read(), None);
     std::hint::black_box((&accessor, &implementation, &megamorphic));
 }
@@ -3857,20 +3933,20 @@ fn put_by_id_adds_properties_through_property_caches() {
     }
     // So are other shapes, generations, invalid prototype chains, missing
     // new shapes, and objects whose storage would have to grow.
-    fake.entry[3] = 8;
+    fake.entries[0].shape = 8;
     assert_eq!(add(&mut fake, FLAG_IS_EXTENSIBLE), 1);
     fake.set_add_entry(new_shape, 2);
-    fake.entry[1] = 6;
+    fake.entries[0].dictionary_generation = 6;
     assert_eq!(add(&mut fake, FLAG_IS_EXTENSIBLE), 1);
     fake.set_add_entry(new_shape, 2);
     let mut validity = vec![0u64];
-    fake.entry[5] = validity.as_ptr() as u64;
+    fake.entries[0].prototype_chain_validity = validity.as_ptr() as u64;
     assert_eq!(add(&mut fake, FLAG_IS_EXTENSIBLE), 1);
     validity[0] = 1;
     std::hint::black_box(&validity);
     assert_eq!(add(&mut fake, FLAG_IS_EXTENSIBLE), 0);
-    fake.entry[5] = 0;
-    fake.entry[2] = 0;
+    fake.entries[0].prototype_chain_validity = 0;
+    fake.entries[0].new_shape = 0;
     assert_eq!(add(&mut fake, FLAG_IS_EXTENSIBLE), 1);
     fake.set_add_entry(new_shape, 2);
     fake.properties[0] = 2;
@@ -3901,35 +3977,32 @@ fn megamorphic_indices(shape: u64, key: u64) -> (usize, usize) {
 
 #[test]
 fn get_by_id_through_megamorphic_property_caches() {
-    const ENTRY_WORDS: usize = 8;
     let mut fake = FakeCachedObject::new(&[value::int32(10), value::int32(11)]);
     // Lookups compiled for caches that were megamorphic start in the tables.
     for megamorphic_in_snapshot in [false, true] {
         fake.megamorphic_in_snapshot.set(megamorphic_in_snapshot);
         let shape = address(fake.shape);
-        let (primary_index, secondary_index) = megamorphic_indices(shape, 0);
-        // The most recently used entry, then the primary and the secondary table.
-        let mut data = vec![0u64; ENTRY_WORDS * (1 + 2 * 16)];
-        let entry_at = |data: &mut Vec<u64>, index: usize, offset: u32| {
-            let entry = &mut data[index * ENTRY_WORDS..(index + 1) * ENTRY_WORDS];
-            entry[0] = 2 | u64::from(offset) << 32;
-            entry[1] = 5;
-            entry[3] = shape;
+        let (primary, secondary) = megamorphic_indices(shape, 0);
+        let mut data = Box::new(FakeMegamorphicData::default());
+        let entry = |property_offset| FakeCacheEntry {
+            entry_type: CHANGE_OWN_PROPERTY,
+            property_offset,
+            dictionary_generation: 5,
+            shape,
+            ..FakeCacheEntry::default()
         };
-        let primary = 1 + primary_index;
-        let secondary = 1 + 16 + secondary_index;
-        data[3] = 8;
-        fake.caches[1] = data.as_ptr() as u64 | 2;
+        data.most_recent.shape = 8;
+        fake.caches[1] = address(&*data) | MEGAMORPHIC;
         // Not in either table: the probe, then the slow path.
         assert_eq!(fake.get(fake.value()), MARKER);
-        entry_at(&mut data, secondary, 0);
+        data.secondary[secondary] = entry(0);
         assert_eq!(fake.get(fake.value()), value::int32(10));
         assert_eq!(fake.get_length(), value::int32(10));
-        entry_at(&mut data, primary, 1);
+        data.primary[primary] = entry(1);
         assert_eq!(fake.get(fake.value()), value::int32(11));
         // Other dictionary generations miss.
-        data[primary * ENTRY_WORDS + 1] = 6;
-        data[secondary * ENTRY_WORDS + 1] = 6;
+        data.primary[primary].dictionary_generation = 6;
+        data.secondary[secondary].dictionary_generation = 6;
         assert_eq!(fake.get(fake.value()), MARKER);
         std::hint::black_box(&data);
     }
@@ -4718,14 +4791,11 @@ fn keyed_cache_index(shape: u64, name: u64) -> usize {
 
 #[test]
 fn named_and_keyed_loads_through_the_vm_keyed_lookup_cache() {
-    const ENTRY_WORDS: usize = 8;
     const NAME: u64 = 0x1234_5678_0000_5001;
     let mut fake = FakeCachedObject::new(&[value::int32(10), value::int32(11)]);
     // The access's own cache has nothing.
     fake.caches[1] = 0;
-    let mut storage = vec![0u64; (ENTRY_WORDS << 11) + 16];
-    let start = storage.as_ptr().align_offset(128);
-    let cache = &mut storage[start..];
+    let cache = fake_keyed_cache();
     fake.keyed_lookup_cache.set(cache.as_ptr() as u64);
     let shape = address(fake.shape);
     let index = keyed_cache_index(shape, NAME);
@@ -4747,25 +4817,24 @@ fn named_and_keyed_loads_through_the_vm_keyed_lookup_cache() {
     };
     assert_eq!(get(&fake, key), MARKER);
     // An own property of the shape, with the shape's dictionary generation.
-    let entry = &mut cache[index * ENTRY_WORDS..(index + 1) * ENTRY_WORDS];
-    entry[0] = 3 | 1 << 32;
-    entry[1] = 5;
-    entry[2] = shape;
-    entry[5] = NAME;
+    cache[index] = FakeKeyedCacheEntry {
+        entry_type: GET_OWN_PROPERTY,
+        property_offset: 1,
+        dictionary_generation: 5,
+        shape,
+        name: NAME,
+        ..FakeKeyedCacheEntry::default()
+    };
     assert_eq!(get(&fake, key), value::int32(11));
     assert_eq!(get(&fake, fake_string_with_storage(NAME, true)), MARKER);
     // A named load that misses both megamorphic tables must find the same VM entry.
-    let tables = vec![0u64; ENTRY_WORDS * (1 + 2 * 16)];
-    fake.caches[1] = tables.as_ptr() as u64 | 2;
+    let tables = Box::new(FakeMegamorphicData::default());
+    fake.caches[1] = address(&*tables) | MEGAMORPHIC;
     fake.megamorphic_in_snapshot.set(true);
     fake.property_key_name = NAME;
     assert_eq!(fake.get(fake.value()), value::int32(11));
     // A colliding lookup displaced the entry to the other slot.
-    let other = (index ^ 1) * ENTRY_WORDS;
-    let primary = index * ENTRY_WORDS;
-    for word in 0..ENTRY_WORDS {
-        cache.swap(primary + word, other + word);
-    }
+    cache.swap(index, index ^ 1);
     assert_eq!(fake.get(fake.value()), value::int32(11));
     assert_eq!(get(&fake, key), value::int32(11));
     let index = index ^ 1;
@@ -4775,24 +4844,21 @@ fn named_and_keyed_loads_through_the_vm_keyed_lookup_cache() {
     // kinds of entries miss.
     assert_eq!(get(&fake, other_key), MARKER);
     assert_eq!(get(&fake, value::TRUE), MARKER);
-    cache[index * ENTRY_WORDS + 1] = 6;
+    cache[index].dictionary_generation = 6;
     assert_eq!(get(&fake, key), MARKER);
-    cache[index * ENTRY_WORDS + 1] = 5;
-    cache[index * ENTRY_WORDS] = 5 | 1 << 32;
+    cache[index].dictionary_generation = 5;
+    cache[index].entry_type = GET_PROPERTY_IN_PROTOTYPE_CHAIN;
     assert_eq!(get(&fake, key), MARKER);
     std::hint::black_box(&cache);
 }
 
 #[test]
 fn put_by_value_through_the_vm_keyed_store_cache() {
-    const ENTRY_WORDS: usize = 8;
     const NAME: u64 = 0x1234_5678_0000_5001;
     let mut fake = FakeCachedObject::new(&[value::int32(10), value::int32(11)]);
     // The access's own cache has nothing.
     fake.caches[1] = 0;
-    let mut storage = vec![0u64; (ENTRY_WORDS << 11) + 16];
-    let start = storage.as_ptr().align_offset(128);
-    let cache = &mut storage[start..];
+    let cache = fake_keyed_cache();
     fake.keyed_store_cache.set(cache.as_ptr() as u64);
     let shape = address(fake.shape);
     let index = keyed_cache_index(shape, NAME);
@@ -4819,13 +4885,16 @@ fn put_by_value_through_the_vm_keyed_store_cache() {
     // A writable own data property of the shape, with the shape's
     // dictionary generation.
     // Put the matching entry in the second slot with the same name on a different shape in the first.
-    cache[index * ENTRY_WORDS + 5] = NAME;
+    cache[index].name = NAME;
     let index = index ^ 1;
-    let entry = &mut cache[index * ENTRY_WORDS..(index + 1) * ENTRY_WORDS];
-    entry[0] = 2 | 1 << 32;
-    entry[1] = 5;
-    entry[2] = shape;
-    entry[5] = NAME;
+    cache[index] = FakeKeyedCacheEntry {
+        entry_type: CHANGE_OWN_PROPERTY,
+        property_offset: 1,
+        dictionary_generation: 5,
+        shape,
+        name: NAME,
+        ..FakeKeyedCacheEntry::default()
+    };
     assert_eq!(put(&fake, key, value::int32(21)), 0);
     assert_eq!(put(&fake, fake_string_with_storage(NAME, true), value::int32(22)), 1);
     assert_eq!(fake.properties[2], value::int32(21));
@@ -4833,12 +4902,12 @@ fn put_by_value_through_the_vm_keyed_store_cache() {
     // kinds of entries and accessors miss.
     assert_eq!(put(&fake, other_key, value::int32(22)), 1);
     assert_eq!(put(&fake, value::TRUE, value::int32(22)), 1);
-    cache[index * ENTRY_WORDS + 1] = 6;
+    cache[index].dictionary_generation = 6;
     assert_eq!(put(&fake, key, value::int32(22)), 1);
-    cache[index * ENTRY_WORDS + 1] = 5;
-    cache[index * ENTRY_WORDS] = 3 | 1 << 32;
+    cache[index].dictionary_generation = 5;
+    cache[index].entry_type = GET_OWN_PROPERTY;
     assert_eq!(put(&fake, key, value::int32(22)), 1);
-    cache[index * ENTRY_WORDS] = 2 | 1 << 32;
+    cache[index].entry_type = CHANGE_OWN_PROPERTY;
     let accessor = value::tagged(value::ACCESSOR_TAG) | 0x1000;
     fake.properties[2] = accessor;
     assert_eq!(put(&fake, key, value::int32(22)), 1);
@@ -4848,7 +4917,6 @@ fn put_by_value_through_the_vm_keyed_store_cache() {
 
 #[test]
 fn get_by_value_through_megamorphic_property_caches() {
-    const ENTRY_WORDS: usize = 8;
     let mut fake = FakeCachedObject::new(&[value::int32(10), value::int32(11)]);
     // Lookups compiled for caches that were megamorphic start in the tables.
     for megamorphic_in_snapshot in [false, true] {
@@ -4856,17 +4924,18 @@ fn get_by_value_through_megamorphic_property_caches() {
         let shape = address(fake.shape);
         let key = string_value(0x5000);
         let other_key = string_value(0x6000);
-        let (primary_index, secondary_index) = megamorphic_indices(shape, key);
-        let mut data = vec![0u64; ENTRY_WORDS * (1 + 2 * 16)];
-        let primary = 1 + primary_index;
-        let secondary = 1 + 16 + secondary_index;
-        let entry = &mut data[secondary * ENTRY_WORDS..(secondary + 1) * ENTRY_WORDS];
-        entry[0] = 2 | 1 << 32;
-        entry[1] = 5;
-        entry[3] = shape;
-        entry[6] = key;
-        data[3] = 8;
-        fake.caches[1] = data.as_ptr() as u64 | 2;
+        let (primary, secondary) = megamorphic_indices(shape, key);
+        let mut data = Box::new(FakeMegamorphicData::default());
+        data.secondary[secondary] = FakeCacheEntry {
+            entry_type: CHANGE_OWN_PROPERTY,
+            property_offset: 1,
+            dictionary_generation: 5,
+            shape,
+            key,
+            ..FakeCacheEntry::default()
+        };
+        data.most_recent.shape = 8;
+        fake.caches[1] = address(&*data) | MEGAMORPHIC;
         let get = |fake: &FakeCachedObject, key: u64| {
             let (result, _) = fake.run(
                 Instruction::GetByValue {
@@ -4885,8 +4954,8 @@ fn get_by_value_through_megamorphic_property_caches() {
         // Other keys, and entries in the slot of the primary table that are for
         // other keys, miss.
         assert_eq!(get(&fake, other_key), MARKER);
-        data[primary * ENTRY_WORDS + 3] = shape;
-        data[primary * ENTRY_WORDS + 6] = other_key;
+        data.primary[primary].shape = shape;
+        data.primary[primary].key = other_key;
         assert_eq!(get(&fake, key), value::int32(11));
         std::hint::black_box(&data);
     }
@@ -4895,7 +4964,7 @@ fn get_by_value_through_megamorphic_property_caches() {
 #[test]
 fn get_by_id_of_missing_properties_through_property_caches() {
     let mut fake = FakeCachedObject::new(&[value::int32(10)]);
-    fake.set_entry(6, 0, false);
+    fake.set_entry(GET_MISSING_PROPERTY, 0, false);
     fake.object.class = PLAIN_OBJECT_CLASS;
     assert_eq!(fake.get(fake.value()), value::UNDEFINED);
     // Objects of other classes may have properties their shapes do not
@@ -4917,7 +4986,7 @@ fn get_by_id_of_missing_properties_through_property_caches() {
     fake.shape.prototype = 0x8000;
     assert_eq!(fake.get(fake.value()), MARKER);
     let mut validity = vec![1u64];
-    fake.entry[5] = validity.as_ptr() as u64;
+    fake.entries[0].prototype_chain_validity = validity.as_ptr() as u64;
     assert_eq!(fake.get(fake.value()), value::UNDEFINED);
     validity[0] = 0;
     std::hint::black_box(&validity);
@@ -4928,7 +4997,6 @@ fn get_by_id_of_missing_properties_through_property_caches() {
 fn get_by_id_of_strings_through_property_caches() {
     // The fake `%String.prototype%`, whose cache entry is for its property 1.
     let string_prototype = FakeCachedObject::new(&[value::int32(6), value::int32(7)]);
-    let address = address(&string_prototype.object);
     let string = fake_string(true);
     let get = |base: u64, with_string_prototype: bool| {
         let (result, _) = string_prototype.run_with_prototypes(
@@ -4940,7 +5008,7 @@ fn get_by_id_of_strings_through_property_caches() {
             },
             &[base],
             PrimitivePrototypes {
-                string: with_string_prototype.then_some(address),
+                string: with_string_prototype.then_some(address(&string_prototype.object)),
                 ..PrimitivePrototypes::default()
             },
         );
@@ -4959,7 +5027,6 @@ fn get_by_id_of_strings_through_property_caches() {
 fn get_by_id_of_numbers_and_booleans_through_property_caches() {
     // One fake prototype for both, whose cache entry is for its property 1.
     let prototype = FakeCachedObject::new(&[value::int32(6), value::int32(7)]);
-    let address = address(&prototype.object);
     let get = |base: u64, prototypes: PrimitivePrototypes| {
         let (result, _) = prototype.run_with_prototypes(
             Instruction::GetById {
@@ -4975,8 +5042,8 @@ fn get_by_id_of_numbers_and_booleans_through_property_caches() {
         result.value
     };
     let both = PrimitivePrototypes {
-        number: Some(address),
-        boolean: Some(address),
+        number: Some(address(&prototype.object)),
+        boolean: Some(address(&prototype.object)),
         ..PrimitivePrototypes::default()
     };
     assert_eq!(get(value::int32(-3), both), value::int32(7));
@@ -4994,19 +5061,20 @@ fn get_by_id_of_numbers_and_booleans_through_property_caches() {
 
 #[test]
 fn get_by_id_of_strings_through_megamorphic_property_caches() {
-    const ENTRY_WORDS: usize = 8;
     let mut string_prototype = FakeCachedObject::new(&[value::int32(6), value::int32(7)]);
     let shape = address(string_prototype.shape);
-    let address = address(&string_prototype.object);
     // An entry in the primary table, which the lookup finds after the most
     // recently used entry missed.
-    let mut data = vec![0u64; ENTRY_WORDS * (1 + 2 * 16)];
-    let primary = 1 + megamorphic_indices(shape, 0).0;
-    data[3] = 8;
-    data[primary * ENTRY_WORDS] = 2 | 1 << 32;
-    data[primary * ENTRY_WORDS + 1] = 5;
-    data[primary * ENTRY_WORDS + 3] = shape;
-    string_prototype.caches[1] = data.as_ptr() as u64 | 2;
+    let mut data = Box::new(FakeMegamorphicData::default());
+    data.most_recent.shape = 8;
+    data.primary[megamorphic_indices(shape, 0).0] = FakeCacheEntry {
+        entry_type: CHANGE_OWN_PROPERTY,
+        property_offset: 1,
+        dictionary_generation: 5,
+        shape,
+        ..FakeCacheEntry::default()
+    };
+    string_prototype.caches[1] = address(&*data) | MEGAMORPHIC;
     let (result, _) = string_prototype.run_with_prototypes(
         Instruction::GetById {
             dst: r(5),
@@ -5016,7 +5084,7 @@ fn get_by_id_of_strings_through_megamorphic_property_caches() {
         },
         &[fake_string(true)],
         PrimitivePrototypes {
-            string: Some(address),
+            string: Some(address(&string_prototype.object)),
             ..PrimitivePrototypes::default()
         },
     );
@@ -5027,7 +5095,6 @@ fn get_by_id_of_strings_through_megamorphic_property_caches() {
 
 #[test]
 fn keyed_accesses_of_missing_and_added_properties_through_property_caches() {
-    const ENTRY_WORDS: usize = 8;
     let mut fake = FakeCachedObject::new(&[value::int32(10), value::int32(11), value::EMPTY]);
     fake.object.class = PLAIN_OBJECT_CLASS;
     fake.object.flags = FLAG_IS_EXTENSIBLE;
@@ -5035,15 +5102,17 @@ fn keyed_accesses_of_missing_and_added_properties_through_property_caches() {
     let key = string_value(0x5000);
     let other_key = string_value(0x6000);
     // A megamorphic cache whose most recently used entry is the one tested.
-    let mut data = vec![0u64; ENTRY_WORDS * (1 + 2 * 16)];
-    fake.caches[1] = data.as_ptr() as u64 | 2;
-    let set_entry = |data: &mut Vec<u64>, entry_type: u64, offset: u64, new_shape: u64, shape: u64| {
-        data[..ENTRY_WORDS].fill(0);
-        data[0] = entry_type | offset << 32;
-        data[1] = 5 | 1 << 40;
-        data[2] = new_shape;
-        data[3] = shape;
-        data[6] = key;
+    let mut data = Box::new(FakeMegamorphicData::default());
+    fake.caches[1] = address(&*data) | MEGAMORPHIC;
+    let entry = |entry_type, property_offset, new_shape| FakeCacheEntry {
+        entry_type,
+        property_offset,
+        dictionary_generation: 5,
+        writes_data_property: true,
+        new_shape,
+        shape,
+        key,
+        ..FakeCacheEntry::default()
     };
     let get = |fake: &FakeCachedObject, key: u64| {
         let (result, _) = fake.run(
@@ -5076,7 +5145,7 @@ fn keyed_accesses_of_missing_and_added_properties_through_property_caches() {
     };
 
     // Missing properties of plain objects.
-    set_entry(&mut data, 6, 0, 0, shape);
+    data.most_recent = entry(GET_MISSING_PROPERTY, 0, 0);
     assert_eq!(get(&fake, key), value::UNDEFINED);
     assert_eq!(get(&fake, other_key), MARKER);
     fake.object.class = 0;
@@ -5084,7 +5153,7 @@ fn keyed_accesses_of_missing_and_added_properties_through_property_caches() {
     fake.object.class = PLAIN_OBJECT_CLASS;
 
     // Changes of existing properties.
-    set_entry(&mut data, 2, 1, 0, shape);
+    data.most_recent = entry(CHANGE_OWN_PROPERTY, 1, 0);
     assert_eq!(put(&fake, key, value::NULL), 0);
     assert_eq!(fake.properties[2], value::NULL);
 
@@ -5094,8 +5163,7 @@ fn keyed_accesses_of_missing_and_added_properties_through_property_caches() {
         dictionary_generation: 5,
         ..FakeShape::default()
     });
-    let new_shape_address = address(new_shape);
-    set_entry(&mut data, 1, 2, new_shape_address, shape);
+    data.most_recent = entry(ADD_OWN_PROPERTY, 2, address(new_shape));
     assert_eq!(put(&fake, other_key, value::TRUE), 1);
     assert_eq!(put(&fake, key, value::TRUE), 0);
     assert_eq!(fake.object.shape, fake_heap::low_compressed(address(new_shape)));
@@ -5119,15 +5187,15 @@ fn put_by_id_through_property_caches() {
     assert_eq!(fake.properties[2], value::NULL);
     // Entries that do not write data properties, accessors, prototypes,
     // other shapes and non-objects take the probe, then the slow path.
-    fake.set_entry(1, 0, false);
+    fake.set_entry(ADD_OWN_PROPERTY, 0, false);
     assert_eq!(fake.put(fake.value(), value::TRUE), 1);
-    fake.set_entry(1, 2, true);
+    fake.set_entry(ADD_OWN_PROPERTY, 2, true);
     assert_eq!(fake.put(fake.value(), value::TRUE), 1);
-    fake.set_entry(1, 0, true);
-    fake.entry[4] = 8;
+    fake.set_entry(ADD_OWN_PROPERTY, 0, true);
+    fake.entries[0].prototype = 8;
     assert_eq!(fake.put(fake.value(), value::TRUE), 1);
-    fake.set_entry(1, 0, true);
-    fake.entry[3] = 8;
+    fake.set_entry(ADD_OWN_PROPERTY, 0, true);
+    fake.entries[0].shape = 8;
     assert_eq!(fake.put(fake.value(), value::TRUE), 1);
     assert_eq!(fake.properties[1], value::int32(10));
     assert_eq!(fake.put(value::UNDEFINED, value::TRUE), 1);
