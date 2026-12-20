@@ -1278,7 +1278,8 @@ fn conditional_jumps() {
 // Keyed access.
 
 /// The layout of the runtime of the tests here: the fake objects, and what
-/// only these tests have fakes of.
+/// only these tests have fakes of. A cache or table of the VM is off until
+/// a test gives its address.
 fn lowerings_layout() -> RuntimeLayout {
     RuntimeLayout {
         object_class: PLAIN_OBJECT_CLASS,
@@ -1299,11 +1300,9 @@ fn lowerings_layout() -> RuntimeLayout {
         utf16_short_string_flag: ak::SHORT_STRING_FLAG as u8,
         utf16_short_string_byte_count_shift: ak::SHORT_STRING_BYTE_COUNT_SHIFT as u8,
         utf16_static_string_tag: ak::STATIC_STRING_TAG as u8,
-        utf16_static_string_data: 0,
         utf16_string_data_flags: offset_of!(ak::Utf16StringDataHeader, flags) as u32,
         utf16_string_data_has_utf16_storage: ak::HAS_UTF16_STORAGE,
         utf16_string_data_storage: size_of::<ak::Utf16StringDataHeader>() as u32,
-        single_ascii_character_strings: 0,
         builtin_string_prototype_char_code_at: 7,
         builtin_string_prototype_char_at: 8,
         builtin_string_prototype_code_point_at: 20,
@@ -1319,32 +1318,8 @@ fn lowerings_layout() -> RuntimeLayout {
         builtin_math_tan: 18,
         builtin_math_pow: 19,
         builtin_math_random: 20,
-        empty_string: 0,
-        typeof_strings: crate::snapshot::TypeofStrings::default(),
-        fly_string_cache: 0,
-        fly_string_hash_multiplier: 0,
-        fly_string_hash_shift: 0,
-        key_concatenation_cache: 0,
-        key_concatenation_cache_mask: 0,
-        key_concatenation_cache_entry_size: 0,
-        key_concatenation_cache_lhs: 0,
-        key_concatenation_cache_rhs: 0,
-        key_concatenation_cache_string: 0,
-        numeric_string_cache: 0,
-        numeric_string_cache_size: 0,
-        large_numeric_string_cache: 0,
-        large_numeric_string_cache_mask: 0,
-        large_numeric_string_cache_entry_size: 0,
-        large_numeric_string_cache_number: 0,
-        large_numeric_string_cache_string: 0,
         environment_outer: offset_of!(FakeEnvironment, outer) as u32,
         realm_random_number_generator_state: offset_of!(FakeRealm, random_number_generator_state) as u32,
-        array_iterator_class: 0,
-        array_iterator_array: 0,
-        array_iterator_index: 0,
-        array_iterator_kind: 0,
-        array_iterator_kind_value: 0,
-        proxy_object_class: 0,
         declarative_environment_binding_values: offset_of!(FakeEnvironment, binding_values) as u32,
         declarative_environment_serial: offset_of!(FakeEnvironment, serial) as u32,
         realm_global_object: offset_of!(FakeRealm, global_object) as u32,
@@ -1393,10 +1368,6 @@ fn lowerings_layout() -> RuntimeLayout {
         class_cell_size: offset_of!(FakeClass, cell_size) as u32,
         class_object_methods: offset_of!(FakeClass, object_methods) as u32,
         object_methods_get_prototype_of: 0,
-        object_methods_is_cacheable_for_property_absence: 0,
-        // NB: Tests that look in the VM's keyed lookup cache set its entries.
-        keyed_lookup_cache_entries: 0,
-        keyed_store_cache_entries: 0,
         keyed_lookup_cache_index_bits: KEYED_CACHE_INDEX_BITS,
         keyed_lookup_cache_entry_size: size_of::<FakeKeyedCacheEntry>() as u32,
         keyed_lookup_cache_entry_type: offset_of!(FakeKeyedCacheEntry, entry_type) as u32,
@@ -1406,7 +1377,6 @@ fn lowerings_layout() -> RuntimeLayout {
         keyed_lookup_cache_name: offset_of!(FakeKeyedCacheEntry, name) as u32,
         keyed_lookup_cache_prototype: offset_of!(FakeKeyedCacheEntry, prototype) as u32,
         keyed_lookup_cache_prototype_chain_validity: offset_of!(FakeKeyedCacheEntry, prototype_chain_validity) as u32,
-        keyed_lookup_cache_new_shape: 0,
         property_lookup_cache_polymorphic_tag: POLYMORPHIC,
         property_lookup_cache_polymorphic_entry_count: POLYMORPHIC_ENTRY_COUNT as u32,
         property_lookup_cache_entry_size: size_of::<FakeCacheEntry>() as u32,
