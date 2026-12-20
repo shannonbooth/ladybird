@@ -221,6 +221,60 @@ impl DerefMut for FakeFrame {
     }
 }
 
+/// The byte counts of a fake GC heap.
+#[cfg(target_arch = "x86_64")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
+struct FakeHeap {
+    allocated_bytes: u64,
+    threshold: u64,
+    total_allocated_bytes: u64,
+}
+
+#[cfg(target_arch = "x86_64")]
+impl FakeHeap {
+    /// A heap that allocated 100 bytes since its last collection, and 1000 in all.
+    fn new(threshold: u64) -> Self {
+        Self {
+            allocated_bytes: 100,
+            threshold,
+            total_allocated_bytes: 1000,
+        }
+    }
+
+    /// The heap after it allocated `size` more bytes.
+    fn after_allocating(self, size: u64) -> Self {
+        Self {
+            allocated_bytes: self.allocated_bytes + size,
+            total_allocated_bytes: self.total_allocated_bytes + size,
+            ..self
+        }
+    }
+}
+
+/// The local free cells of a fake cell allocator.
+#[cfg(target_arch = "x86_64")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
+struct FakeFreeList {
+    cursor: u64,
+    end: u64,
+    stride: u64,
+}
+
+/// Makes code of `runtime` allocate cells from `heap`, out of `FakeFreeList`s.
+#[cfg(target_arch = "x86_64")]
+fn use_heap(runtime: &mut crate::snapshot::RuntimeInfo, heap: &mut FakeHeap) {
+    let allocation = &mut runtime.object_allocation;
+    allocation.heap = &raw mut *heap as u64;
+    allocation.heap_allocated_bytes_offset = offset_of!(FakeHeap, allocated_bytes) as u32;
+    allocation.heap_threshold_offset = offset_of!(FakeHeap, threshold) as u32;
+    allocation.heap_total_allocated_bytes_offset = offset_of!(FakeHeap, total_allocated_bytes) as u32;
+    allocation.local_cursor_offset = offset_of!(FakeFreeList, cursor) as u32;
+    allocation.local_end_offset = offset_of!(FakeFreeList, end) as u32;
+    allocation.local_stride_offset = offset_of!(FakeFreeList, stride) as u32;
+}
+
 /// Storage for a cell allocated by the generated code.
 #[cfg(target_arch = "x86_64")]
 struct FakeBlock(Vec<u64>);
@@ -4172,21 +4226,22 @@ mod direct_calls {
 
         #[test]
         fn direct_calls_allocate_the_function_environments_of_their_callees() {
-            // A fake heap (allocated, threshold and total bytes), and the
-            // local free cells with room for 12 words and two binding values.
+            // A fake heap, and the local free cells with room for 12 words and
+            // two binding values.
             let run = |threshold: u64, free_cell: FreeCell| {
                 let mut callee = Callee::new();
-                let mut heap = vec![100u64, threshold, 1000];
+                let mut heap = FakeHeap::new(threshold);
                 let block = FakeBlock::new(14, 0x5a5a_5a5a_5a5a_5a5a);
                 let address = block.cell().as_ptr() as u64;
                 let addresses = [address];
                 let start = addresses.as_ptr() as u64;
-                let mut free_list = match free_cell {
-                    FreeCell::InList => vec![start, start + 8, 8],
-                    FreeCell::InRun => vec![address, address + 14 * 8, 14 * 8],
-                    FreeCell::None => vec![0, 0, 14 * 8],
+                let (cursor, end, stride) = match free_cell {
+                    FreeCell::InList => (start, start + 8, 8),
+                    FreeCell::InRun => (address, address + 14 * 8, 14 * 8),
+                    FreeCell::None => (0, 0, 14 * 8),
                 };
-                let allocator = free_list.as_mut_ptr() as u64;
+                let mut free_list = FakeFreeList { cursor, end, stride };
+                let allocator = &raw mut free_list as u64;
                 let template = |snapshot: &mut Snapshot| crate::snapshot::EnvironmentTemplateSnapshot {
                     allocator,
                     cell_size: 14 * 8,
@@ -4215,14 +4270,7 @@ mod direct_calls {
                     }]);
                     let template = template(snapshot);
                     snapshot.executables[0].environment_templates = snapshot.add(&[template]);
-                    let allocation = &mut snapshot.runtime.object_allocation;
-                    allocation.heap = heap.as_mut_ptr() as u64;
-                    allocation.heap_allocated_bytes_offset = 0;
-                    allocation.heap_threshold_offset = 8;
-                    allocation.heap_total_allocated_bytes_offset = 16;
-                    allocation.local_cursor_offset = 0;
-                    allocation.local_end_offset = 8;
-                    allocation.local_stride_offset = 16;
+                    use_heap(&mut snapshot.runtime, &mut heap);
                 });
                 assert!(
                     compiled
@@ -4262,12 +4310,17 @@ mod direct_calls {
                 expected[9] = value::TRUE;
                 assert_eq!(cell[..12], expected[..]);
                 assert_eq!(&cell[12..14], &[value::EMPTY, value::UNDEFINED]);
-                assert_eq!(heap, [100 + 112, 10_000, 1000 + 112]);
+                assert_eq!(heap, FakeHeap::new(10_000).after_allocating(112));
                 if free_cell == FreeCell::InList {
-                    assert_eq!(free_list[0], free_list[1], "the end of the batch");
-                    assert_eq!(free_list[2], 8);
+                    assert_eq!(free_list.cursor, free_list.end, "the end of the batch");
+                    assert_eq!(free_list.stride, 8);
                 } else {
-                    assert_eq!(free_list, [address + 112, address + 112, 112], "the advanced cursor");
+                    let advanced = FakeFreeList {
+                        cursor: address + 112,
+                        end: address + 112,
+                        stride: 112,
+                    };
+                    assert_eq!(free_list, advanced, "the advanced cursor");
                 }
                 // The callee's lexical and variable environments, and its `this`.
                 let frame = &frames[0];
@@ -4287,7 +4340,7 @@ mod direct_calls {
             ] {
                 let (result, frames, generic_calls, heap, _, _, popped) = run(threshold, free_cell);
                 assert_eq!(result.status, RETURNED);
-                assert_eq!((frames.len(), generic_calls, heap[0]), (0, 1, 100));
+                assert_eq!((frames.len(), generic_calls, heap.allocated_bytes), (0, 1, 100));
                 assert!(popped);
             }
         }
@@ -4654,13 +4707,17 @@ mod direct_calls {
             let run = |case: Case| {
                 let flags = CAN_INLINE_CALL | NEEDS_ENVIRONMENT | USES_THIS | if case.strict { STRICT } else { 0 };
                 let mut callee = DynamicCallee::new(1, flags);
-                let mut heap = vec![100u64, 10_000, 1000];
+                let mut heap = FakeHeap::new(10_000);
                 let block = FakeBlock::new(8, 0x5a5a);
                 let address = block.cell().as_ptr() as u64;
-                let mut free_list = vec![address, if case.free_cell { address + 64 } else { address }, 64];
+                let mut free_list = FakeFreeList {
+                    cursor: address,
+                    end: if case.free_cell { address + 64 } else { address },
+                    stride: 64,
+                };
                 // The free lists of size classes 0 to 3: the template's size
                 // class 6 masks to 2.
-                let free_lists = vec![0, 0, free_list.as_mut_ptr() as u64, 0];
+                let free_lists = vec![0, 0, &raw mut free_list as u64, 0];
                 let mut template = vec![
                     6,
                     64,
@@ -4698,14 +4755,7 @@ mod direct_calls {
                     layout.function_environment_outer = 24;
                     layout.function_environment_function_object = 32;
                     layout.function_environment_this_value = 40;
-                    let allocation = &mut snapshot.runtime.object_allocation;
-                    allocation.heap = heap.as_mut_ptr() as u64;
-                    allocation.heap_allocated_bytes_offset = 0;
-                    allocation.heap_threshold_offset = 8;
-                    allocation.heap_total_allocated_bytes_offset = 16;
-                    allocation.local_cursor_offset = 0;
-                    allocation.local_end_offset = 8;
-                    allocation.local_stride_offset = 16;
+                    use_heap(&mut snapshot.runtime, &mut heap);
                     install_call_stub(&mut snapshot.runtime);
                     snapshot.executables[0].feedback.call = snapshot.add(&[CallFeedbackSnapshot {
                         target: Some(CellId::from_address(call_function_cell())),
@@ -4768,7 +4818,7 @@ mod direct_calls {
                     "compressed function object"
                 );
                 assert_eq!(cell[5], if binds_this { value::int32(3) } else { 0 });
-                assert_eq!(heap, [164, 10_000, 1064]);
+                assert_eq!(heap, FakeHeap::new(10_000).after_allocating(64));
             }
 
             // Without the fields of a function environment, `this` only goes in
@@ -4809,7 +4859,7 @@ mod direct_calls {
                     (frame.lexical_environment, frame.this_value),
                     (0xe9e9_0000, value::int32(5))
                 );
-                assert_eq!(heap[0], 100);
+                assert_eq!(heap.allocated_bytes, 100);
             }
         }
 

@@ -5223,16 +5223,16 @@ const ROPE_FROM_RUNTIME: u64 = 0x7654_3210;
 
 #[test]
 fn rope_strings_come_from_the_runtime_without_a_local_free_cell() {
-    // A fake heap (allocated, threshold and total bytes), and a block whose
-    // one cell is free if `free`.
+    // A fake heap, and a block whose one cell is free if `free`.
     let concatenate = |lhs: u64, rhs: u64, threshold: u64, free: bool| {
-        let mut heap = vec![100u64, threshold, 1000];
+        let mut heap = FakeHeap::new(threshold);
         let block = FakeBlock::new(8, 0);
         let address = block.cell().as_ptr() as u64;
-        let mut free_list = if free {
-            vec![address, address + 64, 64]
-        } else {
-            vec![0, 0, 64]
+        let (cursor, end) = if free { (address, address + 64) } else { (0, 0) };
+        let mut free_list = FakeFreeList {
+            cursor,
+            end,
+            stride: 64,
         };
         let program = assemble(|_| {
             vec![
@@ -5251,7 +5251,7 @@ fn rope_strings_come_from_the_runtime_without_a_local_free_cell() {
             &[lhs, rhs],
             |snapshot| {
                 snapshot.runtime.rope_allocation = crate::snapshot::RopeAllocationInfo {
-                    allocator: free_list.as_mut_ptr() as u64,
+                    allocator: &raw mut free_list as u64,
                     cell_size: 64,
                     template: snapshot.add(&[0x1234; 8]),
                     template_slots: crate::snapshot::List::default(),
@@ -5262,14 +5262,7 @@ fn rope_strings_come_from_the_runtime_without_a_local_free_cell() {
                     max_length: (1 << 30) - 2,
                     slow_path: fake_create_rope_string as *const () as u64,
                 };
-                let allocation = &mut snapshot.runtime.object_allocation;
-                allocation.heap = heap.as_mut_ptr() as u64;
-                allocation.heap_allocated_bytes_offset = 0;
-                allocation.heap_threshold_offset = 8;
-                allocation.heap_total_allocated_bytes_offset = 16;
-                allocation.local_cursor_offset = 0;
-                allocation.local_end_offset = 8;
-                allocation.local_stride_offset = 16;
+                use_heap(&mut snapshot.runtime, &mut heap);
                 // ArithFeedback::String.
                 snapshot.executables[0].feedback.arith = snapshot.add(&[1 << 3]);
             },
@@ -5316,10 +5309,14 @@ fn concatenations_that_are_keys_take_the_strings_the_vm_remembers() {
     // A concatenation, which is the key of a keyed access if `key`, with a
     // local free cell for a rope string.
     let concatenate = |cache: &[u64], lhs: u64, rhs: u64, key: bool| {
-        let mut heap = vec![100u64, 10_000, 1000];
+        let mut heap = FakeHeap::new(10_000);
         let block = FakeBlock::new(8, 0);
         let address = block.cell().as_ptr() as u64;
-        let mut free_list = vec![address, address + 64, 64];
+        let mut free_list = FakeFreeList {
+            cursor: address,
+            end: address + 64,
+            stride: 64,
+        };
         let program = assemble(|_| {
             let mut instructions = vec![
                 Instruction::Enter,
@@ -5347,7 +5344,7 @@ fn concatenations_that_are_keys_take_the_strings_the_vm_remembers() {
             &[lhs, rhs, value::int32(0)],
             |snapshot| {
                 snapshot.runtime.rope_allocation = crate::snapshot::RopeAllocationInfo {
-                    allocator: free_list.as_mut_ptr() as u64,
+                    allocator: &raw mut free_list as u64,
                     cell_size: 64,
                     template: snapshot.add(&[0x1234; 8]),
                     template_slots: crate::snapshot::List::default(),
@@ -5364,14 +5361,7 @@ fn concatenations_that_are_keys_take_the_strings_the_vm_remembers() {
                 snapshot.runtime.layout.key_concatenation_cache_lhs = 0;
                 snapshot.runtime.layout.key_concatenation_cache_rhs = 8;
                 snapshot.runtime.layout.key_concatenation_cache_string = 16;
-                let allocation = &mut snapshot.runtime.object_allocation;
-                allocation.heap = heap.as_mut_ptr() as u64;
-                allocation.heap_allocated_bytes_offset = 0;
-                allocation.heap_threshold_offset = 8;
-                allocation.heap_total_allocated_bytes_offset = 16;
-                allocation.local_cursor_offset = 0;
-                allocation.local_end_offset = 8;
-                allocation.local_stride_offset = 16;
+                use_heap(&mut snapshot.runtime, &mut heap);
                 // ArithFeedback::String.
                 snapshot.executables[0].feedback.arith = snapshot.add(&[1 << 3]);
             },
