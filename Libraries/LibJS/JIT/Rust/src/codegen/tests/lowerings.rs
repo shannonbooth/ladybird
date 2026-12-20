@@ -3465,24 +3465,52 @@ fn property_cache_uses_the_field_of_the_matching_getter() {
     std::hint::black_box((&accessor, &implementation));
 }
 
+/// The fake implementation of a platform object with indexed items, whose
+/// cached item is a compressed pointer.
+#[derive(Clone, Copy, Default)]
+#[repr(C)]
+struct FakeIndexedImplementation {
+    main_world_wrapper: u64,
+    generation: u64,
+    flags: u8,
+    length: u32,
+    items: u64,
+    cached_item: u32,
+    cached_index: u32,
+}
+
+/// Set in the flags of a `FakeIndexedImplementation` whose items never change.
+const FLAG_FIXED_ITEMS: u8 = 8;
+
+/// How code reads a `FakeIndexedImplementation` of one of `classes`, which
+/// may have fixed items if `fixed`.
+fn fake_indexed_getter(
+    classes: &'static [u64],
+    current_generation: u64,
+    fixed: bool,
+) -> libjs_abi::direct_getter::DirectIndexedGetter {
+    libjs_abi::direct_getter::DirectIndexedGetter {
+        classes,
+        wrapper_implementation: offset_of!(FakeObject, implementation) as u32,
+        main_world_wrapper: offset_of!(FakeIndexedImplementation, main_world_wrapper) as u32,
+        item_wrappers: Default::default(),
+        generation: offset_of!(FakeIndexedImplementation, generation) as u32,
+        current_generation,
+        fixed: fixed.then_some(libjs_abi::direct_getter::FixedIndexedStorage {
+            flags: offset_of!(FakeIndexedImplementation, flags) as u32,
+            mask: FLAG_FIXED_ITEMS,
+        }),
+        length: offset_of!(FakeIndexedImplementation, length) as u32,
+        items: offset_of!(FakeIndexedImplementation, items) as u32,
+        cached_item: offset_of!(FakeIndexedImplementation, cached_item) as u32,
+        cached_index: offset_of!(FakeIndexedImplementation, cached_index) as u32,
+    }
+}
+
 #[test]
 fn direct_indexed_getters_check_the_class_bounds_and_cache() {
-    use libjs_abi::direct_getter::{DirectIndexedGetter, FixedIndexedStorage};
-
     static GENERATION: u64 = 1 << 32;
-    let getter = DirectIndexedGetter {
-        classes: &[0x1234, 0x5678],
-        wrapper_implementation: offset_of!(FakeObject, implementation) as u32,
-        main_world_wrapper: 0,
-        item_wrappers: Default::default(),
-        generation: 8,
-        current_generation: core::ptr::from_ref(&GENERATION) as u64,
-        fixed: Some(FixedIndexedStorage { flags: 17, mask: 8 }),
-        length: 20,
-        items: 32,
-        cached_item: 40,
-        cached_index: 44,
-    };
+    let getter = fake_indexed_getter(&[0x1234, 0x5678], core::ptr::from_ref(&GENERATION) as u64, true);
     let program = assemble(|_| {
         vec![
             Instruction::Enter,
@@ -3513,17 +3541,16 @@ fn direct_indexed_getters_check_the_class_bounds_and_cache() {
         let mut result_weak = [address(&result)];
         let target = low_cell(&[result_weak.as_ptr() as u64]);
         let items = [0, compressed(target) as u32];
-        let mut implementation = [
-            address(&object),
-            GENERATION,
-            2 << 32,
-            0,
-            items.as_ptr() as u64,
-            0, // A single cached entry and its index
-        ];
+        let mut implementation = FakeIndexedImplementation {
+            main_world_wrapper: address(&object),
+            generation: GENERATION,
+            length: 2,
+            items: items.as_ptr() as u64,
+            ..FakeIndexedImplementation::default()
+        };
         object.flags = FLAG_IS_PLATFORM_OBJECT;
         object.host_class = getter.classes[0];
-        object.implementation = implementation.as_mut_ptr() as u64;
+        object.implementation = address(&implementation);
         let read = |object: &FakeObject, index| {
             let arguments = [object_value(address(object)), value::int32(index)];
             instruction_result(run_compiled_program(&snapshot, &compiled, &arguments, |_| {})).0
@@ -3537,30 +3564,35 @@ fn direct_indexed_getters_check_the_class_bounds_and_cache() {
         object.host_class += 1;
         assert_eq!(read(&object, 1), fallback);
         object.host_class -= 1;
-        implementation[1] = 0;
+        implementation.generation = 0;
         assert_eq!(read(&object, 1), fallback);
-        implementation[2] |= 8 << 8;
+        implementation.flags = FLAG_FIXED_ITEMS;
         assert_eq!(read(&object, 1), object_value(address(&result)));
         assert_eq!(read(&object, 2), fallback);
-        implementation[0] = 0;
+        implementation.main_world_wrapper = 0;
         assert_eq!(read(&object, 1), fallback);
-        implementation[0] = address(&object);
+        implementation.main_world_wrapper = address(&object);
         result_weak[0] = 0;
         assert_eq!(read(&object, 1), fallback);
 
         // A live list with no known length or no cached items needs the ordinary getter.
         result_weak[0] = address(&result);
-        implementation[1] = GENERATION;
-        implementation[2] = u64::from(u32::MAX) << 32;
+        implementation.generation = GENERATION;
+        implementation.flags = 0;
+        implementation.length = u32::MAX;
         assert_eq!(read(&object, 1), fallback);
-        implementation[2] = 2 << 32;
-        implementation[4] = 0;
+        implementation.length = 2;
+        implementation.items = 0;
         assert_eq!(read(&object, 1), fallback);
-        implementation[5] = compressed(target) | (1 << 32);
+        // A single cached item and its index.
+        (implementation.cached_item, implementation.cached_index) = (compressed(target) as u32, 1);
         assert_eq!(read(&object, 1), object_value(address(&result)));
         assert_eq!(read(&object, 0), fallback);
-        assert_eq!(implementation[5], compressed(target) | (1 << 32));
-        implementation[1] = 0;
+        assert_eq!(
+            (implementation.cached_item, implementation.cached_index),
+            (compressed(target) as u32, 1)
+        );
+        implementation.generation = 0;
         assert_eq!(read(&object, 1), fallback);
         std::hint::black_box((&object, &implementation, &items, &result_weak));
     }
@@ -3569,15 +3601,6 @@ fn direct_indexed_getters_check_the_class_bounds_and_cache() {
 #[test]
 fn cached_direct_getters_need_a_current_value_or_a_fixed_field() {
     use crate::snapshot::{DirectGetter, DirectGetterClass, DirectGetterField, FieldKind, PropertyCacheKind};
-    use libjs_abi::direct_getter::{DirectIndexedGetter, FixedIndexedStorage};
-
-    #[derive(Clone, Copy)]
-    #[repr(C)]
-    struct Implementation {
-        generation: u64,
-        length: u32,
-        flags: u8,
-    }
 
     let function = low_cell(&[0; 4]);
     let accessor = accessor_with_getter(function);
@@ -3585,28 +3608,15 @@ fn cached_direct_getters_need_a_current_value_or_a_fixed_field() {
     let mut fake = FakeCachedObject::new(&[value::int32(10), accessor_value]);
     fake.object.flags = FLAG_IS_PLATFORM_OBJECT;
     let generation = 1_u64 << 32;
-    let mut implementation = Implementation {
+    let mut implementation = FakeIndexedImplementation {
         generation,
         length: 21,
-        flags: 0,
+        ..FakeIndexedImplementation::default()
     };
     fake.object.implementation = address(&implementation);
-    let fixed = Some(FixedIndexedStorage { flags: 12, mask: 8 });
     fake.object.host_class = 0x1234;
     let read = |fixed| {
-        let storage = DirectIndexedGetter {
-            classes: &[0x1234],
-            wrapper_implementation: offset_of!(FakeObject, implementation) as u32,
-            main_world_wrapper: 0,
-            item_wrappers: Default::default(),
-            generation: 0,
-            current_generation: address(&generation),
-            fixed,
-            length: 8,
-            items: 0,
-            cached_item: 0,
-            cached_index: 0,
-        };
+        let storage = fake_indexed_getter(&[0x1234], address(&generation), fixed);
         let fields = DirectGetter {
             wrapper_implementation: offset_of!(FakeObject, implementation) as u32,
             class: DirectGetterClass {
@@ -3614,7 +3624,7 @@ fn cached_direct_getters_need_a_current_value_or_a_fixed_field() {
                 subclasses: true,
                 ..Default::default()
             },
-            field: DirectGetterField::new(8, FieldKind::IndexedLength),
+            field: DirectGetterField::new(offset_of!(FakeIndexedImplementation, length), FieldKind::IndexedLength),
             wrappers: Default::default(),
             receiver_wrapper: None,
         };
@@ -3627,15 +3637,15 @@ fn cached_direct_getters_need_a_current_value_or_a_fixed_field() {
         ))
         .0
     };
-    assert_eq!(read(fixed), value::int32(21));
+    assert_eq!(read(true), value::int32(21));
     implementation.generation = 0;
-    assert_eq!(read(fixed), EXITED);
-    implementation.flags = 8;
-    assert_eq!(read(fixed), value::int32(21));
-    assert_eq!(read(None), EXITED);
+    assert_eq!(read(true), EXITED);
+    implementation.flags = FLAG_FIXED_ITEMS;
+    assert_eq!(read(true), value::int32(21));
+    assert_eq!(read(false), EXITED);
     implementation.generation = generation;
     implementation.length = u32::MAX;
-    assert_eq!(read(None), EXITED);
+    assert_eq!(read(false), EXITED);
     std::hint::black_box((&accessor, &implementation, &generation));
 }
 
