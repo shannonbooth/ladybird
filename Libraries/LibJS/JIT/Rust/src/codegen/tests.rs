@@ -3829,10 +3829,7 @@ mod direct_calls {
     /// words of script or module.
     const FUNCTION_WORDS: [u64; 4] = [0xe000, 0xe100, 0x50, 0x51];
 
-    /// Words of a fake `Executable` (see `offsets()`), and the test state
-    /// pointer.
-    #[cfg(target_arch = "x86_64")]
-    const EXECUTABLE_TEST_STATE_WORD: usize = 3;
+    /// The word of a fake `Executable` with its slot in the fake JIT entry table.
     const EXECUTABLE_JIT_ENTRY_SLOT_WORD: usize = 5;
     const ENTRY_TABLE_SLOTS: usize = 4;
     /// The callee's slot in the fake JIT entry table.
@@ -4048,7 +4045,6 @@ mod direct_calls {
         let (snapshot, compiled) = compile_caller(target);
         let mut machine = Machine::new(caller_layout(), arguments);
         machine.vm.use_interpreter_stack(&mut callee.interpreter_stack);
-        callee.executable[EXECUTABLE_TEST_STATE_WORD] = std::ptr::from_ref::<RefCell<TestState>>(&machine.state) as u64;
         prepare(&mut machine);
         let result = machine.run(&snapshot, &compiled);
         (result, machine, compiled)
@@ -4291,8 +4287,6 @@ mod direct_calls {
                     &[callee.function_value(), value::int32(7), value::TRUE],
                 );
                 machine.vm.use_interpreter_stack(&mut callee.interpreter_stack);
-                callee.executable[EXECUTABLE_TEST_STATE_WORD] =
-                    std::ptr::from_ref::<RefCell<TestState>>(&machine.state) as u64;
                 machine.state.borrow_mut().direct.callee_result = Some((value::int32(99), RETURNED));
                 let result = machine.run(&snapshot, &compiled);
                 let frames = machine.state.borrow().direct.callee_frames.clone();
@@ -4507,8 +4501,6 @@ mod direct_calls {
             let mut machine = Machine::new(caller_layout(), arguments);
             machine.vm.use_interpreter_stack(&mut callee.callee.interpreter_stack);
             machine.vm.current_realm = callee.realm;
-            callee.callee.executable[EXECUTABLE_TEST_STATE_WORD] =
-                std::ptr::from_ref::<RefCell<TestState>>(&machine.state) as u64;
             machine.state.borrow_mut().direct.callee_result = Some((value::int32(99), RETURNED));
             machine.state.borrow_mut().direct.finish_result = value::int32(6);
             let result = machine.run(snapshot, compiled);
@@ -4662,8 +4654,6 @@ mod direct_calls {
                 let mut machine = Machine::new(caller_layout(), &arguments);
                 machine.vm.use_interpreter_stack(&mut callee.callee.interpreter_stack);
                 machine.vm.current_realm = callee.realm;
-                callee.callee.executable[EXECUTABLE_TEST_STATE_WORD] =
-                    std::ptr::from_ref::<RefCell<TestState>>(&machine.state) as u64;
                 {
                     let mut state = machine.state.borrow_mut();
                     state.direct.callee_result = Some((value::int32(99), RETURNED));
@@ -4774,8 +4764,6 @@ mod direct_calls {
                 let mut machine = Machine::new(caller_layout(), &arguments);
                 machine.vm.use_interpreter_stack(&mut callee.callee.interpreter_stack);
                 machine.vm.current_realm = callee.realm;
-                callee.callee.executable[EXECUTABLE_TEST_STATE_WORD] =
-                    std::ptr::from_ref::<RefCell<TestState>>(&machine.state) as u64;
                 {
                     let mut state = machine.state.borrow_mut();
                     state.direct.callee_result = Some((value::int32(99), RETURNED));
