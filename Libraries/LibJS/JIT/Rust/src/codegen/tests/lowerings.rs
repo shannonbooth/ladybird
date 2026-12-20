@@ -1296,13 +1296,13 @@ fn lowerings_layout() -> RuntimeLayout {
         typed_array_kind_float32: 7,
         typed_array_kind_float64: 8,
         primitive_storage_cage_offset_mask: (1 << 48) - 1,
-        utf16_short_string_flag: 1,
-        utf16_short_string_byte_count_shift: 2,
-        utf16_static_string_tag: 0x81,
+        utf16_short_string_flag: ak::SHORT_STRING_FLAG as u8,
+        utf16_short_string_byte_count_shift: ak::SHORT_STRING_BYTE_COUNT_SHIFT as u8,
+        utf16_static_string_tag: ak::STATIC_STRING_TAG as u8,
         utf16_static_string_data: 0,
-        utf16_string_data_flags: 16,
-        utf16_string_data_has_utf16_storage: 1,
-        utf16_string_data_storage: 24,
+        utf16_string_data_flags: offset_of!(ak::Utf16StringDataHeader, flags) as u32,
+        utf16_string_data_has_utf16_storage: ak::HAS_UTF16_STORAGE,
+        utf16_string_data_storage: size_of::<ak::Utf16StringDataHeader>() as u32,
         single_ascii_character_strings: 0,
         builtin_string_prototype_char_code_at: 7,
         builtin_string_prototype_char_at: 8,
@@ -4032,13 +4032,16 @@ fn fake_string_with_storage(storage: u64, deferred: bool) -> u64 {
     })
 }
 
-/// Fake `Utf16StringData` with `units` as ASCII bytes, or as UTF-16 code
-/// units if `wide`, after the 24 byte header.
+/// `Utf16StringData` with `units` as ASCII bytes, or as UTF-16 code units
+/// if `wide`.
 fn fake_string_data(units: &[u16], wide: bool) -> u64 {
-    let mut words = vec![0u64; 3 + units.len().div_ceil(2)];
-    words[0] = (units.len() as u64) << 32;
-    words[2] = u64::from(wide);
-    let bytes = words[3..].as_mut_ptr() as *mut u8;
+    const HEADER_WORDS: usize = size_of::<ak::Utf16StringDataHeader>() / 8;
+    let mut words = vec![0u64; HEADER_WORDS + units.len().div_ceil(2)];
+    // SAFETY: The words start with room for a header, which may be all zeros.
+    let header = unsafe { &mut *words.as_mut_ptr().cast::<ak::Utf16StringDataHeader>() };
+    header.length_in_code_units = units.len() as u32;
+    *header.flags.get_mut() = if wide { ak::HAS_UTF16_STORAGE } else { 0 };
+    let bytes = words[HEADER_WORDS..].as_mut_ptr() as *mut u8;
     for (index, unit) in units.iter().enumerate() {
         // SAFETY: The words after the header have room for two bytes per unit.
         unsafe {
@@ -4084,10 +4087,7 @@ fn get_by_value_of_string_characters() {
     let character = |character: u8| string_value(0x10_0000 + 64 * u64::from(character));
 
     // A short string: the byte count and flag, then the bytes.
-    let short = with_length(
-        fake_string_with_storage(u64::from_le_bytes([3 << 2 | 1, b'a', b'b', b'c', 0, 0, 0, 0]), false),
-        3,
-    );
+    let short = with_length(fake_string_with_storage(short_string_word(b"abc"), false), 3);
     assert_eq!(get(short, value::int32(0)), character(b'a'));
     assert_eq!(get(short, value::int32(2)), character(b'c'));
     assert_eq!(get(short, value::int32(3)), MARKER);
@@ -4114,7 +4114,8 @@ fn get_by_value_of_string_characters() {
     // table, they take the slow path.
     let units: Vec<u16> = "blockquote".encode_utf16().collect();
     let table = fake_string_data(&units, false) - 3 * 8;
-    let static_string = with_length(fake_string_with_storage(3 << 8 | 0x81, false), units.len() as u32);
+    let storage = 3 << ak::STATIC_STRING_OFFSET_SHIFT | ak::STATIC_STRING_TAG as u64;
+    let static_string = with_length(fake_string_with_storage(storage, false), units.len() as u32);
     let get_static = |index: u64, table: u64| {
         let program = assemble(|_| {
             vec![
@@ -4601,7 +4602,7 @@ fn fake_string_of_length(length: u32, storage: u64) -> u64 {
 /// The storage word of a short string of ASCII `bytes`.
 fn short_string_word(bytes: &[u8]) -> u64 {
     let mut word = [0u8; 8];
-    word[0] = (bytes.len() as u8) << 2 | 1;
+    word[0] = (bytes.len() as u8) << ak::SHORT_STRING_BYTE_COUNT_SHIFT | ak::SHORT_STRING_FLAG as u8;
     word[1..=bytes.len()].copy_from_slice(bytes);
     u64::from_le_bytes(word)
 }
