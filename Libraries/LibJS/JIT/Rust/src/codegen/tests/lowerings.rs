@@ -454,21 +454,22 @@ fn values() -> Vec<u64> {
     values
 }
 
-/// The offset of `PrimitiveString::m_is_interned` in the fake strings, see
-/// `primitive_string_is_interned` in the test layout.
-const FAKE_STRING_IS_INTERNED_OFFSET: usize = 9;
+/// The value of the fake string `string`, whose memory is leaked.
+fn leaked_string(string: FakeString) -> u64 {
+    string_value(address(Box::leak(Box::new(string))))
+}
 
-/// A string value pointing at fake (leaked) string memory.
 fn fake_string(interned: bool) -> u64 {
-    let memory: &'static mut [u8; 32] = Box::leak(Box::new([0u8; 32]));
-    memory[FAKE_STRING_IS_INTERNED_OFFSET] = u8::from(interned);
-    string_value(memory.as_ptr() as u64)
+    leaked_string(FakeString {
+        deferred_kind_and_flags: if interned { STRING_IS_INTERNED } else { 0 },
+        ..FakeString::default()
+    })
 }
 
 fn fake_string_is_interned(bits: u64) -> bool {
-    let pointer = cell_address(bits) as *const u8;
+    let string = cell_address(bits) as *const FakeString;
     // SAFETY: Only called on values made by fake_string(), whose memory is leaked.
-    unsafe { *pointer.add(FAKE_STRING_IS_INTERNED_OFFSET) != 0 }
+    unsafe { (*string).deferred_kind_and_flags & STRING_IS_INTERNED != 0 }
 }
 
 /// Fake objects whose flags fast paths may read.
@@ -1274,7 +1275,7 @@ fn conditional_jumps() {
     }
 }
 
-// Keyed access. Strings have their length at byte 16.
+// Keyed access.
 
 /// The layout of the runtime of the tests here: the fake objects, and what
 /// only these tests have fakes of.
@@ -1295,13 +1296,6 @@ fn lowerings_layout() -> RuntimeLayout {
         typed_array_kind_float32: 7,
         typed_array_kind_float64: 8,
         primitive_storage_cage_offset_mask: (1 << 48) - 1,
-        primitive_string_length: 16,
-        primitive_string_storage: 24,
-        primitive_string_is_interned: 9,
-        primitive_string_interned_mask: 1,
-        primitive_string_deferred_kind_mask: 0b110,
-        primitive_string_deferred_kind_inline: 0b110,
-        primitive_string_inline_storage: 32,
         utf16_short_string_flag: 1,
         utf16_short_string_byte_count_shift: 2,
         utf16_static_string_tag: 0x81,
@@ -1424,7 +1418,7 @@ fn lowerings_layout() -> RuntimeLayout {
         property_lookup_cache_megamorphic_hash_multiplier: 0x9e37_79b9,
         try_get_by_id_cache: fake_try_get_by_id_cache as *const () as u64,
         try_put_by_id_cache: fake_try_put_by_id_cache as *const () as u64,
-        ..fake_object_layout()
+        ..fake_layout()
     }
 }
 
@@ -1864,10 +1858,8 @@ fn get_length() {
     assert_eq!(get_length(huge.value()), MARKER);
     let plain = FakeArray::new(0, PACKED, 7, &[], 0);
     assert_eq!(get_length(plain.value()), MARKER);
-    let string = [0u64, 0, 5, 0];
-    assert_eq!(get_length(string_value(string.as_ptr() as u64)), value::int32(5));
-    let huge_string = [0u64, 0, 0x8000_0000, 0];
-    assert_eq!(get_length(string_value(huge_string.as_ptr() as u64)), MARKER);
+    assert_eq!(get_length(fake_string_of_length(5, 0)), value::int32(5));
+    assert_eq!(get_length(fake_string_of_length(0x8000_0000, 0)), MARKER);
     assert_eq!(get_length(value::int32(1)), MARKER);
 }
 
@@ -3934,25 +3926,14 @@ fn get_by_id_through_megamorphic_property_caches() {
     }
 }
 
-/// A fake string whose storage word, at `primitive_string_storage`, is
-/// `identity`.
-struct FakeKeyString(Box<[u64; 4]>);
-
-impl FakeKeyString {
-    fn new(identity: u64) -> Self {
-        Self(Box::new([0, 0, 0, identity]))
-    }
-
-    fn value(&self) -> u64 {
-        string_value(self.0.as_ptr() as u64)
-    }
-}
-
-/// Fake string memory for character reads: the storage word at
-/// `primitive_string_storage` (24) and the deferred kind bits of byte 9.
+/// A fake string with the storage word `storage`, of a deferred kind other
+/// than inline if `deferred`.
 fn fake_string_with_storage(storage: u64, deferred: bool) -> u64 {
-    let memory: &'static mut [u64; 4] = Box::leak(Box::new([0, if deferred { 0b10 << 8 } else { 0 }, 0, storage]));
-    string_value(memory.as_ptr() as u64)
+    leaked_string(FakeString {
+        deferred_kind_and_flags: if deferred { 0b010 } else { 0 },
+        storage,
+        ..FakeString::default()
+    })
 }
 
 /// Fake `Utf16StringData` with `units` as ASCII bytes, or as UTF-16 code
@@ -4508,17 +4489,19 @@ fn math_function_calls() {
 
 /// The fake string `string`, with its length set to `length`.
 fn with_length(string: u64, length: u32) -> u64 {
-    let address = (string & 0xFFFF_FFFF_FFFF) as *mut u64;
-    // SAFETY: Fake strings are four leaked words, the third of which holds the length.
-    unsafe { address.add(2).write(u64::from(length)) };
+    // SAFETY: Fake strings are leaked.
+    unsafe { (*(cell_address(string) as *mut FakeString)).length = length };
     string
 }
 
-/// A fake string of `length` code units with the storage word `storage`
-/// (at `primitive_string_storage`), not interned.
+/// A fake string of `length` code units with the storage word `storage`,
+/// not interned.
 fn fake_string_of_length(length: u32, storage: u64) -> u64 {
-    let memory: &'static mut [u64; 4] = Box::leak(Box::new([0, 0, u64::from(length), storage]));
-    string_value(memory.as_ptr() as u64)
+    leaked_string(FakeString {
+        length,
+        storage,
+        ..FakeString::default()
+    })
 }
 
 /// The storage word of a short string of ASCII `bytes`.
@@ -4628,18 +4611,7 @@ fn short_string_concatenations_through_the_fly_string_cache() {
             &program,
             &[lhs, rhs],
             |snapshot| {
-                snapshot.runtime.rope_allocation = crate::snapshot::RopeAllocationInfo {
-                    allocator: 1,
-                    cell_size: 64,
-                    template: snapshot.add(&[0; 8]),
-                    template_slots: crate::snapshot::List::default(),
-                    lhs_offset: 32,
-                    rhs_offset: 36,
-                    length_offset: 16,
-                    min_length: 8,
-                    max_length: (1 << 30) - 2,
-                    slow_path: 0,
-                };
+                snapshot.runtime.rope_allocation = rope_allocation(snapshot, 1, 0, 0);
                 snapshot.runtime.layout.fly_string_cache = cache_address;
                 snapshot.runtime.layout.fly_string_hash_multiplier = MULTIPLIER;
                 snapshot.runtime.layout.fly_string_hash_shift = 54;
@@ -4750,7 +4722,8 @@ fn named_and_keyed_loads_through_the_vm_keyed_lookup_cache() {
     fake.keyed_lookup_cache.set(cache.as_ptr() as u64);
     let shape = address(fake.shape);
     let index = keyed_cache_index(shape, NAME);
-    let (key, other_key) = (FakeKeyString::new(NAME), FakeKeyString::new(0x6001));
+    let key = fake_string_with_storage(NAME, false);
+    let other_key = fake_string_with_storage(0x6001, false);
     let get = |fake: &FakeCachedObject, key: u64| {
         let (result, _) = fake.run(
             Instruction::GetByValue {
@@ -4765,14 +4738,14 @@ fn named_and_keyed_loads_through_the_vm_keyed_lookup_cache() {
         assert_eq!(result.status, RETURNED);
         result.value
     };
-    assert_eq!(get(&fake, key.value()), MARKER);
+    assert_eq!(get(&fake, key), MARKER);
     // An own property of the shape, with the shape's dictionary generation.
     let entry = &mut cache[index * ENTRY_WORDS..(index + 1) * ENTRY_WORDS];
     entry[0] = 3 | 1 << 32;
     entry[1] = 5;
     entry[2] = shape;
     entry[5] = NAME;
-    assert_eq!(get(&fake, key.value()), value::int32(11));
+    assert_eq!(get(&fake, key), value::int32(11));
     assert_eq!(get(&fake, fake_string_with_storage(NAME, true)), MARKER);
     // A named load that misses both megamorphic tables must find the same VM entry.
     let tables = vec![0u64; ENTRY_WORDS * (1 + 2 * 16)];
@@ -4787,19 +4760,19 @@ fn named_and_keyed_loads_through_the_vm_keyed_lookup_cache() {
         cache.swap(primary + word, other + word);
     }
     assert_eq!(fake.get(fake.value()), value::int32(11));
-    assert_eq!(get(&fake, key.value()), value::int32(11));
+    assert_eq!(get(&fake, key), value::int32(11));
     let index = index ^ 1;
     fake.megamorphic_in_snapshot.set(false);
     fake.caches[1] = 0;
     // Other names, keys that are not strings, other generations and other
     // kinds of entries miss.
-    assert_eq!(get(&fake, other_key.value()), MARKER);
+    assert_eq!(get(&fake, other_key), MARKER);
     assert_eq!(get(&fake, value::TRUE), MARKER);
     cache[index * ENTRY_WORDS + 1] = 6;
-    assert_eq!(get(&fake, key.value()), MARKER);
+    assert_eq!(get(&fake, key), MARKER);
     cache[index * ENTRY_WORDS + 1] = 5;
     cache[index * ENTRY_WORDS] = 5 | 1 << 32;
-    assert_eq!(get(&fake, key.value()), MARKER);
+    assert_eq!(get(&fake, key), MARKER);
     std::hint::black_box(&cache);
 }
 
@@ -4816,7 +4789,8 @@ fn put_by_value_through_the_vm_keyed_store_cache() {
     fake.keyed_store_cache.set(cache.as_ptr() as u64);
     let shape = address(fake.shape);
     let index = keyed_cache_index(shape, NAME);
-    let (key, other_key) = (FakeKeyString::new(NAME), FakeKeyString::new(0x6001));
+    let key = fake_string_with_storage(NAME, false);
+    let other_key = fake_string_with_storage(0x6001, false);
     // Returns how often the slow path ran.
     let put = |fake: &FakeCachedObject, key: u64, value: u64| {
         let (result, slow_paths) = fake.run(
@@ -4833,7 +4807,7 @@ fn put_by_value_through_the_vm_keyed_store_cache() {
         assert_eq!(result.status, RETURNED);
         slow_paths
     };
-    assert_eq!(put(&fake, key.value(), value::int32(20)), 1);
+    assert_eq!(put(&fake, key, value::int32(20)), 1);
     assert_eq!(fake.properties[2], value::int32(11));
     // A writable own data property of the shape, with the shape's
     // dictionary generation.
@@ -4845,22 +4819,22 @@ fn put_by_value_through_the_vm_keyed_store_cache() {
     entry[1] = 5;
     entry[2] = shape;
     entry[5] = NAME;
-    assert_eq!(put(&fake, key.value(), value::int32(21)), 0);
+    assert_eq!(put(&fake, key, value::int32(21)), 0);
     assert_eq!(put(&fake, fake_string_with_storage(NAME, true), value::int32(22)), 1);
     assert_eq!(fake.properties[2], value::int32(21));
     // Other names, keys that are not strings, other generations, other
     // kinds of entries and accessors miss.
-    assert_eq!(put(&fake, other_key.value(), value::int32(22)), 1);
+    assert_eq!(put(&fake, other_key, value::int32(22)), 1);
     assert_eq!(put(&fake, value::TRUE, value::int32(22)), 1);
     cache[index * ENTRY_WORDS + 1] = 6;
-    assert_eq!(put(&fake, key.value(), value::int32(22)), 1);
+    assert_eq!(put(&fake, key, value::int32(22)), 1);
     cache[index * ENTRY_WORDS + 1] = 5;
     cache[index * ENTRY_WORDS] = 3 | 1 << 32;
-    assert_eq!(put(&fake, key.value(), value::int32(22)), 1);
+    assert_eq!(put(&fake, key, value::int32(22)), 1);
     cache[index * ENTRY_WORDS] = 2 | 1 << 32;
     let accessor = value::tagged(value::ACCESSOR_TAG) | 0x1000;
     fake.properties[2] = accessor;
-    assert_eq!(put(&fake, key.value(), value::int32(22)), 1);
+    assert_eq!(put(&fake, key, value::int32(22)), 1);
     assert_eq!(fake.properties[2], accessor);
     std::hint::black_box(&cache);
 }
@@ -5181,6 +5155,28 @@ fn in_of_array_elements() {
     assert_eq!(has(value::int32(0), value::int32(0)), MARKER);
 }
 
+/// How to make a fake rope string: the next cell of the free list at
+/// `allocator`, which starts as eight words of `template`.
+fn rope_allocation(
+    snapshot: &mut Snapshot,
+    allocator: u64,
+    template: u64,
+    slow_path: u64,
+) -> crate::snapshot::RopeAllocationInfo {
+    crate::snapshot::RopeAllocationInfo {
+        allocator,
+        cell_size: 64,
+        template: snapshot.add(&[template; 8]),
+        template_slots: crate::snapshot::List::default(),
+        lhs_offset: offset_of!(FakeString, lhs) as u32,
+        rhs_offset: offset_of!(FakeString, rhs) as u32,
+        length_offset: offset_of!(FakeString, length) as u32,
+        min_length: 8,
+        max_length: (1 << 30) - 2,
+        slow_path,
+    }
+}
+
 /// The fake `RopeAllocationInfo::slow_path`: records its strings, and
 /// returns `ROPE_FROM_RUNTIME`.
 #[jit_abi]
@@ -5222,18 +5218,9 @@ fn rope_strings_come_from_the_runtime_without_a_local_free_cell() {
             &program,
             &[lhs, rhs],
             |snapshot| {
-                snapshot.runtime.rope_allocation = crate::snapshot::RopeAllocationInfo {
-                    allocator: &raw mut free_list as u64,
-                    cell_size: 64,
-                    template: snapshot.add(&[0x1234; 8]),
-                    template_slots: crate::snapshot::List::default(),
-                    lhs_offset: 32,
-                    rhs_offset: 36,
-                    length_offset: 16,
-                    min_length: 8,
-                    max_length: (1 << 30) - 2,
-                    slow_path: fake_create_rope_string as *const () as u64,
-                };
+                let slow_path = fake_create_rope_string as *const () as u64;
+                snapshot.runtime.rope_allocation =
+                    rope_allocation(snapshot, &raw mut free_list as u64, 0x1234, slow_path);
                 use_heap(&mut snapshot.runtime, &mut heap);
                 // ArithFeedback::String.
                 snapshot.executables[0].feedback.arith = snapshot.add(&[1 << 3]);
@@ -5254,11 +5241,11 @@ fn rope_strings_come_from_the_runtime_without_a_local_free_cell() {
     assert_eq!(
         cell,
         [
-            0x1234,
-            0x1234,
-            9,
+            0x1234 | 9 << 32,
             0x1234,
             compressed(lhs) | compressed(rhs) << 32,
+            0x1234,
+            0x1234,
             0x1234
         ]
     );
@@ -5315,18 +5302,9 @@ fn concatenations_that_are_keys_take_the_strings_the_vm_remembers() {
             &program,
             &[lhs, rhs, value::int32(0)],
             |snapshot| {
-                snapshot.runtime.rope_allocation = crate::snapshot::RopeAllocationInfo {
-                    allocator: &raw mut free_list as u64,
-                    cell_size: 64,
-                    template: snapshot.add(&[0x1234; 8]),
-                    template_slots: crate::snapshot::List::default(),
-                    lhs_offset: 32,
-                    rhs_offset: 36,
-                    length_offset: 16,
-                    min_length: 8,
-                    max_length: (1 << 30) - 2,
-                    slow_path: fake_create_rope_string as *const () as u64,
-                };
+                let slow_path = fake_create_rope_string as *const () as u64;
+                snapshot.runtime.rope_allocation =
+                    rope_allocation(snapshot, &raw mut free_list as u64, 0x1234, slow_path);
                 snapshot.runtime.layout.key_concatenation_cache = cache.as_ptr() as u64;
                 snapshot.runtime.layout.key_concatenation_cache_mask = MASK as u32;
                 snapshot.runtime.layout.key_concatenation_cache_entry_size = 32;

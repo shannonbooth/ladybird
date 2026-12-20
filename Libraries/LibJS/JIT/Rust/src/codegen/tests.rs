@@ -45,6 +45,7 @@ const FLAG_IS_HTMLDDA: u16 = 1 << 13;
 const HAS_RARE_DATA: u8 = 8;
 const PACKED: u8 = 1;
 const HOLEY: u8 = 2;
+const STRING_IS_INTERNED: u8 = 1;
 
 /// The address of `fake`. Fakes are `Copy`, which a `Box` or a `Vec` of one is not.
 fn address<T: Copy>(fake: &T) -> u64 {
@@ -298,8 +299,19 @@ struct FakeTypedArray {
     kind: u8,
 }
 
-/// Where the fields of fake objects and shapes are, and what their flags and storage kinds are.
-fn fake_object_layout() -> RuntimeLayout {
+/// A fake `PrimitiveString`, with the halves of a `RopeString`, which are compressed pointers.
+#[derive(Clone, Copy, Default)]
+#[repr(C)]
+struct FakeString {
+    deferred_kind_and_flags: u8,
+    length: u32,
+    storage: u64,
+    lhs: u32,
+    rhs: u32,
+}
+
+/// Where the fields of fake objects, shapes and strings are, and what their flags and kinds are.
+fn fake_layout() -> RuntimeLayout {
     RuntimeLayout {
         object_indexed_elements: offset_of!(FakeObject, indexed_elements) as u32,
         object_indexed_storage_kind: offset_of!(FakeObject, indexed_storage_kind) as u32,
@@ -328,6 +340,14 @@ fn fake_object_layout() -> RuntimeLayout {
         typed_array_kind: offset_of!(FakeTypedArray, kind) as u32,
         function_object_builtin: offset_of!(FakeObject, class_bits) as u32,
         native_function_realm: offset_of!(FakeNativeFunction, realm) as u32,
+        primitive_string_length: offset_of!(FakeString, length) as u32,
+        primitive_string_storage: offset_of!(FakeString, storage) as u32,
+        primitive_string_is_interned: offset_of!(FakeString, deferred_kind_and_flags) as u32,
+        primitive_string_interned_mask: STRING_IS_INTERNED,
+        primitive_string_deferred_kind_mask: 0b110,
+        primitive_string_deferred_kind_inline: 0b110,
+        // NB: No fake string has inline storage.
+        primitive_string_inline_storage: size_of::<FakeString>() as u32,
         ..RuntimeLayout::default()
     }
 }
@@ -983,10 +1003,7 @@ fn runtime() -> RuntimeInfo {
         shifted_is_cell_pattern: 0xFFF8 << 48,
         object_flag_is_function: FLAG_IS_FUNCTION,
         offsets: offsets(),
-        layout: RuntimeLayout {
-            primitive_string_length: 16,
-            ..fake_object_layout()
-        },
+        layout: fake_layout(),
         // NB: The functions of the tests run in the realm of the compiled code.
         realm: CellId::from_address(crate::builder::tests::inlining::REALM),
         ..RuntimeInfo::default()
@@ -1802,8 +1819,11 @@ mod execution {
             ..FakeObject::default()
         };
         // Strings are truthy unless they are empty, by their length.
-        let empty_string = [0, 0, 0, 0u64];
-        let string = [0, 0, 3, 0u64];
+        let empty_string = FakeString::default();
+        let string = FakeString {
+            length: 3,
+            ..FakeString::default()
+        };
         for (argument, expected) in [
             (value::TRUE, 10),
             (value::FALSE, 0),
@@ -1819,8 +1839,8 @@ mod execution {
             (0x7FF8_0000_0000_0000, 0),
             (object_value(address(&object)), 10),
             (object_value(address(&htmldda_object)), 0),
-            (string_value(string.as_ptr() as u64), 10),
-            (string_value(empty_string.as_ptr() as u64), 0),
+            (string_value(address(&string)), 10),
+            (string_value(address(&empty_string)), 0),
         ] {
             let (result, _) = run(&program, &[argument]);
             assert_eq!(result, returned(value::int32(expected)), "{argument:#x}");
