@@ -24,9 +24,6 @@ use std::cell::Cell;
 const MARKER: u64 = (value::UNDEFINED_TAG as u64) << 48 | 0xDEAD_BEEF;
 const NEGATIVE_ZERO: u64 = 1 << 63;
 const CANONICAL_NAN: u64 = 0x7FF8_0000_0000_0000;
-const STRING_TAG: u16 = 0xFFFA;
-const SYMBOL_TAG: u16 = 0xFFFB;
-const BIGINT_TAG: u16 = 0xFFFD;
 
 /// The `ArithFeedback` the instructions here run with: every kind of
 /// operand, and int32 results that did not fit, so that no instruction
@@ -179,7 +176,7 @@ const STRING_PROTOTYPE_CLASS: u64 = 0x7300;
 /// property 42 in every cache, and accept every store into their word 1.
 #[jit_abi]
 extern "C" fn fake_try_get_by_id_cache(base: u64, _cache: *const u64) -> u64 {
-    let object = (base & ((1 << 48) - 1)) as *const u64;
+    let object = cell_address(base) as *const u64;
     // SAFETY: The tests only probe with objects.
     if unsafe { *object } == 1 {
         value::int32(42)
@@ -193,7 +190,7 @@ extern "C" fn fake_try_put_by_id_cache(_vm: *mut FakeVm, _pc: u32, _instruction:
     // SAFETY: The record has the base, then the value; the tests only probe
     // with objects.
     unsafe {
-        let object = (*values & ((1 << 48) - 1)) as *mut u64;
+        let object = cell_address(*values) as *mut u64;
         if *object == 1 {
             *object.add(1) = *values.add(1);
             return 0;
@@ -450,15 +447,15 @@ fn values() -> Vec<u64> {
         value::UNDEFINED,
         value::NULL,
         value::EMPTY,
-        object_value(&PLAIN_OBJECTS[0]),
-        object_value(&PLAIN_OBJECTS[1]),
-        object_value(&HTMLDDA_OBJECT),
+        object_value(PLAIN_OBJECTS[0].as_ptr() as u64),
+        object_value(PLAIN_OBJECTS[1].as_ptr() as u64),
+        object_value(HTMLDDA_OBJECT.as_ptr() as u64),
         fake_string(false),
         fake_string(false),
         fake_string(true),
         fake_string(true),
-        u64::from(SYMBOL_TAG) << 48 | 0x1000,
-        u64::from(BIGINT_TAG) << 48 | 0x1000,
+        value::tagged(value::SYMBOL_TAG) | 0x1000,
+        value::tagged(value::BIGINT_TAG) | 0x1000,
     ]);
     values
 }
@@ -471,11 +468,11 @@ const FAKE_STRING_IS_INTERNED_OFFSET: usize = 9;
 fn fake_string(interned: bool) -> u64 {
     let memory: &'static mut [u8; 32] = Box::leak(Box::new([0u8; 32]));
     memory[FAKE_STRING_IS_INTERNED_OFFSET] = u8::from(interned);
-    u64::from(STRING_TAG) << 48 | memory.as_ptr() as u64
+    string_value(memory.as_ptr() as u64)
 }
 
 fn fake_string_is_interned(bits: u64) -> bool {
-    let pointer = (bits & ((1 << 48) - 1)) as *const u8;
+    let pointer = cell_address(bits) as *const u8;
     // SAFETY: Only called on values made by fake_string(), whose memory is leaked.
     unsafe { *pointer.add(FAKE_STRING_IS_INTERNED_OFFSET) != 0 }
 }
@@ -985,7 +982,7 @@ fn equality(lhs: u64, rhs: u64, loose: bool, rhs_is_immediate: bool) -> Option<b
     if rhs_is_immediate {
         return if loose { None } else { Some(false) };
     }
-    if tag(lhs) == STRING_TAG && tag(rhs) == STRING_TAG {
+    if tag(lhs) == value::STRING_TAG && tag(rhs) == value::STRING_TAG {
         if lhs == rhs {
             return Some(true);
         }
@@ -1165,7 +1162,9 @@ fn compare_jump_instruction(
 fn calls_strict_equality(comparison: Comparison, lhs: u64, rhs: u64) -> bool {
     match comparison {
         Comparison::StrictlyEquals | Comparison::StrictlyInequals => true,
-        Comparison::LooselyEquals | Comparison::LooselyInequals => tag(lhs) == STRING_TAG && tag(rhs) == STRING_TAG,
+        Comparison::LooselyEquals | Comparison::LooselyInequals => {
+            tag(lhs) == value::STRING_TAG && tag(rhs) == value::STRING_TAG
+        }
         _ => false,
     }
 }
@@ -1493,7 +1492,7 @@ impl FakeArray {
     }
 
     fn value(&self) -> u64 {
-        u64::from(value::OBJECT_TAG) << 48 | self.object.as_ptr() as u64
+        object_value(self.object.as_ptr() as u64)
     }
 }
 
@@ -1516,10 +1515,6 @@ fn fake_typed_array(kind: u8, data: &[u8], length: u32) -> Vec<u64> {
     object[5] = u64::from(length);
     object[6] = u64::from(kind);
     object
-}
-
-fn object_value(object: &[u64]) -> u64 {
-    u64::from(value::OBJECT_TAG) << 48 | object.as_ptr() as u64
 }
 
 fn get_by_value(base: u64, index: u64) -> u64 {
@@ -1668,13 +1663,13 @@ fn get_by_value_on_typed_arrays() {
                 _ => box_number(f64::from_bits(word(8 * index, 8))),
             };
             assert_eq!(
-                get_by_value(object_value(&array), value::int32(index as i32)),
+                get_by_value(object_value(array.as_ptr() as u64), value::int32(index as i32)),
                 expected,
                 "kind {kind} [{index}]"
             );
         }
         assert_eq!(
-            get_by_value(object_value(&array), value::int32(3)),
+            get_by_value(object_value(array.as_ptr() as u64), value::int32(3)),
             MARKER,
             "kind {kind} [3]"
         );
@@ -1687,7 +1682,7 @@ fn get_by_value_on_typed_arrays() {
         .collect::<Vec<_>>();
     let array = fake_typed_array(8, &data, 4);
     let results = (0..4)
-        .map(|index| get_by_value(object_value(&array), value::int32(index)))
+        .map(|index| get_by_value(object_value(array.as_ptr() as u64), value::int32(index)))
         .collect::<Vec<_>>();
     assert_eq!(
         results,
@@ -1695,7 +1690,10 @@ fn get_by_value_on_typed_arrays() {
     );
     let mut detached = fake_typed_array(0, &data, 4);
     detached[4] = u64::MAX;
-    assert_eq!(get_by_value(object_value(&detached), value::int32(0)), MARKER);
+    assert_eq!(
+        get_by_value(object_value(detached.as_ptr() as u64), value::int32(0)),
+        MARKER
+    );
 }
 
 #[test]
@@ -1729,7 +1727,7 @@ fn typed_array_accesses_with_constant_indices() {
             //     indices as constants, and exit out of bounds.
             let (result, machine) = run_program_with_snapshot(
                 &program,
-                &[object_value(&array), value::int32(77)],
+                &[object_value(array.as_ptr() as u64), value::int32(77)],
                 |snapshot| {
                     let constants = snapshot.executables[0].constants;
                     snapshot[constants][1] = value::int32(index);
@@ -1856,7 +1854,7 @@ fn put_by_value_on_typed_arrays() {
         data.fill(0xAA);
         let array = fake_typed_array(kind, &data, 2);
         assert_eq!(
-            put_by_value(object_value(&array), value::int32(1), src),
+            put_by_value(object_value(array.as_ptr() as u64), value::int32(1), src),
             0,
             "kind {kind} {src:#x}"
         );
@@ -1874,14 +1872,17 @@ fn put_by_value_on_typed_arrays() {
         data.fill(0xAA);
         let array = fake_typed_array(kind, &data, 2);
         assert_eq!(
-            put_by_value(object_value(&array), value::int32(1), src),
+            put_by_value(object_value(array.as_ptr() as u64), value::int32(1), src),
             1,
             "kind {kind} {src:#x}"
         );
         assert!(data.iter().all(|byte| *byte == 0xAA), "kind {kind} {src:#x}");
     }
     let array = fake_typed_array(0, &data, 2);
-    assert_eq!(put_by_value(object_value(&array), value::int32(2), value::int32(1)), 1);
+    assert_eq!(
+        put_by_value(object_value(array.as_ptr() as u64), value::int32(2), value::int32(1)),
+        1
+    );
 }
 
 #[test]
@@ -1905,15 +1906,9 @@ fn get_length() {
     let plain = FakeArray::new(0, PACKED, 7, &[], 0);
     assert_eq!(get_length(plain.value()), MARKER);
     let string = [0u64, 0, 5, 0];
-    assert_eq!(
-        get_length(u64::from(STRING_TAG) << 48 | string.as_ptr() as u64),
-        value::int32(5)
-    );
+    assert_eq!(get_length(string_value(string.as_ptr() as u64)), value::int32(5));
     let huge_string = [0u64, 0, 0x8000_0000, 0];
-    assert_eq!(
-        get_length(u64::from(STRING_TAG) << 48 | huge_string.as_ptr() as u64),
-        MARKER
-    );
+    assert_eq!(get_length(string_value(huge_string.as_ptr() as u64)), MARKER);
     assert_eq!(get_length(value::int32(1)), MARKER);
 }
 
@@ -2260,7 +2255,11 @@ impl FakeGlobals {
         let mut globals = Box::new(Self {
             realm: vec![0; 8],
             object: vec![0; 8],
-            named_properties: vec![value::int32(10), u64::from(0xFFFC_u16) << 48 | 0x1000, value::int32(12)],
+            named_properties: vec![
+                value::int32(10),
+                value::tagged(value::ACCESSOR_TAG) | 0x1000,
+                value::int32(12),
+            ],
             shape: low_cell(&[0; 12]),
             environment: FakeEnvironment::new(&[value::int32(20), value::EMPTY, value::int32(22)], None),
             executable: vec![0; 4],
@@ -2491,7 +2490,7 @@ fn global_variables_the_snapshot_knows() {
     assert_eq!(result.status, EXITED);
 
     // Objects are speculated to stay where they are.
-    let object = u64::from(value::OBJECT_TAG) << 48 | 0x1000;
+    let object = object_value(0x1000);
     let result = run_with_global_cache(&globals, &get, &[], property(shape, 2, object), 99);
     assert_eq!(result.status, EXITED);
     globals.named_properties[2] = object;
@@ -2570,9 +2569,12 @@ fn instance_of_global_functions_walks_prototype_chains() {
     let mut function = fake(
         &ordinary_class,
         None,
-        vec![value::int32(1), object_value(&prototype.object)],
+        vec![value::int32(1), object_value(prototype.object.as_ptr() as u64)],
     );
-    let (function_value, function_shape) = (object_value(&function.object), function.shape.as_ptr() as u64);
+    let (function_value, function_shape) = (
+        object_value(function.object.as_ptr() as u64),
+        function.shape.as_ptr() as u64,
+    );
 
     let program = assemble(|_| {
         vec![
@@ -2632,18 +2634,30 @@ fn instance_of_global_functions_walks_prototype_chains() {
         let result = run(value, function_shape);
         assert_eq!((result.status, result.value), (RETURNED, expected), "{value:#x}");
     };
-    returned(object_value(&instance.object), value::TRUE);
-    returned(object_value(&prototype.object), value::FALSE);
-    returned(object_value(&other.object), value::FALSE);
+    returned(object_value(instance.object.as_ptr() as u64), value::TRUE);
+    returned(object_value(prototype.object.as_ptr() as u64), value::FALSE);
+    returned(object_value(other.object.as_ptr() as u64), value::FALSE);
     returned(value::int32(1), value::FALSE);
     returned(value::NULL, value::FALSE);
     // Exotic objects in the chain before the prototype, functions with
     // other shapes, and prototypes that are no objects exit.
-    assert_eq!(run(object_value(&exotic.object), function_shape).status, EXITED);
-    assert_eq!(run(object_value(&behind_exotic.object), function_shape).status, EXITED);
-    assert_eq!(run(object_value(&instance.object), function_shape + 8).status, EXITED);
+    assert_eq!(
+        run(object_value(exotic.object.as_ptr() as u64), function_shape).status,
+        EXITED
+    );
+    assert_eq!(
+        run(object_value(behind_exotic.object.as_ptr() as u64), function_shape).status,
+        EXITED
+    );
+    assert_eq!(
+        run(object_value(instance.object.as_ptr() as u64), function_shape + 8).status,
+        EXITED
+    );
     function.properties[1] = value::int32(2);
-    assert_eq!(run(object_value(&instance.object), function_shape).status, EXITED);
+    assert_eq!(
+        run(object_value(instance.object.as_ptr() as u64), function_shape).status,
+        EXITED
+    );
 }
 
 #[test]
@@ -2698,7 +2712,7 @@ fn modulo_of_random_int32_values() {
 
 #[test]
 fn checks_take_the_slow_path_only_when_they_fail() {
-    let object = u64::from(value::OBJECT_TAG) << 48 | 0x1000;
+    let object = object_value(0x1000);
     let slow_paths = |instruction: Instruction<'static>, argument: u64| {
         let program = assemble(|_| {
             vec![
@@ -2963,7 +2977,7 @@ impl FakeCachedObject {
     }
 
     fn value(&self) -> u64 {
-        object_value(&self.object)
+        object_value(self.object.as_ptr() as u64)
     }
 
     /// Makes the entry an `AddOwnProperty` one from the object's shape to
@@ -3096,7 +3110,7 @@ fn compiled_get_by_id_follows_changes_to_the_cache_word() {
 
 #[test]
 fn get_by_id_through_property_caches() {
-    let accessor = u64::from(0xFFFC_u16) << 48 | 0x1000;
+    let accessor = value::tagged(value::ACCESSOR_TAG) | 0x1000;
     let mut fake = FakeCachedObject::new(&[value::int32(10), value::int32(11), accessor]);
     assert_eq!(fake.get(fake.value()), value::int32(11));
     assert_eq!(fake.get_length(), value::int32(11));
@@ -3242,7 +3256,7 @@ fn direct_getters_check_the_receiver_even_when_the_lookup_is_megamorphic() {
     };
     let function = low_cell(&[0; 4]);
     let mut accessor = [0, compressed(function)];
-    let accessor_value = u64::from(value::ACCESSOR_TAG) << 48 | accessor.as_ptr() as u64;
+    let accessor_value = value::tagged(value::ACCESSOR_TAG) | accessor.as_ptr() as u64;
     let mut fake = FakeCachedObject::new(&[value::int32(10), accessor_value]);
     let mut implementation = [0_u16, 0xffff, 0, 0];
     fake.object[1] = u64::from(FLAG_IS_PLATFORM_OBJECT);
@@ -3352,7 +3366,7 @@ fn property_cache_uses_the_field_of_the_matching_getter() {
     let first = low_cell(&[0; 4]);
     let second = low_cell(&[0; 4]);
     let mut accessor = [0, compressed(first)];
-    let accessor_value = u64::from(value::ACCESSOR_TAG) << 48 | accessor.as_ptr() as u64;
+    let accessor_value = value::tagged(value::ACCESSOR_TAG) | accessor.as_ptr() as u64;
     let mut fake = FakeCachedObject::new(&[value::int32(10), accessor_value]);
     let implementation = [1_u16, 23, 45, 0];
     fake.object[1] = u64::from(FLAG_IS_PLATFORM_OBJECT);
@@ -3447,22 +3461,22 @@ fn direct_indexed_getters_check_the_class_bounds_and_cache() {
         object[9] = getter.classes[0];
         object[10] = implementation.as_mut_ptr() as u64;
         let read = |object: &[u64], index| {
-            let arguments = [object_value(object), value::int32(index)];
+            let arguments = [object_value(object.as_ptr() as u64), value::int32(index)];
             instruction_result(run_compiled_program(&snapshot, &compiled, &arguments, |_| {})).0
         };
-        assert_eq!(read(&object, 1), object_value(&result));
+        assert_eq!(read(&object, 1), object_value(result.as_ptr() as u64));
         for index in [-1, 0, 2, i32::MAX] {
             assert_eq!(read(&object, index), fallback);
         }
         object[9] = getter.classes[1];
-        assert_eq!(read(&object, 1), object_value(&result));
+        assert_eq!(read(&object, 1), object_value(result.as_ptr() as u64));
         object[9] += 1;
         assert_eq!(read(&object, 1), fallback);
         object[9] -= 1;
         implementation[1] = 0;
         assert_eq!(read(&object, 1), fallback);
         implementation[2] |= 8 << 8;
-        assert_eq!(read(&object, 1), object_value(&result));
+        assert_eq!(read(&object, 1), object_value(result.as_ptr() as u64));
         assert_eq!(read(&object, 2), fallback);
         implementation[0] = 0;
         assert_eq!(read(&object, 1), fallback);
@@ -3479,7 +3493,7 @@ fn direct_indexed_getters_check_the_class_bounds_and_cache() {
         implementation[4] = 0;
         assert_eq!(read(&object, 1), fallback);
         implementation[5] = compressed(target) | (1 << 32);
-        assert_eq!(read(&object, 1), object_value(&result));
+        assert_eq!(read(&object, 1), object_value(result.as_ptr() as u64));
         assert_eq!(read(&object, 0), fallback);
         assert_eq!(implementation[5], compressed(target) | (1 << 32));
         implementation[1] = 0;
@@ -3493,6 +3507,7 @@ fn cached_direct_getters_need_a_current_value_or_a_fixed_field() {
     use crate::snapshot::{DirectGetter, DirectGetterClass, DirectGetterField, FieldKind, PropertyCacheKind};
     use libjs_abi::direct_getter::{DirectIndexedGetter, FixedIndexedStorage};
 
+    #[derive(Clone, Copy)]
     #[repr(C)]
     struct Implementation {
         generation: u64,
@@ -3502,7 +3517,7 @@ fn cached_direct_getters_need_a_current_value_or_a_fixed_field() {
 
     let function = low_cell(&[0; 4]);
     let accessor = [0, compressed(function)];
-    let accessor_value = u64::from(value::ACCESSOR_TAG) << 48 | accessor.as_ptr() as u64;
+    let accessor_value = value::tagged(value::ACCESSOR_TAG) | accessor.as_ptr() as u64;
     let mut fake = FakeCachedObject::new(&[value::int32(10), accessor_value]);
     fake.object[1] = u64::from(FLAG_IS_PLATFORM_OBJECT);
     let generation = 1_u64 << 32;
@@ -3511,7 +3526,7 @@ fn cached_direct_getters_need_a_current_value_or_a_fixed_field() {
         length: 21,
         flags: 0,
     };
-    fake.object[10] = core::ptr::from_ref(&implementation) as u64;
+    fake.object[10] = address(&implementation);
     let fixed = Some(FixedIndexedStorage { flags: 12, mask: 8 });
     fake.object[9] = 0x1234;
     let read = |fixed| {
@@ -3521,7 +3536,7 @@ fn cached_direct_getters_need_a_current_value_or_a_fixed_field() {
             main_world_wrapper: 0,
             item_wrappers: Default::default(),
             generation: 0,
-            current_generation: core::ptr::from_ref(&generation) as u64,
+            current_generation: address(&generation),
             fixed,
             length: 8,
             items: 0,
@@ -3565,7 +3580,7 @@ fn floating_point_getters_box_numbers_just_like_arithmetic() {
     use crate::snapshot::{DirectGetter, DirectGetterField, FieldKind, PropertyCacheKind};
     let function = low_cell(&[0; 4]);
     let accessor = [0, compressed(function)];
-    let accessor_value = u64::from(value::ACCESSOR_TAG) << 48 | accessor.as_ptr() as u64;
+    let accessor_value = value::tagged(value::ACCESSOR_TAG) | accessor.as_ptr() as u64;
     let mut fake = FakeCachedObject::new(&[value::int32(10), accessor_value]);
     fake.object[1] = u64::from(FLAG_IS_PLATFORM_OBJECT);
     fake.object[9] = 0x1234;
@@ -3604,7 +3619,7 @@ fn direct_getters_check_the_host_class_and_unsigned_range() {
     use crate::snapshot::{DirectGetter, DirectGetterClass, DirectGetterField, FieldKind, PropertyCacheKind};
     let function = low_cell(&[0; 4]);
     let accessor = [0, compressed(function)];
-    let accessor_value = u64::from(value::ACCESSOR_TAG) << 48 | accessor.as_ptr() as u64;
+    let accessor_value = value::tagged(value::ACCESSOR_TAG) | accessor.as_ptr() as u64;
     let mut fake = FakeCachedObject::new(&[value::int32(10), accessor_value]);
     let parent_class = [0_u64];
     let host_class = [parent_class.as_ptr() as u64];
@@ -3691,7 +3706,7 @@ fn get_by_id_reads_direct_getter_wrappers_inline_from(compressed_field: bool, re
     let function = low_cell(&[0; 4]);
     let mut accessor = vec![0u64; 3];
     accessor[1] = compressed(function);
-    let accessor_value = u64::from(0xFFFC_u16) << 48 | accessor.as_ptr() as u64;
+    let accessor_value = value::tagged(value::ACCESSOR_TAG) | accessor.as_ptr() as u64;
     let mut fake = FakeCachedObject::new(&[value::int32(10), accessor_value]);
     let mut result = vec![0u64; 2];
     let mut result_weak = vec![0, result.as_ptr() as u64];
@@ -3742,7 +3757,7 @@ fn get_by_id_reads_direct_getter_wrappers_inline_from(compressed_field: bool, re
             }
         );
     };
-    check(&fake, object_value(&result));
+    check(&fake, object_value(result.as_ptr() as u64));
     implementation[2] = 0;
     check(&fake, value::NULL);
     implementation[2] = result_implementation_field;
@@ -3793,7 +3808,7 @@ fn put_by_id_calls_native_setters_of_prototypes() {
     let function = low_cell(&[0; 4]);
     let mut accessor = vec![0u64; 3];
     accessor[2] = compressed(function);
-    let accessor_value = u64::from(0xFFFC_u16) << 48 | accessor.as_ptr() as u64;
+    let accessor_value = value::tagged(value::ACCESSOR_TAG) | accessor.as_ptr() as u64;
     let prototype = FakeCachedObject::new(&[accessor_value]);
     let validity = vec![1u64];
     let fake = FakeCachedObject::new(&[value::int32(10)]);
@@ -3964,7 +3979,7 @@ impl FakeKeyString {
     }
 
     fn value(&self) -> u64 {
-        u64::from(STRING_TAG) << 48 | self.0.as_ptr() as u64
+        string_value(self.0.as_ptr() as u64)
     }
 }
 
@@ -3972,7 +3987,7 @@ impl FakeKeyString {
 /// `primitive_string_storage` (24) and the deferred kind bits of byte 9.
 fn fake_string_with_storage(storage: u64, deferred: bool) -> u64 {
     let memory: &'static mut [u64; 4] = Box::leak(Box::new([0, if deferred { 0b10 << 8 } else { 0 }, 0, storage]));
-    u64::from(STRING_TAG) << 48 | memory.as_ptr() as u64
+    string_value(memory.as_ptr() as u64)
 }
 
 /// Fake `Utf16StringData` with `units` as ASCII bytes, or as UTF-16 code
@@ -4024,7 +4039,7 @@ fn get_by_value_of_string_characters() {
         assert_eq!(result.status, RETURNED);
         result.value
     };
-    let character = |character: u8| u64::from(STRING_TAG) << 48 | (0x10_0000 + 64 * u64::from(character));
+    let character = |character: u8| string_value(0x10_0000 + 64 * u64::from(character));
 
     // A short string: the byte count and flag, then the bytes.
     let short = with_length(
@@ -4134,7 +4149,7 @@ fn saw_builtin(snapshot: &mut Snapshot, builtin: u8) {
 fn fake_function(builtin: Option<u8>) -> u64 {
     let builtin = builtin.map_or(0, |builtin| u64::from(builtin) + 1);
     let memory: &'static mut [u64; 2] = Box::leak(Box::new([0, u64::from(FUNCTION_FLAG) | builtin << 56]));
-    u64::from(value::OBJECT_TAG) << 48 | memory.as_ptr() as u64
+    object_value(memory.as_ptr() as u64)
 }
 
 #[test]
@@ -4163,7 +4178,7 @@ fn string_character_builtin_calls() {
         assert_eq!(result.status, RETURNED);
         result.value
     };
-    let character = |character: u8| u64::from(STRING_TAG) << 48 | (0x10_0000 + 64 * u64::from(character));
+    let character = |character: u8| string_value(0x10_0000 + 64 * u64::from(character));
     let (char_code_at, char_at) = (fake_function(Some(7)), fake_function(Some(8)));
     let units: Vec<u16> = "a\u{e9}".encode_utf16().collect();
     let string = with_length(fake_string_with_storage(fake_string_data(&units, true), false), 2);
@@ -4373,7 +4388,7 @@ fn math_random_calls() {
         u64::from(FUNCTION_FLAG) | (20 + 1) << 56,
         compressed(realm),
     ]));
-    let callee = u64::from(value::OBJECT_TAG) << 48 | function.as_ptr() as u64;
+    let callee = object_value(function.as_ptr() as u64);
     let draw = || {
         let instruction = builtin_call(argument(0), vec![]);
         let program = assemble(|_| {
@@ -4534,7 +4549,7 @@ fn with_length(string: u64, length: u32) -> u64 {
 /// (at `primitive_string_storage`), not interned.
 fn fake_string_of_length(length: u32, storage: u64) -> u64 {
     let memory: &'static mut [u64; 4] = Box::leak(Box::new([0, 0, u64::from(length), storage]));
-    u64::from(STRING_TAG) << 48 | memory.as_ptr() as u64
+    string_value(memory.as_ptr() as u64)
 }
 
 /// The storage word of a short string of ASCII `bytes`.
@@ -4611,24 +4626,21 @@ fn short_string_concatenations_through_the_fly_string_cache() {
     let cache_address = cache.as_ptr() as u64;
     let ab = short_string_word(b"ab");
     let cached = fake_string_of_length(2, ab);
-    cache[index(ab)] = cached & ((1 << 48) - 1);
+    cache[index(ab)] = cell_address(cached);
     let a7 = short_string_word(b"a7");
     let cached_a7 = fake_string_of_length(2, a7);
-    cache[index(a7)] = cached_a7 & ((1 << 48) - 1);
+    cache[index(a7)] = cell_address(cached_a7);
     // The VM's strings of the integers below 10: only 7 has one.
     let numbers: &'static mut [u64; 10] = Box::leak(Box::new([0; 10]));
-    numbers[7] = fake_string_of_length(1, short_string_word(b"7")) & ((1 << 48) - 1);
+    numbers[7] = cell_address(fake_string_of_length(1, short_string_word(b"7")));
     let numbers_address = numbers.as_ptr() as u64;
     // The VM's cache of the strings of larger integers, entries of the
     // integer and its string: only 1000 has one, in the entry of 1004 too.
     let a1000 = short_string_word(b"a1000");
     let cached_a1000 = fake_string_of_length(5, a1000);
-    cache[index(a1000)] = cached_a1000 & ((1 << 48) - 1);
+    cache[index(a1000)] = cell_address(cached_a1000);
     let large_numbers: &'static mut [[u64; 2]; 4] = Box::leak(Box::new([[0; 2]; 4]));
-    large_numbers[0] = [
-        1000,
-        fake_string_of_length(4, short_string_word(b"1000")) & ((1 << 48) - 1),
-    ];
+    large_numbers[0] = [1000, cell_address(fake_string_of_length(4, short_string_word(b"1000")))];
     let large_numbers_address = large_numbers.as_ptr() as u64;
     let concatenate = |lhs: u64, rhs: u64| {
         let program = assemble(|_| {
@@ -4744,10 +4756,10 @@ fn typeof_of_every_kind_of_value() {
     assert_eq!(type_of(value::NULL), strings.object);
     assert_eq!(type_of(value::TRUE), strings.boolean);
     assert_eq!(type_of(fake_string(false)), strings.string);
-    assert_eq!(type_of(u64::from(SYMBOL_TAG) << 48 | 0x1000), strings.symbol);
-    assert_eq!(type_of(u64::from(BIGINT_TAG) << 48 | 0x1000), strings.bigint);
-    assert_eq!(type_of(object_value(&PLAIN_OBJECTS[0])), strings.object);
-    assert_eq!(type_of(object_value(&HTMLDDA_OBJECT)), strings.undefined);
+    assert_eq!(type_of(value::tagged(value::SYMBOL_TAG) | 0x1000), strings.symbol);
+    assert_eq!(type_of(value::tagged(value::BIGINT_TAG) | 0x1000), strings.bigint);
+    assert_eq!(type_of(object_value(PLAIN_OBJECTS[0].as_ptr() as u64)), strings.object);
+    assert_eq!(type_of(object_value(HTMLDDA_OBJECT.as_ptr() as u64)), strings.undefined);
     assert_eq!(type_of(fake_function(None)), strings.function);
 }
 
@@ -4877,7 +4889,7 @@ fn put_by_value_through_the_vm_keyed_store_cache() {
     cache[index * ENTRY_WORDS] = 3 | 1 << 32;
     assert_eq!(put(&fake, key.value(), value::int32(22)), 1);
     cache[index * ENTRY_WORDS] = 2 | 1 << 32;
-    let accessor = u64::from(0xFFFC_u16) << 48 | 0x1000;
+    let accessor = value::tagged(value::ACCESSOR_TAG) | 0x1000;
     fake.properties[2] = accessor;
     assert_eq!(put(&fake, key.value(), value::int32(22)), 1);
     assert_eq!(fake.properties[2], accessor);
@@ -4892,8 +4904,8 @@ fn get_by_value_through_megamorphic_property_caches() {
     for megamorphic_in_snapshot in [false, true] {
         fake.megamorphic_in_snapshot.set(megamorphic_in_snapshot);
         let shape = fake.shape.as_ptr() as u64;
-        let key = u64::from(STRING_TAG) << 48 | 0x5000;
-        let other_key = u64::from(STRING_TAG) << 48 | 0x6000;
+        let key = string_value(0x5000);
+        let other_key = string_value(0x6000);
         let (primary_index, secondary_index) = megamorphic_indices(shape, key);
         let mut data = vec![0u64; ENTRY_WORDS * (1 + 2 * 16)];
         let primary = 1 + primary_index;
@@ -5070,8 +5082,8 @@ fn keyed_accesses_of_missing_and_added_properties_through_property_caches() {
     fake.object[0] = PLAIN_OBJECT_CLASS;
     fake.object[1] = u64::from(FLAG_IS_EXTENSIBLE);
     let shape = fake.shape.as_ptr() as u64;
-    let key = u64::from(STRING_TAG) << 48 | 0x5000;
-    let other_key = u64::from(STRING_TAG) << 48 | 0x6000;
+    let key = string_value(0x5000);
+    let other_key = string_value(0x6000);
     // A megamorphic cache whose most recently used entry is the one tested.
     let mut data = vec![0u64; ENTRY_WORDS * (1 + 2 * 16)];
     fake.caches[1] = data.as_ptr() as u64 | 2;
@@ -5148,7 +5160,7 @@ fn keyed_accesses_of_missing_and_added_properties_through_property_caches() {
 
 #[test]
 fn put_by_id_through_property_caches() {
-    let accessor = u64::from(0xFFFC_u16) << 48 | 0x1000;
+    let accessor = value::tagged(value::ACCESSOR_TAG) | 0x1000;
     let mut fake = FakeCachedObject::new(&[value::int32(10), value::int32(11), accessor]);
     assert_eq!(fake.put(fake.value(), value::NULL), 0);
     assert_eq!(fake.properties[2], value::NULL);
@@ -5267,15 +5279,13 @@ fn rope_strings_come_from_the_runtime_without_a_local_free_cell() {
         let strings = machine.vm.rope_strings;
         (result.value, strings, block.cell()[..6].to_vec(), address)
     };
-    let pointer = |string: u64| string & ((1 << 48) - 1);
-    let string = |pointer: u64| u64::from(STRING_TAG) << 48 | pointer;
     let (lhs, rhs) = (fake_string_of_length(5, 0), fake_string_of_length(4, 0));
 
     // A local free cell becomes the rope string.
     let (result, strings, cell, address) = concatenate(lhs, rhs, 10_000, true);
-    assert_eq!((result, strings), (string(address), [0, 0]));
+    assert_eq!((result, strings), (string_value(address), [0, 0]));
     // NB: The halves are compressed, and the heap region base is 0 here.
-    let compressed = |string: u64| (pointer(string) >> 3) & u64::from(u32::MAX);
+    let compressed = |string: u64| (cell_address(string) >> 3) & u64::from(u32::MAX);
     assert_eq!(
         cell,
         [
@@ -5292,8 +5302,8 @@ fn rope_strings_come_from_the_runtime_without_a_local_free_cell() {
     // makes it.
     for (threshold, free) in [(10_000, false), (150, true)] {
         let (result, strings, _, _) = concatenate(lhs, rhs, threshold, free);
-        assert_eq!(result, string(ROPE_FROM_RUNTIME));
-        assert_eq!(strings, [pointer(lhs), pointer(rhs)]);
+        assert_eq!(result, string_value(ROPE_FROM_RUNTIME));
+        assert_eq!(strings, [cell_address(lhs), cell_address(rhs)]);
     }
 }
 
@@ -5368,7 +5378,7 @@ fn concatenations_that_are_keys_take_the_strings_the_vm_remembers() {
             |_| {},
         );
         assert_eq!(result.status, RETURNED);
-        (result.value, u64::from(STRING_TAG) << 48 | address)
+        (result.value, string_value(address))
     };
     let (lhs, rhs) = (fake_string_of_length(5, 0), fake_string_of_length(4, 0));
     let remembered = fake_string_of_length(9, 0);
@@ -5398,7 +5408,7 @@ fn concatenations_that_are_keys_take_the_strings_the_vm_remembers() {
     let (short_lhs, short_rhs) = (fake_string_of_length(3, 0), fake_string_of_length(4, 0));
     let entry = 4 * index(short_lhs, short_rhs);
     cache[entry..entry + 3].copy_from_slice(&[short_lhs, short_rhs, remembered]);
-    let from_runtime = u64::from(STRING_TAG) << 48 | ROPE_FROM_RUNTIME;
+    let from_runtime = string_value(ROPE_FROM_RUNTIME);
     for key in [false, true] {
         assert_eq!(concatenate(&cache, short_lhs, short_rhs, key).0, from_runtime);
     }

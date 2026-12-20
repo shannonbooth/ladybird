@@ -33,6 +33,26 @@ use std::ops::DerefMut;
 const FUNCTION_FLAG: u16 = 1 << 3;
 const HTMLDDA_FLAG: u16 = 1 << 13;
 
+/// The address of `fake`. Fakes are `Copy`, which a `Box` or a `Vec` of one is not.
+fn address<T: Copy>(fake: &T) -> u64 {
+    std::ptr::from_ref(fake) as u64
+}
+
+/// The value of the object at `address`.
+fn object_value(address: u64) -> u64 {
+    value::tagged(value::OBJECT_TAG) | address
+}
+
+/// The value of the string at `address`.
+fn string_value(address: u64) -> u64 {
+    value::tagged(value::STRING_TAG) | address
+}
+
+/// The address of the cell that `value` holds.
+fn cell_address(value: u64) -> u64 {
+    value & ((1 << 48) - 1)
+}
+
 fn offsets() -> RuntimeOffsets {
     RuntimeOffsets {
         execution_context_program_counter: offset_of!(FakeFrameHeader, program_counter) as u32,
@@ -501,7 +521,7 @@ extern "C" fn jit_call(vm: *mut FakeVm, frame: *mut FakeFrameHeader, pc: u32) ->
 
 /// The value fake runtimes give the arguments objects they create.
 fn fake_arguments_object(mapped: bool) -> u64 {
-    (u64::from(value::OBJECT_TAG) << 48) | 0xa000 | u64::from(mapped)
+    object_value(0xa000 | u64::from(mapped))
 }
 
 /// A fake `libjs_jit_create_arguments`.
@@ -886,7 +906,7 @@ pub(super) mod fake_heap {
     /// The value of the object at `address`, which holds its offset into the region like the values of the runtime.
     pub fn object_value(address: u64) -> u64 {
         assert!(address >= base() && address - base() < REGION_SIZE as u64);
-        (u64::from(crate::ir::value::OBJECT_TAG) << 48) | (address - base())
+        super::object_value(address - base())
     }
 
     /// The compressed pointer to the cell at `address` in the region.
@@ -1573,9 +1593,7 @@ mod execution {
         // Objects are truthy unless they are [[IsHTMLDDA]].
         let object = [0, 0u64];
         let htmldda_object = [0, u64::from(HTMLDDA_FLAG)];
-        let object_tag = u64::from(value::OBJECT_TAG) << 48;
         // Strings are truthy unless they are empty, by their length.
-        let string_tag = 0xFFFA_u64 << 48;
         let empty_string = [0, 0, 0, 0u64];
         let string = [0, 0, 3, 0u64];
         for (argument, expected) in [
@@ -1591,10 +1609,10 @@ mod execution {
             (0.0f64.to_bits(), 0),
             ((-0.0f64).to_bits(), 0),
             (0x7FF8_0000_0000_0000, 0),
-            (object_tag | object.as_ptr() as u64, 10),
-            (object_tag | htmldda_object.as_ptr() as u64, 0),
-            (string_tag | string.as_ptr() as u64, 10),
-            (string_tag | empty_string.as_ptr() as u64, 0),
+            (object_value(object.as_ptr() as u64), 10),
+            (object_value(htmldda_object.as_ptr() as u64), 0),
+            (string_value(string.as_ptr() as u64), 10),
+            (string_value(empty_string.as_ptr() as u64), 0),
         ] {
             let (result, _) = run(&program, &[argument]);
             assert_eq!(result, returned(value::int32(expected)), "{argument:#x}");
@@ -1833,7 +1851,6 @@ mod execution {
         let lexical_environment = fake_heap::cell(&[0; 2]);
         let function_object = fake_heap::cell(&[0, u64::from(FUNCTION_FLAG)]);
         let plain_object = fake_heap::cell(&[0, 0]);
-        let object_tag = u64::from(value::OBJECT_TAG) << 48;
         let program = assemble(|_| {
             vec![
                 Instruction::GetLexicalEnvironment { dst: r(5) },
@@ -1846,8 +1863,8 @@ mod execution {
             ]
         });
         for (argument, expected) in [
-            (function_object.as_ptr() as u64 | object_tag, value::TRUE),
-            (plain_object.as_ptr() as u64 | object_tag, value::FALSE),
+            (object_value(function_object.as_ptr() as u64), value::TRUE),
+            (object_value(plain_object.as_ptr() as u64), value::FALSE),
             (value::int32(1), value::FALSE),
         ] {
             let (snapshot, compiled) = compile_program_with(&program, test_layout(), &[], |snapshot| {
@@ -1943,7 +1960,7 @@ mod execution {
             if (value >> 48) as u16 != value::OBJECT_TAG {
                 return None;
             }
-            let address = value & ((1 << 48) - 1);
+            let address = cell_address(value);
             let object = self.objects.iter().position(|(object, _, _)| *object == address)?;
             let shape = self.objects[object].1;
             let (_, offset) = self.caches[cache as usize]
@@ -2263,9 +2280,7 @@ mod execution {
             let mut objects = (0..3)
                 .map(|index| [compressed_shape(index), 0, storages[index].as_mut_ptr() as u64])
                 .collect::<Vec<_>>();
-            let object_value = |objects: &[[u64; 3]], index: usize| {
-                (u64::from(value::OBJECT_TAG) << 48) | objects[index].as_ptr() as u64
-            };
+            let object_value = |objects: &[[u64; 3]], index: usize| object_value(objects[index].as_ptr() as u64);
             let mut argument = || match random.below(4) {
                 3 => value::int32(1),
                 index => object_value(&objects, index),
@@ -2867,7 +2882,7 @@ mod property_access {
         }
 
         fn value(&self) -> u64 {
-            (u64::from(value::OBJECT_TAG) << 48) | self.cell.address()
+            object_value(self.cell.address())
         }
 
         fn shape_word(&mut self) -> *mut u64 {
@@ -2876,7 +2891,7 @@ mod property_access {
     }
 
     fn accessor() -> u64 {
-        u64::from(value::ACCESSOR_TAG) << 48
+        value::tagged(value::ACCESSOR_TAG)
     }
 
     fn run_with_caches(
@@ -3047,7 +3062,7 @@ mod property_access {
             }
 
             fn value(&self) -> u64 {
-                (u64::from(value::OBJECT_TAG) << 48) | self.address()
+                object_value(self.address())
             }
         }
 
@@ -3070,7 +3085,7 @@ mod property_access {
                 let array_prototype = FakeObject::new(&array_prototype_shape, EXTENSIBLE, &[], 0);
                 let array_shape = Cell::new([0, fake_heap::low_compressed(array_prototype.address()), 0]);
                 let push = Cell::new([0; 3]);
-                let methods = vec![(u64::from(value::OBJECT_TAG) << 48) | push.address()].into_boxed_slice();
+                let methods = vec![object_value(push.address())].into_boxed_slice();
                 array_prototype.0[2] = methods.as_ptr() as u64;
                 Self {
                     array_shape,
@@ -3342,7 +3357,7 @@ mod inlining {
     const FUNCTION_WORDS: [u64; 4] = [0xe000, 0xe100, 0x50, 0x51];
 
     fn boxed(function: &[u64]) -> u64 {
-        (u64::from(value::OBJECT_TAG) << 48) | function.as_ptr() as u64
+        object_value(function.as_ptr() as u64)
     }
 
     /// `return callee(10) + r6` with the callee in a0.
@@ -3562,7 +3577,7 @@ mod inlining {
 
     #[test]
     fn calls_of_other_functions_exit() {
-        let other = (u64::from(value::OBJECT_TAG) << 48) | 0x7777;
+        let other = object_value(0x7777);
         let (result, machine, compiled) = run_inlined(&caller(), &twice(), |_| other, |_| {}, |_| {});
         assert_eq!(result.status, RESUME);
         let state = machine.state.borrow();
@@ -3873,7 +3888,7 @@ mod direct_calls {
 
         #[cfg(target_arch = "x86_64")]
         fn function_value(&self) -> u64 {
-            (u64::from(value::OBJECT_TAG) << 48) | self.function.as_ptr() as u64
+            object_value(self.function.as_ptr() as u64)
         }
 
         fn target(&self, strict: bool, uses_this: bool) -> DirectCallTarget {
@@ -4279,8 +4294,8 @@ mod direct_calls {
 
         #[test]
         fn sloppy_callees_get_the_global_this_or_an_object() {
-            let global_this = (u64::from(value::OBJECT_TAG) << 48) | GLOBAL_THIS;
-            let object = (u64::from(value::OBJECT_TAG) << 48) | 0x7000;
+            let global_this = object_value(GLOBAL_THIS);
+            let object = object_value(0x7000);
             for (this_value, expected) in [
                 (value::UNDEFINED, Some(global_this)),
                 (value::NULL, Some(global_this)),
@@ -4365,7 +4380,7 @@ mod direct_calls {
             }
 
             fn value(&self) -> u64 {
-                (u64::from(value::OBJECT_TAG) << 48) | self.function.as_ptr() as u64
+                object_value(self.function.as_ptr() as u64)
             }
         }
 
@@ -4486,7 +4501,7 @@ mod direct_calls {
 
         #[test]
         fn dynamic_calls_bind_this_like_the_interpreter() {
-            let object = (u64::from(value::OBJECT_TAG) << 48) | 0x7000;
+            let object = object_value(0x7000);
             for (flags, this_value, expected) in [
                 (STRICT | USES_THIS, value::int32(3), Some(value::int32(3))),
                 (STRICT | USES_THIS, value::UNDEFINED, Some(value::UNDEFINED)),
@@ -4923,7 +4938,7 @@ mod direct_calls {
                     0x1_0001,
                 ]);
                 let table = vec![0, 0, native_entry, 0];
-                let native_value = (u64::from(value::OBJECT_TAG) << 48) | native.as_ptr() as u64;
+                let native_value = object_value(native.as_ptr() as u64);
                 let call_function = fake_heap::object_value(call_function_cell());
                 // `a0.call(a2, a1, 10)`: with Function.prototype.call in a0,
                 // the native function gets this = a1 and 10.
