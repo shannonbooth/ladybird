@@ -301,13 +301,12 @@ fn set_marker_runtime(snapshot: &mut Snapshot) {
     runtime.layout = fake_object_layout();
     // Fake objects have the capacity of their inline storage at byte 40,
     // their shape at word 6, their named properties at word 7 and inline
-    // storage from word 8 on; shapes their dictionary generation at byte 84.
+    // storage from word 8 on.
     runtime.offsets.object_shape = 48;
     runtime.offsets.object_named_properties = 56;
     runtime.object_allocation.inline_storage_offset = 64;
     runtime.object_allocation.plain_inline_storage_offset = 64;
     runtime.object_allocation.inline_capacity_offset = 40;
-    runtime.offsets.shape_dictionary_generation = 84;
     runtime.dynamic_calls.object_flag_is_ecmascript_function = FLAG_IS_ECMASCRIPT_FUNCTION;
     for opcode in [O::Increment, O::Decrement, O::PostfixIncrement, O::PostfixDecrement] {
         set(opcode, marker_record as *const () as u64);
@@ -1309,7 +1308,7 @@ fn fake_object_layout() -> RuntimeLayout {
         array_flags: 0,
         array_flag_length_not_writable: 1,
         array_flag_is_proxy_target: 2,
-        shape_prototype: 0,
+        shape_prototype: offset_of!(FakeShape, prototype) as u32,
         object_flag_is_typed_array: FLAG_IS_TYPED_ARRAY,
         object_flag_is_htmldda: HTMLDDA_FLAG,
         object_flag_is_platform_object: FLAG_IS_PLATFORM_OBJECT,
@@ -1318,7 +1317,7 @@ fn fake_object_layout() -> RuntimeLayout {
         object_flag_is_global_object: FLAG_IS_GLOBAL_OBJECT,
         object_flag_requires_slow_add_own_property: FLAG_REQUIRES_SLOW_ADD_OWN_PROPERTY,
         named_properties_capacity: -8,
-        shape_property_count: 80,
+        shape_property_count: offset_of!(FakeShape, property_count) as u32,
         typed_array_cached_data_offset: 32,
         typed_array_cached_data_offset_invalid: u64::MAX,
         typed_array_array_length: 40,
@@ -1915,7 +1914,7 @@ fn get_length() {
 // whether the shape is a dictionary (byte 9) and its dictionary generation
 // (bytes 12-15) in word 1, the shape at word 2, the indexed property count
 // at word 3, the prototype chain validity at word 4 (both compressed), and the keys and their
-// count at words 5 and 6. Shapes have their dictionary generation at byte 84.
+// count at words 5 and 6.
 
 /// A for-in key snapshot of `keys` for objects with `shape`.
 struct FakeKeySnapshot {
@@ -1924,13 +1923,13 @@ struct FakeKeySnapshot {
 }
 
 impl FakeKeySnapshot {
-    fn new(fast_path: u8, shape: &[u64], keys: &[u64]) -> Box<Self> {
+    fn new(fast_path: u8, shape: &FakeShape, keys: &[u64]) -> Box<Self> {
         let mut snapshot = Box::new(Self {
             words: vec![0; 8],
             keys: keys.to_vec(),
         });
         snapshot.words[1] = u64::from(fast_path);
-        snapshot.words[2] = compressed(shape);
+        snapshot.words[2] = u64::from(fake_heap::low_compressed(address(shape)));
         snapshot.words[5] = snapshot.keys.as_ptr() as u64;
         snapshot.words[6] = keys.len() as u64;
         snapshot
@@ -1994,9 +1993,9 @@ fn property_iterator_next_exits(receiver: u64, keys: u64, cursor: u64) -> bool {
 
 #[test]
 fn property_iterator_next_reads_key_snapshots() {
-    let shape = low_cell(&[0; 12]);
+    let shape = fake_heap::low_cell_of(FakeShape::default());
     let mut object = FakeArray::new(0, PACKED, 2, &[], 2);
-    object.object[6] = compressed(shape);
+    object.object[6] = u64::from(fake_heap::low_compressed(address(shape)));
     let keys = [value::int32(100), value::int32(101)];
     let named = FakeKeySnapshot::new(1, &shape, &keys);
     let empty = value::EMPTY;
@@ -2029,7 +2028,7 @@ fn property_iterator_next_reads_key_snapshots() {
     ));
 
     // Other shapes, cursors and receivers are slow, and exit until an exit was taken there.
-    let other_shape = low_cell(&[0; 12]);
+    let other_shape = fake_heap::low_cell_of(FakeShape::default());
     let other = FakeKeySnapshot::new(1, other_shape, &keys);
     assert!(!property_iterator_next_exits(
         object.value(),
@@ -2242,7 +2241,7 @@ struct FakeGlobals {
     realm: Vec<u64>,
     object: Vec<u64>,
     named_properties: Vec<u64>,
-    shape: &'static mut [u64],
+    shape: &'static mut FakeShape,
     environment: Box<FakeEnvironment>,
     executable: FakeExecutable,
     caches: Vec<u64>,
@@ -2258,14 +2257,16 @@ impl FakeGlobals {
                 value::tagged(value::ACCESSOR_TAG) | 0x1000,
                 value::int32(12),
             ],
-            shape: low_cell(&[0; 12]),
+            shape: fake_heap::low_cell_of(FakeShape {
+                dictionary_generation: 7,
+                ..FakeShape::default()
+            }),
             environment: FakeEnvironment::new(&[value::int32(20), value::EMPTY, value::int32(22)], None),
             executable: FakeExecutable::default(),
             caches: vec![0; 16],
         });
-        globals.object[6] = compressed(globals.shape);
+        globals.object[6] = u64::from(fake_heap::low_compressed(address(globals.shape)));
         globals.object[7] = globals.named_properties.as_ptr() as u64;
-        globals.shape[10] = 7 << 32;
         globals.environment.words[8] = 99;
         globals.realm[3] = globals.object.as_ptr() as u64;
         globals.realm[4] = globals.environment.address();
@@ -2280,7 +2281,7 @@ impl FakeGlobals {
         cache.fill(0);
         cache[0] = u64::from(offset) << 32;
         cache[1] = 7 | u64::from(writes) << 40;
-        cache[3] = if shape_matches { self.shape.as_ptr() as u64 } else { 1 };
+        cache[3] = if shape_matches { address(self.shape) } else { 1 };
         cache[6] = 99;
         if let Some(binding) = binding {
             cache[7] = u64::from(binding) | 1 << 32;
@@ -2349,9 +2350,9 @@ fn global_variables() {
     assert_eq!(globals.named_properties[0], value::int32(10));
     // A different dictionary generation misses like a different shape.
     globals.set_cache(true, 0, Some(2), true);
-    globals.shape[10] = 8 << 32;
+    globals.shape.dictionary_generation = 8;
     assert_eq!(globals.get(), value::int32(22));
-    globals.shape[10] = 7 << 32;
+    globals.shape.dictionary_generation = 7;
 
     // Global declarative environment bindings.
     globals.set_cache(false, 0, Some(0), true);
@@ -2475,7 +2476,7 @@ fn global_variables_the_snapshot_knows() {
 
     // Properties of the global object need its shape. (The code depends on
     // the global declarative environment getting no bindings.)
-    let shape = globals.shape.as_ptr() as u64;
+    let shape = address(globals.shape);
     let result = run_with_global_cache(&globals, &get, &[], property(shape, 2, value::int32(12)), 99);
     assert_eq!((result.status, result.value), (RETURNED, value::int32(12)));
     let result = run_with_global_cache(&globals, &get, &[], property(shape + 8, 2, value::int32(12)), 99);
@@ -2540,21 +2541,26 @@ fn instance_of_global_functions_walks_prototype_chains() {
     let (ordinary_methods, exotic_methods) = (vec![0u64], vec![0x1234u64]);
     let ordinary_class = vec![0, ordinary_methods.as_ptr() as u64];
     let exotic_class = vec![0, exotic_methods.as_ptr() as u64];
-    // Objects of the class whose shape has the compressed prototype (at
-    // `shape_prototype`, 0), with named properties.
+    // Objects of the class whose shape has the prototype, with named
+    // properties.
     struct Fake {
         object: &'static mut [u64],
-        shape: &'static mut [u64],
+        shape: &'static mut FakeShape,
         properties: Vec<u64>,
     }
     let fake = |class: &[u64], prototype: Option<&Fake>, properties: Vec<u64>| {
         let fake = Box::new(Fake {
             object: low_cell(&[0; 8]),
-            shape: low_cell(&[prototype.map_or(0, |prototype| compressed(prototype.object))]),
+            shape: fake_heap::low_cell_of(FakeShape {
+                prototype: prototype.map_or(0, |prototype| {
+                    fake_heap::low_compressed(prototype.object.as_ptr() as u64)
+                }),
+                ..FakeShape::default()
+            }),
             properties,
         });
         fake.object[0] = class.as_ptr() as u64;
-        fake.object[6] = compressed(fake.shape);
+        fake.object[6] = u64::from(fake_heap::low_compressed(address(fake.shape)));
         fake.object[7] = fake.properties.as_ptr() as u64;
         fake
     };
@@ -2569,10 +2575,7 @@ fn instance_of_global_functions_walks_prototype_chains() {
         None,
         vec![value::int32(1), object_value(prototype.object.as_ptr() as u64)],
     );
-    let (function_value, function_shape) = (
-        object_value(function.object.as_ptr() as u64),
-        function.shape.as_ptr() as u64,
-    );
+    let (function_value, function_shape) = (object_value(function.object.as_ptr() as u64), address(function.shape));
 
     let program = assemble(|_| {
         vec![
@@ -2928,7 +2931,7 @@ struct PrimitivePrototypes {
 struct FakeCachedObject {
     object: Vec<u64>,
     properties: Vec<u64>,
-    shape: &'static mut [u64],
+    shape: &'static mut FakeShape,
     entry: Vec<u64>,
     caches: Vec<u64>,
     /// Whether the snapshot says cache 1 is megamorphic, which compiles
@@ -2949,7 +2952,10 @@ impl FakeCachedObject {
                 .into_iter()
                 .chain(properties.iter().copied())
                 .collect(),
-            shape: low_cell(&[0; 12]),
+            shape: fake_heap::low_cell_of(FakeShape {
+                dictionary_generation: 5,
+                ..FakeShape::default()
+            }),
             entry: vec![0; 6],
             caches: vec![0; 2],
             megamorphic_in_snapshot: std::cell::Cell::new(false),
@@ -2958,9 +2964,8 @@ impl FakeCachedObject {
             keyed_store_cache: std::cell::Cell::new(0),
         });
         fake.object[5] = 2;
-        fake.object[6] = compressed(fake.shape);
+        fake.object[6] = u64::from(fake_heap::low_compressed(address(fake.shape)));
         fake.object[7] = fake.properties[1..].as_ptr() as u64;
-        fake.shape[10] = 5 << 32;
         fake.caches[1] = fake.entry.as_ptr() as u64 | 1;
         fake.set_entry(2, 1, true);
         fake
@@ -2971,7 +2976,7 @@ impl FakeCachedObject {
         self.entry.fill(0);
         self.entry[0] = u64::from(entry_type) | u64::from(offset) << 32;
         self.entry[1] = 5 | u64::from(writes_data_property) << 40;
-        self.entry[3] = self.shape.as_ptr() as u64;
+        self.entry[3] = address(self.shape);
     }
 
     fn value(&self) -> u64 {
@@ -2980,9 +2985,9 @@ impl FakeCachedObject {
 
     /// Makes the entry an `AddOwnProperty` one from the object's shape to
     /// `new_shape`, for property `offset`.
-    fn set_add_entry(&mut self, new_shape: &[u64], offset: u32) {
+    fn set_add_entry(&mut self, new_shape: &FakeShape, offset: u32) {
         self.set_entry(1, offset, false);
-        self.entry[2] = new_shape.as_ptr() as u64;
+        self.entry[2] = address(new_shape);
     }
 
     fn run(&self, instruction: Instruction<'static>, arguments: &[u64]) -> (JitResult, u64) {
@@ -3125,14 +3130,14 @@ fn get_by_id_through_property_caches() {
     assert_eq!(fake.get(fake.value()), MARKER);
     assert_eq!(fake.get_length(), MARKER);
     fake.set_entry(2, 0, false);
-    fake.shape[10] = 6 << 32;
+    fake.shape.dictionary_generation = 6;
     assert_eq!(fake.get(fake.value()), MARKER);
     fake.object[0] = 1;
     assert_eq!(fake.get(fake.value()), value::int32(42));
     // NB: GetLength probes the cache like GetById.
     assert_eq!(fake.get_length(), value::int32(42));
     fake.object[0] = 0;
-    fake.shape[10] = 5 << 32;
+    fake.shape.dictionary_generation = 5;
     assert_eq!(fake.get(value::int32(1)), MARKER);
 
     // Properties of a prototype, while its chain is valid.
@@ -3217,9 +3222,13 @@ fn run_direct_getter(
             prepare(snapshot);
             let mut entries = Vec::new();
             for (index, &(function, fields)) in getters.iter().enumerate() {
-                let shape = if index == 0 { &*fake.shape } else { low_cell(&[0; 12]) };
+                let shape = if index == 0 {
+                    &*fake.shape
+                } else {
+                    fake_heap::low_cell_of(FakeShape::default())
+                };
                 let function = CellId::from_address(function.as_ptr() as u64);
-                let mut entry = own(PropertyCacheEntryType::GetOwnProperty, shape.as_ptr() as u64, 1);
+                let mut entry = own(PropertyCacheEntryType::GetOwnProperty, address(shape), 1);
                 entry.holds_accessor = true;
                 entry.accessor_function = Some(AccessorFunctionSnapshot {
                     function,
@@ -3276,7 +3285,7 @@ fn direct_getters_check_the_receiver_even_when_the_lookup_is_megamorphic() {
     let get = |fake: &FakeCachedObject, kind| read_direct_getter(fake, &[(function, fields)], kind, None);
     // The cache has one recent entry, two tables of 16 entries each and a word of counters.
     let mut megamorphic = vec![0_u64; 8 * (1 + 2 * 16) + 1];
-    let (primary, _) = megamorphic_indices(fake.shape.as_ptr() as u64, 0);
+    let (primary, _) = megamorphic_indices(address(fake.shape), 0);
     let offset = 8 * (1 + primary);
     megamorphic[offset..offset + fake.entry.len()].copy_from_slice(&fake.entry);
     for (kind, fallback) in [
@@ -3317,7 +3326,7 @@ fn direct_getters_check_the_receiver_even_when_the_lookup_is_megamorphic() {
     megamorphic.fill(0);
     let prototype = FakeCachedObject::new(&[accessor_value]);
     let validity = [1u64];
-    let shape = fake.shape.as_ptr() as u64;
+    let shape = address(fake.shape);
     let layout = fake_object_layout();
     let mut storage = vec![0u64; (8 << 11) + 16];
     let alignment = storage.as_ptr().align_offset(128);
@@ -3818,7 +3827,7 @@ fn put_by_id_calls_native_setters_of_prototypes() {
     };
     let mut entry = own(
         PropertyCacheEntryType::ChangePropertyInPrototypeChain,
-        fake.shape.as_ptr() as u64,
+        address(fake.shape),
         0,
     );
     entry.prototype = Some(CellId::from_address(prototype.object.as_ptr() as u64));
@@ -3863,11 +3872,13 @@ fn put_by_id_calls_native_setters_of_prototypes() {
 #[test]
 fn put_by_id_adds_properties_through_property_caches() {
     let mut fake = FakeCachedObject::new(&[value::int32(10), value::int32(11), value::EMPTY]);
-    let old_shape = compressed(fake.shape);
-    // A shape with three properties, and dictionary generation 5.
-    let new_shape = low_cell(&[0; 12]);
-    new_shape[10] = 3 | 5 << 32;
-    let new_shape_word = compressed(new_shape);
+    let old_shape = u64::from(fake_heap::low_compressed(address(fake.shape)));
+    let new_shape = fake_heap::low_cell_of(FakeShape {
+        property_count: 3,
+        dictionary_generation: 5,
+        ..FakeShape::default()
+    });
+    let new_shape_word = u64::from(fake_heap::low_compressed(address(new_shape)));
     fake.set_add_entry(new_shape, 2);
     let add = |fake: &mut FakeCachedObject, flags: u16| {
         fake.object[1] = u64::from(flags);
@@ -3891,10 +3902,10 @@ fn put_by_id_adds_properties_through_property_caches() {
     // new shapes, and objects whose storage would have to grow.
     fake.entry[3] = 8;
     assert_eq!(add(&mut fake, FLAG_IS_EXTENSIBLE), 1);
-    fake.set_add_entry(&new_shape, 2);
+    fake.set_add_entry(new_shape, 2);
     fake.entry[1] = 6;
     assert_eq!(add(&mut fake, FLAG_IS_EXTENSIBLE), 1);
-    fake.set_add_entry(&new_shape, 2);
+    fake.set_add_entry(new_shape, 2);
     let mut validity = vec![0u64];
     fake.entry[5] = validity.as_ptr() as u64;
     assert_eq!(add(&mut fake, FLAG_IS_EXTENSIBLE), 1);
@@ -3904,19 +3915,19 @@ fn put_by_id_adds_properties_through_property_caches() {
     fake.entry[5] = 0;
     fake.entry[2] = 0;
     assert_eq!(add(&mut fake, FLAG_IS_EXTENSIBLE), 1);
-    fake.set_add_entry(&new_shape, 2);
+    fake.set_add_entry(new_shape, 2);
     fake.properties[0] = 2;
     assert_eq!(add(&mut fake, FLAG_IS_EXTENSIBLE), 1);
 
     // Objects with their properties in inline storage, which holds as many
     // as their size class has room for.
     fake.object[7] = fake.object[8..].as_ptr() as u64;
-    new_shape[10] = 2 | 5 << 32;
-    fake.set_add_entry(&new_shape, 1);
+    new_shape.property_count = 2;
+    fake.set_add_entry(new_shape, 1);
     assert_eq!(add(&mut fake, FLAG_IS_EXTENSIBLE), 0);
     assert_eq!(fake.object[9], value::TRUE);
-    new_shape[10] = 3 | 5 << 32;
-    fake.set_add_entry(&new_shape, 2);
+    new_shape.property_count = 3;
+    fake.set_add_entry(new_shape, 2);
     assert_eq!(add(&mut fake, FLAG_IS_EXTENSIBLE), 1);
     fake.object[5] = 3;
     assert_eq!(add(&mut fake, FLAG_IS_EXTENSIBLE), 0);
@@ -3938,7 +3949,7 @@ fn get_by_id_through_megamorphic_property_caches() {
     // Lookups compiled for caches that were megamorphic start in the tables.
     for megamorphic_in_snapshot in [false, true] {
         fake.megamorphic_in_snapshot.set(megamorphic_in_snapshot);
-        let shape = fake.shape.as_ptr() as u64;
+        let shape = address(fake.shape);
         let (primary_index, secondary_index) = megamorphic_indices(shape, 0);
         // The most recently used entry, then the primary and the secondary table.
         let mut data = vec![0u64; ENTRY_WORDS * (1 + 2 * 16)];
@@ -4777,7 +4788,7 @@ fn named_and_keyed_loads_through_the_vm_keyed_lookup_cache() {
     let start = storage.as_ptr().align_offset(128);
     let cache = &mut storage[start..];
     fake.keyed_lookup_cache.set(cache.as_ptr() as u64);
-    let shape = fake.shape.as_ptr() as u64;
+    let shape = address(fake.shape);
     let index = keyed_cache_index(shape, NAME);
     let (key, other_key) = (FakeKeyString::new(NAME), FakeKeyString::new(0x6001));
     let get = |fake: &FakeCachedObject, key: u64| {
@@ -4843,7 +4854,7 @@ fn put_by_value_through_the_vm_keyed_store_cache() {
     let start = storage.as_ptr().align_offset(128);
     let cache = &mut storage[start..];
     fake.keyed_store_cache.set(cache.as_ptr() as u64);
-    let shape = fake.shape.as_ptr() as u64;
+    let shape = address(fake.shape);
     let index = keyed_cache_index(shape, NAME);
     let (key, other_key) = (FakeKeyString::new(NAME), FakeKeyString::new(0x6001));
     // Returns how often the slow path ran.
@@ -4901,7 +4912,7 @@ fn get_by_value_through_megamorphic_property_caches() {
     // Lookups compiled for caches that were megamorphic start in the tables.
     for megamorphic_in_snapshot in [false, true] {
         fake.megamorphic_in_snapshot.set(megamorphic_in_snapshot);
-        let shape = fake.shape.as_ptr() as u64;
+        let shape = address(fake.shape);
         let key = string_value(0x5000);
         let other_key = string_value(0x6000);
         let (primary_index, secondary_index) = megamorphic_indices(shape, key);
@@ -4962,7 +4973,7 @@ fn get_by_id_of_missing_properties_through_property_caches() {
     }
     // Shapes with a prototype need a valid prototype chain.
     fake.object[0] = PLAIN_OBJECT_CLASS;
-    fake.shape[0] = 0x8000;
+    fake.shape.prototype = 0x8000;
     assert_eq!(fake.get(fake.value()), MARKER);
     let mut validity = vec![1u64];
     fake.entry[5] = validity.as_ptr() as u64;
@@ -5044,8 +5055,8 @@ fn get_by_id_of_numbers_and_booleans_through_property_caches() {
 fn get_by_id_of_strings_through_megamorphic_property_caches() {
     const ENTRY_WORDS: usize = 8;
     let mut string_prototype = FakeCachedObject::new(&[value::int32(6), value::int32(7)]);
+    let shape = address(string_prototype.shape);
     let address = string_prototype.object.as_ptr() as u64;
-    let shape = string_prototype.shape.as_ptr() as u64;
     // An entry in the primary table, which the lookup finds after the most
     // recently used entry missed.
     let mut data = vec![0u64; ENTRY_WORDS * (1 + 2 * 16)];
@@ -5079,7 +5090,7 @@ fn keyed_accesses_of_missing_and_added_properties_through_property_caches() {
     let mut fake = FakeCachedObject::new(&[value::int32(10), value::int32(11), value::EMPTY]);
     fake.object[0] = PLAIN_OBJECT_CLASS;
     fake.object[1] = u64::from(FLAG_IS_EXTENSIBLE);
-    let shape = fake.shape.as_ptr() as u64;
+    let shape = address(fake.shape);
     let key = string_value(0x5000);
     let other_key = string_value(0x6000);
     // A megamorphic cache whose most recently used entry is the one tested.
@@ -5137,22 +5148,28 @@ fn keyed_accesses_of_missing_and_added_properties_through_property_caches() {
     assert_eq!(fake.properties[2], value::NULL);
 
     // Additions, from the shape the entry adds a property to.
-    let new_shape = low_cell(&[0; 12]);
-    new_shape[10] = 3 | 5 << 32;
-    let new_shape_address = new_shape.as_ptr() as u64;
+    let new_shape = fake_heap::low_cell_of(FakeShape {
+        property_count: 3,
+        dictionary_generation: 5,
+        ..FakeShape::default()
+    });
+    let new_shape_address = address(new_shape);
     set_entry(&mut data, 1, 2, new_shape_address, shape);
     assert_eq!(put(&fake, other_key, value::TRUE), 1);
     assert_eq!(put(&fake, key, value::TRUE), 0);
-    assert_eq!(fake.object[6], compressed(new_shape));
+    assert_eq!(fake.object[6], u64::from(fake_heap::low_compressed(address(new_shape))));
     assert_eq!(fake.properties[3], value::TRUE);
     // Objects that already have the new shape take the slow path.
     assert_eq!(put(&fake, key, value::FALSE), 1);
     assert_eq!(fake.properties[3], value::TRUE);
     // So do objects that may not cache additions.
-    fake.object[6] = compressed(fake.shape);
+    fake.object[6] = u64::from(fake_heap::low_compressed(address(fake.shape)));
     fake.object[1] = u64::from(FLAG_IS_EXTENSIBLE | FLAG_HAS_MAGICAL_LENGTH);
     assert_eq!(put(&fake, key, value::FALSE), 1);
-    assert_eq!(fake.object[6], compressed(fake.shape));
+    assert_eq!(
+        fake.object[6],
+        u64::from(fake_heap::low_compressed(address(fake.shape)))
+    );
     std::hint::black_box(&data);
 }
 

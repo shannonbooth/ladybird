@@ -48,6 +48,11 @@ fn string_value(address: u64) -> u64 {
     value::tagged(value::STRING_TAG) | address
 }
 
+/// The id of the cell that `fake` is.
+fn cell_id<T: Copy>(fake: &T) -> crate::snapshot::CellId {
+    crate::snapshot::CellId::from_address(address(fake))
+}
+
 /// The address of the cell that `value` holds.
 fn cell_address(value: u64) -> u64 {
     value & ((1 << 48) - 1)
@@ -71,7 +76,7 @@ fn offsets() -> RuntimeOffsets {
         vm_interpreter_stack_top: offset_of!(FakeVm, interpreter_stack_top) as u32,
         vm_interpreter_stack_limit: offset_of!(FakeVm, interpreter_stack_limit) as u32,
         object_named_properties: 16,
-        shape_dictionary_generation: 0,
+        shape_dictionary_generation: offset_of!(FakeShape, dictionary_generation) as u32,
         prototype_chain_validity_valid: 0,
         accessor_getter: 8,
         accessor_setter: 16,
@@ -219,6 +224,16 @@ impl DerefMut for FakeFrame {
         // SAFETY: The words start with a header, whose fields take any bits.
         unsafe { &mut *self.0.as_mut_ptr().cast() }
     }
+}
+
+/// A fake `Shape`, whose realm and prototype are compressed pointers.
+#[derive(Clone, Copy, Default)]
+#[repr(C)]
+struct FakeShape {
+    realm: u32,
+    prototype: u32,
+    property_count: u32,
+    dictionary_generation: u32,
 }
 
 /// A fake `Executable`.
@@ -1086,6 +1101,17 @@ pub(super) mod fake_heap {
             unsafe { core::slice::from_raw_parts_mut(core::ptr::with_exposed_provenance_mut(address), words.len()) };
         cell.copy_from_slice(words);
         cell
+    }
+
+    /// A low fake cell that holds `value`.
+    pub fn low_cell_of<T>(value: T) -> &'static mut T {
+        const { assert!(align_of::<T>() <= 16) };
+        let address = low_cell(&vec![0; size_of::<T>().div_ceil(8)]).as_mut_ptr().cast::<T>();
+        // SAFETY: The cell is large and aligned enough, and nothing else uses it.
+        unsafe {
+            address.write(value);
+            &mut *address
+        }
     }
 
     /// The compressed pointer to the low fake cell at `address`.
@@ -2317,7 +2343,7 @@ mod execution {
             number_of_arguments: 2,
         };
         // Three shapes; the caches know the first two.
-        let shapes = [0; 3].map(|_| fake_heap::low_cell(&[0]).as_ptr() as u64);
+        let shapes = [0; 3].map(|_| address(fake_heap::low_cell_of(FakeShape::default())));
         let shape = |index: usize| shapes[index];
         let compressed_shape = |index: usize| u64::from(fake_heap::low_compressed(shape(index)));
         let cache_entries = [
@@ -2912,8 +2938,8 @@ fn missing_slow_paths_fail_compilation_cleanly() {
 }
 
 /// Property access against fake objects: `[shape, flags, named property
-/// storage]`, shapes `[dictionary generation]` and validity cells `[valid]`,
-/// all in a heap region starting at address 0.
+/// storage]`, fake shapes and validity cells `[valid]`, all in a heap region
+/// starting at address 0.
 #[cfg(target_arch = "x86_64")]
 mod property_access {
     use super::*;
@@ -2929,8 +2955,16 @@ mod property_access {
     use crate::snapshot::PropertyCacheEntryType::GetOwnProperty;
     use crate::snapshot::PropertyCacheEntryType::GetPropertyInPrototypeChain;
 
-    /// A fake cell, in the low fake heap so that objects can have it as
-    /// their compressed shape.
+    /// A shape with `dictionary_generation`, in the low fake heap so that
+    /// objects can have it as their compressed shape.
+    fn new_shape(dictionary_generation: u32) -> &'static FakeShape {
+        fake_heap::low_cell_of(FakeShape {
+            dictionary_generation,
+            ..FakeShape::default()
+        })
+    }
+
+    /// A fake cell in the low fake heap.
     struct Cell(&'static mut [u64]);
 
     impl Cell {
@@ -2953,10 +2987,10 @@ mod property_access {
     }
 
     impl Object {
-        fn new(shape: &Cell, values: &[u64]) -> Self {
+        fn new(shape: &FakeShape, values: &[u64]) -> Self {
             let storage = values.to_vec().into_boxed_slice();
             let cell = Cell::new([
-                u64::from(fake_heap::low_compressed(shape.address())),
+                u64::from(fake_heap::low_compressed(address(shape))),
                 0,
                 storage.as_ptr() as u64,
             ]);
@@ -3016,15 +3050,15 @@ mod property_access {
         });
         // The entry records generation 0, but the shape is not a dictionary,
         // so its generation word is never checked.
-        let shape = Cell::new([5, 0, 0]);
-        let other_shape = Cell::new([0; 3]);
-        let caches = || vec![cache(vec![own(GetOwnProperty, shape.address(), 1)])];
+        let shape = new_shape(5);
+        let other_shape = new_shape(0);
+        let caches = || vec![cache(vec![own(GetOwnProperty, address(shape), 1)])];
         let get_pc = program.offsets[2];
 
         let hit = Object::new(&shape, &[0, value::int32(5)]);
         let (result, _, compiled) = run_with_caches(&program, caches(), hit.value(), None);
         assert_eq!(result, returned(value::int32(15)));
-        assert!(compiled.artifact().embedded_cells().eq([shape.id()]));
+        assert!(compiled.artifact().embedded_cells().eq([cell_id(shape)]));
 
         let miss = Object::new(&other_shape, &[0, value::int32(5)]);
         let (result, machine, compiled) = run_with_caches(&program, caches(), miss.value(), None);
@@ -3047,11 +3081,11 @@ mod property_access {
     #[test]
     fn polymorphic_gets_dispatch_on_the_shape() {
         let program = assemble(|_| vec![get_by_id(r(5), a(0), 0), Instruction::Return { value: r(5) }]);
-        let shapes = [Cell::new([0; 3]), Cell::new([0; 3]), Cell::new([0; 3])];
+        let shapes = [new_shape(0), new_shape(0), new_shape(0)];
         let caches = || {
             vec![cache(vec![
-                own(GetOwnProperty, shapes[0].address(), 0),
-                own(GetOwnProperty, shapes[1].address(), 2),
+                own(GetOwnProperty, address(shapes[0]), 0),
+                own(GetOwnProperty, address(shapes[1]), 2),
             ])]
         };
         let first = Object::new(&shapes[0], &[value::int32(1), 0, 0]);
@@ -3073,11 +3107,11 @@ mod property_access {
     #[test]
     fn prototype_chain_gets_and_dictionary_shapes() {
         let program = assemble(|_| vec![get_by_id(r(5), a(0), 0), Instruction::Return { value: r(5) }]);
-        let receiver_shape = Cell::new([7, 0, 0]);
-        let holder_shape = Cell::new([0; 3]);
+        let receiver_shape = new_shape(7);
+        let holder_shape = new_shape(0);
         let holder = Object::new(&holder_shape, &[0, value::int32(42)]);
         let validity = Cell::new([1, 0, 0]);
-        let mut entry = own(GetPropertyInPrototypeChain, receiver_shape.address(), 1);
+        let mut entry = own(GetPropertyInPrototypeChain, address(receiver_shape), 1);
         entry.prototype = Some(holder.cell.id());
         entry.prototype_chain_validity = Some(validity.id());
         entry.shape_dictionary_generation = 7;
@@ -3089,9 +3123,9 @@ mod property_access {
         assert_eq!(compiled.artifact().embedded_cells().len(), 3);
 
         // A changed dictionary generation means the shape changed in place.
-        let changed_receiver_shape = Cell::new([8, 0, 0]);
+        let changed_receiver_shape = new_shape(8);
         let mut changed_entry = entry;
-        changed_entry.shape = Some(changed_receiver_shape.id());
+        changed_entry.shape = Some(cell_id(changed_receiver_shape));
         let changed = Object::new(&changed_receiver_shape, &[]);
         let (result, machine, compiled) =
             run_with_caches(&program, vec![cache(vec![changed_entry])], changed.value(), None);
@@ -3106,8 +3140,7 @@ mod property_access {
 
     /// `Array.prototype.push` against fake arrays: `[shape, flags, named
     /// property storage, elements, storage kind (byte 0) and size (bytes
-    /// 4-7), array flags (length not writable: 1, proxy target: 2)]`, with
-    /// shapes `[dictionary generation, compressed prototype]`.
+    /// 4-7), array flags (length not writable: 1, proxy target: 2)]`.
     mod array_push {
         use super::*;
         use crate::snapshot::Intrinsic;
@@ -3128,9 +3161,9 @@ mod property_access {
         struct FakeObject(&'static mut [u64]);
 
         impl FakeObject {
-            fn new(shape: &Cell, flags: u64, elements: &[u64], size: u32) -> Self {
+            fn new(shape: &FakeShape, flags: u64, elements: &[u64], size: u32) -> Self {
                 Self(fake_heap::low_cell(&[
-                    u64::from(fake_heap::low_compressed(shape.address())),
+                    u64::from(fake_heap::low_compressed(address(shape))),
                     flags,
                     0,
                     elements.as_ptr() as u64,
@@ -3149,24 +3182,28 @@ mod property_access {
         }
 
         struct World {
-            array_shape: Cell,
+            array_shape: &'static FakeShape,
             array_prototype: FakeObject,
             object_prototype: FakeObject,
             validity: Cell,
             push: Cell,
             /// `%Array.prototype%`'s named properties: `push`.
             _methods: Box<[u64]>,
-            _shapes: [Cell; 2],
+        }
+
+        /// A shape of objects with `prototype`.
+        fn shape_with_prototype(prototype: &FakeObject) -> &'static FakeShape {
+            fake_heap::low_cell_of(FakeShape {
+                prototype: fake_heap::low_compressed(prototype.address()),
+                ..FakeShape::default()
+            })
         }
 
         impl World {
             fn new() -> Self {
-                let object_prototype_shape = Cell::new([0, 0, 0]);
-                let object_prototype = FakeObject::new(&object_prototype_shape, EXTENSIBLE, &[], 0);
-                let array_prototype_shape =
-                    Cell::new([0, u64::from(fake_heap::low_compressed(object_prototype.address())), 0]);
-                let array_prototype = FakeObject::new(&array_prototype_shape, EXTENSIBLE, &[], 0);
-                let array_shape = Cell::new([0, u64::from(fake_heap::low_compressed(array_prototype.address())), 0]);
+                let object_prototype = FakeObject::new(new_shape(0), EXTENSIBLE, &[], 0);
+                let array_prototype = FakeObject::new(shape_with_prototype(&object_prototype), EXTENSIBLE, &[], 0);
+                let array_shape = shape_with_prototype(&array_prototype);
                 let push = Cell::new([0; 3]);
                 let methods = vec![object_value(push.address())].into_boxed_slice();
                 array_prototype.0[2] = methods.as_ptr() as u64;
@@ -3177,7 +3214,6 @@ mod property_access {
                     validity: Cell::new([1, 0, 0]),
                     push,
                     _methods: methods,
-                    _shapes: [object_prototype_shape, array_prototype_shape],
                 }
             }
 
@@ -3198,7 +3234,7 @@ mod property_access {
                         Instruction::Return { value: r(5) },
                     ]
                 });
-                let mut entry = own(GetPropertyInPrototypeChain, self.array_shape.address(), 0);
+                let mut entry = own(GetPropertyInPrototypeChain, address(self.array_shape), 0);
                 entry.prototype = Some(CellId::from_address(self.array_prototype.address()));
                 entry.prototype_chain_validity = Some(self.validity.id());
                 entry.prototype_property = Some(self.push.id());
@@ -3222,7 +3258,7 @@ mod property_access {
                         array_flags: 40,
                         array_flag_length_not_writable: 1,
                         array_flag_is_proxy_target: 2,
-                        shape_prototype: 8,
+                        shape_prototype: offset_of!(FakeShape, prototype) as u32,
                         ..runtime.layout
                     };
                 });
@@ -3241,7 +3277,7 @@ mod property_access {
         }
 
         fn array(world: &World, buffer: &[u64], size: u32) -> FakeObject {
-            FakeObject::new(&world.array_shape, EXTENSIBLE | MAGICAL_LENGTH, &buffer[1..], size)
+            FakeObject::new(world.array_shape, EXTENSIBLE | MAGICAL_LENGTH, &buffer[1..], size)
         }
 
         #[test]
@@ -3320,12 +3356,12 @@ mod property_access {
                 Instruction::Return { value: l(0) },
             ]
         });
-        let shape = Cell::new([0; 3]);
-        let other_shape = Cell::new([0; 3]);
+        let shape = new_shape(0);
+        let other_shape = new_shape(0);
         let caches = || {
             vec![
-                cache(vec![own(ChangeOwnProperty, shape.address(), 1)]),
-                cache(vec![own(GetOwnProperty, shape.address(), 1)]),
+                cache(vec![own(ChangeOwnProperty, address(shape), 1)]),
+                cache(vec![own(GetOwnProperty, address(shape), 1)]),
             ]
         };
 
@@ -3341,7 +3377,7 @@ mod property_access {
             &program,
             caches(),
             object.value(),
-            Some((shape_word, u64::from(fake_heap::low_compressed(other_shape.address())))),
+            Some((shape_word, u64::from(fake_heap::low_compressed(address(other_shape))))),
         );
         assert_eq!(result.status, RESUME);
         assert_eq!(exit_kinds_taken(&machine, &compiled), [ExitKind::BadShape]);
@@ -3353,8 +3389,8 @@ mod property_access {
     #[test]
     fn stores_exit_on_accessors_and_unknown_shapes() {
         let program = assemble(|_| vec![put_by_id(a(0), c(1), 0), Instruction::End { value: a(0) }]);
-        let shape = Cell::new([0; 3]);
-        let caches = || vec![cache(vec![own(ChangeOwnProperty, shape.address(), 0)])];
+        let shape = new_shape(0);
+        let caches = || vec![cache(vec![own(ChangeOwnProperty, address(shape), 0)])];
         let object = Object::new(&shape, &[accessor()]);
         let (result, machine, compiled) = run_with_caches(&program, caches(), object.value(), None);
         assert_eq!(result.status, RESUME);
@@ -4411,7 +4447,7 @@ mod direct_calls {
         struct DynamicCallee {
             callee: Callee,
             function: &'static mut [u64],
-            shape: &'static mut [u64],
+            shape: &'static mut FakeShape,
             /// The realm of the shape, a cell in the region.
             realm: u64,
             shared_data: &'static mut [u64],
@@ -4433,7 +4469,10 @@ mod direct_calls {
                 let callee = Callee::new();
                 callee.executable.registers_and_locals_and_constants_count = 9;
                 let realm = fake_heap::cell(&[0]).as_ptr() as u64;
-                let shape = fake_heap::cell(&[u64::from(fake_heap::compressed(realm))]);
+                let shape = fake_heap::cell_of(FakeShape {
+                    realm: fake_heap::compressed(realm),
+                    ..FakeShape::default()
+                });
                 let shared_data = fake_heap::cell(&[
                     u64::from(fake_heap::compressed(address(callee.executable))),
                     formal_parameter_count | flags,
@@ -4442,7 +4481,7 @@ mod direct_calls {
                     FUNCTION_WORDS[3],
                 ]);
                 let mut function = vec![
-                    u64::from(fake_heap::compressed(shape.as_ptr() as u64)),
+                    u64::from(fake_heap::compressed(address(shape))),
                     // NB: The top byte holds the function's flags.
                     u64::from(ECMASCRIPT_FUNCTION_FLAG) | 8 << 56,
                     u64::from(fake_heap::compressed(shared_data.as_ptr() as u64)),
@@ -4487,7 +4526,7 @@ mod direct_calls {
                     FakeExecutable,
                     registers_and_locals_and_constants_count
                 ) as u32,
-                shape_realm: 0,
+                shape_realm: offset_of!(FakeShape, realm) as u32,
                 ..crate::snapshot::DynamicCallLayout::default()
             };
             callee.callee.use_entry_table(runtime);
@@ -5003,10 +5042,13 @@ mod direct_calls {
             for (through_call, raw_native_result, native_entry) in cases {
                 let mut callee = DynamicCallee::new(0, 0);
                 let realm = fake_heap::cell(&[0]).as_ptr() as u64;
-                let shape = fake_heap::cell(&[u64::from(fake_heap::compressed(realm))]);
+                let shape = fake_heap::cell_of(FakeShape {
+                    realm: fake_heap::compressed(realm),
+                    ..FakeShape::default()
+                });
                 // Native function index 1, with a bit above the table's index mask that the call stub drops.
                 let native = fake_heap::cell(&[
-                    u64::from(fake_heap::compressed(shape.as_ptr() as u64)),
+                    u64::from(fake_heap::compressed(address(shape))),
                     u64::from(RAW_NATIVE_FLAG),
                     0x1_0001,
                 ]);
