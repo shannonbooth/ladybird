@@ -1390,8 +1390,8 @@ fn lowerings_layout() -> RuntimeLayout {
         cell_block_mask: u64::MAX,
         block_class_offset: offset_of!(FakeObject, class) as u32,
         block_class_tail_tag: 1,
-        class_cell_size: 0,
-        class_object_methods: 8,
+        class_cell_size: offset_of!(FakeClass, cell_size) as u32,
+        class_object_methods: offset_of!(FakeClass, object_methods) as u32,
         object_methods_get_prototype_of: 0,
         object_methods_is_cacheable_for_property_absence: 0,
         // NB: Tests that look in the VM's keyed lookup cache set its entries.
@@ -2060,6 +2060,14 @@ fn property_iterator_next_reads_key_snapshots() {
     );
 }
 
+/// A fake cell class, which points to the object methods of its objects.
+#[derive(Clone, Copy, Default)]
+#[repr(C)]
+struct FakeClass {
+    cell_size: u64,
+    object_methods: u64,
+}
+
 /// A fake `DeclarativeEnvironment`, whose outer environment is a compressed pointer.
 #[derive(Clone, Copy, Default)]
 #[repr(C)]
@@ -2513,10 +2521,13 @@ fn instance_of_global_functions_walks_prototype_chains() {
     use crate::snapshot::OrdinaryHasInstanceSnapshot;
     const EXITED: u64 = crate::code::JitStatus::Resume as u64;
     // Classes of objects with the ordinary [[GetPrototypeOf]] and with
-    // another one (see `class_object_methods`).
+    // another one.
     let (ordinary_methods, exotic_methods) = (vec![0u64], vec![0x1234u64]);
-    let ordinary_class = vec![0, ordinary_methods.as_ptr() as u64];
-    let exotic_class = vec![0, exotic_methods.as_ptr() as u64];
+    let class = |methods: &[u64]| FakeClass {
+        cell_size: 0,
+        object_methods: methods.as_ptr() as u64,
+    };
+    let (ordinary_class, exotic_class) = (class(&ordinary_methods), class(&exotic_methods));
     // Objects of the class whose shape has the prototype, with named
     // properties.
     struct Fake {
@@ -2524,7 +2535,7 @@ fn instance_of_global_functions_walks_prototype_chains() {
         shape: &'static mut FakeShape,
         properties: Vec<u64>,
     }
-    let fake = |class: &[u64], prototype: Option<&Fake>, properties: Vec<u64>| {
+    let fake = |class: &FakeClass, prototype: Option<&Fake>, properties: Vec<u64>| {
         let fake = Box::new(Fake {
             object: fake_heap::low_cell_of(FakeObject::default()),
             shape: fake_heap::low_cell_of(FakeShape {
@@ -2533,7 +2544,7 @@ fn instance_of_global_functions_walks_prototype_chains() {
             }),
             properties,
         });
-        fake.object.class = class.as_ptr() as u64;
+        fake.object.class = address(class);
         fake.object.shape = fake_heap::low_compressed(address(fake.shape));
         fake.object.named_properties = fake.properties.as_ptr() as u64;
         fake
