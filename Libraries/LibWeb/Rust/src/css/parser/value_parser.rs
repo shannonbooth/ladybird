@@ -6859,8 +6859,8 @@ pub(crate) fn parse_standalone_property_value(
     }
 }
 
-/// Parses an attribute value as one value of the primitive CSS value type `value_type`, as C++'s parse_css_type() does
-/// with the parsing params of a document, which is in quirks mode or not.
+/// Parses an attribute value as one value of the primitive CSS value type `value_type`, in a document that is in quirks
+/// mode or not.
 pub(crate) fn parse_attribute_as_css_type(
     in_quirks_mode: bool,
     value_type: u8,
@@ -6875,7 +6875,7 @@ pub(crate) fn parse_attribute_as_css_type(
         random_function_index: Some(&random_function_index),
         ..ParseContext::default()
     };
-    // NB: C++ accepts any value of the type that a float can hold.
+    // NB: This is the range of a single precision float.
     parse_entire_css_primitive_from_source(
         &context,
         value_type,
@@ -6885,8 +6885,8 @@ pub(crate) fn parse_attribute_as_css_type(
     )
 }
 
-/// Parses an attribute value as one value of the primitive CSS value type `value_type`, as C++'s parse_css_type() does
-/// with the parsing params of an SVG presentation attribute, which name no document.
+/// Parses an attribute value as one value of the primitive CSS value type `value_type`, as an SVG presentation attribute
+/// is parsed.
 pub(crate) fn parse_svg_presentation_attribute_as_css_type(value_type: u8, source: &[u16]) -> Option<StyleValueArc> {
     if source.is_empty() {
         return None;
@@ -6897,7 +6897,7 @@ pub(crate) fn parse_svg_presentation_attribute_as_css_type(value_type: u8, sourc
         random_function_index: Some(&random_function_index),
         ..ParseContext::default()
     };
-    // NB: C++ accepts any value of the type that a float can hold.
+    // NB: This is the range of a single precision float.
     parse_entire_css_primitive_from_source(
         &context,
         value_type,

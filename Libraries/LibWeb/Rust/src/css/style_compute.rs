@@ -304,7 +304,7 @@ pub(crate) fn length_unit_is_font_or_container_relative(unit: u8) -> bool {
     )
 }
 
-pub(crate) fn length_unit_is_container_relative(unit: u8) -> bool {
+pub fn length_unit_is_container_relative(unit: u8) -> bool {
     matches!(
         length_unit_kinds().get(unit as usize),
         Some(LengthUnitKind::ContainerRelative { .. })
