@@ -5141,7 +5141,15 @@ mod direct_calls {
                     native_function_index: 0x1_0001,
                     ..FakeNativeFunction::default()
                 });
-                let table = vec![0, 0, native_entry, 0];
+                #[derive(Clone, Copy, Default)]
+                #[repr(C, align(16))]
+                struct NativeFunctionTableEntry {
+                    function: u64,
+                }
+                let table = [
+                    NativeFunctionTableEntry::default(),
+                    NativeFunctionTableEntry { function: native_entry },
+                ];
                 let native_value = object_value(address(native));
                 let call_function = fake_heap::object_value(call_function_cell());
                 // `a0.call(a2, a1, 10)`: with Function.prototype.call in a0,
@@ -5160,8 +5168,8 @@ mod direct_calls {
                     layout.raw_native_function_index = offset_of!(FakeNativeFunction, native_function_index) as u32;
                     layout.vm_native_function_table = offset_of!(FakeVm, native_function_table) as u32;
                     layout.native_function_table_index_mask = 0xFFFF;
-                    layout.native_function_table_entry_size = 16;
-                    layout.native_function_table_entry_function = 0;
+                    layout.native_function_table_entry_size = size_of::<NativeFunctionTableEntry>() as u32;
+                    layout.native_function_table_entry_function = offset_of!(NativeFunctionTableEntry, function) as u32;
                     install_call_stub(&mut snapshot.runtime);
                     snapshot.executables[0].feedback.call = snapshot.add(&[CallFeedbackSnapshot {
                         target: Some(CellId::from_address(call_function_cell())),
