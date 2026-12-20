@@ -153,6 +153,8 @@ pub enum BranchCondition {
     /// The input is the `Repr::Pointer` of an object: is it a Proxy exotic
     /// object?
     ProxyObject,
+    /// The input is the `Repr::Pointer` of an object: is it a generator?
+    GeneratorObject,
     /// The input is the `Repr::Pointer` of an object: is it an array whose
     /// prototype is the realm's `%Array.prototype%`, and do that and
     /// `%Object.prototype%` have no indexed properties and nothing that may
@@ -1109,6 +1111,10 @@ define_ops! {
         /// instruction like a `Generic` node's. Its outputs that live in frame
         /// memory (see `builder::is_ssa_slow_path_output()`) are stored there,
         /// and it has no value if the first one does.
+        ///
+        /// With `steps_generator`, the iterator of the `IteratorNextUnpack` is a
+        /// generator with the builtin `next` method, which the generator step
+        /// stub steps in place of the slow path.
         CallSlowPath {
             opcode: OpCode,
             /// The instruction's executable (an index into `Snapshot::executables`)
@@ -1116,6 +1122,7 @@ define_ops! {
             executable: u32,
             pc: u32,
             saves_registers: bool,
+            steps_generator: bool,
         },
         // Numbers and strings.
         /// The `Repr::Int32` of the tagged input 0, which must be an int32: a

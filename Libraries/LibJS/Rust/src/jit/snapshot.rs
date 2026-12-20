@@ -1391,6 +1391,7 @@ impl SnapshotBuilder<'_> {
             call,
             keyed,
             bound_arguments: self.snapshot.add(&self.bound_arguments),
+            stepped_generator: feedback.stepped_generator.get(),
         };
         self.bound_arguments.clear();
 
@@ -1873,6 +1874,7 @@ pub(super) fn capture_snapshot<'d>(
     builder.cell(realm.array_prototype());
     builder.cell(realm.object_prototype());
     runtime.array_iterator_next = builder.optional_cell(array_iterator_next(vm, realm));
+    runtime.generator_next = Some(builder.cell(realm.generator_prototype_next_function()));
     runtime.array_iterator_return_watchpoint_set = builder.optional_cell(
         realm
             .array_iterator_return_watchpoint_set

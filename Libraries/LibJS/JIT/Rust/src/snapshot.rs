@@ -500,6 +500,8 @@ pub struct FeedbackSnapshot {
     /// The bound arguments of the bound functions that call sites forwarded
     /// to, as NaN-boxed values (see `ForwardedCallSnapshot::bound_arguments_start`).
     pub bound_arguments: List<u64>,
+    /// Whether the runtime stepped a generator for an iteration of the code.
+    pub stepped_generator: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -1359,6 +1361,7 @@ pub struct RuntimeInfo {
     /// `codegen::generate_construct_stub()`), or 0 if JIT code makes
     /// constructs through `jit_call`.
     pub construct_stub: u64,
+    pub generator_steps: GeneratorStepLayout,
     /// `i64 asm_helper_handle_raw_native_exception(VM*, u64 exception)`: unwinds
     /// the frame of a raw native function that threw, and returns a slow
     /// path control word for the exception.
@@ -1415,6 +1418,9 @@ pub struct RuntimeInfo {
     /// compiled code, if `%ArrayIteratorPrototype%` holds it. Code that
     /// embeds it must list it in `CompiledCode::embedded_cells`.
     pub array_iterator_next: Option<CellId>,
+    /// The builtin `next` method of the generators of that realm, for code that
+    /// embeds it like `array_iterator_next`.
+    pub generator_next: Option<CellId>,
     /// The watchpoint set of the realm of the compiled code that stays valid
     /// while its array iterators have no `return` method, if it was valid.
     /// Code that depends on it must list it in
@@ -1470,6 +1476,52 @@ pub enum RawNativeResult {
     /// The function takes a pointer to the two words, which it fills in, and then the VM, by the C calling convention
     /// of the host.
     Memory,
+}
+
+/// What the generator step stub (see `codegen::generate_generator_step_stub()`)
+/// needs, or the default without a stub.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct GeneratorStepLayout {
+    /// The exact class of generators.
+    pub generator_object_class: u64,
+    /// The pointer to the `ExecutionContext` of a `GeneratorObject`, null once
+    /// it completed.
+    pub generator_object_execution_context: u32,
+    /// `GeneratorObject::generator_state` (u8), and its values. The states
+    /// up to `state_suspended_yield` are those of suspended generators.
+    pub generator_object_state: u32,
+    pub state_suspended_yield: u8,
+    pub state_executing: u8,
+    /// `VmHead::debugger`, not null while one is attached.
+    pub vm_debugger: u32,
+    /// `VmHead::execution_context_stack_entries`, `_length` and `_capacity`
+    /// (u64 each), and the fields of an `ExecutionContextStackEntry`, which
+    /// is three words.
+    pub vm_execution_context_stack_entries: u32,
+    pub vm_execution_context_stack_length: u32,
+    pub vm_execution_context_stack_capacity: u32,
+    pub stack_entry_execution_context: u32,
+    pub stack_entry_previous_running_execution_context: u32,
+    pub stack_entry_previous_realm: u32,
+    /// Where the JIT entry table keeps the `JitCode` of each slot, as a byte
+    /// offset from its entries.
+    pub jit_entry_table_code: u32,
+    /// `JitCode::first_osr_entry`: points to pairs of a pc (u32, in a u64) and
+    /// the address to enter the code at there. The last has the pc
+    /// `DynamicCallLayout::no_yield_continuation`.
+    pub jit_code_first_osr_entry: u32,
+    /// What the accumulator of a frame resumed with a normal completion holds.
+    pub normal_completion: u64,
+    pub iterator_next_unpack_length: u32,
+    /// `i64 libjs_jit_step_generator(VM*, u32 pc, IteratorNextUnpackValues*)`:
+    /// steps a generator the stub cannot resume.
+    pub step_generator: u64,
+    /// `i64 libjs_jit_finish_generator_step(VM*, u32 pc,
+    /// IteratorNextUnpackValues*, u64 value, u64 status)`: finishes the step of
+    /// a generator whose code did not yield a value.
+    pub finish_generator_step: u64,
+    /// The address of the stub, or 0 if every step goes through the runtime.
+    pub stub: u64,
 }
 
 /// What generic calls need to call any ECMAScript function the way the

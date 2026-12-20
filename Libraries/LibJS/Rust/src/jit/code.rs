@@ -8,6 +8,7 @@
 
 use core::cell::{Cell, OnceCell, RefCell};
 use core::ffi::c_void;
+use core::mem::offset_of;
 use core::ops::ControlFlow;
 use std::collections::HashMap;
 
@@ -190,8 +191,10 @@ pub struct JitCode {
     interpreted_frame_count_to_forget_at: Cell<usize>,
     memory: ExecutableMemory,
     entry: JitEntry,
-    /// See osr_entry(). In pc order.
-    osr_entries: Box<[(u32, JitEntry)]>,
+    /// See osr_entry(). In pc order, with one without an entry at the end.
+    osr_entries: Box<[OsrEntry]>,
+    /// The start of `osr_entries`, for the generator step stub.
+    first_osr_entry: *const OsrEntry,
     /// The tables of the code that the runtime reads once the code is installed, which have `layout`.
     tables: DataMemory,
     layout: Layout,
@@ -255,6 +258,13 @@ struct MaterializedObject {
     object: Gc<Object>,
 }
 
+/// Where frames at `pc` enter the code (see `JitCode::osr_entry()`).
+#[repr(C)]
+pub struct OsrEntry {
+    pub pc: u32,
+    pub entry: Option<JitEntry>,
+}
+
 /// The entry point at `offset` of the code in `memory`.
 fn entry_at(memory: &ExecutableMemory, offset: u32) -> JitEntry {
     assert!((offset as usize) < memory.size());
@@ -263,6 +273,8 @@ fn entry_at(memory: &ExecutableMemory, offset: u32) -> JitEntry {
 }
 
 impl JitCode {
+    pub const FIRST_OSR_ENTRY_OFFSET: usize = offset_of!(JitCode, first_osr_entry);
+
     /// Code in `memory` with its entry point at the start, and with `tables`, which have `layout`.
     pub fn new(
         memory: ExecutableMemory,
@@ -276,8 +288,15 @@ impl JitCode {
         // OPTIMIZATION: Suspended frames look up their entry on every resume, so the entries are kept decoded.
         let osr_entries = Artifact::new(tables.words(), &layout)
             .osr_entries()
-            .map(|(pc, offset)| (pc, entry_at(&memory, offset)))
-            .collect();
+            .map(|(pc, offset)| OsrEntry {
+                pc,
+                entry: Some(entry_at(&memory, offset)),
+            })
+            .chain([OsrEntry {
+                pc: ExecutionContext::NO_YIELD_CONTINUATION,
+                entry: None,
+            }])
+            .collect::<Box<[_]>>();
         let addresses: Vec<u64> = embedded_cells.iter().map(|cell| cell.as_ptr() as u64).collect();
         let mut slots = addresses.iter().map(|&address| (address, None)).collect();
         let (embedded_cells, function_cells) = split_function_cells(embedded_cells, &mut slots, defer_gc);
@@ -307,6 +326,7 @@ impl JitCode {
             interpreted_frame_count_to_forget_at: Cell::new(MIN_INTERPRETED_FRAME_COUNT_TO_FORGET_AT),
             memory,
             entry,
+            first_osr_entry: osr_entries.as_ptr(),
             osr_entries,
             tables,
             layout,
@@ -538,11 +558,8 @@ impl JitCode {
     /// `Catch` of an exception handler.
     #[inline]
     pub fn osr_entry(&self, pc: u32) -> Option<JitEntry> {
-        let index = self
-            .osr_entries
-            .binary_search_by_key(&pc, |&(entry_pc, _)| entry_pc)
-            .ok()?;
-        Some(self.osr_entries[index].1)
+        let index = self.osr_entries.binary_search_by_key(&pc, |entry| entry.pc).ok()?;
+        self.osr_entries[index].entry
     }
 
     /// Whether a frame running in the interpreter at the loop back edge `pc` reaches an on-stack replacement entry

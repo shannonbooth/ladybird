@@ -84,10 +84,27 @@ fn offsets() -> RuntimeOffsets {
 /// Words of the fake VM.
 const VM_EXECUTION_GENERATION_WORD: usize = 6;
 const VM_CURRENT_REALM_WORD: usize = 7;
-const VM_WORDS: usize = 9;
+const VM_WORDS: usize = 13;
 #[cfg(target_arch = "x86_64")]
 /// The word of the fake VM with its native function table.
 const VM_NATIVE_FUNCTION_TABLE_WORD: usize = 8;
+
+/// The word of a fake `Executable` with its slot in the fake JIT entry table.
+const EXECUTABLE_JIT_ENTRY_SLOT_WORD: usize = 5;
+/// The fake JIT entry table has 4 slots: entries, then owners.
+#[cfg(target_arch = "x86_64")]
+const ENTRY_TABLE_SLOT_MASK: u32 = 3;
+const ENTRY_TABLE_OWNERS_WORD: usize = 4;
+
+/// Makes JIT code look up executables in the fake JIT entry table.
+#[cfg(target_arch = "x86_64")]
+fn use_entry_table(runtime: &mut crate::snapshot::RuntimeInfo, entry_table: &[u64]) {
+    let layout = &mut runtime.dynamic_calls;
+    layout.executable_jit_entry_slot = (8 * EXECUTABLE_JIT_ENTRY_SLOT_WORD) as u32;
+    layout.jit_entry_table = entry_table.as_ptr() as u64;
+    layout.jit_entry_slot_mask = ENTRY_TABLE_SLOT_MASK;
+    layout.jit_entry_table_owners = (8 * ENTRY_TABLE_OWNERS_WORD) as u32;
+}
 
 /// Storage for a cell allocated by the generated code.
 #[cfg(target_arch = "x86_64")]
@@ -771,6 +788,18 @@ pub(super) mod fake_heap {
             unsafe { core::slice::from_raw_parts_mut(core::ptr::with_exposed_provenance_mut(address), words.len()) };
         cell.copy_from_slice(words);
         cell
+    }
+
+    /// A fake cell in the region that holds `value`.
+    #[cfg(target_arch = "x86_64")]
+    pub fn cell_of<T>(value: T) -> &'static mut T {
+        const { assert!(align_of::<T>() <= 16) };
+        let address = cell(&vec![0; size_of::<T>().div_ceil(8)]).as_mut_ptr().cast::<T>();
+        // SAFETY: The cell is large and aligned enough, and nothing else uses it.
+        unsafe {
+            address.write(value);
+            &mut *address
+        }
     }
 
     /// The value of the object at `address`, which holds its offset into the region like the values of the runtime.
@@ -3648,10 +3677,6 @@ mod direct_calls {
     /// pointer.
     #[cfg(target_arch = "x86_64")]
     const EXECUTABLE_TEST_STATE_WORD: usize = 3;
-    const EXECUTABLE_JIT_ENTRY_SLOT_WORD: usize = 5;
-    /// The fake JIT entry table has 4 slots: entries, then owners.
-    const ENTRY_TABLE_SLOT_MASK: u32 = 3;
-    const ENTRY_TABLE_OWNERS_WORD: usize = 4;
     /// The callee's slot in the fake JIT entry table.
     const CALLEE_SLOT: usize = 1;
 
@@ -3739,17 +3764,6 @@ mod direct_calls {
         /// Makes calls of the callee enter `entry`.
         fn set_entry(&mut self, entry: u64) {
             self.entry_table[CALLEE_SLOT] = entry;
-        }
-
-        /// Makes JIT code find its dynamic callees' entries in the callee's
-        /// fake JIT entry table.
-        #[cfg(target_arch = "x86_64")]
-        fn use_entry_table(&self, runtime: &mut crate::snapshot::RuntimeInfo) {
-            let layout = &mut runtime.dynamic_calls;
-            layout.executable_jit_entry_slot = (8 * EXECUTABLE_JIT_ENTRY_SLOT_WORD) as u32;
-            layout.jit_entry_table = self.entry_table.as_ptr() as u64;
-            layout.jit_entry_slot_mask = ENTRY_TABLE_SLOT_MASK;
-            layout.jit_entry_table_owners = (8 * ENTRY_TABLE_OWNERS_WORD) as u32;
         }
 
         #[cfg(target_arch = "x86_64")]
@@ -4271,7 +4285,7 @@ mod direct_calls {
                 shape_realm: 0,
                 ..crate::snapshot::DynamicCallLayout::default()
             };
-            callee.callee.use_entry_table(runtime);
+            use_entry_table(runtime, &callee.callee.entry_table);
             install_call_stub(runtime);
         }
 
@@ -4955,5 +4969,7 @@ fn aarch64_inlined_calls_disassemble() {
     assert_eq!(text.matches("blr").count(), 3, "{text}");
 }
 
+#[cfg(target_arch = "x86_64")]
+mod generator_steps;
 #[cfg(target_arch = "x86_64")]
 mod lowerings;

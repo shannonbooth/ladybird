@@ -10,18 +10,20 @@
 use core::mem::offset_of;
 use std::sync::OnceLock;
 
-use libjs_abi::Builtin;
 use libjs_abi::value as nan_box;
+use libjs_abi::{Builtin, CompletionType, SuspendKind};
 use libjs_jit::bytecode::OpCode;
 use libjs_jit::codegen::{SlowPathCall, slow_path_call};
 use libjs_jit::snapshot::{
-    BigIntOperationAddresses, CellId, DynamicCallLayout, Float64FunctionAddresses, HelperCallAddresses,
-    IntrinsicHelpers, RawNativeResult, RuntimeInfo, RuntimeLayout, RuntimeOffsets, SlowPath, TypeofStrings,
+    BigIntOperationAddresses, CellId, DynamicCallLayout, Float64FunctionAddresses, GeneratorStepLayout,
+    HelperCallAddresses, IntrinsicHelpers, RawNativeResult, RuntimeInfo, RuntimeLayout, RuntimeOffsets, SlowPath,
+    TypeofStrings,
 };
 use libjs_runtime_macros::jit_function_address;
 
 use super::allocation::{AllocationInfos, FUNCTION_ENVIRONMENT_FREE_LIST_COUNT};
-use super::entry_table::{JIT_ENTRY_SLOT_MASK, JIT_ENTRY_TABLE_OWNERS_OFFSET};
+use super::code::{JitCode, OsrEntry};
+use super::entry_table::{JIT_ENTRY_SLOT_MASK, JIT_ENTRY_TABLE_CODE_OFFSET, JIT_ENTRY_TABLE_OWNERS_OFFSET};
 use super::offset;
 use crate::build_configuration::HEAP_REGION_OFFSET_MASK;
 use crate::bytecode::executable::{
@@ -29,6 +31,7 @@ use crate::bytecode::executable::{
     MEGAMORPHIC_HASH_MULTIPLIER, MEGAMORPHIC_INDEX_BITS, MEGAMORPHIC_PRIMARY_ENTRIES_OFFSET,
     MEGAMORPHIC_SECONDARY_ENTRIES_OFFSET, MEGAMORPHIC_VM_CACHE_LESSONS_OFFSET,
 };
+use crate::bytecode::op;
 use crate::gc::class::{BLOCK_CLASS_OFFSET, BLOCK_CLASS_TAIL_TAG, BLOCK_SIZE, Class, GcCell};
 use crate::gc::defer_gc::DeferGc;
 use crate::interpreter::runtime_functions::runtime_function_addresses;
@@ -62,12 +65,13 @@ use crate::layout::property_lookup_cache::{
 use crate::layout::realm::Realm;
 use crate::layout::shape::{Shape, WatchpointSet};
 use crate::layout::value::Value;
-use crate::layout::vm::VmHead;
+use crate::layout::vm::{ExecutionContextStackEntry, VmHead};
 use crate::runtime::array_iterator::ArrayIterator;
 use crate::runtime::bound_function::BoundFunction;
 use crate::runtime::function_environment::{
     FUNCTION_ENVIRONMENT_FUNCTION_OBJECT_OFFSET, FUNCTION_ENVIRONMENT_THIS_VALUE_OFFSET,
 };
+use crate::runtime::generator_object::{GeneratorObject, GeneratorState};
 use crate::runtime::object::{ObjectMethods, PropertyKind};
 use crate::runtime::proxy_object::ProxyObject;
 use crate::runtime::string_object::StringObject;
@@ -529,6 +533,7 @@ pub fn runtime_info(
         construct_result_error: jit_function_address!(super::calls::libjs_jit_construct_result_error),
         finish_direct_construct: jit_function_address!(super::calls::libjs_jit_finish_direct_construct),
         construct_stub: 0,
+        generator_steps: generator_step_layout(),
         construct_this: jit_function_address!(super::calls::libjs_jit_construct_this),
         throw_call_stack_size_exceeded: jit_function_address!(super::calls::libjs_jit_throw_call_stack_size_exceeded),
         raw_native_exception: addresses.raw_native_exception,
@@ -544,6 +549,7 @@ pub fn runtime_info(
         open_array_iteration: jit_function_address!(super::intrinsics::libjs_jit_open_array_iteration),
         // NB: Filled in by capture_snapshot(), which lists the cells as embedded cells.
         array_iterator_next: None,
+        generator_next: None,
         array_iterator_return_watchpoint_set: None,
         array_iterator_next_watchpoint_set_address: None,
         array_iterator_method_watchpoint_set_address: None,
@@ -584,6 +590,7 @@ pub fn runtime_info(
     };
     info.dynamic_calls.call_stub = vm.jit.call_stub(&info);
     info.construct_stub = vm.jit.construct_stub(&info);
+    info.generator_steps.stub = vm.jit.generator_step_stub(&info);
     info
 }
 
@@ -597,6 +604,36 @@ const RAW_NATIVE_RESULT: RawNativeResult = if cfg!(any(
 } else {
     RawNativeResult::Registers
 };
+
+fn generator_step_layout() -> GeneratorStepLayout {
+    // The stub steps over the entries and treats a zero suspend kind as a yield of a value.
+    const { assert!(size_of::<ExecutionContextStackEntry>() == 24 && size_of::<OsrEntry>() == 16) };
+    const { assert!(SuspendKind::Yield as u8 == 0) };
+    GeneratorStepLayout {
+        generator_object_class: core::ptr::from_ref(GeneratorObject::CLASS) as u64,
+        generator_object_execution_context: offset(GeneratorObject::execution_context_offset()),
+        generator_object_state: offset(GeneratorObject::STATE_OFFSET),
+        state_suspended_yield: GeneratorState::SuspendedYield as u8,
+        state_executing: GeneratorState::Executing as u8,
+        vm_debugger: offset(offset_of!(VmHead, debugger)),
+        vm_execution_context_stack_entries: offset(offset_of!(VmHead, execution_context_stack_entries)),
+        vm_execution_context_stack_length: offset(offset_of!(VmHead, execution_context_stack_length)),
+        vm_execution_context_stack_capacity: offset(offset_of!(VmHead, execution_context_stack_capacity)),
+        stack_entry_execution_context: offset(offset_of!(ExecutionContextStackEntry, execution_context)),
+        stack_entry_previous_running_execution_context: offset(offset_of!(
+            ExecutionContextStackEntry,
+            previous_running_execution_context
+        )),
+        stack_entry_previous_realm: offset(offset_of!(ExecutionContextStackEntry, previous_realm)),
+        jit_entry_table_code: offset(JIT_ENTRY_TABLE_CODE_OFFSET),
+        jit_code_first_osr_entry: offset(JitCode::FIRST_OSR_ENTRY_OFFSET),
+        normal_completion: Value::from_i32(CompletionType::Normal as i32).0,
+        iterator_next_unpack_length: op::IteratorNextUnpack::LENGTH,
+        step_generator: jit_function_address!(super::calls::libjs_jit_step_generator),
+        finish_generator_step: jit_function_address!(super::calls::libjs_jit_finish_generator_step),
+        stub: 0,
+    }
+}
 
 fn dynamic_call_layout(vm: &Vm) -> DynamicCallLayout {
     let entry_table = vm

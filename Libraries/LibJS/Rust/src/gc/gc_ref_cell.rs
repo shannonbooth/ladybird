@@ -51,6 +51,14 @@ impl<T> GcRefCell<T> {
     }
 }
 
+impl<T: Default> GcRefCell<T> {
+    /// Where the value is in the cell, in bytes, for JIT code.
+    pub fn value_offset() -> usize {
+        let cell = Self::default();
+        cell.as_ptr().addr() - core::ptr::from_ref(&cell).addr()
+    }
+}
+
 impl<T: Default> Default for GcRefCell<T> {
     fn default() -> Self {
         Self::new(T::default())

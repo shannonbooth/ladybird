@@ -187,6 +187,125 @@ describe("generators in compiled code", () => {
         expect(generator.next()).toEqual({ value: undefined, done: true });
     });
 
+    describe("stepped by compiled loops", () => {
+        // Returns the values the loop saw, and what it threw.
+        const collect = iterable => {
+            const loop = prepared(
+                "iterable",
+                "values",
+                "for (const value of iterable) { if (value === 'stop') break; values.push(value); } yield;"
+            );
+            compile(loop, () => loop([1], []).next());
+            const values = [];
+            try {
+                loop(iterable, values).next();
+            } catch (error) {
+                values.push(error.name);
+            }
+            return values;
+        };
+
+        test("that run to the end, break and catch what they throw", () => {
+            const steps = prepared("end", "yield 1; yield 2; if (end) yield end(); return 4;");
+            compile(steps, () => [...steps(() => 3)]);
+            expect(collect(steps(() => 3))).toEqual([1, 2, 3]);
+            expect(collect(steps(null))).toEqual([1, 2]);
+            expect(collect(steps(() => null.x))).toEqual([1, 2, "TypeError"]);
+            const stopped = steps(() => "stop");
+            expect(collect(stopped)).toEqual([1, 2]);
+            expect(stopped.next()).toEqual({ value: undefined, done: true });
+            expect(collect(stopped)).toEqual([]);
+        });
+
+        test("with a finally block, which may yield again", () => {
+            const steps = prepared("log", "try { yield 1; yield 'stop'; } finally { log.push('finally'); yield 5; }");
+            compile(steps, () => [...steps([])]);
+            const log = [];
+            const generator = steps(log);
+            expect(collect(generator)).toEqual([1]);
+            expect(log).toEqual(["finally"]);
+            expect(generator.next()).toEqual({ value: undefined, done: true });
+        });
+
+        test("that delegate to other generators and iterators", () => {
+            const inner = prepared("yield 1; yield 2;");
+            const outer = prepared("inner", "yield 0; yield* inner; yield 3;");
+            compile(inner, () => [...inner()]);
+            compile(outer, () => [...outer(inner())]);
+            expect(collect(outer(inner()))).toEqual([0, 1, 2, 3]);
+            expect(collect(outer(["a", "b"]))).toEqual([0, "a", "b", 3]);
+        });
+
+        test("that leave their code between yields", () => {
+            const add = prepared("a", "b", "for (let i = 0; i < 4; ++i) { a = a + b; yield a; }");
+            compile(add, () => [...add(1, 2)]);
+            expect(collect(add(2147483646, 1))).toEqual([2147483647, 2147483648, 2147483649, 2147483650]);
+            expect(collect(add("a", 1))).toEqual(["a1", "a11", "a111", "a1111"]);
+        });
+
+        test("whose code is discarded between yields", () => {
+            const steps = prepared("discard", "yield 1; discard(); yield 2; yield 3;");
+            compile(steps, () => [...steps(() => {})]);
+            expect(collect(steps(() => jit.discard(steps)))).toEqual([1, 2, 3]);
+            expect(collect(steps(() => {}))).toEqual([1, 2, 3]);
+        });
+
+        test("that step themselves", () => {
+            const steps = prepared("self", "yield 1; for (const value of self.generator) yield value; yield 2;");
+            const run = () => {
+                const self = {};
+                self.generator = steps(self);
+                return collect(self.generator);
+            };
+            compile(steps, () => [...steps({ generator: [5] })]);
+            expect(run()).toEqual([1, "TypeError"]);
+        });
+
+        test("that nest too deeply", () => {
+            const nest = prepared(
+                "nest",
+                "depth",
+                "yield depth; for (const value of nest(nest, depth + 1)) yield value;"
+            );
+            const collectSome = depth => {
+                const values = [];
+                for (const value of nest(nest, 0)) {
+                    values.push(value);
+                    if (values.length === depth) {
+                        break;
+                    }
+                }
+                return values;
+            };
+            compile(nest, () => collectSome(5));
+            expect(collectSome(5)).toEqual([0, 1, 2, 3, 4]);
+            expect(() => collectSome(1e6)).toThrow(InternalError);
+            expect(collectSome(5)).toEqual([0, 1, 2, 3, 4]);
+        });
+
+        test("whose next method is another one", () => {
+            const steps = prepared("yield 1; yield 2;");
+            compile(steps, () => [...steps()]);
+            const own = steps();
+            let calls = 0;
+            own.next = function () {
+                ++calls;
+                return Object.getPrototypeOf(steps.prototype).next.call(this);
+            };
+            expect(collect(own)).toEqual([1, 2]);
+            expect(calls).toBe(3);
+            const notCallable = steps();
+            notCallable.next = 1;
+            expect(collect(notCallable)).toEqual(["TypeError"]);
+        });
+
+        test("that collect garbage while they run", () => {
+            const steps = prepared("collect", "for (let i = 0; i < 4; ++i) { collect(); yield { i }; }");
+            compile(steps, () => [...steps(() => {})]);
+            expect(collect(steps(gc)).map(({ i }) => i)).toEqual([0, 1, 2, 3]);
+        });
+    });
+
     test("leave compiled code where a speculation fails, and keep their state", () => {
         const add = prepared("a", "b", "let sum = a; for (let i = 0; i < 3; ++i) { sum = sum + b; yield sum; }");
         compile(add, () => [...add(1, 2)]);

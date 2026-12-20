@@ -321,6 +321,7 @@ fn feedback_fingerprint(executable: &Executable) -> u16 {
     for entry in feedback.cache_value().iter().chain(feedback.value()) {
         add(u32::from(entry.get()));
     }
+    add(u32::from(feedback.stepped_generator.get()));
     (hash >> (u32::BITS - jit_hints::FEEDBACK_BITS)) as u16
 }
 

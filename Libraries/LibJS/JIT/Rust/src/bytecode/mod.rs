@@ -25,6 +25,9 @@ pub const EXCEPTION_REGISTER: u32 = 1;
 /// The reserved register holding the frame's `this` value.
 pub const THIS_VALUE_REGISTER: u32 = 2;
 
+/// The reserved register holding the value a frame returns or is resumed with.
+pub const RETURN_VALUE_REGISTER: u32 = 3;
+
 /// The `kind` of a `PutByValue` or `PutById` of a plain assignment
 /// (`PutKind::Normal` in `Libraries/LibJS/ABI`).
 pub const PUT_KIND_NORMAL: u8 = 0;

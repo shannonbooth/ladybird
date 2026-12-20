@@ -240,6 +240,7 @@ impl<'a> GraphBuilder<'a, '_> {
                 executable: self.function.index,
                 pc: self.function.pc,
                 saves_registers: false,
+                steps_generator: false,
             },
             &inputs,
             repr,

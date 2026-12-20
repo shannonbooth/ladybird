@@ -121,6 +121,7 @@ impl fmt::Display for ConditionText {
             BranchCondition::HtmlDdaObject => "HtmlDdaObject",
             BranchCondition::HoleFillableArray => "HoleFillableArray",
             BranchCondition::ArrayIterator => "ArrayIterator",
+            BranchCondition::GeneratorObject => "GeneratorObject",
             BranchCondition::ProxyObject => "ProxyObject",
             BranchCondition::PlainArrayPrototypeChain => "PlainArrayPrototypeChain",
             BranchCondition::ArrayWithRealmArrayPrototypeAndNoNamedProperties => {
@@ -427,8 +428,13 @@ fn write_op(f: &mut fmt::Formatter<'_>, layout: &FrameLayout, op: &Op, inputs: &
             f.write_str("]")
         }
         Op::CallSlowPath {
-            opcode, executable, pc, ..
+            opcode,
+            executable,
+            pc,
+            steps_generator,
+            ..
         } => {
+            let name = if *steps_generator { "StepGenerator" } else { name };
             let site = Site {
                 executable: *executable,
                 pc: *pc,

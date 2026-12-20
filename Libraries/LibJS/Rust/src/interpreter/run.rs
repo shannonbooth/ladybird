@@ -15,7 +15,7 @@ use crate::ast::FunctionKind;
 use crate::bytecode::dump_options::should_dump_bytecode;
 use crate::bytecode::executable::Executable;
 use crate::gc::root::Root;
-use crate::jit::code::EntryStatus;
+use crate::jit::code::{EntryStatus, JitResult};
 use crate::layout::cell::Gc;
 use crate::layout::execution_context::{ExecutionContext, ScriptOrModule};
 use crate::layout::function_object::EcmascriptFunctionObject;
@@ -305,6 +305,7 @@ impl Vm {
     }
 
     /// Resumes the running context of a generator or async function after a yield or await.
+    /// NB: The generator step stub of the JIT does the same.
     pub(crate) fn resume_suspended_bytecode(&self, completion: Completion) -> Result<Value, Value> {
         let frame = self.running_execution_context_ref();
         let executable = Executable::from_head(frame.executable.get().expect("a suspended function ran bytecode"));
@@ -339,13 +340,19 @@ impl Vm {
             return None;
         }
         let result = crate::jit::entry_exit::enter_jit_code_at_continuation(self, NonNull::from(frame), entry_point)?;
+        Some(self.finish_resumed_frame(frame, &result))
+    }
+
+    /// Runs the resumed `frame`, whose JIT code left with `result`, until it suspends, returns or throws.
+    #[inline]
+    pub(crate) fn finish_resumed_frame(&self, frame: &ExecutionContext, result: &JitResult) -> Result<Value, Value> {
         self.head.finish_execution_generation();
         match result.status {
-            EntryStatus::Returned => return Some(Ok(Value::from_bits(result.value))),
+            EntryStatus::Returned => return Ok(Value::from_bits(result.value)),
             EntryStatus::Resume => self.run_running_frame_in_interpreter(),
             EntryStatus::ExitInterpreter => {}
         }
-        Some(self.result_of_finished_frame(frame))
+        self.result_of_finished_frame(frame)
     }
 
     // 16.1.6 ScriptEvaluation ( scriptRecord ), https://tc39.es/ecma262/#sec-runtime-semantics-scriptevaluation

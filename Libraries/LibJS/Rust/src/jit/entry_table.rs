@@ -39,7 +39,7 @@ pub const JIT_ENTRY_SLOT_MASK: u32 = (JIT_ENTRY_TABLE_CAPACITY - 1) as u32;
 pub const JIT_ENTRY_TABLE_OWNERS_OFFSET: usize = JIT_ENTRY_TABLE_CAPACITY * 8;
 
 /// Where the code starts, as a byte offset from the entries.
-const JIT_ENTRY_TABLE_CODE_OFFSET: usize = 2 * JIT_ENTRY_TABLE_CAPACITY * 8;
+pub const JIT_ENTRY_TABLE_CODE_OFFSET: usize = 2 * JIT_ENTRY_TABLE_CAPACITY * 8;
 
 const JIT_ENTRY_TABLE_SIZE: usize = 3 * JIT_ENTRY_TABLE_CAPACITY * 8;
 

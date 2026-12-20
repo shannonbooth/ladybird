@@ -1005,10 +1005,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         let pushed_bytes = i64::from(frame_size) + site.as_ref().map_or(0, |site| i64::from(site.frame_bytes));
         self.masm.sub64_imm(popped, popped, pushed_bytes);
         self.masm.store64(&vm_field(offsets.vm_interpreter_stack_top), popped);
-        self.masm
-            .store64(&vm_field(offsets.vm_running_execution_context), frame);
-        self.masm
-            .add32_to_memory_imm(&vm_field(offsets.vm_execution_generation), 1);
+        self.emit_return_to_frame(frame);
         Ok(not_returned)
     }
 

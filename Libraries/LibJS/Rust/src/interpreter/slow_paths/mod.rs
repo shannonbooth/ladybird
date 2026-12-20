@@ -41,6 +41,8 @@ pub(crate) use calls::{
     super_call_with_argument_array, super_call_with_forwarded_arguments, super_call_with_spread_arguments,
     try_inline_call,
 };
+#[cfg(feature = "jit")]
+pub(crate) use control::iterator_next_unpack_after_builtin_step;
 pub(crate) use control::{
     add_disposable_resource, array_append, async_dispose_resources_step, r#await,
     create_async_from_sync_iterator_slow_path as create_async_from_sync_iterator, debugger, debugger_check_breakpoint,

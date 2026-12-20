@@ -33,8 +33,9 @@ use crate::runtime::environment::InitializeBindingHint;
 use crate::runtime::error::ErrorKind;
 use crate::runtime::error_types::ErrorType;
 use crate::runtime::iterator::{
-    IteratorHint, IteratorRecord, IteratorRecordImpl, get_iterator_from_method_impl, get_iterator_impl_with_cache,
-    get_iterator_values, get_sync_iterator_method, iterator_close_with_cache, iterator_step, iterator_step_value,
+    BuiltinIteratorStep, IteratorHint, IteratorRecord, IteratorRecordImpl, complete_builtin_iterator_step_value,
+    get_iterator_from_method_impl, get_iterator_impl_with_cache, get_iterator_values, get_sync_iterator_method,
+    iterator_close_with_cache, iterator_step, iterator_step_value,
 };
 use crate::runtime::map::Map;
 use crate::runtime::map_iterator::map_iteration_is_unobservable;
@@ -516,6 +517,28 @@ pub fn iterator_next_unpack(vm: &Vm, pc: u32, values: &mut op::IteratorNextUnpac
 
     let iterator_record = iterator_record_from_registers(values.iterator_object, values.iterator_next);
     let iteration_result_or_error = iterator_step_value(vm, &iterator_record);
+    finish_iterator_next_unpack(vm, pc, values, &iterator_record, iteration_result_or_error)
+}
+
+/// The rest of iterator_next_unpack() once JIT code stepped the builtin iterator to `step`.
+pub fn iterator_next_unpack_after_builtin_step(
+    vm: &Vm,
+    pc: u32,
+    values: &mut op::IteratorNextUnpackValues,
+    step: ThrowCompletionOr<BuiltinIteratorStep>,
+) -> SlowPathControl {
+    let iterator_record = iterator_record_from_registers(values.iterator_object, values.iterator_next);
+    let iteration_result_or_error = complete_builtin_iterator_step_value(vm, &iterator_record, step);
+    finish_iterator_next_unpack(vm, pc, values, &iterator_record, iteration_result_or_error)
+}
+
+fn finish_iterator_next_unpack(
+    vm: &Vm,
+    pc: u32,
+    values: &mut op::IteratorNextUnpackValues,
+    iterator_record: &IteratorRecordImpl,
+    iteration_result_or_error: ThrowCompletionOr<Option<Value>>,
+) -> SlowPathControl {
     if iterator_record.done() {
         values.iterator_done = Value::TRUE;
     }

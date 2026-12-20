@@ -42,6 +42,14 @@ fn record_for_running_executable(vm: &Vm, record: impl FnOnce(&ExecutableFeedbac
     }
 }
 
+/// Records that the running executable iterates a generator.
+pub fn record_generator_step(vm: &Vm) {
+    // NB: Native functions that iterate have no executable.
+    if vm.running_execution_context_ref().executable.get().is_some() {
+        record_for_running_executable(vm, |feedback| feedback.stepped_generator.set(true));
+    }
+}
+
 /// Stores `value` in the bucket of value feedback slot `slot` of the running executable.
 pub fn record_value(vm: &Vm, slot: u16, value: Value) {
     record_for_running_executable(vm, |feedback| {

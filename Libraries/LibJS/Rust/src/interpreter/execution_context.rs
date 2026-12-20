@@ -402,6 +402,7 @@ fn reused_slot_count_index(slot_count: u32) -> Option<usize> {
 
 /// An execution context that lives outside the interpreter stack, such as those made for realms. It must be popped off
 /// the execution context stack before it is dropped.
+#[repr(transparent)]
 pub struct OwnedExecutionContext {
     context: NonNull<ExecutionContext>,
 }

@@ -38,6 +38,10 @@ use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
 use libgc_api::Trace;
+use libjs_jit::CompileFailure;
+use libjs_jit::asm::MacroAssembler;
+use libjs_jit::codegen::{generate_call_stub, generate_construct_stub, generate_generator_step_stub};
+use libjs_jit::snapshot::RuntimeInfo;
 
 use crate::bytecode::executable::Executable;
 use crate::gc::defer_gc::{DeferGc, Deferred};
@@ -214,6 +218,8 @@ pub struct JitState {
     call_stub: OnceCell<Option<ExecutableMemory>>,
     /// The construct stub JIT code shares (see `libjs_jit::codegen::generate_construct_stub()`).
     construct_stub: OnceCell<Option<ExecutableMemory>>,
+    /// The stub that resumes generators for JIT code (see `libjs_jit::codegen::generate_generator_step_stub()`).
+    generator_step_stub: OnceCell<Option<ExecutableMemory>>,
     /// The installed code that depends on things staying as they are.
     pub(crate) dependents: dependencies::Dependents,
     /// The id the next installed code gets (see `JitCode::id()`).
@@ -269,6 +275,7 @@ impl JitState {
             entry_trampoline: OnceCell::new(),
             call_stub: OnceCell::new(),
             construct_stub: OnceCell::new(),
+            generator_step_stub: OnceCell::new(),
             dependents: dependencies::Dependents::default(),
             next_code_id: Cell::new(1),
             htmldda_objects_exist: Cell::new(false),
@@ -523,39 +530,39 @@ impl JitState {
     }
 
     /// The address of the call stub for code with this runtime info (whose call stub address is not set yet), or 0.
-    pub(crate) fn call_stub(&self, runtime: &libjs_jit::snapshot::RuntimeInfo) -> u64 {
-        self.call_stub
-            .get_or_init(|| {
-                let code = libjs_jit::codegen::generate_call_stub::<libjs_jit::asm::MacroAssembler>(runtime)
-                    .expect("the call stub compiles")?;
-                ExecutableMemory::allocate(
-                    &self.code_allocator,
-                    &[&code[..]],
-                    &["call stub"],
-                    self.options.perf_map,
-                )
-                .pop()
-            })
-            .as_ref()
-            .map_or(0, |memory| memory.address() as u64)
+    pub(crate) fn call_stub(&self, runtime: &RuntimeInfo) -> u64 {
+        self.stub_address(&self.call_stub, "call stub", || {
+            generate_call_stub::<MacroAssembler>(runtime)
+        })
     }
 
     /// The address of the construct stub for code with this runtime info, or 0.
-    pub(crate) fn construct_stub(&self, runtime: &libjs_jit::snapshot::RuntimeInfo) -> u64 {
-        self.construct_stub
-            .get_or_init(|| {
-                let code = libjs_jit::codegen::generate_construct_stub::<libjs_jit::asm::MacroAssembler>(runtime)
-                    .expect("the construct stub compiles")?;
-                ExecutableMemory::allocate(
-                    &self.code_allocator,
-                    &[&code[..]],
-                    &["construct stub"],
-                    self.options.perf_map,
-                )
-                .pop()
-            })
-            .as_ref()
-            .map_or(0, |memory| memory.address() as u64)
+    pub(crate) fn construct_stub(&self, runtime: &RuntimeInfo) -> u64 {
+        self.stub_address(&self.construct_stub, "construct stub", || {
+            generate_construct_stub::<MacroAssembler>(runtime)
+        })
+    }
+
+    /// The address of the generator step stub for code with this runtime info, or 0.
+    pub(crate) fn generator_step_stub(&self, runtime: &RuntimeInfo) -> u64 {
+        self.stub_address(&self.generator_step_stub, "generator step stub", || {
+            generate_generator_step_stub::<MacroAssembler>(runtime)
+        })
+    }
+
+    /// The address of `stub`, which is generated the first time, or 0 if there is none.
+    fn stub_address(
+        &self,
+        stub: &OnceCell<Option<ExecutableMemory>>,
+        name: &str,
+        generate: impl FnOnce() -> Result<Option<ak::Column<u8>>, CompileFailure>,
+    ) -> u64 {
+        stub.get_or_init(|| {
+            let code = generate().expect("the stub compiles")?;
+            ExecutableMemory::allocate(&self.code_allocator, &[&code[..]], &[name], self.options.perf_map).pop()
+        })
+        .as_ref()
+        .map_or(0, |memory| memory.address() as u64)
     }
 
     pub(crate) fn runtime_function_addresses(&self) -> &runtime_info::RuntimeFunctionAddresses {

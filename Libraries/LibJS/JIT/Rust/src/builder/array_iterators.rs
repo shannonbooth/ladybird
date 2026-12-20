@@ -7,7 +7,8 @@
 //! Iteration over arrays, built as IR: `GetIterator` iterates arrays in fast
 //! array mode, without an iterator. `IteratorStep` and `IteratorNextUnpack`
 //! advance both fast array iterations and array iterators like
-//! `%ArrayIteratorPrototype%.next`. Their slow paths handle other iterators.
+//! `%ArrayIteratorPrototype%.next`, and `IteratorNextUnpack` steps generators
+//! through the generator step stub. Their slow paths handle other iterators.
 
 use libjs_abi::GetIteratorMode;
 
@@ -15,6 +16,7 @@ use super::Flow;
 use super::GraphBuilder;
 use super::checks::SlowPaths;
 use crate::CompileFailure;
+use crate::bytecode::OpCode;
 use crate::bytecode::Operand;
 use crate::code::Repr;
 use crate::ir::BinaryOp;
@@ -23,16 +25,26 @@ use crate::ir::ElementsKind;
 use crate::ir::NodeId;
 use crate::ir::Op;
 use crate::ir::value;
+use crate::snapshot::CellId;
 
 impl<'a> GraphBuilder<'a, '_> {
-    /// The builtin `%ArrayIteratorPrototype%.next` of the realm of the
-    /// compiled code, if `%ArrayIteratorPrototype%` held it when the
-    /// snapshot was taken.
-    fn array_iterator_next(&mut self) -> Option<NodeId> {
-        let next = self.runtime.array_iterator_next?;
-        self.embed(next);
-        let bits = self.boxed_object(next);
-        Some(self.constant(bits))
+    /// Goes on with the next case unless `next` is `builtin_next`, and to the
+    /// slow path unless `iterator` is an object that `is_iterator` holds for.
+    /// Returns the address of the object.
+    fn build_builtin_iterator_check(
+        &mut self,
+        slow_paths: &mut SlowPaths<'a>,
+        [iterator, next]: [NodeId; 2],
+        builtin_next: CellId,
+        is_iterator: BranchCondition,
+    ) -> NodeId {
+        self.embed(builtin_next);
+        let builtin_next = self.constant(self.boxed_object(builtin_next));
+        let equals = BranchCondition::TaggedEquals { equal: true };
+        self.branch_to_next_case(slow_paths, equals, &[next, builtin_next], true);
+        let object = self.branch_to_slow_path(slow_paths, BranchCondition::Object, &[iterator], true);
+        let object = self.cell_address(object);
+        self.branch_to_slow_path(slow_paths, is_iterator, &[object], true)
     }
 
     /// Builds `GetIterator` (`Handling::Expanded`) of a synchronous iterator
@@ -157,21 +169,18 @@ impl<'a> GraphBuilder<'a, '_> {
 
         // Array iterators. NB: Without them, the other values take the slow
         //     path.
-        let Some(builtin_next) = self.array_iterator_next() else {
+        let Some(builtin_next) = self.runtime.array_iterator_next else {
             let outputs = self.join_hot_paths_with(slow_paths, |_, _| {});
             return self.write_joined_outputs(outputs);
         };
         let started = self.start_next_case(&mut slow_paths);
         debug_assert!(started, "values other than indices go on to the next case");
-        self.branch_to_slow_path(
+        let object = self.build_builtin_iterator_check(
             &mut slow_paths,
-            BranchCondition::TaggedEquals { equal: true },
-            &[next, builtin_next],
-            true,
+            [iterator, next],
+            builtin_next,
+            BranchCondition::ArrayIterator,
         );
-        let object = self.branch_to_slow_path(&mut slow_paths, BranchCondition::Object, &[iterator], true);
-        let object = self.cell_address(object);
-        let object = self.branch_to_slow_path(&mut slow_paths, BranchCondition::ArrayIterator, &[object], true);
 
         // NB: Done iterators no longer have an array.
         let array = self.emit(Op::LoadArrayIteratorArray, &[object], Some(Repr::Tagged));
@@ -201,8 +210,32 @@ impl<'a> GraphBuilder<'a, '_> {
             builder.emit(Op::StoreArrayIteratorIndex, &[object, next_index], None);
             outputs([element, iterator, iterator_is_done])
         });
+
+        if self.opcode() == OpCode::IteratorNextUnpack && self.function.executable.feedback.stepped_generator {
+            self.build_generator_step(&mut slow_paths, iterator, next);
+        }
         let outputs = self.join_hot_paths_with(slow_paths, |_, _| {});
         self.write_joined_outputs(outputs)
+    }
+
+    /// Builds the case of `IteratorNextUnpack` for generators whose next method
+    /// is the builtin one.
+    fn build_generator_step(&mut self, slow_paths: &mut SlowPaths<'a>, iterator: NodeId, next: NodeId) {
+        let Some(builtin_next) = self.runtime.generator_next else {
+            return;
+        };
+        if self.runtime.generator_steps.stub == 0 || !self.start_cold_case(slow_paths) {
+            return;
+        }
+        self.build_builtin_iterator_check(
+            slow_paths,
+            [iterator, next],
+            builtin_next,
+            BranchCondition::GeneratorObject,
+        );
+        self.graph.blocks[self.block.index()].is_cold = true;
+        let outputs = self.emit_slow_path_with_outputs(slow_paths, true);
+        self.end_hot_path(slow_paths, &outputs);
     }
 
     /// Builds the step to the element of `array` at `index`, which is below

@@ -13,7 +13,7 @@ use libjs_abi::register;
 use libjs_jit::ir::Float64Function;
 use libjs_runtime_macros::{jit_abi, jit_function_address};
 
-use super::code::EntryStatus;
+use super::code::{EntryStatus, JitResult};
 use super::entry_exit::{can_enter_jit_code, enter_jit_code};
 use super::{frame_of, visit_frames_above};
 use crate::bytecode::encoding::Operand;
@@ -50,6 +50,7 @@ use crate::runtime::ecmascript_function_object::{as_ecmascript_function_object, 
 use crate::runtime::error::ErrorKind;
 use crate::runtime::error_types::ErrorType;
 use crate::runtime::function_prototype::FunctionPrototype;
+use crate::runtime::generator_object::GeneratorObject;
 use crate::runtime::iterator::get_iterator_values;
 use crate::runtime::math_object;
 use crate::runtime::native_javascript_backed_function::NativeJavaScriptBackedFunction;
@@ -1008,6 +1009,53 @@ pub unsafe extern "C" fn libjs_jit_finish_async_call(
     vm.return_promise_from_running_frame(Ok(Value::from_bits(value)));
     assert_eq!(vm.running_execution_context(), Some(frame));
     SlowPathControl::continue_at(frame_of(frame).program_counter.get()).0
+}
+
+/// `i64 libjs_jit_step_generator(VM*, u32 pc, IteratorNextUnpackValues*)`: runs the `IteratorNextUnpack` at `pc`, whose
+/// generator the generator step stub cannot resume.
+///
+/// # Safety
+///
+/// JIT code calls this with its VM and the operands of the instruction.
+#[jit_abi]
+pub unsafe extern "C" fn libjs_jit_step_generator(
+    vm: *const Vm,
+    pc: u32,
+    values: *mut op::IteratorNextUnpackValues,
+) -> i64 {
+    // SAFETY: JIT code passes live pointers.
+    let (vm, values) = unsafe { (&*vm, &mut *values) };
+    slow_paths::iterator_next_unpack(vm, pc, values).0
+}
+
+/// `i64 libjs_jit_finish_generator_step(VM*, u32 pc, IteratorNextUnpackValues*, u64 value, u64 status)`: finishes the
+/// `IteratorNextUnpack` at `pc`, for which the generator step stub resumed the generator, whose code returned `value`
+/// and `status` without yielding a value.
+///
+/// # Safety
+///
+/// JIT code calls this with its VM and the operands of the instruction, once it pushed the context of the generator.
+#[jit_abi]
+pub unsafe extern "C" fn libjs_jit_finish_generator_step(
+    vm: *const Vm,
+    pc: u32,
+    values: *mut op::IteratorNextUnpackValues,
+    value: u64,
+    status: EntryStatus,
+) -> i64 {
+    // SAFETY: JIT code passes live pointers.
+    let (vm, values) = unsafe { (&*vm, &mut *values) };
+    let generator = values
+        .iterator_object
+        .as_object()
+        .downcast::<GeneratorObject>()
+        .expect("the stub only steps generators");
+    // NB: After an exit in an inlined callee, the generator's frame is not the running one.
+    let frame = frame_of(generator.generator_context());
+    frame.runs_jit_code.set(false);
+    let result_value = vm.finish_resumed_frame(frame, &JitResult { value, status });
+    let step = generator.finish_builtin_next(vm, result_value);
+    slow_paths::iterator_next_unpack_after_builtin_step(vm, pc, values, step).0
 }
 
 /// Runs the callee frame of a direct call or construct from JIT code that did not return to it to completion (see

@@ -129,7 +129,7 @@ impl<'a> GraphBuilder<'a, '_> {
         let slow_path_inputs = self.slow_path_inputs()?;
         let (next, cold) = self.branch_with_cold_side(condition, inputs, !throws_when);
         self.block = cold;
-        self.emit_call_slow_path(&slow_path_inputs, frame_state, None);
+        self.emit_call_slow_path(&slow_path_inputs, frame_state, None, false);
         self.release_node_list(slow_path_inputs);
         self.set_control(Op::Unreachable, &[]);
         self.block = next;
@@ -164,7 +164,7 @@ impl<'a> GraphBuilder<'a, '_> {
         let slow_path_inputs = self.slow_path_inputs()?;
         let (hot, cold) = self.branch_with_cold_side(condition, &[value], unchanged_when);
         self.block = cold;
-        let converted = self.emit_call_slow_path(&slow_path_inputs, frame_state, Some(Repr::Tagged));
+        let converted = self.emit_call_slow_path(&slow_path_inputs, frame_state, Some(Repr::Tagged), false);
         self.release_node_list(slow_path_inputs);
         self.join_blocks(&[hot, cold]);
         let result = self.add_phi(&[value, converted]);
@@ -203,7 +203,7 @@ impl<'a> GraphBuilder<'a, '_> {
         );
         self.block = cold;
         // NB: The slow path's value is the this value it resolved.
-        let resolved = self.emit_call_slow_path(&[], frame_state, Some(Repr::Tagged));
+        let resolved = self.emit_call_slow_path(&[], frame_state, Some(Repr::Tagged), false);
         self.join_blocks(&[hot, cold]);
         let result = self.add_phi(&[this_value, resolved]);
         self.frame.slots[slot] = SlotState { node: result, in_sync };
@@ -248,7 +248,7 @@ impl<'a> GraphBuilder<'a, '_> {
         self.read_slow_path_inputs(operands)
     }
 
-    fn opcode(&self) -> OpCode {
+    pub(super) fn opcode(&self) -> OpCode {
         self.function.instructions[self.function.instruction_index]
             .instruction
             .opcode()
@@ -256,11 +256,12 @@ impl<'a> GraphBuilder<'a, '_> {
 
     /// The `CallSlowPath` node of the instruction being built, with the
     /// instruction's eager frame state.
-    pub(super) fn emit_call_slow_path(
+    fn emit_call_slow_path(
         &mut self,
         inputs: &[NodeId],
         frame_state: FrameStateId,
         repr: Option<Repr>,
+        steps_generator: bool,
     ) -> NodeId {
         let node = self.emit(
             Op::CallSlowPath {
@@ -268,6 +269,7 @@ impl<'a> GraphBuilder<'a, '_> {
                 executable: self.function.index,
                 pc: self.function.pc,
                 saves_registers: true,
+                steps_generator,
             },
             inputs,
             repr,
@@ -615,14 +617,30 @@ impl<'a> GraphBuilder<'a, '_> {
             }
         };
         self.block = slow;
-        let call = self.emit_call_slow_path(&slow_paths.inputs, slow_paths.frame_state, slow_paths.repr);
+        Some(self.emit_slow_path_with_outputs(slow_paths, false))
+    }
+
+    /// Runs the slow path of `slow_paths` in the current block, or with
+    /// `steps_generator` the generator step stub in its place, and returns the
+    /// operands it wrote.
+    pub(super) fn emit_slow_path_with_outputs(
+        &mut self,
+        slow_paths: &SlowPaths<'a>,
+        steps_generator: bool,
+    ) -> ZoneVec<'a, NodeId> {
+        let call = self.emit_call_slow_path(
+            &slow_paths.inputs,
+            slow_paths.frame_state,
+            slow_paths.repr,
+            steps_generator,
+        );
         let mut outputs = ZoneVec::with_capacity_in(slow_paths.output_count.max(1), self.work);
         outputs.push(call);
         for index in 1..slow_paths.output_count {
             let index = u8::try_from(index).expect("slow paths have few outputs");
             outputs.push(self.emit(Op::SlowPathOutput { index }, &[call], Some(Repr::Tagged)));
         }
-        Some(outputs)
+        outputs
     }
 }
 

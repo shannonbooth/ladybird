@@ -5,6 +5,7 @@
  */
 
 use core::cell::Cell;
+use core::mem::offset_of;
 use core::ops::Deref;
 use core::ptr::NonNull;
 
@@ -14,6 +15,7 @@ use libjs_abi::SuspendKind;
 use crate::gc::class::{Class, Finalize, GcCell, define_cell};
 use crate::gc::gc_ref_cell::GcRefCell;
 use crate::interpreter::execution_context::OwnedExecutionContext;
+use crate::interpreter::slow_paths::feedback::record_generator_step;
 use crate::interpreter::vm::Vm;
 use crate::layout::cell::Gc;
 use crate::layout::execution_context::ExecutionContext;
@@ -53,6 +55,7 @@ impl IterationResult {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Trace)]
+#[repr(u8)]
 pub enum GeneratorState {
     SuspendedStart,
     SuspendedYield,
@@ -97,12 +100,26 @@ impl Finalize for GeneratorObject {
 }
 
 impl GeneratorObject {
+    pub const STATE_OFFSET: usize = offset_of!(GeneratorObject, generator_state);
+
+    /// Where the pointer to the execution context is, which is null once the generator completed.
+    pub fn execution_context_offset() -> usize {
+        const { assert!(size_of::<Option<OwnedExecutionContext>>() == size_of::<*mut ExecutionContext>()) };
+        offset_of!(GeneratorObject, execution_context) + GcRefCell::<Option<OwnedExecutionContext>>::value_offset()
+    }
+
     pub fn create(
         vm: &Vm,
         realm: Gc<Realm>,
         generating_function: Gc<FunctionObject>,
         execution_context: OwnedExecutionContext,
     ) -> Gc<GeneratorObject> {
+        debug_assert!(
+            execution_context.caller_frame.get().is_null()
+                && !execution_context.caller_is_construct.get()
+                && !execution_context.caller_is_derived_construct.get(),
+            "calls of generators have no inline frame"
+        );
         // 2. Let _gen_ be ? OrdinaryCreateFromConstructor(_funcObj_, *"%GeneratorPrototype%"*,
         //    « [[GeneratorState]], [[GeneratorContext]], [[GeneratorBrand]] »).
         let generating_function_prototype_object =
@@ -156,24 +173,39 @@ impl GeneratorObject {
             .as_gc()
             .downcast::<GeneratorObject>()
             .expect("the builtin step of a GeneratorObject steps a GeneratorObject");
+        record_generator_step(vm);
 
         // 27.5.1.2 Generator.prototype.next ( value ), https://tc39.es/ecma262/#sec-generator.prototype.next
         // 1. Return ? GeneratorResume(this value, value, empty).
         // NB: IteratorStep calls next without arguments, so value is undefined.
-        let iteration_result = generator_object.resume(vm, Value::UNDEFINED, None)?;
+        generator_object
+            .resume(vm, Value::UNDEFINED, None)
+            .map(Self::builtin_iterator_step)
+    }
 
+    fn builtin_iterator_step(iteration_result: IterationResult) -> BuiltinIteratorStep {
         if iteration_result.done {
-            return Ok(BuiltinIteratorStep::Done);
+            return BuiltinIteratorStep::Done;
         }
         if iteration_result.value_is_iterator_result {
-            return Ok(BuiltinIteratorStep::IteratorResult(iteration_result.value.as_object()));
+            return BuiltinIteratorStep::IteratorResult(iteration_result.value.as_object());
         }
-        Ok(BuiltinIteratorStep::Value(iteration_result.value))
+        BuiltinIteratorStep::Value(iteration_result.value)
+    }
+
+    /// The rest of builtin_next() once the code of the generator's context, which JIT code resumed, stopped with
+    /// `result_value`.
+    pub fn finish_builtin_next(
+        &self,
+        vm: &Vm,
+        result_value: Result<Value, Value>,
+    ) -> ThrowCompletionOr<BuiltinIteratorStep> {
+        self.finish_execution(vm, result_value).map(Self::builtin_iterator_step)
     }
 
     /// [[GeneratorContext]]. It lives out of line until the generator completes or is finalized, so the pointer stays
     /// valid for as long as the generator is not completed.
-    fn generator_context(&self) -> NonNull<ExecutionContext> {
+    pub fn generator_context(&self) -> NonNull<ExecutionContext> {
         self.execution_context
             .borrow()
             .as_ref()
@@ -242,7 +274,13 @@ impl GeneratorObject {
         // Loosely based on step 4 of https://tc39.es/ecma262/#sec-generatorstart mixed with https://tc39.es/ecma262/#sec-generatoryield at the end.
 
         let result_value = vm.resume_suspended_bytecode(completion);
+        self.finish_execution(vm, result_value)
+    }
 
+    /// Pops the generator's context, whose code yielded, returned or threw `result_value`.
+    /// NB: The generator step stub of the JIT does the same for generators that yield a value.
+    #[inline(always)]
+    fn finish_execution(&self, vm: &Vm, result_value: Result<Value, Value>) -> ThrowCompletionOr<IterationResult> {
         vm.pop_execution_context();
 
         let value = match result_value {

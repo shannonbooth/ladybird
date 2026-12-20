@@ -77,6 +77,8 @@ pub struct ExecutableFeedback {
     /// The call cache of each call site, which `ExecutableHead::call_caches` points at. They hold pointers that the
     /// interpreter trusts, so they are not in the primitive storage.
     call_caches: Box<[CallCache]>,
+    /// Whether the runtime stepped a generator for an iteration of the code.
+    pub stepped_generator: Cell<bool>,
 }
 
 const _: () = assert!(size_of::<ExecutableFeedback>() == 112);
@@ -252,6 +254,7 @@ impl ExecutableFeedback {
             property_lookup_cache_count,
             value_bucket_storage: OnceCell::new(),
             call_caches: (0..counts.call).map(|_| CallCache::default()).collect(),
+            stepped_generator: Cell::new(false),
         };
         feedback.storage = allocate_feedback_storage(
             feedback.cache_value_offset() + size_of::<Cell<u16>>() * property_lookup_cache_count as usize,

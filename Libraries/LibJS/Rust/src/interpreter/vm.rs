@@ -1222,6 +1222,7 @@ impl Vm {
 
     /// push_execution_context() of a context whose [[Realm]], `realm`, the caller has at hand, which saves asking the
     /// context for it.
+    /// NB: The generator step stub of the JIT does the same.
     #[inline]
     pub fn push_execution_context_in_realm(&self, context: NonNull<ExecutionContext>, realm: Option<Gc<Realm>>) {
         // SAFETY: The caller passes a live context.
@@ -1248,6 +1249,7 @@ impl Vm {
         self.head.current_realm.set(realm);
     }
 
+    /// NB: The generator step stub of the JIT does the same.
     #[inline]
     pub fn pop_execution_context(&self) -> NonNull<ExecutionContext> {
         let length = self

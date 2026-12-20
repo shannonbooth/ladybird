@@ -86,7 +86,7 @@ pub fn generate_call_stub<M: PortableMacroAssembler>(
     if layout.object_flag_is_ecmascript_function == 0 || runtime.jit_call == 0 || runtime.finish_direct_call == 0 {
         return Ok(None);
     }
-    generate_stub::<M>(runtime, false).map(Some)
+    generate_stub::<M>(runtime, local::SIZE, |codegen| codegen.emit_call_stub(false)).map(Some)
 }
 
 /// Generates the construct stub (see `Codegen::emit_call_stub()`), or
@@ -106,14 +106,15 @@ pub fn generate_construct_stub<M: PortableMacroAssembler>(
     {
         return Ok(None);
     }
-    generate_stub::<M>(runtime, true).map(Some)
+    generate_stub::<M>(runtime, local::SIZE, |codegen| codegen.emit_call_stub(true)).map(Some)
 }
 
-/// Generates the code of the call stub, or with `construct` of the construct
-/// stub (see `Codegen::emit_call_stub()`).
-fn generate_stub<M: PortableMacroAssembler>(
+/// Generates the code of a stub that `emit` emits, with `locals_size` bytes of
+/// locals.
+pub(super) fn generate_stub<M: PortableMacroAssembler>(
     runtime: &RuntimeInfo,
-    construct: bool,
+    locals_size: u32,
+    emit: impl FnOnce(&mut Codegen<'_, '_, M>) -> Result<(), CompileFailure>,
 ) -> Result<Column<u8>, CompileFailure> {
     // NB: A stub has no graph to build: the graph stays empty. The zone holds the lists of the code generator.
     let zone = ak::Zone::new(STUB_ZONE_LIMIT, c"JIT stub");
@@ -145,7 +146,7 @@ fn generate_stub<M: PortableMacroAssembler>(
             )),
             stress: crate::snapshot::StressOptions::default(),
             pinned,
-            frame: M::frame(GprSet::EMPTY, FprSet::EMPTY, local::SIZE),
+            frame: M::frame(GprSet::EMPTY, FprSet::EMPTY, locals_size),
             locals: Locals::default(),
             gpr_dump_count: 0,
             fpr_dump_count: 0,
@@ -190,7 +191,7 @@ fn generate_stub<M: PortableMacroAssembler>(
             requested_temps: &[],
             undeclared_saves_area_uses: core::cell::RefCell::new(ZoneVec::new_in(&zone)),
         };
-        codegen.emit_call_stub(construct)?;
+        emit(&mut codegen)?;
         let mut cells = crate::asm::NoCells::default();
         codegen.masm.finish(&mut cells).map_err(super::assembly_failure)?;
         if cells.held {
@@ -374,7 +375,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         }
     }
 
-    fn stub_local(&self, offset: u32) -> Address {
+    pub(super) fn stub_local(&self, offset: u32) -> Address {
         self.frame.local(M::STACK_POINTER, offset)
     }
 
@@ -500,8 +501,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         // inline frame. One of another realm is called by the runtime, which
         // changes the current realm.
         self.masm.bind(ecmascript_function);
-        self.emit_load_compressed_cell(temp, &Address::new(function_register, offsets.object_shape as i32));
-        self.emit_load_compressed_cell(temp, &Address::new(temp, layout.shape_realm as i32));
+        self.emit_load_function_realm(temp, function_register);
         self.masm
             .branch64_memory(Condition::NotEqual, &vm_field(offsets.vm_current_realm), temp, slow);
         self.emit_stub_load_function_data();
@@ -895,10 +895,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             self.emit_stub_store_result(value_register, temp);
             self.masm.load64(temp, &executable_local);
             self.masm.store64(&vm_field(offsets.vm_interpreter_stack_top), temp);
-            self.masm
-                .store64(&vm_field(offsets.vm_running_execution_context), frame);
-            self.masm
-                .add32_to_memory_imm(&vm_field(offsets.vm_execution_generation), 1);
+            self.emit_return_to_frame(frame);
             self.emit_stub_continuation();
             self.masm.jump(leave);
         }
@@ -921,26 +918,10 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
     /// entry table (see `emit_call_stub()`). Clobbers the argument registers
     /// other than the second.
     fn emit_stub_enter_frame(&mut self, executable: Gpr) {
-        let layout = self.runtime.dynamic_calls;
         let registers = M::ARGUMENT_GPRS;
         let (entry_slot, table, entry) = (registers[2], registers[0], registers[5]);
-        self.masm.load32(
-            entry_slot,
-            &Address::new(executable, layout.executable_jit_entry_slot as i32),
-        );
-        self.masm.and32_imm(entry_slot, entry_slot, layout.jit_entry_slot_mask);
-        self.masm.move_imm64(table, layout.jit_entry_table);
         let owned = self.masm.new_label();
-        self.masm.branch64_memory(
-            Condition::Equal,
-            &Address {
-                base: table,
-                index: Some((entry_slot, Scale::Eight)),
-                displacement: layout.jit_entry_table_owners as i32,
-            },
-            executable,
-            owned,
-        );
+        self.branch_on_jit_entry_slot_owner(Condition::Equal, table, entry_slot, executable, owned);
         self.masm.move_imm32(entry_slot, 0);
         self.masm.bind(owned);
         self.masm.load64(
@@ -953,6 +934,44 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         );
         self.masm.move64(registers[0], self.pinned.vm);
         self.masm.call_register(entry);
+    }
+
+    /// Loads the realm of the function object in `function` into `dst`.
+    pub(super) fn emit_load_function_realm(&mut self, dst: Gpr, function: Gpr) {
+        let shape = Address::new(function, self.runtime.offsets.object_shape as i32);
+        self.emit_load_compressed_cell(dst, &shape);
+        let realm = Address::new(dst, self.runtime.dynamic_calls.shape_realm as i32);
+        self.emit_load_compressed_cell(dst, &realm);
+    }
+
+    /// Makes `frame` the running one again after the code of a callee it
+    /// entered returned.
+    pub(super) fn emit_return_to_frame(&mut self, frame: Gpr) {
+        let (vm, offsets) = (self.pinned.vm, self.runtime.offsets);
+        self.masm
+            .store64(&Address::new(vm, offsets.vm_running_execution_context as i32), frame);
+        self.masm
+            .add32_to_memory_imm(&Address::new(vm, offsets.vm_execution_generation as i32), 1);
+    }
+
+    /// Loads the JIT entry table into `table` and the slot of `executable` into
+    /// `slot`, and branches to `target` if the owner of the slot and
+    /// `executable` satisfy `condition`.
+    pub(super) fn branch_on_jit_entry_slot_owner(
+        &mut self,
+        condition: Condition,
+        table: Gpr,
+        slot: Gpr,
+        executable: Gpr,
+        target: Label,
+    ) {
+        let layout = self.runtime.dynamic_calls;
+        self.masm
+            .load32(slot, &Address::new(executable, layout.executable_jit_entry_slot as i32));
+        self.masm.and32_imm(slot, slot, layout.jit_entry_slot_mask);
+        self.masm.move_imm64(table, layout.jit_entry_table);
+        let owner = Address::indexed(table, slot, Scale::Eight, layout.jit_entry_table_owners as i32);
+        self.masm.branch64_memory(condition, &owner, executable, target);
     }
 
     /// The rest of the construct stub (see `emit_call_stub()`) once it built
@@ -995,10 +1014,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             .load64(result, &Address::new(temp, offsets.execution_context_this_value as i32));
         self.masm.bind(returned_value);
         self.masm.store64(&vm_field(offsets.vm_interpreter_stack_top), temp);
-        self.masm
-            .store64(&vm_field(offsets.vm_running_execution_context), frame);
-        self.masm
-            .add32_to_memory_imm(&vm_field(offsets.vm_execution_generation), 1);
+        self.emit_return_to_frame(frame);
 
         // 12. If Type(result.[[Value]]) is Object, return result.[[Value]].
         // 13. If kind is base, return thisArgument.
@@ -1243,8 +1259,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         self.masm.load64(temp, &vm_field(offsets.vm_current_realm));
         self.masm
             .store64(&field(offsets.execution_context_realm_without_function), temp);
-        self.emit_load_compressed_cell(temp, &Address::new(function_register, offsets.object_shape as i32));
-        self.emit_load_compressed_cell(temp, &Address::new(temp, layout.shape_realm as i32));
+        self.emit_load_function_realm(temp, function_register);
         self.masm.store64(&vm_field(offsets.vm_current_realm), temp);
 
         // Call the native function: it returns a ThrowCompletionOr<Value>,

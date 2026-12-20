@@ -175,6 +175,15 @@ pub enum IterationResult {
     Value(Value),
 }
 
+impl IterationResult {
+    fn into_value(self) -> Option<Value> {
+        match self {
+            IterationResult::Done => None,
+            IterationResult::Value(value) => Some(value),
+        }
+    }
+}
+
 // 7.4.13 IfAbruptCloseIterator ( value, iteratorRecord ), https://tc39.es/ecma262/#sec-ifabruptcloseiterator
 macro_rules! try_or_close_iterator {
     ($vm:expr, $iterator_record:expr, $expression:expr) => {
@@ -483,29 +492,8 @@ fn iterator_step_impl(
         if let Some(builtin_iterator_next) =
             iterator.as_builtin_iterator_if_next_is_not_redefined(next_method.as_function(), realm)
         {
-            let step = match builtin_iterator_next(&iterator, vm) {
-                // 7.4.6 IteratorNext ( iteratorRecord [ , value ] ), https://tc39.es/ecma262/#sec-iteratornext
-                // 3. If result is a throw completion, then
-                Err(throw) => {
-                    // a. Set iteratorRecord.[[Done]] to true.
-                    iterator_record.set_done(true);
-
-                    // b. Return ? result.
-                    return Err(throw);
-                }
-                Ok(step) => step,
-            };
-
-            return match step {
-                BuiltinIteratorStep::Done => {
-                    iterator_record.set_done(true);
-                    Ok(IterationResult::Done)
-                }
-                BuiltinIteratorStep::Value(value) => Ok(IterationResult::Value(value)),
-                BuiltinIteratorStep::IteratorResult(result) => {
-                    complete_iterator_step(vm, iterator_record, result, with_value)
-                }
-            };
+            let step = builtin_iterator_next(&iterator, vm);
+            return complete_builtin_iterator_step(vm, iterator_record, step, with_value);
         }
     }
 
@@ -514,6 +502,36 @@ fn iterator_step_impl(
     let result = iterator_next(vm, iterator_record, None)?;
 
     complete_iterator_step(vm, iterator_record, result, with_value)
+}
+
+/// The steps of IteratorStep and IteratorStepValue that follow the call of a builtin next method, given its `step`.
+fn complete_builtin_iterator_step(
+    vm: &Vm,
+    iterator_record: &IteratorRecordImpl,
+    step: ThrowCompletionOr<BuiltinIteratorStep>,
+    with_value: WithValue,
+) -> ThrowCompletionOr<IterationResult> {
+    let step = match step {
+        // 7.4.6 IteratorNext ( iteratorRecord [ , value ] ), https://tc39.es/ecma262/#sec-iteratornext
+        // 3. If result is a throw completion, then
+        Err(throw) => {
+            // a. Set iteratorRecord.[[Done]] to true.
+            iterator_record.set_done(true);
+
+            // b. Return ? result.
+            return Err(throw);
+        }
+        Ok(step) => step,
+    };
+
+    match step {
+        BuiltinIteratorStep::Done => {
+            iterator_record.set_done(true);
+            Ok(IterationResult::Done)
+        }
+        BuiltinIteratorStep::Value(value) => Ok(IterationResult::Value(value)),
+        BuiltinIteratorStep::IteratorResult(result) => complete_iterator_step(vm, iterator_record, result, with_value),
+    }
 }
 
 /// The steps of IteratorStep and IteratorStepValue that follow IteratorNext, given its result.
@@ -576,12 +594,16 @@ pub fn iterator_step(vm: &Vm, iterator_record: &IteratorRecordImpl) -> ThrowComp
 
 // 7.4.10 IteratorStepValue ( iteratorRecord ), https://tc39.es/ecma262/#sec-iteratorstepvalue
 pub fn iterator_step_value(vm: &Vm, iterator_record: &IteratorRecordImpl) -> ThrowCompletionOr<Option<Value>> {
-    let result = iterator_step_impl(vm, iterator_record, WithValue::Yes)?;
+    iterator_step_impl(vm, iterator_record, WithValue::Yes).map(IterationResult::into_value)
+}
 
-    Ok(match result {
-        IterationResult::Done => None,
-        IterationResult::Value(value) => Some(value),
-    })
+/// iterator_step_value() once the builtin next method returned `step`.
+pub fn complete_builtin_iterator_step_value(
+    vm: &Vm,
+    iterator_record: &IteratorRecordImpl,
+    step: ThrowCompletionOr<BuiltinIteratorStep>,
+) -> ThrowCompletionOr<Option<Value>> {
+    complete_builtin_iterator_step(vm, iterator_record, step, WithValue::Yes).map(IterationResult::into_value)
 }
 
 // 7.4.11 IteratorClose ( iteratorRecord, completion , https://tc39.es/ecma262/#sec-iteratorclose

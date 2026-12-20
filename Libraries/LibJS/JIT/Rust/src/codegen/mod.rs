@@ -41,6 +41,7 @@ enum InputValue {
 pub use call_stub::generate_call_stub;
 pub use call_stub::generate_construct_stub;
 pub use entry::generate_entry_trampoline;
+pub use generator_step_stub::generate_generator_step_stub;
 mod array_iterators;
 mod arrays;
 mod concatenation;
@@ -48,6 +49,7 @@ mod direct_getter;
 mod elements;
 mod environments;
 mod float64;
+mod generator_step_stub;
 mod named_storage;
 mod probes;
 mod property_iterator;
@@ -693,6 +695,7 @@ impl CodeDump<'_> {
                 (runtime.jit_exit, "libjs_jit_exit"),
                 (runtime.finish_direct_call, "libjs_jit_finish_direct_call"),
                 (runtime.finish_async_call, "libjs_jit_finish_async_call"),
+                (runtime.generator_steps.stub, "generator step stub"),
                 (runtime.to_boolean, "asm_helper_to_boolean"),
                 (runtime.strictly_equals, "asm_helper_strictly_equals"),
                 (runtime.heap_region_base, "js_heap_region_base"),
@@ -2231,6 +2234,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
                 executable,
                 pc,
                 saves_registers: false,
+                ..
             } => self.emit_slow_path_call_on_values(node_id, *opcode, *executable, *pc)?,
         }
 
@@ -2812,9 +2816,13 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
             BranchCondition::Shape(_) => unreachable!("only refinements of shape switch cases test one shape"),
             BranchCondition::Float64(_) => unreachable!("float64 comparisons branch above"),
             BranchCondition::ArrayIterator => self.emit_branch_on_array_iterator(input, target, invert),
-            BranchCondition::ProxyObject => {
+            BranchCondition::ProxyObject | BranchCondition::GeneratorObject => {
                 self.emit_load_class(scratch, input);
-                let class = self.runtime.layout.proxy_object_class;
+                let class = if condition == BranchCondition::ProxyObject {
+                    self.runtime.layout.proxy_object_class
+                } else {
+                    self.runtime.generator_steps.generator_object_class
+                };
                 self.masm
                     .branch64_imm(when(Condition::Equal), scratch, class as i64, target);
             }
@@ -3038,7 +3046,8 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
                 self.emit_jump_target_check(pc, true_target, false_target);
             }
             SlowPathCall::Record => {
-                ssa_output = self.emit_record_call(opcode, executable, pc, next_pc, address, None)?;
+                let abi = slow_path_layout(opcode).abi;
+                ssa_output = self.emit_record_call(opcode, executable, pc, next_pc, (address, abi), None)?;
             }
         }
         Ok(ssa_output)
@@ -3203,7 +3212,11 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
         registers: &InputRegisters,
     ) -> Result<Option<OutputSource>, CompileFailure> {
         let Op::CallSlowPath {
-            opcode, executable, pc, ..
+            opcode,
+            executable,
+            pc,
+            steps_generator,
+            ..
         } = self.graph.node(node).op
         else {
             unreachable!("only slow path calls take their operands as inputs");
@@ -3237,7 +3250,12 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
             return source;
         }
         let decoded = self.decoded(executable, pc)?;
-        let address = self.slow_path_address(opcode);
+        // NB: The generator step stub takes every operand in the record.
+        let (address, abi) = if steps_generator {
+            (self.runtime.generator_steps.stub, SlowPathAbi::Record)
+        } else {
+            (self.slow_path_address(opcode), slow_path_layout(opcode).abi)
+        };
         if address == 0 {
             return Err(CompileFailure::MissingRuntimeHelper { opcode: Some(opcode) });
         }
@@ -3248,7 +3266,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
             executable,
             pc,
             decoded.next_pc(),
-            address,
+            (address, abi),
             Some((node, registers)),
         )
     }
@@ -3314,7 +3332,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
         executable: u32,
         pc: u32,
         next_pc: u32,
-        address: u64,
+        (address, abi): (u64, SlowPathAbi),
         inputs: Option<(NodeId, &InputRegisters)>,
     ) -> Result<Option<OutputSource>, CompileFailure> {
         let layout = slow_path_layout(opcode);
@@ -3327,7 +3345,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
         }
 
         // Inputs passed by value: in the remaining argument registers, then on the stack.
-        let (is_by_value, first_register): (fn(&crate::bytecode::SlowPathField) -> bool, usize) = match layout.abi {
+        let (is_by_value, first_register): (fn(&crate::bytecode::SlowPathField) -> bool, usize) = match abi {
             SlowPathAbi::Scalar => (|field| field.role == OperandRole::In, 3),
             SlowPathAbi::ScalarInputs => (|field| field.role != OperandRole::Out, 4),
             SlowPathAbi::Record => (|_| false, 4),
@@ -3362,7 +3380,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
         }
 
         // The record of every operand value; inputs are filled in here.
-        if layout.abi == SlowPathAbi::Record {
+        if abi == SlowPathAbi::Record {
             for (index, (field, operand)) in layout.fields.iter().zip(operands.iter()).enumerate() {
                 if field.role != OperandRole::Out {
                     load(self, scratch, *operand, input_index(index))?;
@@ -3382,7 +3400,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
                 }
             }
         }
-        if layout.abi != SlowPathAbi::Scalar {
+        if abi != SlowPathAbi::Scalar {
             let record = self.local_address(self.locals.record);
             self.masm.load_effective_address(arguments[3], &record);
         }
@@ -3399,7 +3417,7 @@ impl<'a, M: PortableMacroAssembler> Codegen<'a, '_, M> {
         self.masm.call_absolute(address);
 
         // Outputs come back in the second return register (scalar) or in the record.
-        let source_of = |codegen: &Self, index: usize| match layout.abi {
+        let source_of = |codegen: &Self, index: usize| match abi {
             SlowPathAbi::Scalar => OutputSource::Register(M::RETURN_GPRS[1]),
             _ => OutputSource::Record(codegen.locals.record + 8 * index as u32),
         };
