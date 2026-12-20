@@ -190,6 +190,8 @@ pub struct JitCode {
     interpreted_frame_count_to_forget_at: Cell<usize>,
     memory: ExecutableMemory,
     entry: JitEntry,
+    /// See osr_entry(). In pc order.
+    osr_entries: Box<[(u32, JitEntry)]>,
     /// The tables of the code that the runtime reads once the code is installed, which have `layout`.
     tables: DataMemory,
     layout: Layout,
@@ -271,6 +273,11 @@ impl JitCode {
         defer_gc: &DeferGc<'_>,
     ) -> Self {
         let entry = entry_at(&memory, 0);
+        // OPTIMIZATION: Suspended frames look up their entry on every resume, so the entries are kept decoded.
+        let osr_entries = Artifact::new(tables.words(), &layout)
+            .osr_entries()
+            .map(|(pc, offset)| (pc, entry_at(&memory, offset)))
+            .collect();
         let addresses: Vec<u64> = embedded_cells.iter().map(|cell| cell.as_ptr() as u64).collect();
         let mut slots = addresses.iter().map(|&address| (address, None)).collect();
         let (embedded_cells, function_cells) = split_function_cells(embedded_cells, &mut slots, defer_gc);
@@ -300,6 +307,7 @@ impl JitCode {
             interpreted_frame_count_to_forget_at: Cell::new(MIN_INTERPRETED_FRAME_COUNT_TO_FORGET_AT),
             memory,
             entry,
+            osr_entries,
             tables,
             layout,
             embedded_cells,
@@ -528,10 +536,13 @@ impl JitCode {
     /// The entry at `pc` for a frame whose memory holds every value live there: an on-stack replacement entry at a
     /// loop back edge, the resume entry at a continuation of a generator's suspension, or the catch entry after the
     /// `Catch` of an exception handler.
+    #[inline]
     pub fn osr_entry(&self, pc: u32) -> Option<JitEntry> {
-        self.artifact()
-            .osr_entry(pc)
-            .map(|offset| entry_at(&self.memory, offset))
+        let index = self
+            .osr_entries
+            .binary_search_by_key(&pc, |&(entry_pc, _)| entry_pc)
+            .ok()?;
+        Some(self.osr_entries[index].1)
     }
 
     /// Whether a frame running in the interpreter at the loop back edge `pc` reaches an on-stack replacement entry
