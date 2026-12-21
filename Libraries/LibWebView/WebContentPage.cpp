@@ -1085,6 +1085,14 @@ void WebContentPage::did_create_child_frame(Web::HTML::CrossProcessId parent_fra
         return;
     }
 
+    // The process created the frame's document, and gave it its origin, before the UI process heard of it. That origin
+    // is a new opaque one only if its nonce is the one derived from the document's ID, which the process allocated.
+    auto new_opaque_origin_nonce = client().admit_child_frame_document_id(document_id);
+    if (new_opaque_origin_nonce.is_error()) {
+        client().did_misbehave("did_create_child_frame"sv, new_opaque_origin_nonce.error().string_literal());
+        return;
+    }
+
     if (traversable.find(frame_id).has_value()) {
         client().did_misbehave("did_create_child_frame"sv, "frame created with an existing navigable's id"sv);
         return;
@@ -1117,10 +1125,15 @@ void WebContentPage::did_create_child_frame(Web::HTML::CrossProcessId parent_fra
     }
 
     auto container = CanonicalNavigableContainer::create(*container_document, move(container_state));
-    traversable.adopt_nested_history_for_created_child(*parent_navigable, *container_document, frame_id);
 
     // 3. Let browsingContext and document be the result of creating a new browsing context and document given element's node document, element, and group.
-    auto document = CanonicalBrowsingContext::create_a_new_browsing_context_and_document(container_document.ptr(), container, *group, document_id, move(environment_id), move(origin)).document;
+    auto browsing_context_and_document = CanonicalBrowsingContext::create_a_new_browsing_context_and_document(*container_document, container, *group, document_id, move(environment_id), { move(origin), new_opaque_origin_nonce.release_value() });
+    if (browsing_context_and_document.is_error()) {
+        client().did_misbehave("did_create_child_frame"sv, browsing_context_and_document.error().string_literal());
+        return;
+    }
+    auto document = browsing_context_and_document.release_value().document;
+    traversable.adopt_nested_history_for_created_child(*parent_navigable, *container_document, frame_id);
 
     // 6. Let documentState be a new document state, with
     //    document: document

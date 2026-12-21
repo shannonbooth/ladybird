@@ -32,8 +32,21 @@ Web::HTML::SandboxingFlagSet determine_the_creation_sandboxing_flags(CanonicalBr
     return embedder->element.iframe_sandboxing_flag_set | embedder->node_document->active_sandboxing_flag_set();
 }
 
-// https://html.spec.whatwg.org/multipage/document-sequences.html#creating-a-new-browsing-context
 CanonicalBrowsingContext::BrowsingContextAndDocument CanonicalBrowsingContext::create_a_new_browsing_context_and_document(CanonicalDocument const* creator, Optional<CanonicalNavigableContainer const&> embedder, CanonicalBrowsingContextGroup& group, Web::HTML::CrossProcessId document_id, Optional<Web::HTML::EnvironmentId> environment_id, Optional<URL::Origin> given_origin, Web::HTML::SandboxingFlagSet popup_sandboxing_flags)
+{
+    Variant<Empty, URL::Origin, ReportedChildDocumentOrigin> given_or_reported_origin;
+    if (given_origin.has_value())
+        given_or_reported_origin = given_origin.release_value();
+    return MUST(create_a_new_browsing_context_and_document_impl(creator, embedder, group, document_id, move(environment_id), given_or_reported_origin, popup_sandboxing_flags));
+}
+
+ErrorOr<CanonicalBrowsingContext::BrowsingContextAndDocument> CanonicalBrowsingContext::create_a_new_browsing_context_and_document(CanonicalDocument const& creator, CanonicalNavigableContainer const& embedder, CanonicalBrowsingContextGroup& group, Web::HTML::CrossProcessId document_id, Web::HTML::EnvironmentId environment_id, ReportedChildDocumentOrigin const& reported_origin)
+{
+    return create_a_new_browsing_context_and_document_impl(&creator, embedder, group, document_id, move(environment_id), reported_origin, {});
+}
+
+// https://html.spec.whatwg.org/multipage/document-sequences.html#creating-a-new-browsing-context
+ErrorOr<CanonicalBrowsingContext::BrowsingContextAndDocument> CanonicalBrowsingContext::create_a_new_browsing_context_and_document_impl(CanonicalDocument const* creator, Optional<CanonicalNavigableContainer const&> embedder, CanonicalBrowsingContextGroup& group, Web::HTML::CrossProcessId document_id, Optional<Web::HTML::EnvironmentId> environment_id, Variant<Empty, URL::Origin, ReportedChildDocumentOrigin> const& given_or_reported_origin, Web::HTML::SandboxingFlagSet popup_sandboxing_flags)
 {
     // 1. Let browsingContext be a new browsing context.
     auto browsing_context = adopt_ref(*new CanonicalBrowsingContext);
@@ -59,23 +72,29 @@ CanonicalBrowsingContext::BrowsingContextAndDocument CanonicalBrowsingContext::c
     auto sandbox_flags = determine_the_creation_sandboxing_flags(browsing_context, embedder);
 
     // 7. Let origin be the result of determining the origin given about:blank, sandboxFlags, and creatorOrigin.
-    // NB: An origin determined earlier, by the UI process for a traversable's first document or by a process creating
-    //     the document before the UI process hears of it, is taken when determining the origin could have given it:
-    //     creatorOrigin, or a new opaque origin that no document holds. Only its identity is taken: the rest of the
-    //     origin is what determining the origin gave here, since the process that sent it may be compromised.
-    // FIXME: Every origin a WebContent process sends can carry an opaque origin's type and precursor origin that the
-    //        UI process never gave it, and is_same_origin() only compares nonces. Resolve such origins against the
-    //        origins the UI process has given that process, instead of checking them at each place that takes one.
     auto about_blank = URL::about_blank();
     auto is_a_new_opaque_origin = has_flag(sandbox_flags, Web::HTML::SandboxingFlagSet::SandboxedOrigin) || !creator_origin.has_value();
-    auto origin = Web::HTML::determine_the_origin(about_blank, sandbox_flags, move(creator_origin));
-    if (given_origin.has_value() && is_a_new_opaque_origin && given_origin->is_opaque() && !CanonicalTraversable::is_origin_held_by_a_document(*given_origin)) {
+    auto const* reported_origin = given_or_reported_origin.get_pointer<ReportedChildDocumentOrigin>();
+    auto origin = Web::HTML::determine_the_origin(about_blank, sandbox_flags, move(creator_origin), reported_origin ? reported_origin->new_opaque_origin_nonce : Optional<URL::Origin::OpaqueData::Nonce> {});
+    if (reported_origin) {
+        // NB: The process that created the document, before the UI process heard of it, gave it the origin determined
+        //     here: creatorOrigin, or a new opaque origin whose nonce both processes derive from the document's ID. Any
+        //     other origin is one a legitimate process cannot give. Only the identity of the reported origin is
+        //     checked: the rest of the origin is what determining the origin gave here, since the process that
+        //     reported it may be compromised.
+        if (!reported_origin->origin.is_same_origin(origin)) {
+            if (is_a_new_opaque_origin)
+                return Error::from_string_literal("new opaque origin without the nonce derived for its document");
+            return Error::from_string_literal("origin that is not the creator's");
+        }
+    } else if (auto const* given_origin = given_or_reported_origin.get_pointer<URL::Origin>(); given_origin && is_a_new_opaque_origin && given_origin->is_opaque()) {
+        // NB: The UI process determined the origin of a traversable's first document before the process creating the
+        //     document did. Only its nonce is taken: the rest of the origin is what determining the origin gave here.
         VERIFY(origin.is_opaque());
         auto opaque_data = origin.opaque_data();
         opaque_data.nonce = given_origin->opaque_data().nonce;
         origin = URL::Origin { move(opaque_data) };
     }
-    // NB: Otherwise, a given origin that could have been determined is creatorOrigin, which origin already is.
 
     // 8. Let permissionsPolicy be the result of creating a permissions policy given embedder and origin.
     // NB: embedder's node document is creator, and the process holding embedder reports its container policy.
@@ -149,7 +168,7 @@ CanonicalBrowsingContext::BrowsingContextAndDocument CanonicalBrowsingContext::c
     document->set_completely_loaded();
 
     // 25. Return browsingContext and document.
-    return { browsing_context, document };
+    return BrowsingContextAndDocument { browsing_context, document };
 }
 
 // https://html.spec.whatwg.org/multipage/document-sequences.html#creating-a-new-top-level-browsing-context

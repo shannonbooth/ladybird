@@ -324,6 +324,11 @@ Web::HTML::CrossProcessId PageClient::allocate_cross_process_id()
     return m_owner.allocate_cross_process_id();
 }
 
+Optional<URL::Origin::OpaqueData::Nonce> PageClient::child_frame_origin_nonce(Web::HTML::CrossProcessId document_id) const
+{
+    return m_owner.child_frame_origin_nonce(document_id);
+}
+
 Web::HTML::CrossProcessId PageClient::allocate_navigable_id()
 {
     if (m_pending_root_navigable_id.has_value()) {

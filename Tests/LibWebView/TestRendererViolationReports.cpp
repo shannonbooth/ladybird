@@ -192,9 +192,14 @@ void claim_environment(WebView::HeadlessWebView& liar, Web::HTML::EnvironmentId 
     initial_history_entry.document_state.id = { .namespace_id = namespace_id, .local_id = 1 };
 
     Web::HTML::CrossProcessId frame_id { .namespace_id = namespace_id, .local_id = 2 };
-    Web::HTML::CrossProcessId document_id { .namespace_id = namespace_id, .local_id = 3 };
     Web::HTML::CrossProcessId operation_id { .namespace_id = namespace_id, .local_id = 4 };
-    stub.did_create_child_frame(liar.page().id(), traversable.id(), traversable.active_document().id(), frame_id, {}, {}, move(initial_history_entry), URL::Origin::create_opaque(), environment_id, document_id, operation_id);
+
+    // The frame's document has an ID the liar's process could have allocated, and its creator's origin, as the frame is
+    // not sandboxed.
+    static u64 s_next_document_local_id_offset = 1'000'000;
+    auto const& allocator = *liar.page().client().cross_process_id_allocator_at_initialization();
+    Web::HTML::CrossProcessId document_id { .namespace_id = allocator.namespace_id, .local_id = allocator.next_local_id + s_next_document_local_id_offset++ };
+    stub.did_create_child_frame(liar.page().id(), traversable.id(), traversable.active_document().id(), frame_id, {}, {}, move(initial_history_entry), traversable.active_document().origin(), environment_id, document_id, operation_id);
     expect(liar.page().hosted_environment(environment_id).has_value(), "a liar claims the source's environment"sv);
 }
 

@@ -39,6 +39,7 @@
 #include <LibWebCommon/Gamepad/GamepadSnapshot.h>
 #include <LibWebCommon/HTML/ActivateTab.h>
 #include <LibWebCommon/HTML/ApplyHistoryStep.h>
+#include <LibWebCommon/HTML/ChildFrameOriginNonce.h>
 #include <LibWebCommon/HTML/CrossProcessId.h>
 #include <LibWebCommon/HTML/FileFilter.h>
 #include <LibWebCommon/HTML/HistoryHandlingBehavior.h>
@@ -127,6 +128,17 @@ public:
         m_initial_top_level_document_id = document_id;
         m_initial_top_level_environment_id = move(environment_id);
     }
+    // The process's namespace of cross-process IDs, from the first ID the UI process left it, and the seed of the
+    // origins of its child frames, as the UI process gave them as it initialized the process.
+    void set_initialization_state(Badge<Application>, Web::HTML::CrossProcessIdAllocator const&, Web::HTML::ChildFrameOriginSeed const&);
+    Optional<Web::HTML::CrossProcessIdAllocator> const& cross_process_id_allocator_at_initialization() const { return m_cross_process_id_allocator_at_initialization; }
+    Optional<Web::HTML::ChildFrameOriginSeed> const& child_frame_origin_seed() const { return m_child_frame_origin_seed; }
+
+    // Takes document_id as the ID of the initial about:blank document of a child navigable this process created: one
+    // the process allocated itself, and has not been taken before. Gives the nonce that document's origin has if it is
+    // a new opaque origin.
+    [[nodiscard]] ErrorOr<URL::Origin::OpaqueData::Nonce> admit_child_frame_document_id(Web::HTML::CrossProcessId document_id);
+
     WebContentPage& open_initial_page_for_new_top_level_traversable();
     WebContentPage& open_page_for_new_top_level_traversable(Web::PageId, CanonicalTraversable&);
     void discard_page_of_undisplayed_top_level_traversable(Web::PageId);
@@ -334,6 +346,11 @@ private:
     IsPrivate m_is_private { IsPrivate::No };
     RefPtr<BrowsingSession> m_session;
     RequestServerSiteBindings m_request_server_site_bindings;
+    Optional<Web::HTML::CrossProcessIdAllocator> m_cross_process_id_allocator_at_initialization;
+    Optional<Web::HTML::ChildFrameOriginSeed> m_child_frame_origin_seed;
+    // The local IDs of the child frame documents taken from this process. A process can report its child frames out
+    // of the order it created them in, so each ID is taken once, in any order.
+    HashTable<u64> m_admitted_child_frame_document_local_ids;
     bool m_requested_close { false };
     bool m_rejected_ipc { false };
     RefPtr<Web::SharedSiteCompatibilityData const> m_site_compatibility_data_for_testing;

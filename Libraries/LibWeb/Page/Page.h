@@ -1028,6 +1028,9 @@ public:
         VERIFY_NOT_REACHED();
     }
     virtual HTML::CrossProcessId allocate_navigable_id() { return allocate_cross_process_id(); }
+    // The nonce of the new opaque origin of a child navigable's initial about:blank document, if the client reports
+    // child navigables to the UI process. See derive_child_frame_origin_nonce().
+    virtual Optional<URL::Origin::OpaqueData::Nonce> child_frame_origin_nonce(HTML::CrossProcessId) const { return {}; }
     virtual void request_frame() = 0;
     // A frame request on behalf of one document, for a client whose page shows many documents.
     virtual void request_frame_for(DOM::Document const&) { request_frame(); }

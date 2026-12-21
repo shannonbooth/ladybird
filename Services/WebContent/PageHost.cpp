@@ -22,10 +22,11 @@ PageHost::PageHost(ConnectionFromClient& client)
 {
 }
 
-void PageHost::initialize(Web::PageId initial_page_id, Vector<Web::HTML::RemoteNavigableDescriptor> remote_navigables, Web::HTML::CrossProcessId root_navigable_id, Web::HTML::CrossProcessIdAllocator cross_process_id_allocator, Web::HTML::SessionHistoryEntryDescriptor initial_history_entry, Web::HTML::CrossProcessId initial_document_id, Web::HTML::EnvironmentId initial_environment_id, Web::HTML::VisibilityState system_visibility_state)
+void PageHost::initialize(Web::PageId initial_page_id, Vector<Web::HTML::RemoteNavigableDescriptor> remote_navigables, Web::HTML::CrossProcessId root_navigable_id, Web::HTML::CrossProcessIdAllocator cross_process_id_allocator, Web::HTML::ChildFrameOriginSeed const& child_frame_origin_seed, Web::HTML::SessionHistoryEntryDescriptor initial_history_entry, Web::HTML::CrossProcessId initial_document_id, Web::HTML::EnvironmentId initial_environment_id, Web::HTML::VisibilityState system_visibility_state)
 {
     VERIFY(m_pages.is_empty());
     m_cross_process_id_allocator = cross_process_id_allocator;
+    m_child_frame_origin_seed = child_frame_origin_seed;
 
     // The process displays a tab, whose traversable takes the id the UI process gave it, or hosts an isolated iframe
     // of a tab whose graph it is given whole.
@@ -57,6 +58,12 @@ Web::HTML::CrossProcessId PageHost::allocate_cross_process_id()
 {
     VERIFY(m_cross_process_id_allocator.has_value());
     return m_cross_process_id_allocator->allocate();
+}
+
+URL::Origin::OpaqueData::Nonce PageHost::child_frame_origin_nonce(Web::HTML::CrossProcessId document_id) const
+{
+    VERIFY(m_child_frame_origin_seed.has_value());
+    return Web::HTML::derive_child_frame_origin_nonce(*m_child_frame_origin_seed, document_id);
 }
 
 Web::HTML::CrossProcessId PageHost::allocate_navigable_id()

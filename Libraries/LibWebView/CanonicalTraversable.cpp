@@ -886,23 +886,6 @@ void CanonicalTraversable::stop_loading()
         view->did_stop_loading({}, stopped_navigation);
 }
 
-bool CanonicalTraversable::is_origin_held_by_a_document(URL::Origin const& origin)
-{
-    auto holds = [&](CanonicalDocument const& document) { return document.origin().is_same_origin(origin); };
-    for (auto const& traversable : user_agent_top_level_traversable_set()) {
-        auto decision = traversable->for_each_in_inclusive_subtree([&](CanonicalNavigable const& navigable) {
-            auto held = holds(navigable.active_document());
-            navigable.for_each_populated_document_state([&](CanonicalDocumentState const& document_state) {
-                held = held || holds(*document_state.populated_document);
-            });
-            return held ? IterationDecision::Break : IterationDecision::Continue;
-        });
-        if (decision == IterationDecision::Break)
-            return true;
-    }
-    return false;
-}
-
 // https://html.spec.whatwg.org/multipage/document-sequences.html#creating-a-new-top-level-traversable
 CanonicalTraversable& CanonicalTraversable::create_a_new_top_level_traversable(Web::HTML::CrossProcessId id, Optional<CanonicalNavigable&> opener, Web::HTML::SessionHistoryEntryDescriptor initial_history_entry, Web::HTML::CrossProcessId document_id, Optional<Web::HTML::EnvironmentId> environment_id, Web::HTML::SandboxingFlagSet popup_sandboxing_flags)
 {

@@ -32,7 +32,17 @@ public:
         NonnullRefPtr<CanonicalDocument> document;
     };
 
+    // The origin that a process gave the initial about:blank document of a child navigable it created before the UI
+    // process heard of it, and the nonce that origin must have if it is a new opaque origin.
+    struct ReportedChildDocumentOrigin {
+        URL::Origin origin;
+        URL::Origin::OpaqueData::Nonce new_opaque_origin_nonce;
+    };
+
+    // NB: given_origin is one the UI process determined itself, for a traversable's first document.
     static BrowsingContextAndDocument create_a_new_browsing_context_and_document(CanonicalDocument const* creator, Optional<CanonicalNavigableContainer const&> embedder, CanonicalBrowsingContextGroup&, Web::HTML::CrossProcessId document_id, Optional<Web::HTML::EnvironmentId> environment_id, Optional<URL::Origin> given_origin = {}, Web::HTML::SandboxingFlagSet popup_sandboxing_flags = {});
+    // Fails if the reported origin is not the one determined for the document.
+    static ErrorOr<BrowsingContextAndDocument> create_a_new_browsing_context_and_document(CanonicalDocument const& creator, CanonicalNavigableContainer const& embedder, CanonicalBrowsingContextGroup&, Web::HTML::CrossProcessId document_id, Web::HTML::EnvironmentId environment_id, ReportedChildDocumentOrigin const&);
     static BrowsingContextAndDocument create_a_new_top_level_browsing_context_and_document(Web::HTML::CrossProcessId document_id, Optional<URL::Origin> given_origin = {}, Optional<Web::HTML::EnvironmentId> environment_id = {}, Web::HTML::SandboxingFlagSet popup_sandboxing_flags = {});
     static BrowsingContextAndDocument create_a_new_auxiliary_browsing_context_and_document(CanonicalNavigable& opener, Web::HTML::CrossProcessId document_id, Web::HTML::SandboxingFlagSet popup_sandboxing_flags);
 
@@ -78,6 +88,8 @@ public:
 
 private:
     CanonicalBrowsingContext() = default;
+
+    static ErrorOr<BrowsingContextAndDocument> create_a_new_browsing_context_and_document_impl(CanonicalDocument const* creator, Optional<CanonicalNavigableContainer const&> embedder, CanonicalBrowsingContextGroup&, Web::HTML::CrossProcessId document_id, Optional<Web::HTML::EnvironmentId> environment_id, Variant<Empty, URL::Origin, ReportedChildDocumentOrigin> const& given_or_reported_origin, Web::HTML::SandboxingFlagSet popup_sandboxing_flags);
 
     WeakPtr<CanonicalDocument> m_active_document;
 

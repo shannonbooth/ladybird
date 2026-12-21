@@ -80,6 +80,7 @@ public:
     virtual Web::CompositorContextId allocate_compositor_context_id(Web::PagePresentationRegistration) override;
     virtual Web::HTML::CrossProcessId allocate_cross_process_id() override;
     virtual Web::HTML::CrossProcessId allocate_navigable_id() override;
+    virtual Optional<URL::Origin::OpaqueData::Nonce> child_frame_origin_nonce(Web::HTML::CrossProcessId document_id) const override;
 
     void set_palette_impl(Gfx::PaletteImpl&);
     void set_viewport(Web::DevicePixelSize const&, double device_pixel_ratio);

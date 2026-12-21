@@ -539,6 +539,35 @@ void WebContentClient::remember_compositor_context(Web::CompositorContextId cont
     m_compositor_contexts.set(context_id, page_id);
 }
 
+void WebContentClient::set_initialization_state(Badge<Application>, Web::HTML::CrossProcessIdAllocator const& allocator, Web::HTML::ChildFrameOriginSeed const& seed)
+{
+    // NB: A process is initialized once, so it has one namespace and one seed for its life.
+    VERIFY(!m_cross_process_id_allocator_at_initialization.has_value());
+    m_cross_process_id_allocator_at_initialization = allocator;
+    m_child_frame_origin_seed = seed;
+}
+
+ErrorOr<URL::Origin::OpaqueData::Nonce> WebContentClient::admit_child_frame_document_id(Web::HTML::CrossProcessId document_id)
+{
+    if (!m_cross_process_id_allocator_at_initialization.has_value() || !m_child_frame_origin_seed.has_value())
+        return Error::from_string_literal("child frame document reported by an uninitialized process");
+
+    // The process allocates the IDs of the documents it creates from the namespace the UI process gave it, after the
+    // IDs the UI process allocated from it first.
+    auto const& allocator = *m_cross_process_id_allocator_at_initialization;
+    if (document_id.namespace_id != allocator.namespace_id)
+        return Error::from_string_literal("child frame document ID outside the process's namespace");
+    if (document_id.local_id < allocator.next_local_id)
+        return Error::from_string_literal("child frame document ID allocated by the UI process");
+
+    // NB: Each document is reported once. Reports need not come in the order of their IDs: the process can run script,
+    //     and so create and report another child frame, between creating a child frame's document and reporting it.
+    if (m_admitted_child_frame_document_local_ids.set(document_id.local_id) != HashSetResult::InsertedNewEntry)
+        return Error::from_string_literal("child frame document ID reported before");
+
+    return Web::HTML::derive_child_frame_origin_nonce(*m_child_frame_origin_seed, document_id);
+}
+
 WebContentPage& WebContentClient::open_initial_page_for_new_top_level_traversable()
 {
     auto initial_page_id = m_unassigned_initial_page_id.release_value();

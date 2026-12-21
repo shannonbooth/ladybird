@@ -106,9 +106,17 @@ BrowsingContext::BrowsingContextAndDocument BrowsingContext::create_a_new_browsi
     // 6. Let sandboxFlags be the result of determining the creation sandboxing flags given browsingContext and embedder.
     auto sandbox_flags = determine_the_creation_sandboxing_flags(*browsing_context, embedder);
 
+    // NB: The document's ID is allocated here, before its origin is determined, as the origin can depend on it.
+    auto new_document_id = document_id.has_value() ? *document_id : page->client().allocate_cross_process_id();
+
     // 7. Let origin be the result of determining the origin given about:blank, sandboxFlags, and creatorOrigin.
-    // NB: The UI process determined the origin of a document it held first.
-    auto origin = determined_origin.has_value() ? determined_origin.release_value() : determine_the_origin(URL::about_blank(), sandbox_flags, creator_origin);
+    // NB: The UI process determined the origin of a document it held first. For a child navigable's document, which
+    //     the UI process hears of only once it is created, the UI process derives the nonce of a new opaque origin from
+    //     the document's ID in the same way, so that both processes give the document the same origin.
+    Optional<URL::Origin::OpaqueData::Nonce> sandboxed_origin_nonce;
+    if (embedder && !determined_origin.has_value() && has_flag(sandbox_flags, SandboxingFlagSet::SandboxedOrigin))
+        sandboxed_origin_nonce = page->client().child_frame_origin_nonce(new_document_id);
+    auto origin = determined_origin.has_value() ? determined_origin.release_value() : determine_the_origin(URL::about_blank(), sandbox_flags, creator_origin, sandboxed_origin_nonce);
 
     // 8. Let permissionsPolicy be the result of creating a permissions policy given embedder and origin. [PERMISSIONSPOLICY]
     auto permissions_policy = NavigableContainer::create_a_permissions_policy(as_if<NavigableContainer>(embedder.ptr()), origin);
@@ -185,7 +193,7 @@ BrowsingContext::BrowsingContextAndDocument BrowsingContext::create_a_new_browsi
     // Non-standard
     window->set_associated_document(*document);
     document->set_window(*window);
-    document->set_id(document_id.has_value() ? *document_id : page->client().allocate_cross_process_id());
+    document->set_id(new_document_id);
 
     // type: "html"
     document->set_document_type(DOM::Document::Type::HTML);
