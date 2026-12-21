@@ -2156,11 +2156,18 @@ void CanonicalTraversable::did_attempt_to_populate_the_history_entry_document(We
     if (auto ongoing_navigation_id = navigable->ongoing_navigation_id(); ongoing_navigation_id.has_value() && *ongoing_navigation_id == parameters.navigation_id)
         navigable->clear_ongoing_navigation();
 
-    auto const& initiator_origin = history_entry->document_state->initiator_origin;
+    auto const& claimed_initiator_origin = history_entry->document_state->initiator_origin;
 
     // 4. If initiatorOrigin is not same origin-domain with targetNavigable's active document's origin, then return.
-    if (!initiator_origin.has_value() || !initiator_origin->is_same_origin_domain(navigable->active_document().origin()))
+    if (!claimed_initiator_origin.has_value() || !claimed_initiator_origin->is_same_origin_domain(navigable->active_document().origin()))
         return;
+
+    // NB: The initiator origin in the history entry is only a claim by the process running the navigation, and the
+    //     check above compares only the nonce of an opaque origin. Passing it means initiatorOrigin is the active
+    //     document's origin, so use the UI process's own record of that origin.
+    // FIXME: Once document.domain exists, take initiatorOrigin from a source document that the start request names.
+    auto initiator_origin = navigable->active_document().origin();
+    history_entry->document_state->initiator_origin = initiator_origin;
 
     if (!parameters.document_id.has_value())
         return;
@@ -2180,9 +2187,9 @@ void CanonicalTraversable::did_attempt_to_populate_the_history_entry_document(We
         .request = {},
         .response = move(response),
         .fetch_timing_info = {},
-        .coop_enforcement_result = { .url = history_entry->url, .origin = *initiator_origin, .opener_policy = coop },
+        .coop_enforcement_result = { .url = history_entry->url, .origin = initiator_origin, .opener_policy = coop },
         .reserved_environment = {},
-        .origin = *initiator_origin,
+        .origin = initiator_origin,
         .policy_container = policy_container,
         .final_sandboxing_flag_set = navigable->active_document().active_sandboxing_flag_set(),
         .iframe_element_referrer_policy = parameters.iframe_element_referrer_policy,

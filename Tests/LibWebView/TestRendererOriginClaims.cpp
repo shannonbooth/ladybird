@@ -10,6 +10,7 @@
 #include <LibGfx/SystemTheme.h>
 #include <LibTest/TestCase.h>
 #include <LibURL/Parser.h>
+#include <LibWebCommon/HTML/HistoryOperation.h>
 #include <LibWebCommon/HTML/NavigationPopulationRequest.h>
 #include <LibWebView/Application.h>
 #include <LibWebView/CanonicalDocument.h>
@@ -166,4 +167,74 @@ TEST_CASE(renderer_download_permission_claims)
     VERIFY(checking->start_request.source_snapshot_params.allows_downloading);
 
     outln("PASS: renderers cannot say whether a navigation's source allows downloading");
+}
+
+// The process running a javascript: URL navigation reports the new document's history entry, whose initiator origin
+// need only pass the same origin-domain check against the active document's origin. That check compares only the nonce
+// of an opaque origin, so the new document takes the UI process's record of the active document's origin, not the
+// type or precursor that the renderer claims.
+TEST_CASE(renderer_javascript_url_initiator_origin_claims)
+{
+    Test::HeadlessTestEnvironment environment { "TestRendererJavaScriptURLOriginClaims"sv };
+
+    auto app = TRY_OR_FAIL(environment.create_application<TestApplication>());
+
+    auto theme_path = LexicalPath::join(WebView::s_ladybird_resource_root, "themes"sv, "Default.ini"sv);
+    auto theme = TRY_OR_FAIL(Gfx::load_system_theme(theme_path.string()));
+
+    auto view = WebView::HeadlessWebView::create(theme, { 800, 600 });
+    auto& stub = static_cast<WebContentClientStub&>(view->page().client());
+    auto page_id = view->page().id();
+    auto& traversable = view->traversable();
+
+    auto active_origin = traversable.active_document().origin();
+    VERIFY(active_origin.is_opaque());
+    VERIFY(!active_origin.is_file_origin());
+    VERIFY(!active_origin.precursor_origin().has_value());
+
+    auto uuid = generate_random_uuid();
+    auto navigation_id = Utf16String::from_utf8_without_validation(uuid.bytes());
+    stub.did_request_navigation_start(page_id, traversable.id(), URL::Parser::basic_parse("javascript:void(0)"sv).release_value(), navigation_id, {});
+    auto navigation = traversable.navigation_with_id(navigation_id);
+    VERIFY(navigation);
+    VERIFY(navigation->state.has<WebView::CanonicalNavigation::EvaluatingJavaScriptURL>());
+
+    auto victim_origin = URL::Parser::basic_parse("https://victim.example/"sv)->origin();
+    URL::Origin forged_origin { URL::Origin::OpaqueData {
+        .nonce = active_origin.opaque_data().nonce,
+        .type = URL::Origin::OpaqueData::Type::File,
+        .precursor = victim_origin.tuple(),
+    } };
+
+    Web::HTML::PendingSessionHistoryEntryDescriptor history_entry;
+    history_entry.url = URL::about_blank();
+    history_entry.document_state.id = { .namespace_id = 0xfeed0000, .local_id = 1 };
+    history_entry.document_state.initiator_origin = forged_origin;
+    history_entry.document_state.origin = forged_origin;
+    Web::HTML::CrossProcessId document_id { .namespace_id = 0xfeed0000, .local_id = 2 };
+    Web::HTML::CrossProcessId operation_id { .namespace_id = 0xfeed0000, .local_id = 3 };
+
+    stub.request_history_operation(page_id, operation_id,
+        Web::FinalizeCrossDocumentNavigationHistoryOperationParameters {
+            .navigable_id = traversable.id(),
+            .history_entry = move(history_entry),
+            .navigation_id = navigation_id,
+            .user_involvement = Web::HTML::UserNavigationInvolvement::None,
+            .environment_id = {},
+            .document_id = document_id,
+        });
+
+    // NB: The populated document becomes navigable's active document when historyEntry is activated, which this test
+    //     does not wait for.
+    VERIFY(navigation->history_entry);
+    auto const& document_state = *navigation->history_entry->document_state;
+    VERIFY(document_state.populated_document);
+    VERIFY(document_state.populated_document->id() == document_id);
+    for (auto const& origin : { document_state.populated_document->origin(), *document_state.origin, *document_state.initiator_origin }) {
+        VERIFY(!origin.is_file_origin());
+        VERIFY(!origin.precursor_origin().has_value());
+        VERIFY(origin.is_same_origin(active_origin));
+    }
+
+    outln("PASS: renderers cannot give a javascript: URL's document another type or precursor of its origin");
 }
