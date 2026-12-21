@@ -305,8 +305,11 @@ impl Stream {
         let mut edits: Vec<SpillEdit> = Vec::new();
         let mut writes_after = Vec::new();
         let mut delta = 0;
+        let mut nullish_check = None;
         for instruction in &instructions {
             let (at, length, fields) = (instruction.at, instruction.length, fields_of(instruction));
+            let opcode = bytes[at as usize];
+            let checked = nullish_check.take();
             let mut next_temporary = Register::RESERVED_COUNT;
             for field in fields {
                 let slot = field.slot_with_temporaries(temporaries);
@@ -317,7 +320,13 @@ impl Stream {
                 let temporary = next_temporary;
                 next_temporary += 1;
                 if field.reads {
-                    put_wide_move(&mut result, temporary, slot);
+                    // NB: The nullish check is the only predecessor of GetObjectPropertyIterator.
+                    if opcode != OpCode::GetObjectPropertyIterator as u8 || checked != Some((temporary, slot)) {
+                        put_wide_move(&mut result, temporary, slot);
+                    }
+                    if opcode == OpCode::JumpNullish as u8 {
+                        nullish_check = Some((temporary, slot));
+                    }
                 }
                 if field.writes {
                     writes_after.push((slot, temporary));

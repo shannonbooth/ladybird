@@ -21,7 +21,7 @@ block0:
   [  32] End value:reg5
 
 
-collect$bcdaf432 for-in-object-property-iterator-next.js:2:18
+collect$3c955f3d for-in-object-property-iterator-next.js:2:18
   Registers: 10
   Blocks:    5
   Locals:    keys~0, key~1
@@ -33,21 +33,20 @@ block0:
   [   0] Enter
   [   1] NewArray dst:keys~0
   [   4] Mov dst:key~1, src:<Empty>
-  [   7] Mov dst:reg5, src:arg0
-  [   a] JumpNullish condition:reg5, true_target:block4, false_target:block1
+  [   7] JumpNullish condition:arg0, true_target:block4, false_target:block1
 
 block1:
-  [  14] GetObjectPropertyIterator dst_keys:reg6, dst_receiver:reg5, object:reg5
-  [  1c] Mov dst:reg7, src:Int32(0)
+  [  11] GetObjectPropertyIterator dst_keys:reg6, dst_receiver:reg5, object:arg0
+  [  19] Mov dst:reg7, src:Int32(0)
 
 block2:
-  [  1f] ObjectPropertyIteratorNext dst_value:key~1, dst_done:reg8, receiver:reg5, keys:reg6, cursor:reg7
-  [  25] JumpTrue condition:reg8, target:block4
+  [  1c] ObjectPropertyIteratorNext dst_value:key~1, dst_done:reg8, receiver:reg5, keys:reg6, cursor:reg7
+  [  22] JumpTrue condition:reg8, target:block4
 
 block3:
-  [  2b] GetById dst:reg9, base:keys~0, `push`
-  [  32] Call call_feedback:0, dst:reg9, callee:reg9, this_value:keys~0, arguments:[key~1]
-  [  3a] JumpLoop target:block2
+  [  28] GetById dst:reg9, base:keys~0, `push`
+  [  2f] Call call_feedback:0, dst:reg9, callee:reg9, this_value:keys~0, arguments:[key~1]
+  [  37] JumpLoop target:block2
 
 block4:
-  [  3f] Return value:keys~0
+  [  3c] Return value:keys~0

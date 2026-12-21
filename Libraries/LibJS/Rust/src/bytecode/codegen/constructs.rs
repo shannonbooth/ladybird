@@ -1066,14 +1066,14 @@ impl Generator<'_> {
     }
 
     /// The head of a `for-in` or `for-of` loop: its bindings get declared, and the expression gets evaluated with them
-    /// being in their dead zone. Gives what the bindings need in each iteration, and leaves the value in `source`.
+    /// being in their dead zone. Returns the bindings for each iteration and the input to the iterator.
     fn sweep_loop_head(
         &mut self,
         statement: NodeId,
         target: LoopTarget,
         position: u32,
-        source: Operand,
-    ) -> Result<Option<ScopeBindings>, OutOfStack> {
+        iterator: Operand,
+    ) -> Result<(Option<ScopeBindings>, Operand), OutOfStack> {
         let tree = self.tree;
         let right = NodeId(tree.extra_at(tree.node_b(statement)));
         let bindings = self.begin_scope_bindings(position);
@@ -1099,13 +1099,19 @@ impl Generator<'_> {
         }
         let value = self.sweep_value(tree.node_a(statement) as usize + 1, right)?;
         self.current_source_offset = SourceOffset(tree.node_pos(statement));
-        self.move_value_to(source, value);
+        // NB: Only temporaries need saving across the end of the head's scope.
+        let source = if value.is_register() {
+            self.move_value_to(iterator, value);
+            iterator
+        } else {
+            value
+        };
         self.pop_control();
         if let Some(environment) = environment {
             self.leave_scope_environment(environment);
         }
         self.end_of_statement();
-        Ok(bindings)
+        Ok((bindings, source))
     }
 
     /// The code that runs for each value of a loop.
@@ -1150,12 +1156,10 @@ impl Generator<'_> {
     fn sweep_for_in(&mut self, statement: NodeId, first_row: usize, position: u32) -> Result<(), OutOfStack> {
         let target = self.loop_target(statement, first_row)?;
         let held = self.hold_registers();
-        let source = self.held_register();
-        let bindings = self.sweep_loop_head(statement, target, position, source)?;
+        let receiver = self.held_register();
+        let (bindings, source) = self.sweep_loop_head(statement, target, position, receiver)?;
         self.reset_completion();
 
-        // NB: Nothing reads the source once the iterator has it.
-        let receiver = source;
         let keys = self.held_register();
         let cursor = self.held_register();
         let value = self
@@ -1216,12 +1220,10 @@ impl Generator<'_> {
     ) -> Result<(), OutOfStack> {
         let target = self.loop_target(statement, first_row)?;
         let held = self.hold_registers();
-        let source = self.held_register();
-        let bindings = self.sweep_loop_head(statement, target, position, source)?;
+        let object = self.held_register();
+        let (bindings, source) = self.sweep_loop_head(statement, target, position, object)?;
         self.reset_completion();
 
-        // NB: Nothing reads the source once the iterator has it.
-        let object = source;
         let next = self.held_register();
         let iterator_done = self.held_register();
         let value = self

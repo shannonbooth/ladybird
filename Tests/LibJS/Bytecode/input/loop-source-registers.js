@@ -25,3 +25,18 @@ async function forAwait(rows) {
 forOf([]);
 forIn({});
 forAwait([]);
+
+function constantSources() {
+    for (const c of "abc") {
+        break;
+    }
+    for (const key in "abc") {
+        break;
+    }
+}
+
+constantSources();
+
+const parameters = Array.from({ length: 256 }, (_, i) => "arg" + i);
+const wideSource = new Function(...parameters, "for (const key in arg255) return key;");
+console.log(wideSource(...Array(255), { x: 1 }));

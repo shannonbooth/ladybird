@@ -1,8 +1,12 @@
-$362c11fd loop-source-registers.js:25:1
-  Registers: 8
+$08d6ad29 loop-source-registers.js:25:1
+  Registers: 11
   Blocks:    1
   Constants:
     [0] = Undefined
+    [1] = Int32(256)
+    [2] = String("for (const key in arg255) return key;")
+    [3] = Int32(255)
+    [4] = Int32(1)
 
 block0:
   [   0] Enter
@@ -16,10 +20,38 @@ block0:
   [  2b] GetGlobal value_feedback:2, dst:reg6, `forAwait`
   [  33] NewArray dst:reg7
   [  36] Call call_feedback:2, dst:reg5, callee:reg6, this_value:Undefined, arguments:[reg7]
-  [  3e] End value:reg5
+  [  3e] GetGlobal value_feedback:3, dst:reg6, `constantSources`
+  [  46] Call call_feedback:3, dst:reg5, callee:reg6, this_value:Undefined
+  [  4d] GetGlobal value_feedback:4, dst:reg6, `Array`
+  [  55] GetById dst:reg7, base:reg6, `from`
+  [  5c] NewObject dst:reg8
+  [  60] InitObjectLiteralProperty object:reg8, `length`, src:Int32(256), shape_cache_index:0, property_offset:0, is_last:true
+  [  69] NewFunction dst:reg9, shared_function_data_index:0
+  [  6e] Call call_feedback:4, dst:reg6, callee:reg7, this_value:reg6, arguments:[reg8, reg9]
+  [  77] DynamicInitializeLexicalBinding `parameters`, src:reg6
+  [  7d] GetGlobal value_feedback:5, dst:reg6, `Function`
+  [  85] NewArray dst:reg7
+  [  88] GetGlobal value_feedback:6, dst:reg8, `parameters`
+  [  90] ArrayAppend dst:reg7, src:reg8, is_spread:true
+  [  94] ArrayAppend dst:reg7, src:String("for (const key in arg255) return key;"), is_spread:false
+  [  98] CallConstructWithArgumentArray call_feedback:5, dst:reg6, callee:reg6, arguments:reg7
+  [  9e] DynamicInitializeLexicalBinding `wideSource`, src:reg6
+  [  a4] GetGlobal value_feedback:7, dst:reg6, `console`
+  [  ac] GetById dst:reg7, base:reg6, `log`
+  [  b3] GetGlobal value_feedback:8, dst:reg8, `wideSource`
+  [  bb] NewArray dst:reg9
+  [  be] GetGlobal value_feedback:9, dst:reg10, `Array`
+  [  c6] Call call_feedback:6, dst:reg10, callee:reg10, this_value:Undefined, arguments:[Int32(255)]
+  [  ce] ArrayAppend dst:reg9, src:reg10, is_spread:true
+  [  d2] NewObject dst:reg10
+  [  d6] InitObjectLiteralProperty object:reg10, `x`, src:Int32(1), shape_cache_index:1, property_offset:0, is_last:true
+  [  df] ArrayAppend dst:reg9, src:reg10, is_spread:false
+  [  e3] CallWithArgumentArray call_feedback:7, dst:reg8, callee:reg8, this_value:Undefined, arguments:reg9
+  [  ea] Call call_feedback:8, dst:reg5, callee:reg7, this_value:reg6, arguments:[reg8]
+  [  f2] End value:reg5
 
 
-forOf$9db122cb loop-source-registers.js:2:16
+forOf$3e09a0ed loop-source-registers.js:2:16
   Registers: 13
   Blocks:    9
   Locals:    row~0, cell~1
@@ -30,51 +62,49 @@ forOf$9db122cb loop-source-registers.js:2:16
 block0:
   [   0] Enter
   [   1] Mov dst:row~0, src:<Empty>
-  [   4] Mov dst:reg5, src:arg0
-  [   7] GetIterator dst_iterator_object:reg5, dst_iterator_next:reg6, dst_iterator_done:reg7, iterable:reg5, mode:SyncAllowFastArray, keyed_feedback:0
+  [   4] GetIterator dst_iterator_object:reg5, dst_iterator_next:reg6, dst_iterator_done:reg7, iterable:arg0, mode:SyncAllowFastArray, keyed_feedback:0
 
 block1:
-  [  11] IteratorNextUnpack dst_value:row~0, iterator_object:reg5, iterator_next:reg6, iterator_done:reg7, keyed_feedback:0
-  [  18] JumpTrue condition:reg7, target:block8
+  [   e] IteratorNextUnpack dst_value:row~0, iterator_object:reg5, iterator_next:reg6, iterator_done:reg7, keyed_feedback:0
+  [  15] JumpTrue condition:reg7, target:block8
 
 block2:
-  [  1e] Mov dst:cell~1, src:<Empty>
-  [  21] Mov dst:reg8, src:row~0
-  [  24] GetIterator dst_iterator_object:reg8, dst_iterator_next:reg9, dst_iterator_done:reg10, iterable:reg8, mode:SyncAllowFastArray, keyed_feedback:1
+  [  1b] Mov dst:cell~1, src:<Empty>
+  [  1e] GetIterator dst_iterator_object:reg8, dst_iterator_next:reg9, dst_iterator_done:reg10, iterable:row~0, mode:SyncAllowFastArray, keyed_feedback:1
 
 block3:
-  [  2e] IteratorNextUnpack dst_value:cell~1, iterator_object:reg8, iterator_next:reg9, iterator_done:reg10, keyed_feedback:1
-  [  35] JumpTrue condition:reg10, target:block6
+  [  28] IteratorNextUnpack dst_value:cell~1, iterator_object:reg8, iterator_next:reg9, iterator_done:reg10, keyed_feedback:1
+  [  2f] JumpTrue condition:reg10, target:block6
 
 block4:
-  [  3b] GetGlobal value_feedback:0, dst:reg11, `console`
-  [  43] GetById dst:reg12, base:reg11, `log`
-  [  4a] Call call_feedback:0, dst:reg11, callee:reg12, this_value:reg11, arguments:[cell~1]
-  [  52] JumpLoop target:block3
+  [  35] GetGlobal value_feedback:0, dst:reg11, `console`
+  [  3d] GetById dst:reg12, base:reg11, `log`
+  [  44] Call call_feedback:0, dst:reg11, callee:reg12, this_value:reg11, arguments:[cell~1]
+  [  4c] JumpLoop target:block3
 
 block5:
-  [  57] Catch value_feedback:1, dst:reg11
-  [  5b] IteratorClose iterator_object:reg8, iterator_next:reg9, exception:reg11
-  [  61] Throw src:reg11
+  [  51] Catch value_feedback:1, dst:reg11
+  [  55] IteratorClose iterator_object:reg8, iterator_next:reg9, exception:reg11
+  [  5b] Throw src:reg11
 
 block6:
-  [  63] JumpLoop target:block1
+  [  5d] JumpLoop target:block1
 
 block7:
-  [  68] Catch value_feedback:2, dst:reg8
-  [  6c] IteratorClose iterator_object:reg5, iterator_next:reg6, exception:reg8
-  [  72] Throw src:reg8
+  [  62] Catch value_feedback:2, dst:reg8
+  [  66] IteratorClose iterator_object:reg5, iterator_next:reg6, exception:reg8
+  [  6c] Throw src:reg8
 
 block8:
-  [  74] End value:Undefined
+  [  6e] End value:Undefined
 
 Exception handlers:
-  [  1e ..   3b] => handler block7
-  [  3b ..   57] => handler block5
-  [  57 ..   68] => handler block7
+  [  1b ..   35] => handler block7
+  [  35 ..   51] => handler block5
+  [  51 ..   62] => handler block7
 
 
-forIn$98897393 loop-source-registers.js:10:16
+forIn$0a70294e loop-source-registers.js:10:16
   Registers: 15
   Blocks:    9
   Locals:    key~0, inner~1
@@ -86,44 +116,43 @@ forIn$98897393 loop-source-registers.js:10:16
 block0:
   [   0] Enter
   [   1] Mov dst:key~0, src:<Empty>
-  [   4] Mov dst:reg5, src:arg0
-  [   7] JumpNullish condition:reg5, true_target:block8, false_target:block1
+  [   4] JumpNullish condition:arg0, true_target:block8, false_target:block1
 
 block1:
-  [  11] GetObjectPropertyIterator dst_keys:reg6, dst_receiver:reg5, object:reg5
-  [  19] Mov dst:reg7, src:Int32(0)
+  [   e] GetObjectPropertyIterator dst_keys:reg6, dst_receiver:reg5, object:arg0
+  [  16] Mov dst:reg7, src:Int32(0)
 
 block2:
-  [  1c] ObjectPropertyIteratorNext dst_value:key~0, dst_done:reg8, receiver:reg5, keys:reg6, cursor:reg7
-  [  22] JumpTrue condition:reg8, target:block8
+  [  19] ObjectPropertyIteratorNext dst_value:key~0, dst_done:reg8, receiver:reg5, keys:reg6, cursor:reg7
+  [  1f] JumpTrue condition:reg8, target:block8
 
 block3:
-  [  28] Mov dst:inner~1, src:<Empty>
-  [  2b] GetByValue keyed_feedback:0, dst:reg9, base:arg0, property:key~0
-  [  33] JumpNullish condition:reg9, true_target:block7, false_target:block4
+  [  25] Mov dst:inner~1, src:<Empty>
+  [  28] GetByValue keyed_feedback:0, dst:reg9, base:arg0, property:key~0
+  [  30] JumpNullish condition:reg9, true_target:block7, false_target:block4
 
 block4:
-  [  3d] GetObjectPropertyIterator dst_keys:reg10, dst_receiver:reg9, object:reg9
-  [  45] Mov dst:reg11, src:Int32(0)
+  [  3a] GetObjectPropertyIterator dst_keys:reg10, dst_receiver:reg9, object:reg9
+  [  42] Mov dst:reg11, src:Int32(0)
 
 block5:
-  [  48] ObjectPropertyIteratorNext dst_value:inner~1, dst_done:reg12, receiver:reg9, keys:reg10, cursor:reg11
-  [  4e] JumpTrue condition:reg12, target:block7
+  [  45] ObjectPropertyIteratorNext dst_value:inner~1, dst_done:reg12, receiver:reg9, keys:reg10, cursor:reg11
+  [  4b] JumpTrue condition:reg12, target:block7
 
 block6:
-  [  54] GetGlobal value_feedback:0, dst:reg13, `console`
-  [  5c] GetById dst:reg14, base:reg13, `log`
-  [  63] Call call_feedback:0, dst:reg13, callee:reg14, this_value:reg13, arguments:[key~0, inner~1]
-  [  6c] JumpLoop target:block5
+  [  51] GetGlobal value_feedback:0, dst:reg13, `console`
+  [  59] GetById dst:reg14, base:reg13, `log`
+  [  60] Call call_feedback:0, dst:reg13, callee:reg14, this_value:reg13, arguments:[key~0, inner~1]
+  [  69] JumpLoop target:block5
 
 block7:
-  [  71] JumpLoop target:block2
+  [  6e] JumpLoop target:block2
 
 block8:
-  [  76] End value:Undefined
+  [  73] End value:Undefined
 
 
-forAwait$85a92f2f loop-source-registers.js:18:22
+forAwait$a763a5d9 loop-source-registers.js:18:22
   Registers: 14
   Blocks:    31
   Locals:    row~0, cell~1
@@ -134,118 +163,199 @@ forAwait$85a92f2f loop-source-registers.js:18:22
 block0:
   [   0] Enter
   [   1] Mov dst:row~0, src:<Empty>
-  [   4] Mov dst:reg5, src:arg0
-  [   7] GetIterator dst_iterator_object:reg5, dst_iterator_next:reg6, dst_iterator_done:reg7, iterable:reg5, mode:Async, keyed_feedback:0
+  [   4] GetIterator dst_iterator_object:reg5, dst_iterator_next:reg6, dst_iterator_done:reg7, iterable:arg0, mode:Async, keyed_feedback:0
 
 block1:
-  [  11] Call call_feedback:0, dst:reg8, callee:reg6, this_value:reg5
-  [  18] Await argument:reg8
+  [   e] Call call_feedback:0, dst:reg8, callee:reg6, this_value:reg5
+  [  15] Await argument:reg8
 
 block2:
-  [  1a] JumpStrictlyEqualsRhsInt32 arith_feedback:0, lhs:reg0, rhs:1, true_target:block4, false_target:block3
+  [  17] JumpStrictlyEqualsRhsInt32 arith_feedback:0, lhs:reg0, rhs:1, true_target:block4, false_target:block3
 
 block3:
-  [  2a] Throw src:reg3
+  [  27] Throw src:reg3
 
 block4:
-  [  2c] ThrowIfNotObject src:reg3
-  [  2e] GetById dst:reg9, base:reg3, `done`
-  [  35] JumpTrue condition:reg9, target:block30
+  [  29] ThrowIfNotObject src:reg3
+  [  2b] GetById dst:reg9, base:reg3, `done`
+  [  32] JumpTrue condition:reg9, target:block30
 
 block5:
-  [  3b] GetById dst:row~0, base:reg3, `value`
+  [  38] GetById dst:row~0, base:reg3, `value`
 
 block6:
-  [  42] Mov dst:cell~1, src:<Empty>
-  [  45] Mov dst:reg8, src:row~0
-  [  48] GetIterator dst_iterator_object:reg8, dst_iterator_next:reg9, dst_iterator_done:reg10, iterable:reg8, mode:Async, keyed_feedback:1
+  [  3f] Mov dst:cell~1, src:<Empty>
+  [  42] GetIterator dst_iterator_object:reg8, dst_iterator_next:reg9, dst_iterator_done:reg10, iterable:row~0, mode:Async, keyed_feedback:1
 
 block7:
-  [  52] Call call_feedback:1, dst:reg11, callee:reg9, this_value:reg8
-  [  59] Await argument:reg11
+  [  4c] Call call_feedback:1, dst:reg11, callee:reg9, this_value:reg8
+  [  53] Await argument:reg11
 
 block8:
-  [  5b] JumpStrictlyEqualsRhsInt32 arith_feedback:1, lhs:reg0, rhs:1, true_target:block10, false_target:block9
+  [  55] JumpStrictlyEqualsRhsInt32 arith_feedback:1, lhs:reg0, rhs:1, true_target:block10, false_target:block9
 
 block9:
-  [  6b] Throw src:reg3
+  [  65] Throw src:reg3
 
 block10:
-  [  6d] ThrowIfNotObject src:reg3
-  [  6f] GetById dst:reg12, base:reg3, `done`
-  [  76] JumpTrue condition:reg12, target:block21
+  [  67] ThrowIfNotObject src:reg3
+  [  69] GetById dst:reg12, base:reg3, `done`
+  [  70] JumpTrue condition:reg12, target:block21
 
 block11:
-  [  7c] GetById dst:cell~1, base:reg3, `value`
+  [  76] GetById dst:cell~1, base:reg3, `value`
 
 block12:
-  [  83] GetGlobal value_feedback:0, dst:reg11, `console`
-  [  8b] GetById dst:reg12, base:reg11, `log`
-  [  92] Call call_feedback:2, dst:reg11, callee:reg12, this_value:reg11, arguments:[cell~1]
-  [  9a] JumpLoop target:block7
+  [  7d] GetGlobal value_feedback:0, dst:reg11, `console`
+  [  85] GetById dst:reg12, base:reg11, `log`
+  [  8c] Call call_feedback:2, dst:reg11, callee:reg12, this_value:reg11, arguments:[cell~1]
+  [  94] JumpLoop target:block7
 
 block13:
-  [  9f] Catch value_feedback:1, dst:reg11
+  [  99] Catch value_feedback:1, dst:reg11
 
 block14:
-  [  a3] GetMethod dst:reg12, object:reg8, `return`
-  [  aa] JumpUndefined condition:reg12, true_target:block20, false_target:block15
+  [  9d] GetMethod dst:reg12, object:reg8, `return`
+  [  a4] JumpUndefined condition:reg12, true_target:block20, false_target:block15
 
 block15:
-  [  b4] Call call_feedback:3, dst:reg13, callee:reg12, this_value:reg8
-  [  bb] Await argument:reg13
+  [  ae] Call call_feedback:3, dst:reg13, callee:reg12, this_value:reg8
+  [  b5] Await argument:reg13
 
 block16:
-  [  bd] JumpStrictlyEqualsRhsInt32 arith_feedback:2, lhs:reg0, rhs:1, true_target:block18, false_target:block17
+  [  b7] JumpStrictlyEqualsRhsInt32 arith_feedback:2, lhs:reg0, rhs:1, true_target:block18, false_target:block17
 
 block17:
-  [  cd] Throw src:reg3
+  [  c7] Throw src:reg3
 
 block18:
-  [  cf] Jump target:block20
+  [  c9] Jump target:block20
 
 block19:
-  [  d4] Catch value_feedback:2, dst:reg12
+  [  ce] Catch value_feedback:2, dst:reg12
 
 block20:
-  [  d8] Throw src:reg11
+  [  d2] Throw src:reg11
 
 block21:
-  [  da] JumpLoop target:block1
+  [  d4] JumpLoop target:block1
 
 block22:
-  [  df] Catch value_feedback:3, dst:reg8
+  [  d9] Catch value_feedback:3, dst:reg8
 
 block23:
-  [  e3] GetMethod dst:reg9, object:reg5, `return`
-  [  ea] JumpUndefined condition:reg9, true_target:block29, false_target:block24
+  [  dd] GetMethod dst:reg9, object:reg5, `return`
+  [  e4] JumpUndefined condition:reg9, true_target:block29, false_target:block24
 
 block24:
-  [  f4] Call call_feedback:4, dst:reg10, callee:reg9, this_value:reg5
-  [  fb] Await argument:reg10
+  [  ee] Call call_feedback:4, dst:reg10, callee:reg9, this_value:reg5
+  [  f5] Await argument:reg10
 
 block25:
-  [  fd] JumpStrictlyEqualsRhsInt32 arith_feedback:3, lhs:reg0, rhs:1, true_target:block27, false_target:block26
+  [  f7] JumpStrictlyEqualsRhsInt32 arith_feedback:3, lhs:reg0, rhs:1, true_target:block27, false_target:block26
 
 block26:
-  [ 10d] Throw src:reg3
+  [ 107] Throw src:reg3
 
 block27:
-  [ 10f] Jump target:block29
+  [ 109] Jump target:block29
 
 block28:
-  [ 114] Catch value_feedback:4, dst:reg9
+  [ 10e] Catch value_feedback:4, dst:reg9
 
 block29:
-  [ 118] Throw src:reg8
+  [ 112] Throw src:reg8
 
 block30:
-  [ 11a] End value:Undefined
+  [ 114] End value:Undefined
 
 Exception handlers:
-  [  42 ..   83] => handler block22
-  [  83 ..   9f] => handler block13
-  [  9f ..   a3] => handler block22
-  [  a3 ..   d4] => handler block19
-  [  d4 ..   df] => handler block22
-  [  e3 ..  114] => handler block28
+  [  3f ..   7d] => handler block22
+  [  7d ..   99] => handler block13
+  [  99 ..   9d] => handler block22
+  [  9d ..   ce] => handler block19
+  [  ce ..   d9] => handler block22
+  [  dd ..  10e] => handler block28
+
+
+constantSources$d054c363 loop-source-registers.js:30:16
+  Registers: 9
+  Blocks:    6
+  Locals:    c~0, key~1
+  Constants:
+    [0] = <Empty>
+    [1] = String("abc")
+    [2] = Int32(0)
+    [3] = Undefined
+
+block0:
+  [   0] Enter
+  [   1] Mov dst:c~0, src:<Empty>
+  [   4] GetIterator dst_iterator_object:reg5, dst_iterator_next:reg6, dst_iterator_done:reg7, iterable:String("abc"), mode:SyncAllowFastArray, keyed_feedback:0
+  [   e] IteratorNextUnpack dst_value:c~0, iterator_object:reg5, iterator_next:reg6, iterator_done:reg7, keyed_feedback:0
+  [  15] JumpTrue condition:reg7, target:block3
+
+block1:
+  [  1b] IteratorClose iterator_object:reg5, iterator_next:reg6
+  [  21] Jump target:block3
+
+block2:
+  [  26] Catch value_feedback:0, dst:reg8
+  [  2a] IteratorClose iterator_object:reg5, iterator_next:reg6, exception:reg8
+  [  30] Throw src:reg8
+
+block3:
+  [  32] Mov dst:key~1, src:<Empty>
+  [  35] JumpNullish condition:String("abc"), true_target:block5, false_target:block4
+
+block4:
+  [  3f] GetObjectPropertyIterator dst_keys:reg6, dst_receiver:reg5, object:String("abc")
+  [  47] Mov dst:reg7, src:Int32(0)
+  [  4a] ObjectPropertyIteratorNext dst_value:key~1, dst_done:reg8, receiver:reg5, keys:reg6, cursor:reg7
+  [  50] JumpTrue condition:reg8, target:block5
+
+block5:
+  [  56] End value:Undefined
+
+
+$9c5ddc94 loop-source-registers.js:40:48
+  Registers: 6
+  Blocks:    1
+  Constants:
+    [0] = String("arg")
+
+block0:
+  [   0] Enter
+  [   1] Add arith_feedback:0, dst:reg5, lhs:String("arg"), rhs:arg1
+  [   7] Return value:reg5
+
+
+anonymous$cd6b686b line 3, column 12
+  Registers: 10
+  Blocks:    4
+  Locals:    key~0
+  Constants:
+    [0] = <Empty>
+    [1] = Int32(0)
+    [2] = Undefined
+
+block0:
+  [   0] Enter
+  [   1] Mov dst:key~0, src:<Empty>
+  [   4] MovWide dst_slot:5, src_slot:269
+  [   d] JumpNullish condition:reg5, true_target:block3, false_target:block1
+
+block1:
+  [  17] GetObjectPropertyIterator dst_keys:reg7, dst_receiver:reg6, object:reg5
+  [  1f] Mov dst:reg8, src:Int32(0)
+  [  22] ObjectPropertyIteratorNext dst_value:key~0, dst_done:reg9, receiver:reg6, keys:reg7, cursor:reg8
+  [  28] JumpTrue condition:reg9, target:block3
+
+block2:
+  [  2e] Return value:key~0
+
+block3:
+  [  30] End value:Undefined
+
+
+"x"

@@ -51,7 +51,7 @@ block3:
   [  5b] End value:Undefined
 
 
-nested$549c285a tdz-reset-in-loop.js:14:5
+nested$bb7319d5 tdz-reset-in-loop.js:14:5
   Registers: 9
   Blocks:    8
   Locals:    value~0, item~1
@@ -69,31 +69,30 @@ block1:
 block2:
   [   e] Mov dst:value~0, src:<Empty>
   [  11] Mov dst:item~1, src:<Empty>
-  [  14] Mov dst:reg5, src:arg0
-  [  17] GetIterator dst_iterator_object:reg5, dst_iterator_next:reg6, dst_iterator_done:reg7, iterable:reg5, mode:SyncAllowFastArray, keyed_feedback:1
+  [  14] GetIterator dst_iterator_object:reg5, dst_iterator_next:reg6, dst_iterator_done:reg7, iterable:arg0, mode:SyncAllowFastArray, keyed_feedback:1
 
 block3:
-  [  21] IteratorNextUnpack dst_value:item~1, iterator_object:reg5, iterator_next:reg6, iterator_done:reg7, keyed_feedback:1
-  [  28] JumpTrue condition:reg7, target:block6
+  [  1e] IteratorNextUnpack dst_value:item~1, iterator_object:reg5, iterator_next:reg6, iterator_done:reg7, keyed_feedback:1
+  [  25] JumpTrue condition:reg7, target:block6
 
 block4:
-  [  2e] ThrowIfTDZ src:value~0
-  [  30] Typeof dst:reg8, src:value~0
-  [  33] Call call_feedback:0, dst:reg8, callee:item~1, this_value:Undefined, arguments:[reg8]
-  [  3b] JumpLoop target:block3
+  [  2b] ThrowIfTDZ src:value~0
+  [  2d] Typeof dst:reg8, src:value~0
+  [  30] Call call_feedback:0, dst:reg8, callee:item~1, this_value:Undefined, arguments:[reg8]
+  [  38] JumpLoop target:block3
 
 block5:
-  [  40] Catch value_feedback:0, dst:reg8
-  [  44] IteratorClose iterator_object:reg5, iterator_next:reg6, exception:reg8
-  [  4a] Throw src:reg8
+  [  3d] Catch value_feedback:0, dst:reg8
+  [  41] IteratorClose iterator_object:reg5, iterator_next:reg6, exception:reg8
+  [  47] Throw src:reg8
 
 block6:
-  [  4c] GetById dst:reg5, base:arg0, `pop`
-  [  53] Call call_feedback:1, dst:value~0, callee:reg5, this_value:arg0
-  [  5a] JumpLoop target:block1
+  [  49] GetById dst:reg5, base:arg0, `pop`
+  [  50] Call call_feedback:1, dst:value~0, callee:reg5, this_value:arg0
+  [  57] JumpLoop target:block1
 
 block7:
-  [  5f] End value:Undefined
+  [  5c] End value:Undefined
 
 Exception handlers:
-  [  2e ..   40] => handler block5
+  [  2b ..   3d] => handler block5

@@ -1,4 +1,4 @@
-$ab53e99b for-in-nullish-completion.js:4:1
+$bacf2c68 for-in-nullish-completion.js:4:1
   Registers: 11
   Blocks:    5
   Constants:
@@ -11,21 +11,20 @@ block0:
   [   0] Enter
   [   1] Mov dst:reg5, src:Undefined
   [   4] Mov dst:reg5, src:Int32(1)
-  [   7] Mov dst:reg6, src:Null
-  [   a] Mov dst:reg5, src:Undefined
-  [   d] JumpNullish condition:reg6, true_target:block4, false_target:block1
+  [   7] Mov dst:reg5, src:Undefined
+  [   a] JumpNullish condition:Null, true_target:block4, false_target:block1
 
 block1:
-  [  17] GetObjectPropertyIterator dst_keys:reg7, dst_receiver:reg6, object:reg6
-  [  1f] Mov dst:reg8, src:Int32(0)
+  [  14] GetObjectPropertyIterator dst_keys:reg7, dst_receiver:reg6, object:Null
+  [  1c] Mov dst:reg8, src:Int32(0)
 
 block2:
-  [  22] ObjectPropertyIteratorNext dst_value:reg9, dst_done:reg10, receiver:reg6, keys:reg7, cursor:reg8
-  [  28] JumpTrue condition:reg10, target:block4
+  [  1f] ObjectPropertyIteratorNext dst_value:reg9, dst_done:reg10, receiver:reg6, keys:reg7, cursor:reg8
+  [  25] JumpTrue condition:reg10, target:block4
 
 block3:
-  [  2e] SetGlobal `a`, src:reg9
-  [  34] JumpLoop target:block2
+  [  2b] SetGlobal `a`, src:reg9
+  [  31] JumpLoop target:block2
 
 block4:
-  [  39] End value:reg5
+  [  36] End value:reg5
