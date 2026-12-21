@@ -538,6 +538,15 @@ NonnullRefPtr<FetchController> fetch(BrowsingSession& session, NonnullRefPtr<Web
     // AD-HOC: A client another process hosts has its fetch group there.
 
     // AD-HOC: The blob URL entry of request's URL is resolved when the fetch starts, from the session's store.
+    // NB: The request's URLs may come from another process, with blob URL entries that process put on them. The
+    //     response takes its URL list, and a document created from the response takes its origin from the last URL,
+    //     so each URL gets the entry of the session's store.
+    for (auto& url : request->url_list()) {
+        if (session.blob_url_store)
+            session.blob_url_store->rebind_blob_url_entry(url);
+        else
+            url.set_blob_url_entry({});
+    }
     if (auto const& url = request->url(); url.scheme() == "blob"sv && session.blob_url_store) {
         Optional<URL::BlobURLEntry::Token> token;
         if (auto const& entry = url.blob_url_entry(); entry.has_value()) {

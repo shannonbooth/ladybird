@@ -295,6 +295,12 @@ ErrorOr<NonnullRefPtr<WebWorkerClient>> WorkerAgentManager::create_worker_client
 
 void WorkerAgentManager::start_worker(WebWorkerClient& client, Web::HTML::WorkerAgentStartRequest request, CanonicalEnvironmentSettingsObject const& outside_settings, bool has_cross_site_ancestor, bool owner_may_read_local_files, bool has_process_to_itself)
 {
+    // NB: The owner's process put a blob URL entry on the worker's URL, whose origin is its claim.
+    if (auto session = client.session())
+        session->blob_url_store->rebind_blob_url_entry(request.url);
+    else
+        request.url.set_blob_url_entry({});
+
     // https://html.spec.whatwg.org/multipage/workers.html#set-up-a-worker-environment-settings-object
     // 3. Let origin be a unique opaque origin if worker global scope's url's scheme is "data"; otherwise outside
     //    settings's origin.

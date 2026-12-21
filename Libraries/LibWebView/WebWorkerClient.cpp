@@ -102,6 +102,13 @@ void WebWorkerClient::did_finish_loading_worker_script(bool worker_is_secure_con
     // 2. Set inside settings's creation URL to response's URL.
     // NB: A worker's script is of the origin of the URL that was requested, wherever a redirect leads.
     if (m_inside_settings) {
+        // NB: The worker's process put a blob URL entry on creation URL, whose origin is only its claim.
+        if (creation_url.has_value()) {
+            if (auto session = m_session.strong_ref())
+                session->blob_url_store->rebind_blob_url_entry(*creation_url);
+            else
+                creation_url->set_blob_url_entry({});
+        }
         if (auto requested_url = m_inside_settings->creation_url(); creation_url.has_value() && requested_url.has_value() && creation_url->origin().is_same_origin(requested_url->origin()))
             m_inside_settings->set_creation_url(creation_url.release_value());
 
@@ -245,6 +252,12 @@ Messages::WebWorkerClient::DidAddBlobUrlEntryResponse WebWorkerClient::did_add_b
     if (!session || !environment.has_value())
         return 0;
     entry.origin = environment->origin();
+
+    // NB: As for WebContentPage::did_add_blob_url_entry().
+    if (!BlobURLStore::is_url_of_new_entry(url, entry.origin)) {
+        did_misbehave("did_add_blob_url_entry"sv, "blob URL is not one generated for the environment's origin"sv);
+        return 0;
+    }
 
     auto added_by_local_file_content = m_may_read_local_files ? AddedByLocalFileContent::Yes : AddedByLocalFileContent::No;
     return session->blob_url_store->add_entry(move(url), move(entry), WeakPtr<WebWorkerClient> { *this }, added_by_local_file_content);

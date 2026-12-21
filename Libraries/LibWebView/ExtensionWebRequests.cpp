@@ -352,6 +352,13 @@ RefPtr<Extension> extension_of_client(int client_id)
 //     URL may have changed since the document was created, but its origin did not.
 Optional<URL::URL> document_url_of_request(int client_id, Optional<u64> page_id, Optional<u64> document_namespace_id, Optional<u64> document_local_id, Optional<URL::URL> document_url)
 {
+    // NB: A process of pages put a blob URL entry on the URL, whose origin is only its claim.
+    if (document_url.has_value()) {
+        if (auto session = Application::the().session_for_request_server_client(client_id); session && session->blob_url_store)
+            session->blob_url_store->rebind_blob_url_entry(*document_url);
+        else
+            document_url->set_blob_url_entry({});
+    }
     if (auto instance = RequestServerManager::the().instance_for_client(client_id); instance && instance->has_navigation_client(client_id))
         return document_url;
     if (auto document = hosted_document(client_id, page_id, document_namespace_id, document_local_id)) {

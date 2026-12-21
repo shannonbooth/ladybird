@@ -18,6 +18,7 @@
 #include <LibTest/TestCase.h>
 #include <LibURL/Parser.h>
 #include <LibURL/Site.h>
+#include <LibWebCommon/FileAPI/BlobURLStore.h>
 #include <LibWebCommon/FileAPI/SerializedBlobURLEntry.h>
 #include <LibWebCommon/WebDriver/Response.h>
 #include <LibWebView/Application.h>
@@ -155,7 +156,8 @@ TEST_CASE(renderer_cookie_access)
     // A blob URL entry has the origin of the environment that added it, and only that origin revokes it.
     auto& blob_url_store = *view->page().client().session().blob_url_store;
     auto victim_blob_url = "blob:https://victim.example/entry"_utf16;
-    auto forged_blob_url = "blob:https://victim.example/forged"_utf16;
+    auto page_origin = view->traversable().active_document().origin();
+    auto forged_blob_url = Utf16String::formatted("blob:{}/0e2c6c0e-4c55-4c1b-9a43-6c8d0f1c5e2b", Web::FileAPI::serialize_origin_for_new_blob_url(page_origin));
     Web::FileAPI::SerializedBlobURLEntry victim_entry { .object = Web::FileAPI::SerializedBlobURLEntry::MediaSource {}, .origin = victim_url.origin(), .environment_policy_container = {} };
     blob_url_store.add_entry(victim_blob_url, victim_entry, WeakPtr<WebView::WebContentClient> {});
     for (auto const& environment_id : { Web::HTML::EnvironmentId::generate(), page_environment_id }) {

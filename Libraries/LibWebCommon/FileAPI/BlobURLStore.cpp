@@ -9,6 +9,19 @@
 
 namespace Web::FileAPI {
 
+// https://w3c.github.io/FileAPI/#unicodeBlobURL
+String serialize_origin_for_new_blob_url(URL::Origin const& origin)
+{
+    // 5. Let serialized be the ASCII serialization of origin.
+    auto serialized = origin.serialize();
+
+    // 6. If serialized is "null", set it to an implementation-defined value.
+    if (serialized == "null"sv)
+        serialized = "ladybird"_string;
+
+    return serialized;
+}
+
 // https://www.w3.org/TR/FileAPI/#check-for-same-partition-blob-url-usage
 // NB: A storage key for non-storage purposes is just an origin, which is all the browser process has of an environment.
 bool check_for_same_partition_blob_url_usage(URL::Origin const& blob_url_entry_origin, URL::Origin const& environment_origin)

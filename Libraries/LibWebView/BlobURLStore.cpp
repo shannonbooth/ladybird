@@ -168,6 +168,76 @@ bool BlobURLStore::is_entry_of_local_file_content(Utf16String const& url, URL::O
         && entry->entry.origin.is_same_origin(origin);
 }
 
+// https://url.spec.whatwg.org/#concept-url-blob-entry
+void BlobURLStore::rebind_blob_url_entry(URL::URL& url) const
+{
+    auto entry = [&] -> Optional<Entry const&> {
+        if (url.scheme() != "blob"sv)
+            return {};
+
+        auto url_string = Utf16String::from_utf8(url.serialize(URL::ExcludeFragment::Yes));
+        auto const& claimed_entry = url.blob_url_entry();
+        auto const* claimed_blob = claimed_entry.has_value() ? claimed_entry->object.get_pointer<URL::BlobURLEntry::Blob>() : nullptr;
+        if (!claimed_blob) {
+            auto entry = m_entries.get(url_string);
+            if (!entry.has_value() || entry->revoked)
+                return {};
+            return entry;
+        }
+
+        // NB: The URL parser resolves a URL's entry from its serialization, so a token names the entry only of the URL
+        //     that it was resolved for. A revoked entry still answers to its token. See URL::BlobURLEntry::Token.
+        auto entry_url = m_entry_urls_by_token.get(claimed_blob->token);
+        if (!entry_url.has_value() || *entry_url != url_string)
+            return {};
+        return m_entries.get(*entry_url);
+    }();
+
+    if (!entry.has_value()) {
+        url.set_blob_url_entry({});
+        return;
+    }
+
+    auto object = entry->entry.object.visit(
+        [](Web::FileAPI::SerializedBlobURLEntry::Blob const& blob) -> URL::BlobURLEntry::Object {
+            return URL::BlobURLEntry::Blob { .token = blob.token, .object = nullptr };
+        },
+        [](Web::FileAPI::SerializedBlobURLEntry::MediaSource const&) -> URL::BlobURLEntry::Object {
+            return URL::BlobURLEntry::MediaSource {};
+        });
+    url.set_blob_url_entry(URL::BlobURLEntry { .object = move(object), .environment = { .origin = entry->entry.origin } });
+}
+
+// https://w3c.github.io/FileAPI/#unicodeBlobURL
+bool BlobURLStore::is_url_of_new_entry(Utf16String const& url, URL::Origin const& origin)
+{
+    // 2. Append the string "blob:" to result.
+    // 5. Let serialized be the ASCII serialization of origin.
+    // 6. If serialized is "null", set it to an implementation-defined value.
+    // 7. Append serialized to result.
+    // 8. Append U+0024 SOLIDUS (/) to result.
+    auto prefix = Utf16String::formatted("blob:{}/", Web::FileAPI::serialize_origin_for_new_blob_url(origin));
+    if (!url.starts_with(prefix))
+        return false;
+
+    // 9. Generate a UUID [RFC4122] as a string and append it to result.
+    // NB: https://w3c.github.io/webcrypto/#dfn-generate-a-random-uuid gives 32 lowercase hexadecimal digits, with a
+    //     hyphen after the 8th, 12th, 16th and 20th.
+    auto uuid = url.substring_view(prefix.length_in_code_units());
+    if (uuid.length_in_code_units() != 36)
+        return false;
+    for (size_t i = 0; i < uuid.length_in_code_units(); ++i) {
+        auto code_unit = uuid.code_unit_at(i);
+        if (i == 8 || i == 13 || i == 18 || i == 23) {
+            if (code_unit != '-')
+                return false;
+        } else if (!is_ascii_digit(code_unit) && !(code_unit >= 'a' && code_unit <= 'f')) {
+            return false;
+        }
+    }
+    return true;
+}
+
 BlobURLHandle::BlobURLHandle(BlobURLStore& store, URL::BlobURLEntry::Token token)
     : m_store(store.make_weak_ptr())
     , m_token(token)

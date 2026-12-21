@@ -286,6 +286,16 @@ static bool handle_as_a_download(IsPrivate is_private, URL::URL const& response_
     return is_download_in_progress(file_downloader, download_id);
 }
 
+// A URL that a page's process sends carries the blob URL entry that the process put on it, and so the origin the process
+// claims for it. The UI process uses the entry that the session's store holds for the URL instead.
+static void rebind_blob_url_entry(WebContentClient const& client, URL::URL& url)
+{
+    if (auto const* store = client.session().blob_url_store.ptr())
+        store->rebind_blob_url_entry(url);
+    else
+        url.set_blob_url_entry({});
+}
+
 // An error page's title is about the failure, not the page it couldn't load, so it's never recorded in history.
 static bool shows_error_page(ViewImplementation const& view)
 {
@@ -877,6 +887,7 @@ static bool may_navigate_to_a_local_file(WebContentClient& requesting_client);
 
 void WebContentPage::did_request_navigation_of_navigable(Web::HTML::CrossProcessId navigable_id, Web::HTML::CrossProcessId source_navigable_id, Web::HTML::CrossProcessId source_document_id, Web::HTML::PreparedNavigationDescriptor navigation)
 {
+    rebind_blob_url_entry(client(), navigation.url);
     if (navigation.url.scheme() == "file"sv && !may_navigate_to_a_local_file(client()))
         return;
 
@@ -1209,6 +1220,7 @@ static Optional<Web::HTML::PreparedNavigationDescriptor> navigation_from_page(We
     auto source = WebContentPage::find_source_of_navigation(requesting_client, *navigation.source_snapshot_params.fetch_client);
     if (!source.has_value())
         return {};
+    rebind_blob_url_entry(requesting_client, navigation.url);
     if (navigation.url.scheme() == "file"sv && !may_navigate_to_a_local_file(requesting_client))
         return {};
     navigation.initiator_origin_snapshot = source->client_context->origin;
@@ -1950,6 +1962,8 @@ void WebContentPage::did_request_extension_resource(URL::URL url, ByteString met
     if (client_document_id.has_value()) {
         if (auto document = hosted_document_with_id(*client_document_id)) {
             requester.origin = document->origin();
+            if (document_url.has_value())
+                rebind_blob_url_entry(client(), *document_url);
             // NB: The document's URL may have changed since it was created, by pushState(), which the Hub may not have
             //     heard of yet. The process can name only a URL of the document's origin, as pushState() can. What it
             //     names is the fallback base URL, which for an about:srcdoc or about:blank document is its parent's, so
@@ -1965,6 +1979,8 @@ void WebContentPage::did_request_extension_resource(URL::URL url, ByteString met
     }
     // NB: The process can only narrow what it loads by naming the URL that redirected: the extension's own process may
     //     load every file of the extension anyway.
+    if (url_that_redirected.has_value())
+        rebind_blob_url_entry(client(), *url_that_redirected);
     if (url_that_redirected.has_value() && !extension->narrow_access_after_redirect(url.serialize_path(), *url_that_redirected, access, requester)) {
         async_handle_extension_resource_return(request_id, {}, {});
         return;
@@ -3776,7 +3792,8 @@ void WebContentPage::request_history_operation(Web::HTML::CrossProcessId operati
 {
     // Only the process hosting a navigable's active document appends its synchronous navigation steps, and only for a
     // URL its document could have.
-    if (auto const* same_document = parameters.get_pointer<Web::FinalizeSameDocumentNavigationHistoryOperationParameters>()) {
+    if (auto* same_document = parameters.get_pointer<Web::FinalizeSameDocumentNavigationHistoryOperationParameters>()) {
+        rebind_blob_url_entry(client(), same_document->target_entry.url);
         auto navigable = hosted_navigable(same_document->navigable_id);
         if (!navigable.has_value() || !document_may_have_url(*this, *navigable, same_document->document_id, same_document->target_entry.url)) {
             async_complete_history_operation(operation_id, {}, {}, traversable().session_history().size());
@@ -4214,6 +4231,7 @@ void WebContentPage::did_request_set_system_visibility_state(Web::HTML::Visibili
 
 void WebContentPage::did_request_navigation_start(Web::HTML::CrossProcessId navigable_id, URL::URL url, Utf16String navigation_id, Optional<Web::HTML::NavigationStartRequest> start_request)
 {
+    rebind_blob_url_entry(client(), url);
     auto target_navigable = hosted_navigable(navigable_id);
 
     // https://html.spec.whatwg.org/multipage/browsing-the-web.html#navigate
@@ -5996,6 +6014,13 @@ Messages::WebContentClient::DidAddBlobUrlEntryResponse WebContentPage::did_add_b
     if (!document.has_value())
         return URL::BlobURLEntry::Token { 0 };
     entry.origin = document->origin();
+
+    // NB: The process generated url, which names the entry's origin as the URL's origin wherever the URL carries no
+    //     entry. The entry's origin is the UI process's record, and url must name that origin too.
+    if (!BlobURLStore::is_url_of_new_entry(url, entry.origin)) {
+        client().did_misbehave("did_add_blob_url_entry"sv, "blob URL is not one generated for the environment's origin"sv);
+        return URL::BlobURLEntry::Token { 0 };
+    }
 
     // 4. Set store[url] to entry.
     auto added_by_local_file_content = client().may_read_local_files() ? AddedByLocalFileContent::Yes : AddedByLocalFileContent::No;

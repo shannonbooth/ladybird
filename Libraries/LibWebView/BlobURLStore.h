@@ -39,6 +39,13 @@ public:
 
     bool is_entry_of_local_file_content(Utf16String const& url, URL::Origin const&) const;
 
+    // Gives url the entry this store holds for it, or none. A URL that another process sent carries the entry that
+    // process put on it, whose origin is only its claim, so the UI process uses no URL's entry before rebinding it.
+    void rebind_blob_url_entry(URL::URL&) const;
+
+    // Whether url is one that "generate a new blob URL" could have made for an environment of origin.
+    static bool is_url_of_new_entry(Utf16String const& url, URL::Origin const& origin);
+
     // A revoked entry outlives its revocation for as long as handles are held on its token, and is dropped with the
     // last of them. Session history holds none, so a blob URL cannot be traversed back to once it is revoked.
     void acquire(URL::BlobURLEntry::Token);

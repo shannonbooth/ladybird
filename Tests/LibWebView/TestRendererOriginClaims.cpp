@@ -7,12 +7,18 @@
 #include "HeadlessTest.h"
 #include <AK/LexicalPath.h>
 #include <AK/Random.h>
+#include <LibCore/AnonymousBuffer.h>
+#include <LibCore/EventLoop.h>
+#include <LibCore/Timer.h>
 #include <LibGfx/SystemTheme.h>
 #include <LibTest/TestCase.h>
 #include <LibURL/Parser.h>
+#include <LibWebCommon/FileAPI/SerializedBlobURLEntry.h>
 #include <LibWebCommon/HTML/HistoryOperation.h>
 #include <LibWebCommon/HTML/NavigationPopulationRequest.h>
 #include <LibWebView/Application.h>
+#include <LibWebView/BlobURLStore.h>
+#include <LibWebView/BrowsingSession.h>
 #include <LibWebView/CanonicalDocument.h>
 #include <LibWebView/CanonicalEnvironmentSettingsObject.h>
 #include <LibWebView/CanonicalTraversable.h>
@@ -64,6 +70,76 @@ Web::HTML::NavigationSourceSnapshot source_snapshot_of(WebView::CanonicalDocumen
         },
     };
     return source_snapshot_params;
+}
+
+Web::HTML::NavigationStartRequest start_request_from(WebView::CanonicalDocument const& document)
+{
+    Web::HTML::NavigationStartRequest request {
+        .document_resource = {},
+        .request_referrer_policy = Web::ReferrerPolicy::ReferrerPolicy::EmptyString,
+        .initiator_origin = document.origin(),
+        .initiator_base_url = {},
+        .source_snapshot_params = source_snapshot_of(document),
+        .target_snapshot_params = {},
+        .csp_navigation_type = Web::ContentSecurityPolicy::Directives::NavigationType::Other,
+        .history_handling = Web::HTML::HistoryHandlingBehavior::Replace,
+        .user_involvement = Web::HTML::UserNavigationInvolvement::None,
+    };
+    // NB: The renderer behind the stub knows nothing of the navigation, so it is not asked whether unloading is canceled.
+    request.checked_if_unloading_is_canceled = true;
+    return request;
+}
+
+Utf16String new_navigation_id()
+{
+    auto uuid = generate_random_uuid();
+    return Utf16String::from_utf8_without_validation(uuid.bytes());
+}
+
+// https://w3c.github.io/FileAPI/#unicodeBlobURL
+// A blob URL as "generate a new blob URL" makes one for an environment of origin, as LibWeb serializes an opaque one.
+Utf16String new_blob_url_of(URL::Origin const& origin)
+{
+    auto serialized = origin.serialize();
+    if (serialized == "null"sv)
+        serialized = "ladybird"_string;
+    return Utf16String::formatted("blob:{}/{}", serialized, generate_random_uuid());
+}
+
+Web::FileAPI::SerializedBlobURLEntry html_blob_entry(URL::Origin claimed_origin)
+{
+    auto body = "<!DOCTYPE html>blob"sv;
+    auto data = MUST(Core::AnonymousBuffer::create_with_size(body.length()));
+    body.bytes().copy_to(Bytes { data.data<u8>(), data.size() });
+    return {
+        .object = Web::FileAPI::SerializedBlobURLEntry::Blob { .token = 0, .type = "text/html"_string, .data = move(data) },
+        .origin = move(claimed_origin),
+        .environment_policy_container = {},
+    };
+}
+
+// The blob URL with the entry the renderer puts on it: the token of the entry it names, and the origin it claims.
+URL::URL blob_url_claiming_origin(Utf16String const& url, URL::BlobURLEntry::Token token, URL::Origin claimed_origin)
+{
+    auto parsed_url = URL::Parser::basic_parse(url.to_utf8()).release_value();
+    parsed_url.set_blob_url_entry(URL::BlobURLEntry {
+        .object = URL::BlobURLEntry::Blob { .token = token, .object = nullptr },
+        .environment = { .origin = move(claimed_origin) },
+    });
+    return parsed_url;
+}
+
+// Runs the event loop until the condition holds, or fails after a while.
+void spin_until(StringView what, Function<bool()> condition)
+{
+    bool timed_out = false;
+    auto timer = Core::Timer::create_single_shot(AK::Duration::from_seconds(10), [&] { timed_out = true; });
+    timer->start();
+    Core::EventLoop::current().spin_until([&] { return timed_out || condition(); });
+    if (timed_out) {
+        warnln("FAIL: timed out waiting until {}", what);
+        VERIFY_NOT_REACHED();
+    }
 }
 
 }
@@ -172,7 +248,8 @@ TEST_CASE(renderer_download_permission_claims)
 // The process running a javascript: URL navigation reports the new document's history entry, whose initiator origin
 // need only pass the same origin-domain check against the active document's origin. That check compares only the nonce
 // of an opaque origin, so the new document takes the UI process's record of the active document's origin, not the
-// type or precursor that the renderer claims.
+// type or precursor that the renderer claims. Likewise, its entry takes the UI process's record of the URL of the entry
+// it replaces.
 TEST_CASE(renderer_javascript_url_initiator_origin_claims)
 {
     Test::HeadlessTestEnvironment environment { "TestRendererJavaScriptURLOriginClaims"sv };
@@ -206,8 +283,10 @@ TEST_CASE(renderer_javascript_url_initiator_origin_claims)
         .precursor = victim_origin.tuple(),
     } };
 
+    // The new document's entry has the URL of the entry it replaces, which the renderer reports with an entry of its
+    // own, as a blob URL of the victim's.
     Web::HTML::PendingSessionHistoryEntryDescriptor history_entry;
-    history_entry.url = URL::about_blank();
+    history_entry.url = blob_url_claiming_origin(new_blob_url_of(victim_origin), 0, active_origin);
     history_entry.document_state.id = { .namespace_id = 0xfeed0000, .local_id = 1 };
     history_entry.document_state.initiator_origin = forged_origin;
     history_entry.document_state.origin = forged_origin;
@@ -227,6 +306,8 @@ TEST_CASE(renderer_javascript_url_initiator_origin_claims)
     // NB: The populated document becomes navigable's active document when historyEntry is activated, which this test
     //     does not wait for.
     VERIFY(navigation->history_entry);
+    VERIFY(navigation->history_entry->url == traversable.active_document_url());
+    VERIFY(!navigation->history_entry->url.blob_url_entry().has_value());
     auto const& document_state = *navigation->history_entry->document_state;
     VERIFY(document_state.populated_document);
     VERIFY(document_state.populated_document->id() == document_id);
@@ -236,5 +317,171 @@ TEST_CASE(renderer_javascript_url_initiator_origin_claims)
         VERIFY(origin.is_same_origin(active_origin));
     }
 
-    outln("PASS: renderers cannot give a javascript: URL's document another type or precursor of its origin");
+    outln("PASS: renderers cannot give a javascript: URL's document another type or precursor of its origin, nor another URL");
+}
+
+// A blob URL that a renderer sends carries an entry, whose origin is the URL's origin and the origin of a document
+// created from it. That entry is only the renderer's claim: the token names an entry in the UI process's blob URL
+// store, and the store records the origin of the environment that added it. A renderer that adds an entry and then
+// navigates to it, naming a victim's origin on the URL, must get a document of its own origin.
+TEST_CASE(renderer_blob_url_entry_origin_claims)
+{
+    Test::HeadlessTestEnvironment environment { "TestRendererBlobURLEntryOriginClaims"sv };
+
+    auto app = TRY_OR_FAIL(environment.create_application<TestApplication>());
+
+    auto theme_path = LexicalPath::join(WebView::s_ladybird_resource_root, "themes"sv, "Default.ini"sv);
+    auto theme = TRY_OR_FAIL(Gfx::load_system_theme(theme_path.string()));
+
+    auto view = WebView::HeadlessWebView::create(theme, { 800, 600 });
+    auto& stub = static_cast<WebContentClientStub&>(view->page().client());
+    auto page_id = view->page().id();
+    auto& traversable = view->traversable();
+
+    auto const& document = traversable.active_document();
+    auto document_id = document.id();
+    auto document_origin = document.origin();
+    auto environment_id = document.relevant_global_object().relevant_settings_object().id();
+    auto victim_origin = URL::Parser::basic_parse("https://victim.example/"sv)->origin();
+
+    auto blob_url = new_blob_url_of(document_origin);
+    auto token = stub.did_add_blob_url_entry(page_id, environment_id, blob_url, html_blob_entry(victim_origin)).token();
+    VERIFY(token != 0);
+    auto stored_entry = view->page().client().session().blob_url_store->resolve(blob_url, token);
+    VERIFY(stored_entry.has_value());
+    VERIFY(stored_entry->origin.is_same_origin(document_origin));
+
+    auto navigation_id = new_navigation_id();
+    stub.did_request_navigation_start(page_id, traversable.id(), blob_url_claiming_origin(blob_url, token, victim_origin), navigation_id, start_request_from(document));
+    auto navigation = traversable.navigation_with_id(navigation_id);
+    VERIFY(navigation);
+
+    spin_until("the blob URL's document is active"sv, [&] { return traversable.active_document().id() != document_id; });
+    auto const& blob_document = traversable.active_document();
+    VERIFY(traversable.active_document_url().serialize() == blob_url.to_utf8());
+    VERIFY(blob_document.origin().is_same_origin(document_origin));
+    VERIFY(!blob_document.origin().is_same_origin(victim_origin));
+
+    outln("PASS: renderers cannot give a blob URL's document another origin than the entry's");
+}
+
+// https://w3c.github.io/FileAPI/#unicodeBlobURL
+TEST_CASE(blob_urls_of_new_entries)
+{
+    auto origin = URL::Parser::basic_parse("https://a.test:8080/"sv)->origin();
+    auto uuid = "0e2c6c0e-4c55-4c1b-9a43-6c8d0f1c5e2b"sv;
+    auto is_url_of_new_entry = [&](StringView url, URL::Origin const& origin) {
+        return WebView::BlobURLStore::is_url_of_new_entry(Utf16String::from_utf8(url), origin);
+    };
+
+    EXPECT(is_url_of_new_entry(ByteString::formatted("blob:https://a.test:8080/{}", uuid), origin));
+    EXPECT(!is_url_of_new_entry(ByteString::formatted("blob:https://a.test/{}", uuid), origin));
+    EXPECT(!is_url_of_new_entry(ByteString::formatted("blob:https://b.test:8080/{}", uuid), origin));
+    EXPECT(!is_url_of_new_entry(ByteString::formatted("blob:https://a.test:8080/{}#fragment", uuid), origin));
+    EXPECT(!is_url_of_new_entry(ByteString::formatted("blob:https://a.test:8080/{}/", uuid), origin));
+    EXPECT(!is_url_of_new_entry("blob:https://a.test:8080/0E2C6C0E-4C55-4C1B-9A43-6C8D0F1C5E2B"sv, origin));
+    EXPECT(!is_url_of_new_entry("blob:https://a.test:8080/0e2c6c0e04c5504c1b09a4306c8d0f1c5e2b"sv, origin));
+    EXPECT(!is_url_of_new_entry("blob:https://a.test:8080/entry"sv, origin));
+
+    // An opaque origin serializes as "null", which "generate a new blob URL" replaces with an implementation-defined
+    // value.
+    auto opaque_origin = URL::Origin::create_opaque();
+    EXPECT(is_url_of_new_entry(ByteString::formatted("blob:ladybird/{}", uuid), opaque_origin));
+    EXPECT(!is_url_of_new_entry(ByteString::formatted("blob:null/{}", uuid), opaque_origin));
+    EXPECT(!is_url_of_new_entry(ByteString::formatted("blob:https://a.test:8080/{}", uuid), opaque_origin));
+}
+
+// The UI process gives a blob URL entry the origin of the environment adding it, but the renderer generates the URL,
+// which names an origin too. A blob URL that "generate a new blob URL" could not have made for that origin is one only a
+// misbehaving renderer adds.
+TEST_CASE(renderer_blob_url_claims)
+{
+    Test::HeadlessTestEnvironment environment { "TestRendererBlobURLClaims"sv };
+
+    auto app = TRY_OR_FAIL(environment.create_application<TestApplication>());
+
+    auto theme_path = LexicalPath::join(WebView::s_ladybird_resource_root, "themes"sv, "Default.ini"sv);
+    auto theme = TRY_OR_FAIL(Gfx::load_system_theme(theme_path.string()));
+
+    auto view = WebView::HeadlessWebView::create(theme, { 800, 600 });
+    auto& stub = static_cast<WebContentClientStub&>(view->page().client());
+    auto page_id = view->page().id();
+    auto const& document = view->traversable().active_document();
+    auto environment_id = document.relevant_global_object().relevant_settings_object().id();
+    auto victim_origin = URL::Parser::basic_parse("https://victim.example/"sv)->origin();
+    auto& blob_url_store = *view->page().client().session().blob_url_store;
+
+    Optional<WebView::ViewImplementation::WebContentCrashReason> crash_reason;
+    view->on_web_content_crashed = [&](auto reason) { crash_reason = reason; };
+
+    // The entry would have the document's origin, but its URL would say it has the victim's.
+    auto victim_blob_url = new_blob_url_of(victim_origin);
+    auto token = stub.did_add_blob_url_entry(page_id, environment_id, victim_blob_url, html_blob_entry(victim_origin)).token();
+    EXPECT_EQ(token, 0u);
+    EXPECT(!blob_url_store.resolve(victim_blob_url, {}).has_value());
+
+    spin_until("the renderer is terminated"sv, [&] { return crash_reason.has_value(); });
+    EXPECT(crash_reason == WebView::ViewImplementation::WebContentCrashReason::RejectedIPC);
+
+    outln("PASS: renderers cannot add a blob URL that names another origin than its environment's");
+}
+
+// A document's process reports the URL that the URL and history update steps give it, which the UI process accepts if
+// it is of the document's origin. The origin of a blob URL is that of its entry, which the renderer puts on the URL, so
+// it could make the URL of any origin's blob seem to be of its document's origin.
+TEST_CASE(renderer_same_document_blob_url_claims)
+{
+    Test::HeadlessTestEnvironment environment { "TestRendererSameDocumentBlobURLClaims"sv };
+
+    auto app = TRY_OR_FAIL(environment.create_application<TestApplication>());
+
+    auto theme_path = LexicalPath::join(WebView::s_ladybird_resource_root, "themes"sv, "Default.ini"sv);
+    auto theme = TRY_OR_FAIL(Gfx::load_system_theme(theme_path.string()));
+
+    auto view = WebView::HeadlessWebView::create(theme, { 800, 600 });
+    auto& stub = static_cast<WebContentClientStub&>(view->page().client());
+    auto page_id = view->page().id();
+    auto& traversable = view->traversable();
+
+    auto const& document = traversable.active_document();
+    auto victim_origin = URL::Parser::basic_parse("https://victim.example/"sv)->origin();
+    auto victim_blob_url = new_blob_url_of(victim_origin);
+    auto active_entry = traversable.active_session_history_entry();
+    VERIFY(active_entry);
+
+    Web::HTML::CrossProcessId operation_id { .namespace_id = 0xfeed0000, .local_id = 1 };
+    stub.request_history_operation(page_id, operation_id,
+        Web::FinalizeSameDocumentNavigationHistoryOperationParameters {
+            .navigable_id = traversable.id(),
+            .document_id = document.id(),
+            .target_entry = {
+                .url = blob_url_claiming_origin(victim_blob_url, 0, document.origin()),
+                .document_state_id = active_entry->document_state->id,
+                .classic_history_api_state = {},
+                .navigation_api_state = {},
+                .navigation_api_key = new_navigation_id(),
+                .navigation_api_id = new_navigation_id(),
+                .scroll_restoration_mode = Web::HTML::ScrollRestorationMode::Auto,
+                .scroll_position_data = {},
+                .directive_state_id = {},
+                .directive_state_value = {},
+            },
+            .entry_to_replace = active_entry->identity(),
+            .previous_entry_persisted_state = {},
+            .history_handling = Web::HTML::HistoryHandlingBehavior::Replace,
+            .user_involvement = Web::HTML::UserNavigationInvolvement::None,
+            .kind = Web::SameDocumentNavigationKind::URLAndHistoryUpdate,
+        });
+
+    auto has_victim_blob_url = [&](WebView::CanonicalSessionHistoryEntry const& entry) {
+        return entry.url.serialize() == victim_blob_url.to_utf8();
+    };
+    VERIFY(!any_of(traversable.queued_same_document_session_history_entries(traversable), [&](auto const& entry) { return has_victim_blob_url(*entry); }));
+    bool settled = false;
+    auto timer = Core::Timer::create_single_shot(AK::Duration::from_milliseconds(500), [&] { settled = true; });
+    timer->start();
+    Core::EventLoop::current().spin_until([&] { return settled; });
+    VERIFY(!has_victim_blob_url(*traversable.active_session_history_entry()));
+
+    outln("PASS: renderers cannot give a document the blob URL of another origin");
 }

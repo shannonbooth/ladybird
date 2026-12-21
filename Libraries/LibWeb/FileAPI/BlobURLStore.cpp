@@ -77,11 +77,9 @@ Utf16String generate_new_blob_url()
     auto origin = settings.origin();
 
     // 5. Let serialized be the ASCII serialization of origin.
-    auto serialized = origin.serialize();
-
     // 6. If serialized is "null", set it to an implementation-defined value.
-    if (serialized == "null"sv)
-        serialized = "ladybird"_string;
+    // NB: The browser process checks that a blob URL it is given is one this step could make, so both use one helper.
+    auto serialized = serialize_origin_for_new_blob_url(origin);
 
     // 7. Append serialized to result.
     result.append_ascii(serialized.bytes_as_string_view());

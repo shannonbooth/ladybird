@@ -2169,6 +2169,17 @@ void CanonicalTraversable::did_attempt_to_populate_the_history_entry_document(We
     auto initiator_origin = navigable->active_document().origin();
     history_entry->document_state->initiator_origin = initiator_origin;
 
+    // NB: Step 12 gives historyEntry entryToReplace's URL, which the process reports. entryToReplace is navigable's
+    //     active session history entry, or a same-document entry for the active document still queued to become it.
+    //     The reported URL carries a blob URL entry that the process put on it, so use the UI process's record of
+    //     entryToReplace's URL.
+    auto const* entry_to_replace_url = &navigable->active_document_url();
+    for (auto const& entry : queued_same_document_session_history_entries(*navigable)) {
+        if (entry->document_state->document == &navigable->active_document() && entry->url == history_entry->url)
+            entry_to_replace_url = &entry->url;
+    }
+    history_entry->url = *entry_to_replace_url;
+
     if (!parameters.document_id.has_value())
         return;
 
