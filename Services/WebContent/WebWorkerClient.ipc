@@ -15,6 +15,7 @@
 #include <LibWebCommon/ServiceWorker/CacheStorageTypes.h>
 #include <LibWebCommon/ServiceWorker/ServiceWorkerTypes.h>
 
+[UntrustedSender]
 endpoint WebWorkerClient {
     did_add_blob_url_entry(Web::HTML::EnvironmentId environment_id, Web::FileAPI::SerializedBlobURLEntry entry) => (Optional<Utf16String> url, URL::BlobURLEntry::Token token)
     did_remove_blob_url_entries(Web::HTML::EnvironmentId environment_id, Vector<Utf16String> urls) => ()

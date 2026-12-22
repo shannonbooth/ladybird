@@ -7,6 +7,7 @@
 #include <LibFetch/Fetch/Infrastructure/HTTP/Responses.h>
 #include <LibFetch/ServiceWorker/FetchEventTypes.h>
 #include <LibHTTP/HeaderList.h>
+#include <LibIPC/Decoder.h>
 #include <LibWebView/ServiceWorkerCacheStorage.h>
 #include <LibWebView/ServiceWorkerCacheStore.h>
 
@@ -607,8 +608,8 @@ CacheStorageResult ServiceWorkerCacheStorage::batch(ServiceWorkerPartition const
 
             // 2.6.2. Let r be operation's request's associated request.
             // NB: A cached request is a `GET` request of no client, which has no body.
-            auto request_description = request_description_from(operation.request.description);
-            auto response_description = response_description_from(operation.response->description);
+            auto request_description = request_description_from(operation.request.description, IPC::SenderTrust::Untrusted);
+            auto response_description = response_description_from(operation.response->description, IPC::SenderTrust::Untrusted);
             if (request_description.is_error() || response_description.is_error())
                 return CacheStorageError::TypeError;
             auto r = request_description.release_value();

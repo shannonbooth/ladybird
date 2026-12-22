@@ -47,4 +47,4 @@ if (NOT WIN32)
 endif()
 
 target_sources(TestLibIPC PRIVATE ${TEST_SOURCES})
-target_link_libraries(TestLibIPC PRIVATE LibIPC LibThreading)
+target_link_libraries(TestLibIPC PRIVATE LibIPC LibThreading LibURL)

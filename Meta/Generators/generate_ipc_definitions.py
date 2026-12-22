@@ -101,8 +101,20 @@ class Message:
         return not (self.is_received_in_rust() and self.is_sent_from_rust())
 
 
+# The attributes an endpoint may have.
+ENDPOINT_ATTRIBUTES = {
+    # The process that sends the endpoint's messages may be compromised, so the receiver decodes them as claims (see
+    # IPC::SenderTrust).
+    "UntrustedSender",
+    # The process that receives the endpoint's messages may be compromised, so the sender decodes its answers to them
+    # as claims.
+    "UntrustedReceiver",
+}
+
+
 @dataclass
 class Endpoint:
+    attributes: List[str] = field(default_factory=list)
     name: str = ""
     magic: int = 0
     messages: List[Message] = field(default_factory=list)
@@ -129,7 +141,22 @@ class Endpoint:
     def names_rust_for_some_message(self) -> bool:
         return any(message.is_received_in_rust() or message.is_sent_from_rust() for message in self.messages)
 
+    def sender_trust(self) -> str:
+        return "Untrusted" if "UntrustedSender" in self.attributes else "Trusted"
+
+    def receiver_trust(self) -> str:
+        return "Untrusted" if "UntrustedReceiver" in self.attributes else "Trusted"
+
     def validate(self) -> None:
+        for attribute in self.attributes:
+            if attribute not in ENDPOINT_ATTRIBUTES:
+                raise RuntimeError(f"{self.name} has an unknown attribute: {attribute}")
+        # FIXME: Rust decodes the messages it receives, and the answers to those it sends, in full:
+        #        https://github.com/LadybirdBrowser/ladybird/issues/15205
+        if self.sender_trust() == "Untrusted" and self.has_messages_received_in_rust():
+            raise RuntimeError(f"{self.name} has an untrusted sender, so its messages cannot be [RustReceiver]")
+        if self.receiver_trust() == "Untrusted" and any(message.is_sent_from_rust() for message in self.messages):
+            raise RuntimeError(f"{self.name} has an untrusted receiver, so its messages cannot be [RustSender]")
         if self.route is None:
             return
         if self.names_rust_for_some_message():
@@ -546,8 +573,8 @@ def parse(contents: str) -> Document:
             parse_include()
             consume_whitespace()
 
-    def parse_endpoint() -> None:
-        endpoints.append(Endpoint())
+    def parse_endpoint(attributes: List[str]) -> None:
+        endpoints.append(Endpoint(attributes=attributes))
 
         consume_whitespace()
         endpoints[-1].name = lexer.consume_while(lambda c: not c.isspace())
@@ -643,8 +670,8 @@ def parse(contents: str) -> Document:
         keyword = lexer.consume_until(lambda c: c.isspace())
         if keyword in ("struct", "enum", "variant"):
             parse_declaration(keyword, attributes)
-        elif keyword == "endpoint" and not attributes:
-            parse_endpoint()
+        elif keyword == "endpoint":
+            parse_endpoint(attributes)
         else:
             raise RuntimeError(f"Expected 'endpoint', 'struct', 'enum' or 'variant', got '{keyword}'")
 
@@ -706,6 +733,7 @@ def write_message_class(
     name: str,
     parameters: List[Parameter],
     response_type: str = "",
+    sender_trust: str = "Trusted",
 ) -> None:
     pascal_name = pascal_case(name)
     qualified_name = pascal_name
@@ -752,7 +780,7 @@ def write_message_class(
         f'return "{endpoint.name}::{pascal_name}"sv;',
     )
     body = io.StringIO()
-    body.write("IPC::Decoder decoder { stream, attachments };\n")
+    body.write(f"IPC::Decoder decoder {{ stream, attachments, IPC::SenderTrust::{sender_trust} }};\n")
     for parameter in parameters:
         body.write(f"auto {parameter.name} = TRY((decoder.decode<{parameter.type}>()));\n")
         if "UTF8" in parameter.attributes:
@@ -1352,8 +1380,13 @@ def write_endpoint(out: TextIO, implementation: TextIO, endpoint: Endpoint) -> N
         response_name = ""
         if message.is_synchronous:
             response_name = message.response_name()
-            write_message_class(out, implementation, endpoint, response_name, message.outputs)
-        write_message_class(out, implementation, endpoint, message.name, message.inputs, response_name)
+            # NB: An answer is sent by the endpoint's receiver, not its sender.
+            write_message_class(
+                out, implementation, endpoint, response_name, message.outputs, sender_trust=endpoint.receiver_trust()
+            )
+        write_message_class(
+            out, implementation, endpoint, message.name, message.inputs, response_name, endpoint.sender_trust()
+        )
     out.write(f"\n}} // namespace Messages::{endpoint.name}\n")
     implementation.write(f"\n}} // namespace Messages::{endpoint.name}\n")
     write_proxy_class(out, implementation, endpoint)

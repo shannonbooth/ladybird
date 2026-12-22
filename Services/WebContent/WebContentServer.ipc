@@ -84,6 +84,7 @@
 #include <LibWebCommon/WebView/PageInfo.h>
 #include <LibWebCommon/WebView/StorageSetResult.h>
 
+[UntrustedReceiver]
 endpoint WebContentServer routed by Web::PageId page_id
 {
     set_font_service(IPC::TransportHandle handle, IPC::File catalog, u64 catalog_size, u64 generation) =|

@@ -13,6 +13,7 @@
 #include <LibGC/Heap.h>
 #include <LibGC/HoldsNoCellEdges.h>
 #include <LibGC/Root.h>
+#include <LibIPC/Decoder.h>
 #include <LibWeb/Bindings/MainThreadVM.h>
 #include <LibWeb/Bindings/PrincipalHostDefined.h>
 #include <LibWeb/Fetch/Fetching/ClientContextSnapshots.h>
@@ -362,8 +363,8 @@ void cache_storage_operation_finished(u64 request_id, CacheStorageResult result)
             for (auto& item : items.items) {
                 // Another process of the partition wrote the descriptions. An item whose descriptions cannot be read
                 // is left out.
-                auto request_description = request_description_from(item.request.description);
-                auto response_description = response_description_from(item.response.description);
+                auto request_description = request_description_from(item.request.description, IPC::SenderTrust::Trusted);
+                auto response_description = response_description_from(item.response.description, IPC::SenderTrust::Trusted);
                 if (request_description.is_error() || response_description.is_error())
                     continue;
                 GC::Ptr<ResponseView> response;

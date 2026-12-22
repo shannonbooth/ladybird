@@ -152,11 +152,11 @@ static ByteBuffer encoded(T const& description)
 }
 
 template<typename T>
-static ErrorOr<T> decoded(ReadonlyBytes bytes)
+static ErrorOr<T> decoded(ReadonlyBytes bytes, IPC::SenderTrust sender_trust)
 {
     Queue<IPC::Attachment> attachments;
     FixedMemoryStream stream { bytes };
-    IPC::Decoder decoder { stream, attachments };
+    IPC::Decoder decoder { stream, attachments, sender_trust };
     return decoder.decode<T>();
 }
 
@@ -170,14 +170,14 @@ ByteBuffer description_bytes(FetchEventResponse const& description)
     return encoded(description);
 }
 
-ErrorOr<FetchEventRequest> request_description_from(ReadonlyBytes bytes)
+ErrorOr<FetchEventRequest> request_description_from(ReadonlyBytes bytes, IPC::SenderTrust sender_trust)
 {
-    return decoded<FetchEventRequest>(bytes);
+    return decoded<FetchEventRequest>(bytes, sender_trust);
 }
 
-ErrorOr<FetchEventResponse> response_description_from(ReadonlyBytes bytes)
+ErrorOr<FetchEventResponse> response_description_from(ReadonlyBytes bytes, IPC::SenderTrust sender_trust)
 {
-    return decoded<FetchEventResponse>(bytes);
+    return decoded<FetchEventResponse>(bytes, sender_trust);
 }
 
 }

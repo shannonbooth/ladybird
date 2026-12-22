@@ -149,6 +149,11 @@ ErrorOr<URL::BlobURLEntry> decode(Decoder& decoder)
     if (TRY(decoder.decode<bool>()))
         object = URL::BlobURLEntry::Blob { .token = TRY(decoder.decode<URL::BlobURLEntry::Token>()), .object = nullptr };
     auto origin = TRY(decoder.decode<URL::Origin>());
+
+    // NB: Only the blob URL store knows an entry's origin, so an untrusted sender's is same origin with nothing.
+    if (decoder.sender_trust() == SenderTrust::Untrusted)
+        origin = URL::Origin::create_opaque();
+
     return URL::BlobURLEntry { .object = move(object), .environment { .origin = move(origin) } };
 }
 
@@ -160,6 +165,13 @@ ErrorOr<URL::Origin> decode(Decoder& decoder)
         auto nonce = TRY(decoder.decode<URL::Origin::OpaqueData::Nonce>());
         auto type = TRY(decoder.decode<URL::Origin::OpaqueData::Type>());
         auto precursor = TRY(decoder.decode<Optional<URL::Origin::Tuple>>());
+
+        // NB: Of an untrusted sender's opaque origin, only the nonce that names it is kept.
+        if (decoder.sender_trust() == SenderTrust::Untrusted) {
+            type = URL::Origin::OpaqueData::Type::Standard;
+            precursor = {};
+        }
+
         return URL::Origin { URL::Origin::OpaqueData { nonce, type, move(precursor) } };
     }
 

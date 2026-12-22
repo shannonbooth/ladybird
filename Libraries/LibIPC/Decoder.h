@@ -38,11 +38,22 @@ inline ErrorOr<T> decode(Decoder&)
     VERIFY_NOT_REACHED();
 }
 
+// Whether the process that encoded a message is one the receiver may believe.
+// FIXME: The endpoints that a process which may be compromised sends say so, and only then do their messages decode as
+//        claims. Those that both the Hub and such a process send, such as ServiceWorkerFetchClient, and the messages
+//        that Rust receives, decode in full: https://github.com/LadybirdBrowser/ladybird/issues/15205
+enum class SenderTrust : u8 {
+    Trusted,
+    // The sender may be compromised, so decoders keep only what the receiver can check.
+    Untrusted,
+};
+
 class Decoder {
 public:
-    Decoder(FixedMemoryStream& stream, Queue<Attachment>& attachments)
+    Decoder(FixedMemoryStream& stream, Queue<Attachment>& attachments, SenderTrust sender_trust = SenderTrust::Trusted)
         : m_stream(stream)
         , m_attachments(attachments)
+        , m_sender_trust(sender_trust)
     {
     }
 
@@ -72,9 +83,12 @@ public:
     FixedMemoryStream& stream() { return m_stream; }
     Queue<Attachment>& attachments() { return m_attachments; }
 
+    SenderTrust sender_trust() const { return m_sender_trust; }
+
 private:
     FixedMemoryStream& m_stream;
     Queue<Attachment>& m_attachments;
+    SenderTrust m_sender_trust { SenderTrust::Trusted };
     size_t m_max_size_of_next_value { NumericLimits<size_t>::max() };
 };
 

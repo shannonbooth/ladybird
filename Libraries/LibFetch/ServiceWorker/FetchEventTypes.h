@@ -17,6 +17,7 @@
 #include <LibFetch/Fetch/Infrastructure/HTTP/Responses.h>
 #include <LibHTTP/Cache/CacheMode.h>
 #include <LibHTTP/Header.h>
+#include <LibIPC/Forward.h>
 #include <LibIPC/TransportHandle.h>
 #include <LibURL/Origin.h>
 #include <LibURL/URL.h>
@@ -94,8 +95,9 @@ FETCH_API NonnullRefPtr<Fetch::Infrastructure::Response> response_of_type(Fetch:
 // What a description crosses processes as.
 FETCH_API ByteBuffer description_bytes(FetchEventRequest const&);
 FETCH_API ByteBuffer description_bytes(FetchEventResponse const&);
-FETCH_API ErrorOr<FetchEventRequest> request_description_from(ReadonlyBytes);
-FETCH_API ErrorOr<FetchEventResponse> response_description_from(ReadonlyBytes);
+// NB: The bytes are those that a process encoded, which decode as claims if that process may be compromised.
+FETCH_API ErrorOr<FetchEventRequest> request_description_from(ReadonlyBytes, IPC::SenderTrust);
+FETCH_API ErrorOr<FetchEventResponse> response_description_from(ReadonlyBytes, IPC::SenderTrust);
 
 }
 

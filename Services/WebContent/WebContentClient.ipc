@@ -90,6 +90,7 @@
 #include <LibWebCommon/WebView/PageInfo.h>
 #include <LibWebCommon/WebView/StorageSetResult.h>
 
+[UntrustedSender]
 endpoint WebContentClient routed by Web::PageId page_id
 {
 

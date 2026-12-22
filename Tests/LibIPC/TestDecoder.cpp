@@ -21,14 +21,25 @@
 #include <LibIPC/Encoder.h>
 #include <LibIPC/File.h>
 #include <LibTest/TestCase.h>
+#include <LibURL/Parser.h>
+#include <LibURL/URL.h>
 
 template<typename T>
-static ErrorOr<T> decode_bytes(ReadonlyBytes bytes)
+static ErrorOr<T> decode_bytes(ReadonlyBytes bytes, IPC::SenderTrust sender_trust = IPC::SenderTrust::Trusted)
 {
     FixedMemoryStream stream { bytes };
     Queue<IPC::Attachment> attachments;
-    IPC::Decoder decoder { stream, attachments };
+    IPC::Decoder decoder { stream, attachments, sender_trust };
     return decoder.decode<T>();
+}
+
+template<typename T>
+static T round_trip(T const& value, IPC::SenderTrust sender_trust)
+{
+    IPC::MessageBuffer buffer;
+    IPC::Encoder encoder { buffer };
+    MUST(encoder.encode(value));
+    return MUST(decode_bytes<T>(buffer.data().span(), sender_trust));
 }
 
 TEST_CASE(decode_bool)
@@ -264,4 +275,39 @@ TEST_CASE(decode_utf16_string_with_latin1_storage)
 
     static constexpr u8 ascii_code_units[] = { 'c', 'a', 'f', 'e' };
     EXPECT(latin1_string(ascii_code_units).has_short_ascii_storage());
+}
+
+// A trusted sender's values arrive whole. An untrusted sender's opaque origin keeps its nonce, which names it, and loses
+// the type and precursor that only its holder may set. Its blob URL entry keeps what names its object, and its origin is
+// a new opaque one, same origin with nothing. This holds wherever in a message the value is.
+TEST_CASE(untrusted_sender_values_decode_as_claims)
+{
+    auto victim_origin = URL::Parser::basic_parse("https://victim.example/"sv)->origin();
+    auto opaque = URL::Origin { URL::Origin::OpaqueData { .nonce = { 1, 2, 3 }, .type = URL::Origin::OpaqueData::Type::File, .precursor = victim_origin.tuple() } };
+
+    auto trusted_opaque = round_trip(opaque, IPC::SenderTrust::Trusted);
+    EXPECT(trusted_opaque.is_same_origin(opaque));
+    EXPECT(trusted_opaque.is_file_origin());
+    EXPECT(trusted_opaque.opaque_data().precursor.has_value());
+
+    auto untrusted_opaque = round_trip(opaque, IPC::SenderTrust::Untrusted);
+    EXPECT(untrusted_opaque.is_same_origin(opaque));
+    EXPECT(!untrusted_opaque.is_file_origin());
+    EXPECT(!untrusted_opaque.opaque_data().precursor.has_value());
+
+    using Nested = Vector<Optional<Variant<URL::Origin, u32>>>;
+    auto nested = round_trip(Nested { Variant<URL::Origin, u32> { opaque } }, IPC::SenderTrust::Untrusted);
+    EXPECT(!nested[0]->get<URL::Origin>().opaque_data().precursor.has_value());
+
+    URL::BlobURLEntry entry { .object = URL::BlobURLEntry::Blob { .token = 42, .object = nullptr }, .environment { .origin = victim_origin } };
+    auto url = URL::Parser::basic_parse("blob:https://victim.example/0e2c6c0e-4c55-4c1b-9a43-6c8d0f1c5e2b"sv).release_value();
+    url.set_blob_url_entry(entry);
+
+    EXPECT(round_trip(url, IPC::SenderTrust::Trusted).origin().is_same_origin(victim_origin));
+    auto untrusted_url = round_trip(url, IPC::SenderTrust::Untrusted);
+    EXPECT_EQ(untrusted_url.serialize(), url.serialize());
+    EXPECT_EQ(untrusted_url.blob_url_entry()->object.get<URL::BlobURLEntry::Blob>().token, 42u);
+    EXPECT(untrusted_url.origin().is_opaque());
+    EXPECT(!untrusted_url.origin().is_same_origin(victim_origin));
+    EXPECT(!untrusted_url.origin().is_same_origin(round_trip(url, IPC::SenderTrust::Untrusted).origin()));
 }

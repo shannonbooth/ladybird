@@ -1,5 +1,6 @@
 import io
 import os
+import re
 import sys
 import unittest
 
@@ -56,6 +57,41 @@ class TestIPCGenerator(unittest.TestCase):
         )
         self.assertNotIn("OtherResponse", raw_responses.split("default:")[0])
         self.assertIn("class QueryResponse final : public IPC::Message", generated)
+
+    def test_messages_from_an_untrusted_process_decode_as_claims(self) -> None:
+        def sender_trust_of_each_message(contents: str) -> dict[str, str]:
+            _, implementation = generate_files(contents)
+            found = re.findall(
+                r"(\w+)::decode\(AK::FixedMemoryStream& stream, Queue<IPC::Attachment>& attachments\)\n\{\n"
+                r"    IPC::Decoder decoder \{ stream, attachments, IPC::SenderTrust::(\w+) \};",
+                implementation,
+            )
+            return dict(found)
+
+        contents = "endpoint Test { report(u32 value) =| query(u32 value) => (u32 answer) }"
+        self.assertEqual(
+            sender_trust_of_each_message(contents),
+            {"Report": "Trusted", "Query": "Trusted", "QueryResponse": "Trusted"},
+        )
+        self.assertEqual(
+            sender_trust_of_each_message("[UntrustedSender] " + contents),
+            {"Report": "Untrusted", "Query": "Untrusted", "QueryResponse": "Trusted"},
+        )
+        self.assertEqual(
+            sender_trust_of_each_message("[UntrustedReceiver] " + contents),
+            {"Report": "Trusted", "Query": "Trusted", "QueryResponse": "Untrusted"},
+        )
+
+    def test_the_hub_decodes_what_renderers_send_it_as_claims(self) -> None:
+        source_directory = Path(os.environ["LADYBIRD_SOURCE_DIR"]) / "Services" / "WebContent"
+        for file_name, attribute in [
+            ("WebContentClient.ipc", "UntrustedSender"),
+            ("WebWorkerClient.ipc", "UntrustedSender"),
+            ("WebContentServer.ipc", "UntrustedReceiver"),
+            ("WebWorkerServer.ipc", "UntrustedReceiver"),
+        ]:
+            (endpoint,) = parse((source_directory / file_name).read_text()).endpoints
+            self.assertIn(attribute, endpoint.attributes, file_name)
 
     def test_non_template_implementations_are_only_in_the_cpp_file(self) -> None:
         header, implementation = generate_files(ENDPOINT)
@@ -568,7 +604,9 @@ struct Pair {
             ("[Accessors] struct Test::Record { u32 id; }", "can have accessors"),
             ("[ExistingCpp, Accessors] enum Test::Kind : u8 { A }", "can have accessors"),
             ("[Unknown] struct Test::Record { u32 id; }", "Unknown attribute"),
-            ("[ExistingCpp] endpoint Test { ping() =| }", "Expected 'endpoint', 'struct'"),
+            ("[ExistingCpp] endpoint Test { ping() =| }", "unknown attribute: ExistingCpp"),
+            ("[UntrustedSender] endpoint Test { [RustReceiver] ping() =| }", "cannot be \\[RustReceiver\\]"),
+            ("[UntrustedReceiver] endpoint Test { [RustSender] ping() =| }", "cannot be \\[RustSender\\]"),
             ("struct Test::Record { [Bounded] u32 id; }", "Unknown attribute"),
             ("struct Test::Record { [MaxBytes=8] Vector<u8> bytes; }", "MaxBytes cannot apply"),
             ("struct Test::Record { [MaxBytes=0] String text; }", "needs a size"),

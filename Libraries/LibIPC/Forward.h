@@ -33,6 +33,8 @@ class MachBootstrapListener;
 
 class Transport;
 
+enum class SenderTrust : u8;
+
 template<typename T>
 ErrorOr<void> encode(Encoder&, T const&);
 
