@@ -321,7 +321,7 @@ void WorkerHost::run(GC::Ref<Web::Page> page, Web::HTML::TransferDataEncoder mes
             as<Web::HTML::ModuleScript>(*script).run();
         protected_this->notify_script_ran();
 
-        as<WebWorker::PageHost>(page->client()).did_finish_loading_worker_script(Web::HTML::is_secure_context(*inside_settings), inside_settings->creation_url);
+        as<WebWorker::PageHost>(page->client()).did_finish_loading_worker_script(inside_settings->creation_url);
 
         // FIXME: 11. Enable outside port's port message queue.
 

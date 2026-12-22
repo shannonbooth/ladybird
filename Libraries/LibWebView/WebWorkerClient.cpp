@@ -93,10 +93,10 @@ void WebWorkerClient::did_close_shared_worker()
     WorkerAgentManager::the().shared_worker_did_close(m_agent_id);
 }
 
-void WebWorkerClient::did_finish_loading_worker_script(bool worker_is_secure_context, Optional<URL::URL> creation_url)
+void WebWorkerClient::did_finish_loading_worker_script(Optional<URL::URL> creation_url)
 {
     m_script_blob_url = {};
-    WorkerAgentManager::the().worker_did_finish_loading_script(m_agent_id, worker_is_secure_context);
+    WorkerAgentManager::the().worker_did_finish_loading_script(m_agent_id);
 
     // https://html.spec.whatwg.org/multipage/workers.html#run-a-worker
     // 2. Set inside settings's creation URL to response's URL.
@@ -388,10 +388,12 @@ void WebWorkerClient::did_schedule_service_worker_job(Web::ServiceWorker::Servic
     auto settings = hosted_environment(request.client.id);
     if (!session || !settings.has_value())
         return;
+    auto const& worker_settings = static_cast<CanonicalWorkerEnvironmentSettingsObject const&>(*settings);
+    request.client = worker_settings.serialize(request.client);
     ServiceWorkerClientEnvironment client_environment {
         .connection = ServiceWorkerClientConnection { *this },
-        .settings = *settings,
-        .has_cross_site_ancestor = static_cast<CanonicalWorkerEnvironmentSettingsObject const&>(*settings).has_cross_site_ancestor(),
+        .settings = worker_settings,
+        .has_cross_site_ancestor = worker_settings.has_cross_site_ancestor(),
     };
     session->service_worker_registry->schedule_job(client_environment, move(request));
 }
@@ -641,7 +643,11 @@ void WebWorkerClient::did_call_service_worker_skip_waiting(u64 request_id)
 void WebWorkerClient::register_dedicated_worker(Web::HTML::WorkerAgentStartRequest request, IPC::TransportHandle worker_transport)
 {
     auto outside_settings = hosted_environment(request.outside_settings.id);
-    WorkerAgentManager::the().register_dedicated_worker(*this, outside_settings, move(request), move(worker_transport));
+    if (!outside_settings.has_value())
+        return;
+    auto const& worker_settings = static_cast<CanonicalWorkerEnvironmentSettingsObject const&>(*outside_settings);
+    request.outside_settings = worker_settings.serialize(request.outside_settings);
+    WorkerAgentManager::the().register_dedicated_worker(*this, worker_settings, move(request), move(worker_transport));
 }
 
 Messages::WebWorkerClient::ConnectToIndexedDbResponse WebWorkerClient::connect_to_indexed_db(Web::HTML::EnvironmentId environment_id)

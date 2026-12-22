@@ -780,9 +780,8 @@ void ServiceWorkerRegistry::schedule_job(ServiceWorkerClientEnvironment const& c
         return;
     }
 
-    request.client.origin = client.settings.origin();
-    request.client.environment.top_level_origin = client.settings.top_level_origin();
-    request.client.has_cross_site_ancestor = client.has_cross_site_ancestor;
+    // NB: The client's settings are those the Hub built from its records of the client.
+    VERIFY(request.client.id == client.settings.id());
 
     // https://w3c.github.io/ServiceWorker/#create-job-algorithm
     // 1. Let job be a new job.
@@ -1635,7 +1634,7 @@ bool ServiceWorkerRegistry::run_service_worker(ServiceWorkerRecord& worker)
     // NB: A process of the worker's own sets its global object up, and runs the worker from its scripts.
     auto const& origin = worker.partition.storage_key.origin;
     auto has_cross_site_ancestor = worker.partition.has_cross_site_ancestor;
-    auto agent = WorkerAgentManager::the().start_service_worker_agent(m_session, origin, worker.top_level_origin, has_cross_site_ancestor);
+    auto agent = WorkerAgentManager::the().start_service_worker_agent(m_session, origin, worker.script_url, worker.top_level_origin, has_cross_site_ancestor);
     if (agent.is_error()) {
         dbgln("Unable to start a service worker process: {}", agent.error());
         return false;
@@ -2203,8 +2202,14 @@ void ServiceWorkerRegistry::post_message_to_service_worker(ServiceWorkerClientEn
     if (!partition.has_value())
         return;
 
-    // NB: The source's id is that of the canonical record of the environment that sent the message.
+    // NB: The source's id and URL are those of the canonical record of the environment that sent the message.
+    // https://w3c.github.io/ServiceWorker/#client-url
+    // The url getter steps are to return this's service worker client's serialized creation URL.
+    auto creation_url = client.settings.creation_url();
+    if (!creation_url.has_value())
+        return;
     source.id = client.settings.id();
+    source.url = creation_url.release_value();
 
     // 2. Let incumbentSettings be the incumbent settings object.
     // 6.2.2. Let origin be incumbentSettings's origin.
@@ -2710,9 +2715,7 @@ void ServiceWorkerRegistry::service_worker_did_request_claim(Web::HTML::WorkerAg
             return IterationDecision::Continue;
 
         // 2. If client is not a secure context, continue.
-        // FIXME: Check whether the client is a secure context, rather than whether its origin is potentially
-        //        trustworthy.
-        if (Web::SecureContexts::is_origin_potentially_trustworthy(client.settings.origin()) != Web::SecureContexts::Trustworthiness::PotentiallyTrustworthy)
+        if (!client.settings.is_secure_context())
             return IterationDecision::Continue;
 
         // 3. Let storage key be the result of running obtain a storage key given client.
@@ -2837,11 +2840,13 @@ void ServiceWorkerRegistry::request_clients(Web::HTML::WorkerAgentId agent_id, S
         client.for_each_page([&](WebContentPage& page) {
             Vector<Web::HTML::EnvironmentId> ids;
             page.for_each_hosted_environment([&](CanonicalEnvironmentSettingsObject const& settings, bool has_cross_site_ancestor) {
-                if (partition_of(settings, has_cross_site_ancestor) != worker->partition || !matches(settings.id(), ClientType::Window))
+                auto creation_url = settings.creation_url();
+                if (!creation_url.has_value() || partition_of(settings, has_cross_site_ancestor) != worker->partition || !matches(settings.id(), ClientType::Window))
                     return IterationDecision::Continue;
                 auto navigable = page.navigable_of_hosted_environment(settings.id());
                 request.clients.append({
                     .id = settings.id(),
+                    .creation_url = creation_url.release_value(),
                     .type = ClientType::Window,
                     .creation_order = settings.creation_order(),
                     .last_focus_order = navigable.has_value() ? navigable->last_focus_order() : 0,
@@ -2867,6 +2872,7 @@ void ServiceWorkerRegistry::request_clients(Web::HTML::WorkerAgentId agent_id, S
             return;
         request.clients.append({
             .id = settings.id(),
+            .creation_url = settings.creation_url().release_value(),
             .type = client_type,
             .creation_order = settings.creation_order(),
             .last_focus_order = 0,
@@ -2953,8 +2959,9 @@ void ServiceWorkerRegistry::finish_clients_request(u64 clients_request_id)
 
     Vector<ServiceWorkerClientSnapshot> clients;
     for (auto& client : request.clients) {
-        // NB: The id and the type are those of this process's own record, not those that the client's process reported.
+        // NB: The id, URL and type are those of this process's own record, not those that the client's process reported.
         client.snapshot->id = client.id;
+        client.snapshot->url = move(client.creation_url);
         client.snapshot->type = client.type;
         clients.append(client.snapshot.release_value());
     }
@@ -3688,6 +3695,18 @@ static auto is_partition_of_test(URL::Origin const& top_level_origin)
     return [top_level_origin, top_level_site = URL::Site::serialize_for_partitioning(top_level_origin)](auto const& partition) {
         return partition.top_level_site == top_level_site || partition.storage_key.origin.is_same_origin(top_level_origin);
     };
+}
+
+Vector<Web::HTML::SerializedEnvironmentSettingsObject> ServiceWorkerRegistry::settings_of_job_clients_for_testing() const
+{
+    Vector<Web::HTML::SerializedEnvironmentSettingsObject> settings;
+    for (auto const& [job_queue_key, job_queue] : m_scope_to_job_queue_map) {
+        for (auto const& job : job_queue) {
+            if (job->client.has_value())
+                settings.append(job->client->settings);
+        }
+    }
+    return settings;
 }
 
 void ServiceWorkerRegistry::clear_registrations_for_testing(URL::Origin const& top_level_origin)
