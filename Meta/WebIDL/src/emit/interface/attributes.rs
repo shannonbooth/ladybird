@@ -1,0 +1,222 @@
+/*
+ * Copyright (c) 2026-present, the Ladybird developers.
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+use super::*;
+use crate::emit::argument::setter_value;
+use crate::emit::member::{Getter, Setter, attribute_getter, attribute_setter};
+use crate::names::implementation_path;
+
+impl<'a> Bindings<'a> {
+    pub(super) fn attribute(&self, usage: &MemberUse<'a>, output: &mut Interface<'a>) -> Result<(), String> {
+        let receiver = output.idl;
+        let attributes = &usage.extended_attributes;
+        let MemberKind::Attribute {
+            name,
+            ty,
+            readonly,
+            inherit,
+            is_static,
+            stringifier: _,
+        } = &usage.member.kind
+        else {
+            unreachable!()
+        };
+        if attributes.contains("Reflect") {
+            let number = reflect::reflected_attribute_number(self.model, receiver, usage)?;
+            output.properties.push(Property::ReflectedAttribute { number });
+            return Ok(());
+        }
+        check_attributes(
+            attributes,
+            &[
+                "ImplementedAs",
+                "SameObject",
+                "NewObject",
+                "ReturnsJSValue",
+                "NeedsCallerRealm",
+                "SecureContext",
+                "Experimental",
+                "Exposed",
+                "NavigatorCompatibilityMode",
+                "AttributeCallbackName",
+                "Unscopable",
+                "LegacyUnforgeable",
+                "DirectGetter",
+                "CachedAccessor",
+                "CachedAttribute",
+                "LegacyLenientSetter",
+                "LegacyLenientThis",
+                "PutForwards",
+                "Replaceable",
+                "Clamp",
+                "EnforceRange",
+                "LegacyNullToEmptyString",
+                "CEReactions",
+            ],
+        )?;
+        let target = member_target(receiver, attributes, name, *is_static);
+        let target = if let Some(value) = attributes.get("LegacyLenientThis") {
+            if !value.is_empty() || !target.is_instance() {
+                return Err("[LegacyLenientThis] takes no arguments and requires a regular attribute".into());
+            }
+            Target::LegacyLenientThis {
+                name,
+                needs_caller_realm: attributes.contains("NeedsCallerRealm"),
+            }
+        } else {
+            target
+        };
+        let method = method_name(attributes, name)?;
+        if !target.is_instance() && !*readonly {
+            return Err("writable static attribute".into());
+        }
+        let identifier = rust_identifier(name);
+        let callback = attributes
+            .get("AttributeCallbackName")
+            .unwrap_or_else(|| stem(&identifier));
+        if !callback.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            || !callback.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+        {
+            return Err(format!("invalid attribute callback name {callback:?}"));
+        }
+        let getter = Ident::new(format!("{callback}_getter"));
+
+        let (get, set) = if self.model.resolve_type(ty).is_event_handler() {
+            if *readonly || !name.starts_with("on") {
+                return Err("invalid event handler attribute".into());
+            }
+            check_attributes(
+                attributes,
+                &[
+                    "ImplementedAs",
+                    "SecureContext",
+                    "Experimental",
+                    "Exposed",
+                    "LegacyLenientThis",
+                ],
+            )?;
+
+            let custom = attributes
+                .contains("ImplementedAs")
+                .then(|| Path::new(format!("Implementation::{method}")));
+
+            (Getter::EventHandler, Some(Setter::EventHandler(custom)))
+        } else {
+            let result = self.result(receiver, usage, ty)?;
+            let get = if *inherit {
+                self.inherited_getter(receiver, name, result)?
+            } else {
+                Getter::Method(Path::new(format!("Implementation::{method}")), result)
+            };
+            (get, self.setter(usage, target, &method)?)
+        };
+        output.add_native(&getter, attribute_getter(target, &getter, get))?;
+        let setter = if let Some(set) = set {
+            let setter = Ident::new(format!("{callback}_setter"));
+            output.add_native(&setter, attribute_setter(target, &setter, set))?;
+            Some(setter)
+        } else {
+            None
+        };
+        output.properties.push(Property::Attribute {
+            is_static: *is_static,
+            exposure: Exposure::new(&receiver.extended_attributes, attributes)?,
+            name,
+            getter,
+            setter,
+        });
+        Ok(())
+    }
+    fn setter(&self, usage: &MemberUse<'_>, target: Target<'_>, method: &str) -> Result<Option<Setter>, String> {
+        let MemberKind::Attribute { name, ty, readonly, .. } = &usage.member.kind else {
+            unreachable!()
+        };
+        let attributes = &usage.extended_attributes;
+        Ok(
+            if attributes.contains("Replaceable") || attributes.contains("LegacyLenientSetter") {
+                if !*readonly || !target.is_instance() {
+                    return Err("[Replaceable] and [LegacyLenientSetter] require a read only regular attribute".into());
+                }
+                if attributes.contains("PutForwards")
+                    || (attributes.contains("Replaceable") && attributes.contains("LegacyLenientSetter"))
+                {
+                    return Err("conflicting read only attribute setters".into());
+                }
+                let (attribute, implementation) = if attributes.contains("Replaceable") {
+                    ("Replaceable", Setter::Replaceable)
+                } else {
+                    ("LegacyLenientSetter", Setter::LegacyLenientSetter)
+                };
+                if attributes.get(attribute) != Some("") {
+                    return Err(format!("[{attribute}] takes no arguments"));
+                }
+                Some(implementation)
+            } else if let Some(forward_id) = attributes.get("PutForwards") {
+                let ty = self.model.resolve_type(ty);
+                let TypeKind::Named(target_name) = &ty.kind else {
+                    return Err("expected interface type for [PutForwards]".into());
+                };
+                let Some(forward) = self.model.interfaces.get(target_name.as_str()) else {
+                    return Err(format!("unknown [PutForwards] interface {target_name}"));
+                };
+                if !*readonly
+                    || !target.is_instance()
+                    || !self.model.inheritance_stack(forward).iter().any(|base| {
+                        base.members.iter().any(|usage| {
+                            matches!(&usage.member.kind,
+                            MemberKind::Attribute {name, is_static: false, ..} if name == forward_id)
+                        })
+                    })
+                {
+                    return Err(format!("invalid [PutForwards] target {target_name}.{forward_id}"));
+                }
+                Some(Setter::PutForwards(forward_id.to_owned()))
+            } else if *readonly {
+                None
+            } else {
+                let value = self.model.resolve_type(ty);
+                let brand = if value.is_named("any") {
+                    rust! {r#"
+                            // SAFETY: The first argument belongs to the world of the current native call.
+                            let idl_value = unsafe { cx.argument_unchecked(idl_value) };
+                        "#}
+                } else {
+                    Source::default()
+                };
+                let conversion = setter_value(self.model, &self.mapper, ty, attributes, name)?;
+                let path = Path::new(format!("Implementation::set_{}", stem(method)));
+                Some(Setter::Method {
+                    method: path,
+                    conversion,
+                    brand,
+                    ce_reactions: attributes.contains("CEReactions"),
+                })
+            },
+        )
+    }
+    // https://webidl.spec.whatwg.org/#dfn-inherit-getter
+    fn inherited_getter(
+        &self,
+        receiver: &resolve::Interface<'a>,
+        name: &str,
+        result: Return,
+    ) -> Result<Getter, String> {
+        let mut path = "Implementation".to_owned();
+        let mut object = "&*implementation".to_owned();
+        for base in self.model.inheritance_stack(receiver).into_iter().skip(1) {
+            let parent = implementation_path(base.name, &base.definition.source.path);
+            object = format!("<{path} as interface::Inherits<{parent}>>::parent({object})");
+            if let Some(usage) = base.members.iter().find(|usage| {
+                matches!(&usage.member.kind, MemberKind::Attribute {name: id, inherit: false, is_static: false, ..} if id == name)
+            }) {
+                let method = method_name(&usage.extended_attributes, name)?;
+                return Ok(Getter::Inherited(Expr::new(object), Path::new(format!("{parent}::{method}")), result));
+            }
+            path = parent;
+        }
+        Err(format!("no inherited getter for {name}"))
+    }
+}
