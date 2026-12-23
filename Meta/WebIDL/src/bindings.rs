@@ -8,6 +8,7 @@ pub(crate) mod collections;
 mod json;
 pub(crate) mod layout;
 mod overload;
+mod reflection;
 
 use indexmap::IndexSet;
 
@@ -84,6 +85,7 @@ fn arity_check(name: &str, required: usize) -> Source {
 pub struct Bindings<'m, 'a> {
     pub model: &'m Model<'a>,
     pub mapper: TypeMapper<'m, 'a>,
+    reflected_attributes: reflection::ReflectedAttributes<'m>,
 }
 
 #[derive(Default)]
@@ -132,7 +134,12 @@ impl<'m, 'a> Bindings<'m, 'a> {
         Self {
             model,
             mapper: TypeMapper::new(model),
+            reflected_attributes: reflection::ReflectedAttributes::collect(model),
         }
+    }
+
+    pub fn reflected_attributes(&self) -> Result<Source, String> {
+        self.reflected_attributes.emit(self.model)
     }
 
     fn result(
@@ -334,6 +341,12 @@ impl<'m, 'a> Bindings<'m, 'a> {
                 };
                 let value = crate::integer::integer_value(&ty, value)?;
                 output.properties.push(Property::Constant { name, value });
+            }
+            MemberKind::Attribute {
+                name, is_static: false, ..
+            } if attributes.contains("Reflect") => {
+                let number = self.reflected_attributes.number(receiver, name)?;
+                output.properties.push(Property::Reflected { number });
             }
             MemberKind::Attribute {
                 name, is_static: false, ..
