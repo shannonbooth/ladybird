@@ -119,7 +119,7 @@ pub(super) fn conversion(
         }
         _ if matches!(
             name,
-            "ArrayBuffer" | "SharedArrayBuffer" | "BufferSource" | "ArrayBufferView"
+            "ArrayBuffer" | "SharedArrayBuffer" | "BufferSource" | "ArrayBufferView" | "DataView"
         ) || crate::syntax::TYPED_ARRAY_TYPES.contains(&name) =>
         {
             let allow_shared = has("AllowShared");
@@ -132,6 +132,7 @@ pub(super) fn conversion(
                 "SharedArrayBuffer" => "to_shared_array_buffer",
                 "BufferSource" => "to_buffer_source",
                 "ArrayBufferView" => "to_array_buffer_view",
+                "DataView" => "to_data_view",
                 _ => {
                     args.push(Expr::new(format!("libjs_rust::api::TypedArrayKind::{name}")));
                     args.push(Expr::new(format!("{name:?}")));
@@ -834,6 +835,13 @@ mod tests {
             .unwrap_err();
             assert!(error.contains("requires a non-nullable DOMString"), "{error}");
         }
+    }
+
+    #[test]
+    fn data_view_uses_its_declared_buffer_rules() {
+        let output = emit("", "[AllowShared, AllowResizable] DataView view").unwrap();
+        assert!(output.contains("conversions::to_data_view(vm, v, &conversions::BufferSourceRules"));
+        assert!(output.contains("allow_shared: true, allow_resizable: true"));
     }
 
     #[test]
