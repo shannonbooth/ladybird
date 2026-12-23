@@ -15,11 +15,11 @@ use crate::emit::{Bindings, Source, declarations, registry};
 use crate::resolve::Module;
 use crate::usage::DefinitionUsage;
 
-pub fn shared(bindings: &Bindings<'_, '_>) -> Result<Value, String> {
+pub fn shared(bindings: &Bindings<'_>) -> Result<Value, String> {
     shared_sections(bindings, &DefinitionUsage::collect(&bindings.mapper)?)
 }
 
-fn shared_sections(bindings: &Bindings<'_, '_>, usage: &DefinitionUsage) -> Result<Value, String> {
+fn shared_sections(bindings: &Bindings<'_>, usage: &DefinitionUsage) -> Result<Value, String> {
     let mut shared = registry::registry(bindings.model)?;
     shared["definitions"] = declarations::definitions(&bindings.mapper, usage)?.into_string().into();
     Ok(shared)
@@ -37,7 +37,7 @@ impl Output {
         Ok(())
     }
 
-    pub fn selected(bindings: &Bindings<'_, '_>, names: &[String]) -> Result<Self, String> {
+    pub fn selected(bindings: &Bindings<'_>, names: &[String]) -> Result<Self, String> {
         let mut output = Self::default();
         let mut manifest = serde_json::Map::new();
         for name in names {
@@ -57,7 +57,7 @@ impl Output {
         Ok(output)
     }
 
-    pub fn all(bindings: &Bindings<'_, '_>, modules: &[Module]) -> Result<Self, String> {
+    pub fn all(bindings: &Bindings<'_>, modules: &[Module]) -> Result<Self, String> {
         let mut output = Self::default();
         let mut names = Vec::new();
         let mut deferred = serde_json::Map::new();
@@ -119,7 +119,7 @@ impl Output {
         Value::Object(native)
     }
 
-    pub fn check_native_files(bindings: &Bindings<'_, '_>, root: &Path, directory: &Path) -> Result<Source, String> {
+    pub fn check_native_files(bindings: &Bindings<'_>, root: &Path, directory: &Path) -> Result<Source, String> {
         let directory = directory
             .canonicalize()
             .map_err(|error| format!("{}: {error}", directory.display()))?;

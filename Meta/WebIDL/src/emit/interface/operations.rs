@@ -90,14 +90,9 @@ fn native_arguments(
     Ok(arguments)
 }
 
-impl<'a> Bindings<'_, 'a> {
-    pub(super) fn operation(
-        &self,
-        receiver: &resolve::Interface<'a>,
-        usage: &MemberUse<'a>,
-        output: &mut Interface<'a>,
-        functions: &mut IndexSet<String>,
-    ) -> Result<(), String> {
+impl<'a> Bindings<'a> {
+    pub(super) fn operation(&self, usage: &MemberUse<'a>, output: &mut Interface<'a>) -> Result<(), String> {
+        let receiver = output.idl;
         let (name, is_static, constructor) = match &usage.member.kind {
             MemberKind::Constructor { .. } => (receiver.name, false, true),
             MemberKind::Operation {
@@ -251,13 +246,9 @@ impl<'a> Bindings<'_, 'a> {
         let function = Ident::new(format!("{prefix}{}_function", stem(&rust_identifier(name))));
         let (native, length) =
             create_operation_function(&self.mapper, target, &function, &f, operations, promise.unwrap())?;
-        output.add_native(functions, &function, native)?;
+        output.add_native(&function, native)?;
         if usage.extended_attributes.contains("Default") {
-            output.add_native(
-                functions,
-                &Ident::new("default_to_json"),
-                self.default_to_json(receiver)?,
-            )?;
+            output.add_native(&Ident::new("default_to_json"), self.default_to_json(receiver)?)?;
         }
         output.properties.push(Property::Operation {
             is_static,

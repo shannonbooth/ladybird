@@ -62,7 +62,7 @@ fn json_type(model: &Model<'_>, ty: &Type, visiting: &mut Vec<String>) -> bool {
     }
 }
 
-impl<'a> Bindings<'_, 'a> {
+impl<'a> Bindings<'a> {
     // https://webidl.spec.whatwg.org/#default-tojson-steps
     pub(super) fn default_to_json(&self, receiver: &resolve::Interface<'a>) -> Result<Source, String> {
         // 1. Let map be a new ordered map.
