@@ -634,7 +634,7 @@ mod tests {
         assert!(into.contains("let idl_destination = conversions::to_typed_array("));
         assert!(into.contains("libjs_rust::api::TypedArrayKind::Uint8Array,"));
         assert!(into.contains("allow_shared: true,"));
-        assert!(into.contains("allow_resizable: false,"));
+        assert!(into.contains("allow_resizable: false"));
         assert!(into.find("to_usv_string").unwrap() < into.find("vm.argument(1)").unwrap());
     }
 

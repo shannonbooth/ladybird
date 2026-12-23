@@ -17,13 +17,7 @@ match vm.argument_count().min(2) {
         match callable {
             0 => {
                 let method = method.expect("sequence overload selected by GetMethod");
-                let idl_values = conversions::sequence_from_iterable(
-                    vm,
-                    v,
-                    method,
-                    Vec::new(),
-                    |value| conversions::to_long(vm, value),
-                )?;
+                let idl_values = conversions::sequence_from_iterable(vm, v, method, Vec::new(), |value| conversions::to_long(vm, value))?;
                 Ok(idl_prefix + idl_values.iter().sum::<i32>())
             }
             1 => {

@@ -89,7 +89,7 @@ pub fn interface(interface: &Interface<'_>) -> Source {
     let implementation = &interface.implementation;
     let mut imports = interface.imports.clone();
     if !imports.is_empty() {
-        imports.line(0);
+        imports.newline();
     }
     let natives = &interface.natives;
 
@@ -181,12 +181,12 @@ pub fn interface(interface: &Interface<'_>) -> Source {
     let mut methods = Source::default();
     if let Some(event) = &interface.layout.event {
         methods.append(&layout::event_interface(event));
-        methods.line(0);
+        methods.newline();
     }
     let direct_getters = layout::direct_getters(interface);
     if !direct_getters.is_empty() {
         methods.append(&direct_getters);
-        methods.line(0);
+        methods.newline();
     }
     if has_receiver {
         let (receiver, ty, get) = if interface.inheritance.descendants.is_empty() {
@@ -210,7 +210,7 @@ pub fn interface(interface: &Interface<'_>) -> Source {
         };
         if !receiver.is_empty() {
             methods.append(&receiver);
-            methods.line(0);
+            methods.newline();
         }
         let check = if interface.layout.location {
             rust!("interface::perform_a_security_check(vm, Value::from_object(object), identifier, check_type)?;")
@@ -237,11 +237,11 @@ pub fn interface(interface: &Interface<'_>) -> Source {
             }
 
         "#});
-        methods.line(0);
+        methods.newline();
     }
     if !natives.is_empty() {
         methods.append(natives);
-        methods.line(0);
+        methods.newline();
     }
     let unforgeable = &interface.collections.unforgeable;
     if !interface.layout.unforgeable.is_empty() || !unforgeable.is_empty() {
@@ -253,7 +253,7 @@ pub fn interface(interface: &Interface<'_>) -> Source {
                 $unforgeable
             }
         "#});
-        methods.line(0);
+        methods.newline();
     }
     let prototype = create_an_interface_prototype_object(interface, &parent, count);
     let object = create_an_interface_object(interface, &parent, count);

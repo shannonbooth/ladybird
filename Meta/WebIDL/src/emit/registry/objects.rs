@@ -37,7 +37,7 @@ pub(super) fn interface_objects(model: &Model<'_>) -> Result<Source, String> {
             }
             objects.append(&interface_definition(model, interface, &constant, &module)?);
         }
-        objects.line(0);
+        objects.newline();
         if let Some(iterator) = iterator_prototype(interface) {
             let (is_async, initialize) = match iterator {
                 IteratorPrototype::Pair => (Expr::new("false"), Ident::new("initialize_iterator_prototype")),

@@ -165,7 +165,7 @@ pub fn define_the_asynchronous_iteration_methods(
     //    entries methods:
     if declaration.pair {
         // 1. Let steps be the following series of steps, given function argument values args:
-        natives.line(0);
+        natives.newline();
         natives.append(&rust! {r#"
             // https://webidl.spec.whatwg.org/#define-the-asynchronous-iteration-methods
             fn async_entries_function(vm: &Vm) -> ThrowCompletionOr<Value> {
@@ -201,7 +201,7 @@ pub fn define_the_asynchronous_iteration_methods(
     // 4. If definition has a pair asynchronously iterable declaration, then define the keys method:
     if declaration.pair {
         // 1. Let steps be the following series of steps, given function argument values args:
-        natives.line(0);
+        natives.newline();
         natives.append(&rust! {r#"
             // https://webidl.spec.whatwg.org/#define-the-asynchronous-iteration-methods
             fn async_keys_function(vm: &Vm) -> ThrowCompletionOr<Value> {
@@ -235,7 +235,7 @@ pub fn define_the_asynchronous_iteration_methods(
 
     // 5. Define the values, and possibly %Symbol.asyncIterator%, methods:
     // 1. Let steps be the following series of steps, given function argument values args:
-    natives.line(0);
+    natives.newline();
     natives.append(&rust! {r#"
         // https://webidl.spec.whatwg.org/#define-the-asynchronous-iteration-methods
         fn async_values_function(vm: &Vm) -> ThrowCompletionOr<Value> {

@@ -144,7 +144,7 @@ pub fn dictionary_from_js(mapper: &TypeMapper<'_, '_>, name: &str) -> Result<Sou
         "#});
         fields.append(&rust!("$field: $local,"));
     }
-    body.line(0);
+    body.newline();
     body.append(&rust! {r#"
         // 5. Return idlDict.
         Ok(Self {

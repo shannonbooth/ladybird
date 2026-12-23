@@ -20,7 +20,7 @@ pub(super) fn wrapper_classes(model: &Model<'_>) -> Result<Source, String> {
         .filter(|interface| interface.kind == InterfaceKind::Interface && model.rust_binding(interface).is_ok())
     {
         classes.block(4, &wrapper_class(model, interface)?);
-        classes.line(0);
+        classes.newline();
         if let Some(iterator) = iterator_prototype(interface) {
             let stem = module_name(interface.name).to_ascii_uppercase();
             let (class, name) = match iterator {
@@ -42,7 +42,7 @@ pub(super) fn wrapper_classes(model: &Model<'_>) -> Result<Source, String> {
                     JSHostClass::new(JS_HOST_CLASS_OBJECT, $name, None, core::ptr::null(), 0);
             "#},
             );
-            classes.line(0);
+            classes.newline();
         }
     }
     Ok(classes)

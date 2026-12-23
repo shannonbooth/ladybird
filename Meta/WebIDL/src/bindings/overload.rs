@@ -235,7 +235,7 @@ impl<'a> Bindings<'_, 'a> {
             return Err(format!("duplicate function {function}"));
         }
         if functions.len() > 1 {
-            output.natives.line(0);
+            output.natives.newline();
         }
         output.natives.append(&native);
         output.properties.push(Property::Operation {
