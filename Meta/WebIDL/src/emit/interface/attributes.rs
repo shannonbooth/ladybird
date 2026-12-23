@@ -5,7 +5,8 @@
  */
 
 use super::*;
-use crate::emit::argument::setter_value;
+use crate::emit::Literal;
+use crate::emit::argument::{self, setter_value};
 use crate::emit::member::{Getter, Setter, attribute_getter, attribute_setter};
 use crate::names::implementation_path;
 
@@ -84,7 +85,25 @@ impl<'a> Bindings<'a> {
         }
         let getter = Ident::new(format!("{callback}_getter"));
 
-        let (get, set) = if self.model.resolve_type(ty).is_event_handler() {
+        let resolved = self.model.resolve_type(ty);
+        let mut observable_array = None;
+        let (get, set) = if let Some(element) = resolved.observable_array_element() {
+            if *inherit || !target.is_instance() {
+                return Err("ObservableArray requires a regular attribute with its own backing list".into());
+            }
+            let array = Ident::new(format!(
+                "{}ObservableArray",
+                crate::names::enumeration_variant(callback)?
+            ));
+            output.append_native(&self.observable_array(&array, name, element)?);
+            observable_array = Some(array.clone());
+            let set = if *readonly {
+                self.setter(usage, target, &method)?
+            } else {
+                Some(Setter::ObservableArray(array.clone()))
+            };
+            (Getter::ObservableArray(array), set)
+        } else if resolved.is_event_handler() {
             if *readonly || !name.starts_with("on") {
                 return Err("invalid event handler attribute".into());
             }
@@ -123,6 +142,7 @@ impl<'a> Bindings<'a> {
         };
         output.properties.push(Property::Attribute {
             is_static: *is_static,
+            observable_array,
             layout: layout::property_layout(self.model, receiver, usage)?,
             name,
             getter,
@@ -130,6 +150,35 @@ impl<'a> Bindings<'a> {
         });
         Ok(())
     }
+
+    fn observable_array(&self, array: &Ident, name: &str, element: &Type) -> Result<Source, String> {
+        let ty = self.model.resolve_type(element);
+        let id = Literal(name);
+        let argument::Conversion { function, arguments } =
+            argument::conversion(&self.mapper, &ty, &ty.extended_attributes, name, &Ident::new("value"))?;
+        let from_js = if ty.nullable {
+            rust!("let idl_value = conversions::nullable_from_js(value, false, || $function$arguments)?;")
+        } else {
+            rust!("let idl_value = $function$arguments?;")
+        };
+        let to_js = crate::emit::declarations::to_js(&self.mapper, &ty, &Expr::new("idl_value"))?;
+        Ok(rust! {r#"
+            struct $array;
+
+            impl ObservableArrayAttribute for $array {
+                type Owner = Implementation;
+                const NAME: &'static str = $id;
+
+                fn convert(vm: &Vm, realm: Gc<Realm>, value: Value) -> ThrowCompletionOr<Value> {
+                    $from_js
+                    crate::bindings::world::with_call_context(vm, realm, |cx| {
+                        $to_js
+                    })
+                }
+            }
+        "#})
+    }
+
     fn setter(&self, usage: &MemberUse<'_>, target: Target<'_>, method: &str) -> Result<Option<Setter>, String> {
         let MemberKind::Attribute { name, ty, readonly, .. } = &usage.member.kind else {
             unreachable!()

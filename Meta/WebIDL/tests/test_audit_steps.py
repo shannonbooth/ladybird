@@ -204,6 +204,13 @@ class AuditTests(unittest.TestCase):
                 "dfn-attribute-getter", steps, code + "this_implementation();", [*prefix, check, *suffix]
             )
 
+            self.assert_required_steps(
+                "dfn-attribute-getter",
+                steps,
+                code + "Array::backing_array();",
+                [*prefix, check, suffix[0], *suffix[4:]],
+            )
+
     def test_setter_requires_steps_through_the_selected_return(self) -> None:
         prefix = [f"    {number}. Prepare." for number in range(1, 6)]
         prefix.extend(f"        {number}. Check." for number in range(1, 5))
@@ -211,13 +218,15 @@ class AuditTests(unittest.TestCase):
         lenient = ["        6. If invalid.", "        7. If lenient."]
         forward = ["        8. Forward:", "            1. Set.", "            2. Return."]
         ordinary = ["        9. Set.", "        10. Array.", "    6. Convert.", "    7. Set.", "    8. Return."]
-        steps = ["4. Steps:", *prefix, *replaceable, *lenient, *forward, *ordinary]
+        array = ["            1. Convert sequence.", "            2. Get array.", "            3. Replace."]
+        steps = ["4. Steps:", *prefix, *replaceable, *lenient, *forward, *ordinary[:2], *array, *ordinary[2:]]
         for code, suffix in (
             ("create_data_property_or_throw();", replaceable),
             ("if !valid_this {} let _v = value;", lenient),
             ("let forward_id = name;", forward[1:]),
             ("if !valid_this {}", [lenient[0], *ordinary]),
             ("set_value();", ordinary),
+            ("Array::backing_array();", [*ordinary[:2], *array]),
         ):
             self.assert_required_steps("dfn-attribute-setter", steps, code, prefix + suffix)
 

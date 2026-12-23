@@ -28,12 +28,14 @@ fn receiver_context(target: Target<'_>, context: Expr) -> (Expr, Source) {
 }
 
 pub enum Getter {
+    ObservableArray(Ident),
     Method(Path, Return),
     Inherited(Expr, Path, Return),
     EventHandler,
 }
 
 pub enum Setter {
+    ObservableArray(Ident),
     Replaceable,
     LegacyLenientSetter,
     PutForwards(String),
@@ -55,25 +57,7 @@ pub fn attribute_getter(target: Target<'_>, getter: &Ident, implementation: Gett
         Getter::Method(_, Return::Promise) | Getter::Inherited(_, _, Return::Promise)
     );
     let event_handler = matches!(implementation, Getter::EventHandler);
-    let (context, call, conversion) = match implementation {
-        Getter::Method(method, result) => {
-            let (call, conversion) = native_call(target.receiver(), &method, &[], result, false);
-            (Expr::new("cx"), call, conversion)
-        }
-        Getter::Inherited(receiver, method, result) => {
-            let (call, conversion) = native_call(Some(receiver), &method, &[], result, false);
-            (Expr::new("cx"), call, conversion)
-        }
-        Getter::EventHandler => {
-            let event_type = Literal(name.strip_prefix("on").unwrap());
-            let call = rust! {r#"
-                let object: &Implementation = &implementation;
-                let result = crate::bindings::event_target::event_handler_attribute(vm, object, $event_type);
-            "#};
-            (Expr::new("_"), call, rust!("Ok(result)"))
-        }
-    };
-
+    let observable_array = matches!(implementation, Getter::ObservableArray(_));
     // 1. Let steps be the following series of steps:
     let mut receiver = rust! {r#"
         //     1. Try running the following steps:
@@ -121,37 +105,68 @@ pub fn attribute_getter(target: Target<'_>, getter: &Ident, implementation: Gett
                 //                 2. Otherwise, throw a TypeError.
             "#});
         }
+        if observable_array {
+            receiver.append(&rust! {r#"
+                let (js_value, realm) = this_object(
+                    vm, Implementation::wrapper_class(), Implementation::NAME, $id, SecurityCheckType::Getter,
+                )?;
+            "#});
+        }
         receiver.append(&rust! {r#"
-            // FIXME:             4. If attribute’s type is an observable array type, then return jsValue’s backing
-            //                       observable array exotic object for attribute.
-            //             5. Set idlObject to the IDL interface type value that represents a reference to jsValue.
+            //             4. If attribute’s type is an observable array type, then return jsValue’s backing
+            //                observable array exotic object for attribute.
         "#});
-        let (context, caller_realm) = receiver_context(target, context);
-        receiver.append(&rust! {r#"
-            let (implementation, $context) = this_implementation(vm, $id, SecurityCheckType::Getter)?;
-        "#});
-        receiver.append(&caller_realm);
+        if !observable_array {
+            let context = Expr::new(if event_handler { "_" } else { "cx" });
+            let (context, caller_realm) = receiver_context(target, context);
+            receiver.append(&rust! {r#"
+                //             5. Set idlObject to the IDL interface type value that represents a reference to jsValue.
+                let (implementation, $context) = this_implementation(vm, $id, SecurityCheckType::Getter)?;
+            "#});
+            receiver.append(&caller_realm);
+        }
     } else {
         receiver.append(&rust! {r#"
             let cx = CallContext::new(vm, vm.current_realm().expect("a native function runs in a realm"));
         "#});
     }
-    let body = rust! {r#"
-        //         3. Let R be the result of running the getter steps of attribute with idlObject as this.
-        $call
-
-        //         4. Return the result of converting R to a JavaScript value of the type attribute is declared
-        //            as.
-        $conversion
-    "#};
-    let body = if event_handler {
-        body
-    } else {
+    let body = if let Getter::ObservableArray(array) = implementation {
         rust! {r#"
-            cx.with_brand(|cx| {
-                $body
-            })
+            let oa = $array::backing_array(vm, realm, js_value);
+            Ok(Value::from_object(oa.upcast::<Object>()))
         "#}
+    } else {
+        let (call, conversion) = match implementation {
+            Getter::Method(method, result) => native_call(target.receiver(), &method, &[], result, false),
+            Getter::Inherited(receiver, method, result) => native_call(Some(receiver), &method, &[], result, false),
+            Getter::ObservableArray(_) => unreachable!(),
+            Getter::EventHandler => {
+                let event_type = Literal(name.strip_prefix("on").unwrap());
+                let call = rust! {r#"
+                    let object: &Implementation = &implementation;
+                    let result = crate::bindings::event_target::event_handler_attribute(vm, object, $event_type);
+                "#};
+                (call, rust!("Ok(result)"))
+            }
+        };
+
+        let body = rust! {r#"
+            //         3. Let R be the result of running the getter steps of attribute with idlObject as this.
+            $call
+
+            //         4. Return the result of converting R to a JavaScript value of the type attribute is declared
+            //            as.
+            $conversion
+        "#};
+        if event_handler {
+            body
+        } else {
+            rust! {r#"
+                cx.with_brand(|cx| {
+                    $body
+                })
+            "#}
+        }
     };
     let steps = rust! {r#"
         $receiver
@@ -503,88 +518,129 @@ pub fn attribute_setter(target: Target<'_>, setter: &Ident, implementation: Sett
             Ok(Value::UNDEFINED)
         "#});
     } else if !replaceable {
-        let (context, conversion, call) = match implementation {
-            Setter::Replaceable | Setter::LegacyLenientSetter | Setter::PutForwards(_) => unreachable!(),
-            Setter::Method {
-                method,
-                conversion,
-                brand,
-                ce_reactions,
-            } => {
-                let mut invoke = if brand.is_empty() {
-                    rust!("cx.with_brand(|cx| $method(&implementation, cx, idl_value))")
-                } else {
-                    rust! {r#"
-                        cx.with_brand(|cx| {
-                            $brand
-                            $method(&implementation, cx, idl_value)
-                        })
-                    "#}
-                };
-                if ce_reactions {
-                    invoke = rust! {r#"
-                        crate::bindings::with_custom_element_reactions(|| {
-                            $invoke
-                        })
-                    "#};
-                }
-                invoke.chain(&rust!(
-                    ".map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;"
-                ));
-                (Expr::new("cx"), conversion, invoke)
-            }
-            Setter::EventHandler(None) => {
-                let event_type = Literal(name.strip_prefix("on").unwrap());
-                let call = rust! {r#"
-                let object: &Implementation = &implementation;
-                crate::bindings::event_target::set_event_handler_attribute(vm, object, $event_type, v);
-            "#};
-                (Expr::new("_"), Source::default(), call)
-            }
-            Setter::EventHandler(Some(method)) => {
-                let call = rust! {r#"
-                cx.with_brand(|cx| {
-                    // SAFETY: v is the first argument of this native function.
-                    let value = unsafe { cx.argument_unchecked(v) };
-                    $method(&implementation, cx, value);
-                });
-            "#};
-                (Expr::new("cx"), Source::default(), call)
-            }
-        };
-
-        let (context, caller_realm) = receiver_context(target, context);
-
         body.append(&rust! {r#"
             //         9. Set idlObject to the IDL interface type value that represents a reference to jsValue.
-            let (implementation, $context) = this_implementation(vm, $id, SecurityCheckType::Setter)?;
-            $caller_realm
-
-            // FIXME:         10. If attribute’s type is an observable array type with type argument T:
-            // FIXME:             1. Let newValues be the result of converting V to an IDL value of type sequence<T>.
-            // FIXME:             2. Let oa be idlObject’s attribute’s backing observable array exotic object.
-            // FIXME:             3. Set the length of oa.[[ProxyHandler]] to 0.
-            // FIXME:             4. Let i be 0.
-            // FIXME:             5. While i < newValues’s size:
-            // FIXME:                 1. Perform the algorithm steps given by oa.[[ProxyHandler]].[[SetAlgorithm]],
-            //                           given newValues[i] and i.
-            // FIXME:                 2. Append newValues[i] to oa.[[ProxyHandler]].[[BackingList]].
-            // FIXME:             6. Return undefined.
-            //     6. Let idlValue be determined as follows:
-            // attribute’s type is an enumeration
-            //         1. Let S be ? ToString(V).
-            //         2. If S is not one of the enumeration’s values, then return undefined.
-            //         3. Otherwise, idlValue is the enumeration value equal to S.
-            // Otherwise
-            // idlValue is the result of converting V to an IDL value of attribute’s type.
-            $conversion
-
-            //     7. Perform the setter steps of attribute, with idlObject as this and idlValue as the given value.
-            $call
-
-            //     8. Return undefined
-            Ok(Value::UNDEFINED)
         "#});
+        if matches!(implementation, Setter::ObservableArray(_)) {
+            body.append(&rust! {r#"
+                let (idl_object, realm) = this_object(
+                    vm, Implementation::wrapper_class(), Implementation::NAME, $id, SecurityCheckType::Setter,
+                )?;
+            "#});
+        } else {
+            let context = Expr::new(if matches!(implementation, Setter::EventHandler(None)) {
+                "_"
+            } else {
+                "cx"
+            });
+            let (context, caller_realm) = receiver_context(target, context);
+            body.append(&rust! {r#"
+                let (implementation, $context) = this_implementation(vm, $id, SecurityCheckType::Setter)?;
+                $caller_realm
+            "#});
+        }
+        body.append(&rust! {r#"
+            //         10. If attribute’s type is an observable array type with type argument T:
+        "#});
+        if let Setter::ObservableArray(array) = implementation {
+            body.append(&rust! {r#"
+                use crate::webidl::observable_array::{self, ObservableArrayType};
+
+                //             1. Let newValues be the result of converting V to an IDL value of type sequence<T>.
+                let new_values = conversions::sequence_from_js(vm, v, libjs_rust::api::MarkedVec::new(vm), |value| {
+                    $array::convert(vm, realm, value)
+                })?;
+
+                //             2. Let oa be idlObject’s attribute’s backing observable array exotic object.
+                let oa = $array::backing_array(vm, realm, idl_object);
+
+                //             3. Set the length of oa.[[ProxyHandler]] to 0.
+                observable_array::set_the_length::<$array>(vm, oa, Value::from_i32(0))?;
+
+                //             4. Let i be 0.
+                //             5. While i < newValues’s size:
+                for i in 0..new_values.len() {
+                    //                 1. Perform the algorithm steps given by oa.[[ProxyHandler]].[[SetAlgorithm]],
+                    //                    given newValues[i] and i.
+                    let value = new_values.get(i).unwrap();
+                    $array::set_an_indexed_value(vm, oa, &value, i as u32)?;
+
+                    //                 2. Append newValues[i] to oa.[[ProxyHandler]].[[BackingList]].
+                    observable_array::append_to_backing_list(oa, value);
+                }
+                //             6. Return undefined.
+                Ok(Value::UNDEFINED)
+            "#});
+        } else {
+            let (conversion, call) = match implementation {
+                Setter::Replaceable
+                | Setter::LegacyLenientSetter
+                | Setter::PutForwards(_)
+                | Setter::ObservableArray(_) => unreachable!(),
+                Setter::Method {
+                    method,
+                    conversion,
+                    brand,
+                    ce_reactions,
+                } => {
+                    let mut invoke = if brand.is_empty() {
+                        rust!("cx.with_brand(|cx| $method(&implementation, cx, idl_value))")
+                    } else {
+                        rust! {r#"
+                            cx.with_brand(|cx| {
+                                $brand
+                                $method(&implementation, cx, idl_value)
+                            })
+                        "#}
+                    };
+                    if ce_reactions {
+                        invoke = rust! {r#"
+                            crate::bindings::with_custom_element_reactions(|| {
+                                $invoke
+                            })
+                        "#};
+                    }
+                    invoke.chain(&rust!(
+                        ".map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;"
+                    ));
+                    (conversion, invoke)
+                }
+                Setter::EventHandler(None) => {
+                    let event_type = Literal(name.strip_prefix("on").unwrap());
+                    let call = rust! {r#"
+                        let object: &Implementation = &implementation;
+                        crate::bindings::event_target::set_event_handler_attribute(vm, object, $event_type, v);
+                    "#};
+                    (Source::default(), call)
+                }
+                Setter::EventHandler(Some(method)) => {
+                    let call = rust! {r#"
+                        cx.with_brand(|cx| {
+                            // SAFETY: v is the first argument of this native function.
+                            let value = unsafe { cx.argument_unchecked(v) };
+                            $method(&implementation, cx, value);
+                        });
+                    "#};
+                    (Source::default(), call)
+                }
+            };
+            body.append(&rust! {r#"
+                //     6. Let idlValue be determined as follows:
+                // attribute’s type is an enumeration
+                //         1. Let S be ? ToString(V).
+                //         2. If S is not one of the enumeration’s values, then return undefined.
+                //         3. Otherwise, idlValue is the enumeration value equal to S.
+                // Otherwise
+                // idlValue is the result of converting V to an IDL value of attribute’s type.
+                $conversion
+
+                //     7. Perform the setter steps of attribute, with idlObject as this and idlValue as the given value.
+                $call
+
+                //     8. Return undefined
+                Ok(Value::UNDEFINED)
+            "#});
+        }
     }
     let steps = rust! {r#"
         // https://webidl.spec.whatwg.org/#dfn-attribute-setter

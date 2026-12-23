@@ -57,6 +57,7 @@ pub enum Property<'a> {
         name: &'a str,
         getter: Ident,
         setter: Option<Ident>,
+        observable_array: Option<Ident>,
     },
     UnimplementedAttribute {
         name: &'a str,
@@ -95,7 +96,7 @@ pub(super) fn module(mapper: &TypeMapper<'_, '_>, interface: &Interface<'_>) -> 
     let id = usize::from(idl.id.unwrap());
     let wrapper = Ident::new(wrapper_host_class(idl.name));
     let implementation = Path::new(implementation_path(idl.name, &idl.definition.source.path));
-    let imports = rust! {r#"
+    let mut imports = rust! {r#"
         #[allow(unused_imports)]
         use libjs_rust::api::{ErrorKind, ErrorType, Gc, Object, Realm, ThrowCompletionOr, Value, Vm};
         #[allow(unused_imports)]
@@ -105,6 +106,17 @@ pub(super) fn module(mapper: &TypeMapper<'_, '_>, interface: &Interface<'_>) -> 
             world_boundary::web_native,
         };
     "#};
+    if interface.properties.iter().any(|property| {
+        matches!(
+            property,
+            Property::Attribute {
+                observable_array: Some(_),
+                ..
+            }
+        )
+    }) {
+        imports.append(&rust!("use crate::webidl::observable_array::ObservableArrayAttribute;"));
+    }
     let natives = &interface.natives;
 
     let parent = match &interface.inheritance.parent_id {
@@ -157,7 +169,11 @@ pub(super) fn module(mapper: &TypeMapper<'_, '_>, interface: &Interface<'_>) -> 
         || interface.properties.iter().any(|property| {
             matches!(
                 property,
-                Property::Attribute { is_static: false, .. } | Property::Operation { is_static: false, .. }
+                Property::Attribute {
+                    is_static: false,
+                    observable_array: None,
+                    ..
+                } | Property::Operation { is_static: false, .. }
             )
         });
 
