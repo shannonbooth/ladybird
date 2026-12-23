@@ -108,6 +108,9 @@ void web_html_media_element_queue_time_update_event_if_due(HTMLMediaElement&);
 void web_html_media_element_text_track_mode_changed(HTMLMediaElement&);
 void web_html_media_element_queue_text_track_event_task(HTMLMediaElement&, TextTrackEventTask, GC::Cell* target, void* other);
 void web_html_media_element_queue_task(HTMLMediaElement&, GC::Cell*, void (*steps)(void*));
+
+// Declared in Rust/src/html/html_track_element.rs.
+void* web_html_media_element_text_tracks(HTMLMediaElement&);
 }
 
 class HTMLMediaElement::ActiveVideoSink {
@@ -2915,6 +2918,11 @@ void web_html_media_element_queue_time_update_event_if_due(HTMLMediaElement& ele
 void web_html_media_element_text_track_mode_changed(HTMLMediaElement& element)
 {
     DOM::RustFFI::rust_html_media_text_track_mode_changed(&element);
+}
+
+void* web_html_media_element_text_tracks(HTMLMediaElement& element)
+{
+    return element.text_tracks().ptr();
 }
 
 void web_html_media_element_queue_task(HTMLMediaElement& element, GC::Cell* cell, void (*steps)(void*))
