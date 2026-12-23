@@ -114,6 +114,14 @@ class AuditTests(unittest.TestCase):
             with redirect_stderr(io.StringIO()):
                 self.assertFalse(audit_steps.check_comments([path], "operation", steps, True, {"1. Convert!"}))
 
+    def test_repeated_operation_steps_must_match_the_whole_overload_call(self) -> None:
+        call = ["6. Initialize.", "7. If true:", "1. Set x.", "8. Otherwise, set y.", "9. Return."]
+        steps = ["5. Select.", *call, "6. Return F."]
+        self.assertEqual(audit_steps.collapse_overload_calls(steps, ["5. Select.", *call, *call, *call]), steps[:-1])
+        for malformed in (call[1:], call[:-1], list(reversed(call)), [*call[:-1], "9. Return!"]):
+            comments = ["5. Select.", *call, *malformed]
+            self.assertEqual(audit_steps.collapse_overload_calls(steps, comments), comments)
+
     def test_missing_algorithm(self) -> None:
         with self.assertRaises(ValueError):
             audit_steps.extract_steps(HTML, "missing")

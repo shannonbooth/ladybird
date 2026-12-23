@@ -185,6 +185,22 @@ def comment_blocks(source: str, anchor: str) -> Iterator[tuple[int, list[str]]]:
         yield line_number, [normalize(comment) for comment in comments]
 
 
+def collapse_overload_calls(expected: list[str], comments: list[str]) -> list[str]:
+    # Each overload arm runs steps 6 through 9 of the operation, including the substeps of step 7.
+    start = next((i for i, step in enumerate(expected) if step.startswith("6. ")), None)
+    end = next((i for i, step in enumerate(expected) if step.startswith("9. ")), None)
+    if start is None or end is None or start >= end or expected[start] not in comments:
+        return comments
+    call = expected[start : end + 1]
+    first = comments.index(call[0])
+    after = first
+    while comments[after : after + len(call)] == call:
+        after += len(call)
+    if after == first:
+        return comments
+    return comments[:first] + call + comments[after:]
+
+
 def check_comments(
     paths: list[Path],
     anchor: str,
@@ -206,6 +222,8 @@ def check_comments(
                 continue
             if specialized and inlined:
                 comments = [step for step in comments if step in expected or step not in inlined]
+            if specialized and anchor == "dfn-create-operation-function":
+                comments = collapse_overload_calls(expected, comments)
             remaining = iter(expected)
             if specialized and comments and all(comment in remaining for comment in comments):
                 continue
