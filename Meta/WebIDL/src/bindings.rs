@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-mod collections;
+pub(crate) mod collections;
 mod json;
 pub(crate) mod layout;
 mod overload;
