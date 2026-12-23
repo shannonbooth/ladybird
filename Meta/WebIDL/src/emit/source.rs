@@ -206,6 +206,12 @@ impl Arguments {
         Self(arguments.into_iter().collect())
     }
 
+    pub fn inline(&self) -> String {
+        let mut output = String::with_capacity(self.width());
+        self.write_to(&mut output, "", false);
+        output
+    }
+
     fn width(&self) -> usize {
         2 + self.0.iter().map(|arg| arg.0.chars().count()).sum::<usize>() + 2 * self.0.len().saturating_sub(1)
     }

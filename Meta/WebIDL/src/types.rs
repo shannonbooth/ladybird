@@ -21,7 +21,7 @@ use storage::{is_promise, is_script_value, stored_collection};
 use unions::Unions;
 
 pub struct TypeMapper<'m, 'a> {
-    model: &'m Model<'a>,
+    pub(crate) model: &'m Model<'a>,
     unions: Unions<'a>,
 }
 
