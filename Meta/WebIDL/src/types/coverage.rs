@@ -22,6 +22,9 @@ impl TypeMapper<'_, '_> {
             let path = implementation_path(interface.name, &interface.definition.source.path);
             let mut members = Vec::new();
             for usage in &interface.members {
+                if usage.extended_attributes.contains("FIXME") {
+                    continue;
+                }
                 let source = usage.origin.source;
                 let span = usage.member.span;
                 let mut row = self.member_coverage(interface, usage)?;
@@ -112,7 +115,7 @@ mod tests {
     use crate::resolve::{Model, Module};
 
     #[test]
-    fn report_keeps_each_overload_and_skips_incomplete_interfaces() {
+    fn report_keeps_each_overload_and_skips_placeholder_members() {
         let modules = [Module::parse(SourceFile {
             path: "Example/Fixture.idl".to_owned(),
             text: "[ImplementedIn=Rust] interface Test {
@@ -130,6 +133,6 @@ mod tests {
         let members = &coverage["Test"]["members"];
         assert_eq!(members[0]["arguments"][0]["type"], "i32");
         assert_eq!(members[1]["arguments"][0]["type"], "Utf16String");
-        assert!(coverage.get("Incomplete").is_none());
+        assert_eq!(coverage["Incomplete"]["members"], json!([]));
     }
 }

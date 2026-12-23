@@ -47,6 +47,20 @@ fn directions_merge_across_inheritance_and_recursive_fields() {
 }
 
 #[test]
+fn placeholders_need_no_input_or_output_conversions() {
+    let usage = collect(&[(
+        "API/Example.idl",
+        "[ImplementedIn=Rust] interface Example {
+            [FIXME] (Missing or DOMString) later((Unknown or long) argument);
+            [FIXME] readonly attribute (Other or boolean) future;
+            undefined now((long or DOMString) argument);
+        };",
+    )]);
+    assert_eq!(usage.unions.len(), 1);
+    assert!(usage.unions.contains_key("(long or DOMString)"));
+}
+
+#[test]
 fn skipped_bindings_do_not_contribute_conversions() {
     let usage = collect(&[
         (

@@ -18,6 +18,9 @@ impl DefinitionUsage {
         let model = mapper.model;
         for usage in &interface.members {
             let attributes = &usage.extended_attributes;
+            if attributes.contains("FIXME") {
+                continue;
+            }
             let arguments = match &usage.member.kind {
                 MemberKind::Attribute { ty, readonly, .. } => {
                     let ty = model.resolve_type(ty);
