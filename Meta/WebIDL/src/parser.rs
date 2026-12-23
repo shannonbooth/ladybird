@@ -307,7 +307,9 @@ impl<'a> Parser<'a> {
 
     // https://webidl.spec.whatwg.org/#prod-ConstValue
     fn constant_value(&mut self) -> Result<String, ParseError> {
-        if self.token.kind == Kind::Number || matches!(self.token.text, "true" | "false" | "Infinity" | "NaN") {
+        if self.token.kind == Kind::Number
+            || matches!(self.token.text, "true" | "false" | "-Infinity" | "Infinity" | "NaN")
+        {
             return Ok(self.advance()?.to_owned());
         }
         Err(self.error("expected constant value"))

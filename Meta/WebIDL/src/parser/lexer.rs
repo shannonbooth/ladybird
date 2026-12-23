@@ -33,8 +33,9 @@ impl Kind {
             "ByteString" | "DOMString" | "USVString" | "object" | "symbol" | "undefined" | "ArrayBuffer"
             | "SharedArrayBuffer" | "DataView" => Self::NamedType,
             _ if TYPED_ARRAY_TYPES.contains(&text) => Self::NamedType,
-            "FrozenArray" | "Infinity" | "NaN" | "ObservableArray" | "Promise" | "any" | "async_iterable"
-            | "async_sequence" | "false" | "null" | "optional" | "or" | "record" | "sequence" | "true" => Self::Keyword,
+            "FrozenArray" | "-Infinity" | "Infinity" | "NaN" | "ObservableArray" | "Promise" | "any"
+            | "async_iterable" | "async_sequence" | "false" | "null" | "optional" | "or" | "record" | "sequence"
+            | "true" => Self::Keyword,
             _ => Self::Identifier,
         }
     }
@@ -88,7 +89,7 @@ impl<'a> Lexer<'a> {
 
     fn skip_trivia(&mut self) -> Result<(), ParseError> {
         loop {
-            self.skip_while(|byte| byte.is_ascii_whitespace());
+            self.skip_while(|byte| matches!(byte, b' ' | b'\t' | b'\n' | b'\r'));
             if self.consume("//") {
                 self.offset += self.rest().find(['\n', '\r']).unwrap_or(self.rest().len());
             } else if self.consume("/*") {
@@ -105,9 +106,9 @@ impl<'a> Lexer<'a> {
     pub fn next(&mut self) -> Result<Token<'a>, ParseError> {
         self.skip_trivia()?;
         let start = self.offset;
-        let kind = match self.rest().as_bytes().first() {
-            None => Kind::End,
-            Some(b'"') => {
+        let kind = match self.rest().as_bytes() {
+            [] => Kind::End,
+            [b'"', ..] => {
                 self.offset += 1;
                 let Some(length) = self.rest().find('"') else {
                     return Err(ParseError::new(start, "unterminated string"));
@@ -115,21 +116,16 @@ impl<'a> Lexer<'a> {
                 self.offset += length + 1;
                 Kind::String
             }
-            Some(b'.') if self.consume("...") => Kind::Punctuation,
-            Some(b'-') if self.consume("-Infinity") => Kind::Number,
-            Some(b'-' | b'.' | b'0'..=b'9') => {
-                self.number()?;
-                Kind::Number
-            }
-            Some(b'_' | b'a'..=b'z' | b'A'..=b'Z') => {
-                self.consume("_");
-                if !self.rest().as_bytes().first().is_some_and(u8::is_ascii_alphabetic) {
-                    return Err(ParseError::new(start, "expected identifier after '_'"));
-                }
+            [b'_' | b'-', b'a'..=b'z' | b'A'..=b'Z', ..] | [b'a'..=b'z' | b'A'..=b'Z', ..] => {
                 self.skip_while(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'));
                 Kind::word(&self.input[start..self.offset])
             }
-            Some(byte) if b"()[]{}<>:,;=?*/".contains(byte) => {
+            [b'.', ..] if self.consume("...") => Kind::Punctuation,
+            [b'-' | b'.' | b'0'..=b'9', ..] => {
+                self.number()?;
+                Kind::Number
+            }
+            [byte, ..] if b"()[]{}<>:,;=?*/".contains(byte) => {
                 self.offset += 1;
                 Kind::Punctuation
             }
@@ -155,14 +151,15 @@ impl<'a> Lexer<'a> {
         }
         let digits = self.offset;
         self.skip_while(|byte| byte.is_ascii_digit());
-        let integral = digits != self.offset;
-        if self.consume(".") {
+        let integral = &self.input[digits..self.offset];
+        let decimal_point = self.consume(".");
+        if decimal_point {
             let fraction = self.offset;
             self.skip_while(|byte| byte.is_ascii_digit());
-            if !integral && fraction == self.offset {
+            if integral.is_empty() && fraction == self.offset {
                 return Err(ParseError::new(start, "expected number"));
             }
-        } else if !integral {
+        } else if integral.is_empty() {
             return Err(ParseError::new(start, "expected number"));
         }
 
@@ -175,6 +172,8 @@ impl<'a> Lexer<'a> {
             if self.offset == exponent {
                 return Err(ParseError::new(start, "expected exponent digits"));
             }
+        } else if !decimal_point && integral.starts_with('0') && integral.contains(['8', '9']) {
+            return Err(ParseError::new(start, "invalid octal integer"));
         }
         Ok(())
     }
