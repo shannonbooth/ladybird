@@ -404,7 +404,6 @@ pub fn setter_value(
     if ty.is_named("any") {
         return Ok(rust!("let idl_value = v;"));
     }
-    let value = Ident::new("v");
     if let TypeKind::Named(name) = &ty.kind
         && let Some(definition) = model.definitions.get(name.as_str())
         && matches!(definition.declaration.kind, DeclarationKind::Enumeration(_))
@@ -420,8 +419,18 @@ pub fn setter_value(
             };
         "#});
     }
-    let conversion = conversion(mapper, &ty, attributes, identifier, &value)?;
-    Ok(required_value(&Ident::new("idl_value"), &value, &ty, conversion))
+    property_setter_value(mapper, &ty, attributes, identifier)
+}
+
+pub(crate) fn property_setter_value(
+    mapper: &TypeMapper<'_, '_>,
+    ty: &Type,
+    attributes: &ExtendedAttributes,
+    identifier: &str,
+) -> Result<Source, String> {
+    let value = Ident::new("v");
+    let conversion = conversion(mapper, ty, attributes, identifier, &value)?;
+    Ok(required_value(&Ident::new("idl_value"), &value, ty, conversion))
 }
 
 pub fn branded_arguments(model: &Model<'_>, parameters: &[Argument]) -> Result<Source, String> {
