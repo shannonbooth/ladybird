@@ -8,6 +8,7 @@ pub mod argument;
 pub mod declarations;
 pub mod interface;
 pub mod member;
+pub mod overload;
 mod source;
 
 pub use source::{Arguments, Expr, Ident, Literal, Path, Source, Type};
