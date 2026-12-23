@@ -345,26 +345,27 @@ pub fn attribute_setter(target: Target<'_>, setter: &Ident, implementation: Sett
                 brand,
                 ce_reactions,
             } => {
-                let invoke = rust! {r#"
-                    cx.with_brand(|cx| {
-                        $brand
-                        $method(&implementation, cx, idl_value)
-                    })
-                "#};
-                let invoke = if ce_reactions {
+                let mut invoke = if brand.is_empty() {
+                    rust!("cx.with_brand(|cx| $method(&implementation, cx, idl_value))")
+                } else {
                     rust! {r#"
+                        cx.with_brand(|cx| {
+                            $brand
+                            $method(&implementation, cx, idl_value)
+                        })
+                    "#}
+                };
+                if ce_reactions {
+                    invoke = rust! {r#"
                         crate::bindings::with_custom_element_reactions(|| {
                             $invoke
                         })
-                    "#}
-                } else {
-                    invoke
-                };
-                let call = rust! {r#"
-                    $invoke
-                    .map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;
-                "#};
-                (Expr::new("cx"), conversion, call)
+                    "#};
+                }
+                invoke.chain(&rust!(
+                    ".map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;"
+                ));
+                (Expr::new("cx"), conversion, invoke)
             }
             Setter::EventHandler(None) => {
                 let event_type = Literal(name.strip_prefix("on").unwrap());

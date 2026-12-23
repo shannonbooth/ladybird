@@ -73,7 +73,7 @@ pub fn native_call(
         ));
     }
     let discard = matches!(result, Return::CreatesPromise | Return::Undefined);
-    let invocation = match (ce_reactions, discard) {
+    let mut invocation = match (ce_reactions, discard) {
         (false, true) => rust!("$method$arguments"),
         (false, false) => rust!("let result = $method$arguments"),
         (true, true) => rust! {r#"
@@ -87,10 +87,10 @@ pub fn native_call(
             })
         "#},
     };
-    call.append(&rust! {r#"
-        $invocation
-            .map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;
-    "#});
+    invocation.chain(&rust!(
+        ".map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;"
+    ));
+    call.append(&invocation);
     let completion = match result {
         Return::CreatesPromise => rust!("promise.to_js(cx)"),
         Return::Promise | Return::Branded => rust!("Ok(cx.return_value(result))"),
