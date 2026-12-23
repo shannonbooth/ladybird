@@ -410,6 +410,23 @@ pub fn setter_value(
     let ty = model.resolve_type(ty);
     let value = Ident::new("v");
     let conversion = conversion(mapper, &ty, attributes, identifier, &value)?;
+    if let TypeKind::Named(name) = &ty.kind
+        && model
+            .definitions
+            .get(name.as_str())
+            .is_some_and(|definition| matches!(definition.declaration.kind, DeclarationKind::Enumeration(_)))
+    {
+        if ty.nullable {
+            return Err("nullable enumeration setter".into());
+        }
+        let Conversion { function, arguments } = conversion;
+        return Ok(rust! {r#"
+            // AD-HOC: LibWeb also ignores an exception thrown while converting the value to a string.
+            let Ok(idl_value) = $function$arguments else {
+                return Ok(Value::UNDEFINED);
+            };
+        "#});
+    }
     Ok(required_value(&Ident::new("idl_value"), &value, &ty, conversion))
 }
 

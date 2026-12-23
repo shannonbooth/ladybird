@@ -318,9 +318,9 @@ pub fn attribute_setter(name: &str, setter: &Ident, implementation: Setter) -> S
             // FIXME:         6. Return undefined.
             // 6. Let idlValue be determined as follows:
             // attribute’s type is an enumeration
-            // FIXME:     1. Let S be ? ToString(V).
-            // FIXME:     2. If S is not one of the enumeration’s values, then return undefined.
-            // FIXME:     3. Otherwise, idlValue is the enumeration value equal to S.
+            //     1. Let S be ? ToString(V).
+            //     2. If S is not one of the enumeration’s values, then return undefined.
+            //     3. Otherwise, idlValue is the enumeration value equal to S.
             // Otherwise
             // idlValue is the result of converting V to an IDL value of attribute’s type.
             $conversion

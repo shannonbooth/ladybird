@@ -17,8 +17,8 @@ use crate::emit::{Arguments, Expr, Ident, Path, Return, Source, Target, rust};
 use crate::names::{implementation_path, local_name, module_name, rust_identifier, wrapper_host_class};
 use crate::overloads::compute_the_effective_overload_set;
 use crate::resolve::{self, MemberUse, Model};
-use crate::syntax::{Argument, DeclarationKind, ExtendedAttributes, InterfaceKind, MemberKind, Type, TypeKind};
-use crate::types::TypeMapper;
+use crate::syntax::{Argument, ExtendedAttributes, InterfaceKind, MemberKind, Type, TypeKind};
+use crate::types::{RustType, TypeMapper, UseSite};
 
 fn check_attributes(attributes: &ExtendedAttributes, supported: &[&str]) -> Result<(), String> {
     for attribute in &attributes.0 {
@@ -76,6 +76,24 @@ struct Imports {
 }
 
 impl Imports {
+    fn argument(&mut self, mapper: &TypeMapper<'_, '_>, ty: &Type) -> Result<(), String> {
+        let ty = mapper.model.resolve_type(ty);
+        let mut native = mapper.rust_type(&ty, UseSite::Conversion)?;
+        if ty.nullable
+            && let RustType::Optional(inner) = native
+        {
+            native = *inner;
+        }
+        self.conversions |= !ty.is_named("any")
+            && !matches!(
+                native,
+                RustType::Builtin("CallbackFunction" | "PromiseCallbackFunction" | "CallbackInterface")
+                    | RustType::Exact(_)
+                    | RustType::Definition { borrows_vm: true, .. }
+            );
+        Ok(())
+    }
+
     fn emit(&self) -> Source {
         let mut imports = Source::default();
         match (self.conversions, self.to_js) {
@@ -165,7 +183,7 @@ impl<'m, 'a> Bindings<'m, 'a> {
             if !locals.insert(local.clone()) {
                 return Err(format!("duplicate argument local {local}"));
             }
-            imports.conversions = true;
+            imports.argument(&self.mapper, &parameter.ty)?;
             conversions.append(&argument(self.model, &self.mapper, parameter, index)?);
             arguments.push(Expr::new(local));
         }
@@ -365,14 +383,7 @@ impl<'m, 'a> Bindings<'m, 'a> {
                     if self.mapper.brands(ty) {
                         return Err("branded setter".into());
                     }
-                    if let TypeKind::Named(ty) = &self.model.resolve_type(ty).kind
-                        && self.model.definitions.get(ty.as_str()).is_some_and(|definition| {
-                            matches!(definition.declaration.kind, DeclarationKind::Enumeration(_))
-                        })
-                    {
-                        return Err("enumeration setter".into());
-                    }
-                    imports.conversions = true;
+                    imports.argument(&self.mapper, ty)?;
                     let conversion = setter_value(self.model, &self.mapper, ty, attributes, name)?;
                     let setter = Ident::new(format!("{}_setter", stem(&identifier)));
                     let path = Path::new(format!("Implementation::set_{}", stem(&method)));
