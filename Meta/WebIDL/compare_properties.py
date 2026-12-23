@@ -45,7 +45,8 @@ STRING = r'"(?:\\.|[^"\\])*"'
 ARITY = re.compile(r"match vm\.argument_count\(\)\.min\((\d+)\) \{\n( +)\d+ =>")
 CALL = re.compile(
     r"\b(?:Implementation::(?:r#)?\w+|this_implementation|event_handler_attribute|set_event_handler_attribute"
-    r"|(?:create_default_async_iterator|implementation_of)::<Implementation>|receiver_of|is_supported_property_name)\("
+    r"|(?:create_default_async_iterator|implementation_of)::<Implementation>|receiver_of|Receiver::from_wrapper"
+    r"|is_supported_property_name)\("
 )
 
 
@@ -218,6 +219,8 @@ def calls(body: str) -> set[str]:
                 depth -= 1
             if depth == 0:
                 call = normalized(body[match.start() : match.end() + token.end()])
+                call = call.replace("Implementation::this_implementation(", "this_implementation(")
+                call = call.replace("Receiver::from_wrapper(", "receiver_of(")
                 call = call.replace("&idl_object,cx", "&implementation,cx")
                 if call.startswith("set_event_handler_attribute("):
                     call = call.replace(",value)", ",v)")
@@ -277,11 +280,36 @@ def fingerprint(body: str) -> dict[str, str]:
         if callback not in functions:
             raise ValueError(f"missing native function {callback}")
         result[f"dispatch {callback}"] = dispatch(callback, functions)
-    for name in ("cross_origin_function", "interface_object_construct_steps", "this_implementation", "receiver_of"):
+    # Rust inherits the leaf receiver check or specializes the check in an inherent implementation.
+    receiver = re.search(r"^        fn this_implementation\b[^{]+\{(.*?)^        \}", body, re.MULTILINE | re.DOTALL)
+    if receiver:
+        functions["this_implementation"] = receiver[1]
+    if "unsafe impl LeafInterface for Implementation {}" in body:
+        functions["this_implementation"] = (
+            "let (object, realm) = this_object(vm, Implementation::wrapper_class(), Implementation::NAME, identifier, check_type)?;"
+            "Ok((implementation_of(object), CallContext::new(vm, realm)))"
+        )
+    if "type Receiver = interface::Receiver<Implementation>;" in body:
+        layout = re.search(r"const SUBCLASSES_SHARE_LAYOUT: bool = \{(.*?)\n    \};", body, re.DOTALL)
+        if not layout or "const _: () = assert!(SUBCLASSES_SHARE_LAYOUT);" not in body:
+            raise ValueError("unchecked inherited receiver")
+        # Compare the classes checked at compile time with the Python generator's chain of downcasts.
+        children = re.findall(r"use (crate::(?!bindings::interface::Inherits;)[\w:]+);", layout[1])
+        checked = re.findall(r"<(\w+) as Inherits<\w+>>::PARENT_IS_AT_START", layout[1])
+        if not checked or sorted(checked) != sorted(path.split("::")[-1] for path in children):
+            raise ValueError("missing inherited receiver checks")
+        result["receiver_of"] = str(sorted([implementation[1], *children]))
+    if "receiver_of" in functions:
+        classes = re.findall(r"implementation_if::<([\w:]+)>\(object\)", functions["receiver_of"])
+        if not classes or classes[0] != "Implementation":
+            raise ValueError("missing base receiver")
+        result["receiver_of"] = str(sorted([implementation[1], *classes[1:]]))
+    for name in ("cross_origin_function", "interface_object_construct_steps", "this_implementation"):
         if name == "this_implementation" and not re.search(r"this_implementation\(\s*vm,", body):
             continue
         if name in functions:
             source = normalized(functions[name])
+            source = source.replace("unsafe{Receiver::from_wrapper(object)}", "receiver_of(object)")
             # Python binds the event in a local before returning it.
             source = re.sub(r"letevent=(unsafe\{[^}]+\});Ok\(\(event,", r"Ok((\1,", source)
             result[name] = source

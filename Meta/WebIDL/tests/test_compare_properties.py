@@ -63,6 +63,30 @@ def fingerprint(source: str) -> dict[str, str]:
 
 
 class PropertyTests(unittest.TestCase):
+    def test_receivers_compare_checked_classes(self) -> None:
+        start = SOURCE.index("    fn this_implementation")
+        end = SOURCE.index("    fn item_function")
+        python = SOURCE[:start] + """
+    fn receiver_of(object: Gc<Object>) -> Receiver {
+        if let Some(object) = implementation_if::<Implementation>(object) { return Receiver::Sample(object); }
+        if let Some(object) = implementation_if::<crate::sample::Child>(object) { return Receiver::Child(object); }
+        unreachable!()
+    }
+""" + SOURCE[end:]
+        rust = SOURCE[:start] + """
+    const SUBCLASSES_SHARE_LAYOUT: bool = {
+        use crate::bindings::interface::Inherits;
+        use crate::sample::Child;
+        <Child as Inherits<Implementation>>::PARENT_IS_AT_START
+    };
+    const _: () = assert!(SUBCLASSES_SHARE_LAYOUT);
+    type Receiver = interface::Receiver<Implementation>;
+""" + SOURCE[end:]
+        self.assertEqual(fingerprint(python), fingerprint(rust))
+        self.assertNotEqual(fingerprint(python), fingerprint(rust.replace("Child", "Other")))
+        with self.assertRaisesRegex(ValueError, "unchecked inherited receiver"):
+            fingerprint(rust.replace("assert!", "debug_assert!"))
+
     def test_templates_may_change_layout_and_imports(self) -> None:
         source = SOURCE.replace("define_operation(vm,", "interface::define_operation(\n                vm,")
         source = source.replace("), 1);", "), 1,\n            ); // generated")
