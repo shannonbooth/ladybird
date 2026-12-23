@@ -28,7 +28,7 @@ pub fn stringifier(method: &Ident, unforgeable: bool, target: &Expr) -> (Source,
             // 6. Depending on how stringifier was specified:
             let v = cx
                 .with_brand(|cx| Implementation::$method(&implementation, cx))
-                .map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;
+                .or_throw(cx.vm())?;
 
             // 7. Return the result of converting V to a String value.
             cx.with_brand(|cx| v.to_js(cx))

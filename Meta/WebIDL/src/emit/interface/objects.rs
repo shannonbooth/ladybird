@@ -103,7 +103,7 @@ pub(super) fn module(mapper: &TypeMapper<'_, '_>, interface: &Interface<'_>) -> 
         use libjs_rust::api::{ErrorKind, ErrorType, Gc, Object, Realm, ThrowCompletionOr, Value, Vm};
         #[allow(unused_imports)]
         use crate::bindings::{
-            CallContext,
+            CallContext, WebIdlResultExt,
             conversions::{self, ToJs},
             world_boundary::web_native,
         };
@@ -656,7 +656,7 @@ fn create_an_interface_object(
                     $method$arguments
                 })
                 .map(|implementation| (prototype, implementation))
-                .map_err(|exception| exception.throw_in_current_realm(cx.vm()))
+                .or_throw(cx.vm())
             "#});
         }
         let dispatch = overload_resolution_algorithm(mapper.model, mapper, &parameters, interface.idl.name, &calls)?;
