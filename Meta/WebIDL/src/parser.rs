@@ -5,6 +5,7 @@
  */
 
 mod lexer;
+mod members;
 #[cfg(test)]
 mod tests;
 mod types;
@@ -13,7 +14,7 @@ use std::fmt;
 
 use crate::syntax::{
     Argument, Declaration, DeclarationKind, DictionaryMember, ExtendedAttribute, ExtendedAttributes, InterfaceKind,
-    Member, MemberKind, Span, SpecialOperation, TypeKind,
+    Member, Span,
 };
 use lexer::{Kind, Lexer, Token};
 
@@ -218,7 +219,12 @@ impl<'a> Parser<'a> {
         while !self.consume("}")? {
             let start = self.token.start;
             let extended_attributes = self.extended_attributes()?;
-            let kind = self.interface_member()?;
+            let kind = match kind {
+                InterfaceKind::Interface => self.interface_member(partial)?,
+                InterfaceKind::Mixin => self.mixin_member()?,
+                InterfaceKind::Namespace => self.namespace_member()?,
+                InterfaceKind::CallbackInterface => self.callback_interface_member()?,
+            };
             self.expect(";")?;
             members.push(Member {
                 span: self.span_from(start),
@@ -227,137 +233,6 @@ impl<'a> Parser<'a> {
             });
         }
         Ok((name, DeclarationKind::Interface { kind, parent, members }))
-    }
-
-    fn interface_member(&mut self) -> Result<MemberKind, ParseError> {
-        if self.consume("const")? {
-            let ty = self.ty()?;
-            let name = self.identifier()?;
-            self.expect("=")?;
-            let value = self.constant_value()?;
-            return Ok(MemberKind::Constant { name, ty, value });
-        }
-        if self.consume("constructor")? {
-            return Ok(MemberKind::Constructor {
-                arguments: self.arguments()?,
-            });
-        }
-
-        let is_static = self.consume("static")?;
-        let stringifier = !is_static && self.consume("stringifier")?;
-        if stringifier && self.token.text == ";" {
-            return Ok(MemberKind::Stringifier);
-        }
-        let inherit = !is_static && !stringifier && self.consume("inherit")?;
-        let readonly = !inherit && self.consume("readonly")?;
-        if self.token.text == "attribute" || inherit || stringifier || (is_static && readonly) {
-            self.expect("attribute")?;
-            let ty = self.type_with_extended_attributes()?;
-            let name = if self.consume("required")? {
-                "required".into()
-            } else {
-                self.identifier()?
-            };
-            return Ok(MemberKind::Attribute {
-                name,
-                ty,
-                readonly,
-                inherit,
-                is_static,
-                stringifier,
-            });
-        }
-
-        if !is_static && self.consume("maplike")? {
-            self.expect("<")?;
-            let key_type = self.type_with_extended_attributes()?;
-            self.expect(",")?;
-            let value_type = self.type_with_extended_attributes()?;
-            self.expect(">")?;
-            return Ok(MemberKind::Maplike {
-                key_type,
-                value_type,
-                readonly,
-            });
-        }
-        if !is_static && self.consume("setlike")? {
-            self.expect("<")?;
-            let value_type = self.type_with_extended_attributes()?;
-            self.expect(">")?;
-            return Ok(MemberKind::Setlike { value_type, readonly });
-        }
-        if readonly {
-            return Err(self.error("expected attribute, maplike or setlike after 'readonly'"));
-        }
-        if !is_static && matches!(self.token.text, "async" | "iterable") {
-            let asynchronous = self.consume("async")?;
-            self.expect("iterable")?;
-            self.expect("<")?;
-            let first = self.type_with_extended_attributes()?;
-            let (key_type, value_type) = if self.consume(",")? {
-                (Some(first), self.type_with_extended_attributes()?)
-            } else {
-                (None, first)
-            };
-            self.expect(">")?;
-            if asynchronous {
-                let arguments = if self.token.text == "(" {
-                    self.arguments()?
-                } else {
-                    Vec::new()
-                };
-                return Ok(MemberKind::AsyncIterable {
-                    key_type,
-                    value_type,
-                    arguments,
-                });
-            }
-            return Ok(MemberKind::Iterable { key_type, value_type });
-        }
-
-        let special = if is_static {
-            None
-        } else if self.consume("getter")? {
-            Some(SpecialOperation::Getter)
-        } else if self.consume("setter")? {
-            Some(SpecialOperation::Setter)
-        } else if self.consume("deleter")? {
-            Some(SpecialOperation::Deleter)
-        } else {
-            None
-        };
-        let return_type = self.ty()?;
-        let name = if special.is_some() && self.token.text == "(" {
-            None
-        } else if self.consume("includes")? {
-            Some("includes".into())
-        } else {
-            Some(self.identifier()?)
-        };
-        let arguments = self.arguments()?;
-        if let Some(operation) = special {
-            let Some(identifier) = arguments.first() else {
-                return Err(self.error("special operation must have an identifier argument"));
-            };
-            let valid = match &identifier.ty.kind {
-                TypeKind::Named(name) if name == "DOMString" || name == "Utf16DOMString" => true,
-                TypeKind::Named(name) if name == "unsigned long" => operation != SpecialOperation::Deleter,
-                _ => false,
-            };
-            if !valid || identifier.ty.nullable {
-                return Err(ParseError::new(
-                    identifier.ty.span.start,
-                    "invalid identifier type for special operation",
-                ));
-            }
-        }
-        Ok(MemberKind::Operation {
-            name,
-            return_type,
-            arguments,
-            special,
-            is_static,
-        })
     }
 
     fn dictionary_member(&mut self) -> Result<DictionaryMember, ParseError> {
@@ -430,19 +305,20 @@ impl<'a> Parser<'a> {
         })
     }
 
+    // https://webidl.spec.whatwg.org/#prod-ConstValue
     fn constant_value(&mut self) -> Result<String, ParseError> {
-        if self.token.kind == Kind::Number || matches!(self.token.text, "true" | "false" | "null" | "Infinity" | "NaN")
-        {
+        if self.token.kind == Kind::Number || matches!(self.token.text, "true" | "false" | "Infinity" | "NaN") {
             return Ok(self.advance()?.to_owned());
         }
         Err(self.error("expected constant value"))
     }
 
+    // https://webidl.spec.whatwg.org/#prod-DefaultValue
     fn default_value(&mut self) -> Result<Option<String>, ParseError> {
         if !self.consume("=")? {
             return Ok(None);
         }
-        let value = if self.token.kind == Kind::String {
+        let value = if self.token.kind == Kind::String || matches!(self.token.text, "null" | "undefined") {
             self.advance()?.to_owned()
         } else if self.consume("[")? {
             self.expect("]")?;
