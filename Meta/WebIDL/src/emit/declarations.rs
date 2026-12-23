@@ -15,6 +15,7 @@ mod polymorphic;
 mod to_js;
 mod union_from_js;
 mod union_to_js;
+mod variants;
 
 pub use bridges::{cpp_interface_names, wrap_for_cpp, wrapper_in_realm};
 pub use defaults::empty_dictionary;
@@ -48,12 +49,47 @@ pub fn declarations(model: &Model<'_>, mapper: &TypeMapper<'_, '_>) -> Result<In
             output.insert(path, named_definition(model, mapper, &usage, name)?.source);
         }
     }
+    for (path, definition) in variant_definitions(mapper, &usage)? {
+        output.insert(path, definition.source);
+    }
     Ok(output)
 }
 
 pub fn declaration(model: &Model<'_>, mapper: &TypeMapper<'_, '_>, name: &str) -> Result<Source, String> {
     let usage = DefinitionUsage::collect(mapper)?;
-    Ok(named_definition(model, mapper, &usage, name)?.source)
+    if model.definitions.get(name).is_some_and(|definition| {
+        matches!(
+            definition.declaration.kind,
+            DeclarationKind::Enumeration(_) | DeclarationKind::Dictionary { .. }
+        )
+    }) {
+        return Ok(named_definition(model, mapper, &usage, name)?.source);
+    }
+    let mut variants = variant_definitions(mapper, &usage)?
+        .into_iter()
+        .filter(|(path, _)| path == name || path.rsplit("::").next() == Some(name));
+    let Some((_, definition)) = variants.next() else {
+        return Err(format!("unknown native definition {name}"));
+    };
+    if variants.next().is_some() {
+        return Err(format!("ambiguous definition {name}, use its full Rust path"));
+    }
+    Ok(definition.source)
+}
+
+fn variant_definitions(
+    mapper: &TypeMapper<'_, '_>,
+    usage: &DefinitionUsage,
+) -> Result<IndexMap<String, NativeDefinition>, String> {
+    let mut definitions = IndexMap::new();
+    for union in usage.unions.values() {
+        let path = mapper.union_path(&union.ty)?;
+        let definition = variants::union(mapper, &path, union)?;
+        if definitions.insert(path.clone(), definition).is_some() {
+            return Err(format!("duplicate native definition {path}"));
+        }
+    }
+    Ok(definitions)
 }
 
 struct NativeDefinition {
@@ -204,8 +240,7 @@ fn check_function(path: &Path, target: &Type, borrowed: bool, body: &Source) -> 
 
 pub fn assert_native_types(mapper: &TypeMapper<'_, '_>, usage: &DefinitionUsage) -> Result<Source, String> {
     let mut checks = Source::default();
-    for name in usage.dictionaries.keys().chain(usage.enumerations.keys()) {
-        let NativeDefinition { source, check } = named_definition(mapper.model, mapper, usage, name)?;
+    let mut add = |NativeDefinition { source, check }| {
         checks.append(&rust! {r#"
             const _: () = {
                 $source
@@ -213,6 +248,12 @@ pub fn assert_native_types(mapper: &TypeMapper<'_, '_>, usage: &DefinitionUsage)
                 $check
             };
         "#});
+    };
+    for name in usage.dictionaries.keys().chain(usage.enumerations.keys()) {
+        add(named_definition(mapper.model, mapper, usage, name)?);
+    }
+    for definition in variant_definitions(mapper, usage)?.into_values() {
+        add(definition);
     }
 
     Ok(rust! {r#"
