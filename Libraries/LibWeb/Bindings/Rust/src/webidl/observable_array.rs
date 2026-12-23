@@ -228,7 +228,6 @@ fn remove_last_item(vm: &Vm, array: Gc<HostArray>, index: u32) -> ThrowCompletio
     array.array_define_own_property(vm, &NAMES.length, &mut descriptor, None)
 }
 
-// https://webidl.spec.whatwg.org/#js-observable-array-defineProperty
 unsafe extern "C" fn define_own_property<T: ObservableArrayType>(
     array: *mut JSObject,
     property_key: JSPropertyKey,
@@ -259,6 +258,7 @@ unsafe extern "C" fn define_own_property<T: ObservableArrayType>(
     completion_into_abi(result)
 }
 
+// https://webidl.spec.whatwg.org/#js-observable-array-defineProperty
 fn define_own_property_steps<T: ObservableArrayType>(
     vm: &Vm,
     array: Gc<HostArray>,
@@ -272,65 +272,65 @@ fn define_own_property_steps<T: ObservableArrayType>(
 
     // 3. If P is "length", then:
     if *property_key == NAMES.length {
-        // 1. If IsAccessorDescriptor(descriptor) is true, then return false.
+        //     1. If IsAccessorDescriptor(descriptor) is true, then return false.
         if descriptor.is_accessor_descriptor() {
             return Ok(false);
         }
 
-        // 2. If descriptor.[[Configurable]] is present and has the value true, then return false.
+        //     2. If descriptor.[[Configurable]] is present and has the value true, then return false.
         if descriptor.configurable.unwrap_or(false) {
             return Ok(false);
         }
 
-        // 3. If descriptor.[[Enumerable]] is present and has the value true, then return false.
+        //     3. If descriptor.[[Enumerable]] is present and has the value true, then return false.
         if descriptor.enumerable.unwrap_or(false) {
             return Ok(false);
         }
 
-        // 4. If descriptor.[[Writable]] is present and has the value false, then return false.
+        //     4. If descriptor.[[Writable]] is present and has the value false, then return false.
         if !descriptor.writable.unwrap_or(true) {
             return Ok(false);
         }
 
-        // 5. If descriptor.[[Value]] is present, then return the result of setting the length given handler and
-        //    descriptor.[[Value]].
+        //     5. If descriptor.[[Value]] is present, then return the result of setting the length given handler and
+        //        descriptor.[[Value]].
         if let Some(value) = descriptor.value {
             return set_the_length::<T>(vm, array, value);
         }
 
-        // 6. Return true.
+        //     6. Return true.
         return Ok(true);
     }
 
     // 4. If P is an array index, then:
     if property_key.is_number() {
-        // 1. If IsAccessorDescriptor(descriptor) is true, then return false.
+        //     1. If IsAccessorDescriptor(descriptor) is true, then return false.
         if descriptor.is_accessor_descriptor() {
             return Ok(false);
         }
 
-        // 2. If descriptor.[[Configurable]] is present and has the value false, then return false.
+        //     2. If descriptor.[[Configurable]] is present and has the value false, then return false.
         if !descriptor.configurable.unwrap_or(true) {
             return Ok(false);
         }
 
-        // 3. If descriptor.[[Enumerable]] is present and has the value false, then return false.
+        //     3. If descriptor.[[Enumerable]] is present and has the value false, then return false.
         if !descriptor.enumerable.unwrap_or(true) {
             return Ok(false);
         }
 
-        // 4. If descriptor.[[Writable]] is present and has the value false, then return false.
+        //     4. If descriptor.[[Writable]] is present and has the value false, then return false.
         if !descriptor.writable.unwrap_or(true) {
             return Ok(false);
         }
 
-        // 5. If descriptor.[[Value]] is present, then return the result of setting the indexed value given handler,
-        //    P, and descriptor.[[Value]].
+        //     5. If descriptor.[[Value]] is present, then return the result of setting the indexed value given handler,
+        //        P, and descriptor.[[Value]].
         if let Some(value) = descriptor.value {
             return set_the_indexed_value::<T>(vm, array, property_key.as_number(), value);
         }
 
-        // 6. Return true.
+        //     6. Return true.
         return Ok(true);
     }
 
@@ -353,8 +353,8 @@ unsafe extern "C" fn set<T: ObservableArrayType>(
     cache_metadata: *mut JSSetCacheMetadata,
     phase: u8,
 ) -> JSCompletion {
-    // SAFETY: The runtime lends the hook a live array of its class, a key, a value and a receiver, and its cache
-    //         metadata.
+    // 1. Let handler be the this value.
+    // SAFETY: The runtime lends the hook a live array, key, value, receiver and cache metadata.
     let ((array, vm), property_key, value, receiver, cache_metadata) = unsafe {
         (
             array_and_vm(array),
@@ -380,7 +380,6 @@ unsafe extern "C" fn set<T: ObservableArrayType>(
     completion_into_abi(array.array_set(vm, property_key, value, receiver, cache_metadata, phase))
 }
 
-// https://webidl.spec.whatwg.org/#js-observable-array-deleteProperty
 unsafe extern "C" fn delete_property<T: ObservableArrayType>(
     array: *mut JSObject,
     property_key: JSPropertyKey,
@@ -390,11 +389,13 @@ unsafe extern "C" fn delete_property<T: ObservableArrayType>(
     completion_into_abi(delete_property_steps::<T>(vm, array, property_key))
 }
 
+// https://webidl.spec.whatwg.org/#js-observable-array-deleteProperty
 fn delete_property_steps<T: ObservableArrayType>(
     vm: &Vm,
     array: Gc<HostArray>,
     property_key: &PropertyKey,
 ) -> ThrowCompletionOr<bool> {
+    // 1. Let handler be the this value.
     // 2. If P is "length", then return false.
     if *property_key == NAMES.length {
         return Ok(false);
@@ -402,13 +403,13 @@ fn delete_property_steps<T: ObservableArrayType>(
 
     // 3. If P is an array index, then:
     if property_key.is_number() {
-        // 1. Let oldLen be handler.[[BackingList]]'s size.
+        //     1. Let oldLen be handler.[[BackingList]]'s size.
         let old_length = array.indexed_array_like_size();
 
-        // 2. Let index be ! ToUint32(P).
+        //     2. Let index be ! ToUint32(P).
         let index = property_key.as_number();
 
-        // 3. If index ≠ oldLen − 1, then return false.
+        //     3. If index ≠ oldLen − 1, then return false.
         if old_length == 0 || index != old_length - 1 {
             return Ok(false);
         }
@@ -417,12 +418,12 @@ fn delete_property_steps<T: ObservableArrayType>(
             return Ok(false);
         }
 
-        // 4. Perform the algorithm steps given by handler.[[DeleteAlgorithm]], given handler.[[BackingList]][index]
-        //    and index.
+        //     4. Perform the algorithm steps given by handler.[[DeleteAlgorithm]], given handler.[[BackingList]][index]
+        //        and index.
         run_delete_an_indexed_value::<T>(vm, array, index)?;
 
-        // 5. Remove the last item from handler.[[BackingList]].
-        // 6. Return true.
+        //     5. Remove the last item from handler.[[BackingList]].
+        //     6. Return true.
         if !remove_last_item(vm, array, index)? {
             return Ok(false);
         }
@@ -473,18 +474,18 @@ pub(crate) fn set_the_length<T: ObservableArrayType>(
             return Ok(false);
         }
 
-        // 1. Perform the algorithm steps given by handler.[[DeleteAlgorithm]], given
-        //    handler.[[BackingList]][indexToDelete] and indexToDelete.
+        //     1. Perform the algorithm steps given by handler.[[DeleteAlgorithm]], given
+        //        handler.[[BackingList]][indexToDelete] and indexToDelete.
         run_delete_an_indexed_value::<T>(vm, array, index_to_delete)?;
 
-        // 2. Remove the last item from handler.[[BackingList]].
+        //     2. Remove the last item from handler.[[BackingList]].
         if !remove_last_item(vm, array, index_to_delete)? {
             return Ok(false);
         }
 
         T::backing_list_changed(array, None);
 
-        // 3. Set indexToDelete to indexToDelete − 1.
+        //     3. Set indexToDelete to indexToDelete − 1.
     }
 
     // 8. Return true.
@@ -522,8 +523,8 @@ fn set_the_indexed_value<T: ObservableArrayType>(
 
     // 5. If index < oldLen, then:
     if index < old_length {
-        // 1. Perform the algorithm steps given by handler.[[DeleteAlgorithm]], given handler.[[BackingList]][index]
-        //    and index.
+        //     1. Perform the algorithm steps given by handler.[[DeleteAlgorithm]], given handler.[[BackingList]][index]
+        //        and index.
         run_delete_an_indexed_value::<T>(vm, array, index)?;
     }
 
@@ -533,8 +534,7 @@ fn set_the_indexed_value<T: ObservableArrayType>(
     // 7. If index = oldLen, then append idlValue to handler.[[BackingList]].
     // 8. Otherwise, set handler.[[BackingList]][index] to idlValue.
     // 9. Return true.
-    // NB: [[Set]] would run a setter that script put on the prototype for a missing index, and leave the array
-    //     without the element. The backing list takes the value directly, so define the element instead.
+    // NB: Defining the element directly avoids running an inherited setter.
     let mut descriptor = PropertyDescriptor {
         value: Some(T::stored_value(value, &idl_value)),
         ..Default::default()
