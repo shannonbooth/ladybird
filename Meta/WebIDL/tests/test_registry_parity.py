@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+
+# Copyright (c) 2026-present, the Ladybird developers.
+#
+# SPDX-License-Identifier: BSD-2-Clause
+
+"""Compare the standalone Rust registry with the Python bindings used by LibWeb."""
+
+import json
+import re
+import subprocess
+import sys
+import unittest
+
+from io import StringIO
+from pathlib import Path
+
+sys.path.append(str(Path(__file__).resolve().parents[1]))
+
+from baseline import load_context
+from Generators.libweb_bindings import rust_bindings
+from Generators.libweb_bindings import rust_interface_objects
+from Generators.libweb_bindings import rust_structured_serialize
+from Generators.libweb_bindings.intrinsics import collect_interface_sets
+from Generators.libweb_bindings.rust_types import is_implemented_in_rust
+from Generators.libweb_bindings.rust_types import rust_interface_path
+
+
+def compact(source: str) -> str:
+    """Ignore comments, whitespace and trailing commas outside strings in generated tables."""
+    tokens = re.findall(r'"[^"]*"|//[^\n]*|\S', source)
+    return re.sub(r",(?=[)}\]])", "", "".join(token for token in tokens if not token.startswith("//")))
+
+
+def statics(source: str) -> dict[str, str]:
+    result = {}
+    for name, value in re.findall(r"static (\w+): [^=]+=(.*?);", source, re.DOTALL):
+        if name in result:
+            raise ValueError(f"Duplicate registry static {name}")
+        value = compact(value)
+        if name.endswith("_LEGACY_PLATFORM_OBJECT_INFO"):
+            # The order of named fields is immaterial.
+            fields = value.removeprefix("LegacyPlatformObjectInfo{").removesuffix("}").split(",")
+            value = ",".join(sorted(fields))
+        result[name] = value
+    return result
+
+
+class RegistryParityTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        root = Path(__file__).resolve().parents[3]
+        cls.context = load_context(root)
+        cls.interfaces = collect_interface_sets(cls.context.modules)
+        cls.ids = rust_bindings.interface_name_values(cls.interfaces.intrinsics)
+        output = subprocess.check_output(
+            ["cargo", "run", "--quiet", "--locked", "-p", "webidl", "--", "registry"], cwd=root
+        )
+        cls.registry = json.loads(output)
+
+    def test_intrinsics_and_global_tables(self) -> None:
+        reference = StringIO()
+        rust_interface_objects.write_rust_interface_objects(reference, self.context, self.interfaces, self.ids)
+        original = reference.getvalue()
+        emitted = self.registry["interface_objects"]
+        marker = "pub(crate) static INTRINSIC_DEFINITIONS:"
+        # Python retains the enclosing module, along with all C++ definitions.
+        expected = compact(original.split(marker)[1]).removesuffix("}").split("},")
+        actual = compact(emitted.split(marker)[1]).split("},")
+        self.assertEqual(len(expected), len(actual))
+        for index, (original_entry, emitted_entry) in enumerate(zip(expected, actual)):
+            self.assertEqual(original_entry, emitted_entry, f"Registry entry {index}")
+
+    def test_rust_definitions_and_wrapper_classes(self) -> None:
+        definitions = StringIO()
+        wrappers = StringIO()
+        writer = rust_interface_objects.Writer(definitions, self.context, self.ids)
+        for interface in self.interfaces.intrinsics:
+            if not is_implemented_in_rust(interface):
+                continue
+            if interface.is_namespace:
+                writer.write_namespace(interface, self.interfaces.intrinsics)
+            else:
+                writer.write_definition(interface)
+                rust_bindings.write_rust_wrapper_host_class(wrappers, self.context, interface)
+        objects = self.registry["interface_objects"].split("pub(crate) static INTRINSIC_DEFINITIONS:")[0]
+        self.assertEqual(statics(definitions.getvalue()), statics(objects))
+        self.assertEqual(statics(wrappers.getvalue()), statics(self.registry["wrapper_classes"]))
+
+    def test_serialization_wire_identifiers_and_dispatch(self) -> None:
+        dispatch = compact(self.registry["serializable_dispatch"])
+        storage = re.findall(r'SerializableRegistryEntry\{interface_name:(\d+),identifier:b"(\w+)"\}', dispatch)
+        self.assertEqual(
+            storage, [(str(self.ids[name]), name) for name in rust_structured_serialize.STORAGE_IDENTIFIERS]
+        )
+        ipc = "|".join(str(self.ids[name]) for name in rust_structured_serialize.IPC_ONLY_INTERFACES)
+        self.assertIn(f"matches!(interface_name,{ipc})", dispatch)
+        for interface in self.interfaces.intrinsics:
+            if "Serializable" not in interface.extended_attributes:
+                continue
+            path = rust_interface_path(interface)
+            value = self.ids[interface.name]
+            self.assertIn(f"is_exact_wrapper::<{path}>(object){{returnSome({value});}}", dispatch)
+            self.assertIn(f"{value}=>{{structured_data::serialization_steps::<{path}>", dispatch)
+            self.assertIn(f"{value}=>{{structured_data::deserialization_steps::<{path}>", dispatch)
+
+
+if __name__ == "__main__":
+    unittest.main()
