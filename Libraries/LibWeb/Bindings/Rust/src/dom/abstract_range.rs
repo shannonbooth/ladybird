@@ -96,9 +96,12 @@ pub(crate) enum AnyAbstractRange {
 
 impl AnyAbstractRange {
     pub(crate) fn of_wrapper(wrapper: Gc<Object>) -> Self {
-        match implementation_if::<Range>(wrapper) {
-            Some(range) => Self::Range(range),
-            None => Self::StaticRange(implementation_if(wrapper).expect("the wrapper wraps a range")),
+        if let Some(range) = implementation_if::<Range>(wrapper) {
+            Self::Range(range)
+        } else if let Some(range) = implementation_if::<StaticRange>(wrapper) {
+            Self::StaticRange(range)
+        } else {
+            Self::AbstractRange(implementation_if(wrapper).expect("the wrapper wraps a range"))
         }
     }
 
