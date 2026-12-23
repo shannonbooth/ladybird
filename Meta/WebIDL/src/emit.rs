@@ -15,6 +15,7 @@ pub use webidl_template::rust;
 
 #[derive(Clone, Copy)]
 pub enum Return {
+    Branded,
     Nullable,
     Convert,
     Value,
@@ -28,6 +29,7 @@ pub fn native_call(method: &Path, arguments: &[Expr], result: Return) -> (Source
             .chain(arguments.iter().cloned()),
     );
     let completion = match result {
+        Return::Branded => rust!("Ok(cx.return_value(result))"),
         Return::Nullable => rust! {r#"
             match result {
                 Some(value) => value.to_js(cx),
