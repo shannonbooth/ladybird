@@ -6,6 +6,7 @@
 
 use super::{Arguments, Expr, Ident, Source, rust};
 use crate::names::{enumeration_variant, local_name};
+use crate::overloads::{includes_a_nullable_type, includes_undefined};
 use crate::resolve::Model;
 use crate::syntax::{Argument, DeclarationKind, ExtendedAttributes, MemberKind, Type, TypeKind};
 use crate::types::{RustType, TypeMapper, UseSite};
@@ -249,6 +250,7 @@ pub(super) fn converted_value(
     stored: bool,
 ) -> Result<Expr, String> {
     if matches!(ty.kind, TypeKind::Union(_))
+        && ty.member_or_undefined().is_none()
         && !ty.nullable
         && (attributes.contains("LegacyNullToEmptyString")
             || ty.extended_attributes.contains("LegacyNullToEmptyString"))
@@ -292,7 +294,11 @@ pub(super) fn converted_value(
             "conversions::FromJs::from_js(vm, {name}).map({unwrap})"
         )));
     }
-    let mut expression = if let TypeKind::Parameterized { name: kind, parameters } = &ty.kind
+    let mut expression = if let Some(other) = ty.member_or_undefined() {
+        let conversion = converted_value(mapper, other, attributes, identifier, name, false)?;
+        // 1. If the union type includes undefined and V is undefined, then return the unique undefined value.
+        format!("if {name}.is_undefined() {{ Ok(None) }} else {{ {conversion}.map(Some) }}")
+    } else if let TypeKind::Parameterized { name: kind, parameters } = &ty.kind
         && kind == "record"
         && unannotated
         && !mapper.holds_cells(ty)
@@ -313,7 +319,8 @@ pub(super) fn converted_value(
         expression.push_str(".map(crate::bindings::world::StoredPromise::from)");
     }
     if ty.nullable {
-        expression = format!("conversions::nullable_from_js({name}, false, || {expression})");
+        let includes_undefined = includes_undefined(ty);
+        expression = format!("conversions::nullable_from_js({name}, {includes_undefined}, || {expression})");
     }
     Ok(Expr::new(expression))
 }
@@ -449,9 +456,22 @@ pub(crate) fn default_value(
             }
         }
         TypeKind::Union(_) => {
+            if let Some(other) = ty.member_or_undefined() {
+                if literal == "undefined" {
+                    return Ok(Expr::new("None"));
+                }
+                let value = default_value(model, mapper, other, literal)?;
+                return Ok(Expr::new(format!("Some({value})")));
+            }
             let RustType::Definition { path, .. } = &native else {
                 return Err(invalid());
             };
+            if literal == "undefined" && includes_undefined(ty) {
+                return Ok(Expr::new(format!("{path}::Undefined")));
+            }
+            if literal == "null" && includes_a_nullable_type(ty) {
+                return Ok(Expr::new(format!("{path}::Null")));
+            }
             let mut candidates = Vec::new();
             for member in mapper.union_members(ty) {
                 if let Ok(value) = default_value(model, mapper, &member, literal) {
@@ -871,6 +891,25 @@ mod tests {
             source.contains("let idl_items = conversions::sequence_from_js(vm, v, libjs_rust::api::MarkedVec::new(vm)")
         );
         assert!(source.contains("conversions::to_unsigned_long_clamping(vm, value)"));
+    }
+
+    #[test]
+    fn union_defaults_preserve_undefined_and_null() {
+        let output = emit(
+            "",
+            "optional (long or undefined) first = undefined, optional (long or undefined) second = 42",
+        )
+        .unwrap();
+        assert!(output.contains("if v.is_undefined() { Ok(None) } else { conversions::to_long(vm, v).map(Some) }"));
+        assert!(output.contains("Some(42_i32)"));
+        let output = emit(
+            "typedef (DOMString or long or undefined) Choice; typedef (boolean or DOMString?) Answer;",
+            "optional Choice? first = undefined, optional Answer second = null",
+        )
+        .unwrap();
+        assert!(output.contains("Choice::Undefined)"));
+        assert!(output.contains("Answer::Null"));
+        assert!(output.contains("nullable_from_js(v, true,"));
     }
 
     #[test]
