@@ -168,7 +168,10 @@ class AuditTests(unittest.TestCase):
         exception = ["And then, if an exception E was thrown:", "    1. Reject.", "    2. Propagate."]
         steps = ["1. Name.", "2. Steps:", *prefix, *arm, *exception]
         self.assert_required_steps(
-            anchor, steps, "Implementation::a(); Implementation::b();", prefix + arm * 2 + exception
+            anchor,
+            steps,
+            "Implementation::this_implementation(vm); Implementation::a(); Implementation::b();",
+            prefix + arm * 2 + exception,
         )
         self.assert_required_steps(anchor, steps, "default_to_json(vm)?;", prefix + arm + exception)
 
