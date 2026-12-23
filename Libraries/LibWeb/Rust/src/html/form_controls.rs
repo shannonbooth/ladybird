@@ -10,6 +10,7 @@
 
 use ak::Utf16StringUnits;
 
+use crate::dom::attributes::attribute_ns;
 use crate::dom::element::Element;
 use crate::dom::element::as_element;
 use crate::dom::element_core::BUTTON_TYPE_STATE_AUTO;
@@ -37,7 +38,6 @@ use crate::html::input_state;
 use crate::html::microsyntaxes::parse_non_negative_integer_units;
 use crate::html::option;
 use crate::html::option::nearest_ancestor_select;
-use crate::html::presentational_hints::attribute;
 use crate::html::presentational_hints::has_attribute;
 use crate::html::radio_button_group;
 use crate::painting::host::FfiFormControlPaintFacts;
@@ -49,7 +49,7 @@ crate::stage::main_thread_ffi_entries!(without_host);
 
 /// The value of the attribute `name` of `element`, limited to only non-negative numbers, or -1.
 pub(crate) fn non_negative_attribute(element: Element<'_>, name: usize) -> i64 {
-    attribute(element, name)
+    attribute_ns(element, None, name)
         .and_then(|value| parse_non_negative_integer_units(value.units()))
         .filter(|&value| value <= 2147483647)
         .map_or(-1, i64::from)

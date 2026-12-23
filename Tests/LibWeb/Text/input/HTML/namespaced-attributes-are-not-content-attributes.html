@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script>
+    test(() => {
+        const canvas = document.createElement("canvas");
+        const context = canvas.getContext("2d");
+        context.fillRect(0, 0, 1, 1);
+        canvas.setAttributeNS("urn:test", "x:width", "10");
+        println(`Canvas is still painted: ${context.getImageData(0, 0, 1, 1).data[3] === 255}`);
+        canvas.setAttributeNS("urn:test", "width", "10");
+        println(`Canvas width: ${canvas.width}`);
+        canvas.width = canvas.width;
+        println(`Canvas is still painted after setting its width: ${context.getImageData(0, 0, 1, 1).data[3] === 255}`);
+
+        function isFocusable(element) {
+            element.textContent = "text";
+            document.body.append(element);
+            element.focus();
+            const focused = document.activeElement === element;
+            element.remove();
+            return focused;
+        }
+        const div = document.createElement("div");
+        div.setAttributeNS("urn:test", "tabindex", "0");
+        println(`Div is focusable: ${isFocusable(div)}`);
+        const link = document.createElementNS("http://www.w3.org/1998/Math/MathML", "a");
+        link.setAttributeNS("urn:test", "href", "#");
+        println(`MathML link is focusable: ${isFocusable(link)}`);
+
+        const textarea = document.createElement("textarea");
+        textarea.setAttributeNS("urn:test", "readonly", "");
+        println(`Textarea is read-write: ${textarea.matches(":read-write")}`);
+        for (const name of ["cols", "rows", "maxlength"])
+            textarea.setAttributeNS("urn:test", name, "7");
+        println(`Textarea cols, rows and maxLength: ${textarea.cols}, ${textarea.rows}, ${textarea.maxLength}`);
+    });
+</script>

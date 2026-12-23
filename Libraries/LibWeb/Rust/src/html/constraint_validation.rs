@@ -312,7 +312,7 @@ pub(crate) fn is_candidate_for_constraint_validation(main_thread: &MainThread<'_
             // https://html.spec.whatwg.org/multipage/input.html#the-readonly-attribute%3Abarred-from-constraint-validation
             // If the readonly attribute is specified on an input element, the element is barred from constraint
             // validation. This is the case even if the attribute does not apply to the element.
-            if has_attribute(read, ak::fly_string_raw!("readonly")) {
+            if attribute_ns(read, None, ak::fly_string_raw!("readonly")).is_some() {
                 return false;
             }
         }
@@ -322,14 +322,17 @@ pub(crate) fn is_candidate_for_constraint_validation(main_thread: &MainThread<'_
         // https://html.spec.whatwg.org/multipage/form-elements.html#the-textarea-element%3Abarred-from-constraint-validation
         // If the readonly attribute is specified on a textarea element, the element is barred from constraint
         // validation.
-        NodeClassId::HTMLTextAreaElement if has_attribute(read, ak::fly_string_raw!("readonly")) => return false,
+        NodeClassId::HTMLTextAreaElement if attribute_ns(read, None, ak::fly_string_raw!("readonly")).is_some() => {
+            return false;
+        }
         _ => {}
     }
 
     // https://html.spec.whatwg.org/multipage/custom-elements.html#custom-elements-core-concepts:barred-from-constraint-validation-2
     // If the readonly attribute is specified on a form-associated custom element, the element is barred from constraint
     // validation.
-    if is_form_associated_custom_element(element) && has_attribute(read, ak::fly_string_raw!("readonly")) {
+    if is_form_associated_custom_element(element) && attribute_ns(read, None, ak::fly_string_raw!("readonly")).is_some()
+    {
         return false;
     }
 

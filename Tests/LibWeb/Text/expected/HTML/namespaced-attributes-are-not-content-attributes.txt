@@ -1,0 +1,7 @@
+Canvas is still painted: true
+Canvas width: 300
+Canvas is still painted after setting its width: false
+Div is focusable: false
+MathML link is focusable: false
+Textarea is read-write: true
+Textarea cols, rows and maxLength: 20, 2, -1

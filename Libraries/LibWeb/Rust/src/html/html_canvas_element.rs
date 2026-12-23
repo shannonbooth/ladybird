@@ -11,6 +11,7 @@ use core::cell::Cell;
 use core::ffi::c_void;
 use core::ptr::NonNull;
 
+use crate::dom::attributes::attribute_ns;
 use crate::dom::layout_invalidation::{LayoutUpdateReason, set_needs_layout_update};
 use crate::dom::node::NodeCell;
 use crate::dom::node_ref::{NodeRef, RawNodeRef};
@@ -19,7 +20,6 @@ use crate::dom::rare_extras::{ensure_rare_extras, rare_extras};
 use crate::dom::strings::BorrowedString;
 use crate::dom::trace::WrappableMember;
 use crate::html::microsyntaxes::parse_non_negative_integer_units;
-use crate::html::presentational_hints::attribute;
 use crate::stage::MainThread;
 
 crate::stage::main_thread_ffi_entries!(without_host);
@@ -130,6 +130,10 @@ pub(crate) fn attribute_change_steps(
     _old_value: Option<BorrowedString>,
     _value_changed: bool,
 ) {
+    if name.namespace().is_some() {
+        return;
+    }
+
     let name = name.local_name().raw_identity();
     if name == ak::fly_string_raw!("width") || name == ak::fly_string_raw!("height") {
         // SAFETY: The element is live.
@@ -214,7 +218,7 @@ fn obtain_numeric_value(main_thread: &MainThread<'_>, canvas: NodeRef, local_nam
         .read(main_thread)
         .as_element()
         .expect("a canvas element is an element");
-    attribute(element, local_name)
+    attribute_ns(element, None, local_name)
         .and_then(|value| parse_non_negative_integer_units(value.units()))
         .filter(|&value| value <= 2147483647)
         .unwrap_or(default_value)

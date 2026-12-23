@@ -23,6 +23,7 @@ use crate::css::state_invalidation::{
 };
 use crate::css::style::bridge::FfiStateFact;
 use crate::css::style::dom_inputs::record_element_state_changed;
+use crate::dom::attributes::attribute_ns;
 use crate::dom::cssom_view::document_element;
 use crate::dom::dispatch::{self, FocusEventAt, FocusEventType};
 use crate::dom::element::as_element;
@@ -689,7 +690,7 @@ fn is_sequential_focus_navigation_focusable_area(main_thread: &mut MainThread<'_
 /// https://html.spec.whatwg.org/multipage/interaction.html#tabindex-value
 pub(crate) fn tabindex_value(main_thread: &MainThread<'_>, element: NodeRef) -> Option<i32> {
     let element = as_element(main_thread, element);
-    parse_integer_units(attribute(element, ak::fly_string_raw!("tabindex"))?.units())
+    parse_integer_units(attribute_ns(element, None, ak::fly_string_raw!("tabindex"))?.units())
 }
 
 /// https://html.spec.whatwg.org/multipage/interaction.html#focusable-area

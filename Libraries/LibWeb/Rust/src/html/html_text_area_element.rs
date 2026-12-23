@@ -623,7 +623,12 @@ fn repaint_text(main_thread: &mut MainThread<'_>, text_area: NodeRef) {
 pub(crate) fn is_mutable(main_thread: &MainThread<'_>, text_area: NodeRef) -> bool {
     // A textarea element is mutable if it is neither disabled nor has a readonly attribute specified.
     !is_disabled_form_control(main_thread, text_area)
-        && !has_attribute(as_element(main_thread, text_area), ak::fly_string_raw!("readonly"))
+        && attribute_ns(
+            as_element(main_thread, text_area),
+            None,
+            ak::fly_string_raw!("readonly"),
+        )
+        .is_none()
 }
 
 /// What `text_area` is suffering from among the VALIDITY_* bits in `wanted` of html/constraint_validation.rs.

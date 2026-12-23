@@ -749,7 +749,7 @@ pub(crate) fn is_mutable(main_thread: &MainThread<'_>, input: NodeRef, facts: u3
     // When specified, the element is not mutable.
     !is_disabled_form_control(main_thread, input)
         && !(facts & INPUT_FACT_READONLY_APPLIES != 0
-            && has_attribute(as_element(main_thread, input), ak::fly_string_raw!("readonly")))
+            && attribute_ns(as_element(main_thread, input), None, ak::fly_string_raw!("readonly")).is_some())
 }
 
 /// https://html.spec.whatwg.org/multipage/input.html#file-upload-state-(type%3Dfile)%3Asuffering-from-being-missing

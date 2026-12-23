@@ -17,6 +17,7 @@ use crate::css::style::bridge::FfiStateFact;
 use crate::css::style::dom_inputs::record_element_state_changed;
 use crate::css::style::input_types::StateFact;
 use crate::css::style::language_inputs::invalidate_style_after_directionality_change;
+use crate::dom::attributes::attribute_ns;
 use crate::dom::element::as_element;
 use crate::dom::hooks;
 use crate::dom::node::NodeCell;
@@ -27,7 +28,6 @@ use crate::dom::slots::is_slot;
 use crate::html::form_owner::is_form_associated_custom_element;
 use crate::html::input::InputRangeState;
 use crate::html::input_state::{INPUT_FACT_CHECKED_APPLIES, INPUT_FACT_READONLY_APPLIES, facts, type_state};
-use crate::html::presentational_hints::has_attribute;
 use crate::stage::MainThread;
 
 crate::stage::main_thread_ffi_entries!(without_host);
@@ -220,7 +220,12 @@ fn record_states_implied_by_attribute(
             record_element_state_changed(descendant, FfiStateFact::Disabled, matches_disabled);
             record_element_state_changed(descendant, FfiStateFact::Enabled, matches_enabled);
             if can_be_read_write(descendant)
-                && !has_attribute(as_element(main_thread, descendant), ak::fly_string_raw!("readonly"))
+                && attribute_ns(
+                    as_element(main_thread, descendant),
+                    None,
+                    ak::fly_string_raw!("readonly"),
+                )
+                .is_none()
             {
                 let is_read_write = element_matches_state(main_thread, descendant, StateFact::ReadWrite);
                 invalidate_after_read_write_state_change(main_thread, descendant, !is_read_write);

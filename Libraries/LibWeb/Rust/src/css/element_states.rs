@@ -12,6 +12,7 @@ use crate::css::style::arrival_walk::{
 };
 use crate::css::style::bridge::FfiStateFact;
 use crate::css::style::input_types::StateFact;
+use crate::dom::attributes::attribute_ns;
 use crate::dom::editability::{is_editable_or_editing_host, is_in_editable_subtree};
 use crate::dom::element::{as_element, custom_element_state};
 use crate::dom::element_core::{
@@ -125,12 +126,13 @@ fn matches_read_write(main_thread: &MainThread<'_>, element: NodeRef, disabled: 
     //   readonly attribute specified and that are not disabled)
     if is(element, NodeClassId::HTMLInputElement) {
         return facts(type_state(element)) & INPUT_FACT_READONLY_APPLIES != 0
-            && !has(main_thread, element, ak::fly_string_raw!("readonly"))
+            && attribute_ns(as_element(main_thread, element), None, ak::fly_string_raw!("readonly")).is_none()
             && !disabled();
     }
     // - textarea elements that do not have a readonly attribute, and that are not disabled
     if is(element, NodeClassId::HTMLTextAreaElement) {
-        return !has(main_thread, element, ak::fly_string_raw!("readonly")) && !disabled();
+        return attribute_ns(as_element(main_thread, element), None, ak::fly_string_raw!("readonly")).is_none()
+            && !disabled();
     }
     // - elements that are editing hosts or editable and are neither input elements nor textarea elements
     is_editable_or_editing_host(main_thread, element)
