@@ -74,10 +74,8 @@ pub fn legacy_platform_object_get_own_property(
             Expr::new("value")
         };
         hooks.append(&rust! {r#"
-            /// # Safety
-            /// The wrapper must be a live wrapper of this interface in the given VM.
             // https://webidl.spec.whatwg.org/#LegacyPlatformObjectGetOwnProperty
-            pub(crate) unsafe fn $hook(vm: &Vm, wrapper: Gc<Object>, index: u32) -> Option<Value> {
+            pub(crate) fn $hook(vm: &Vm, wrapper: Gc<Object>, index: u32) -> Option<Value> {
                 let implementation = $receiver;
                 let cx = CallContext::new(vm, wrapper.shape().realm());
                 $bounds
@@ -123,22 +121,16 @@ pub fn legacy_platform_object_get_own_property(
         }
         hooks.append(&rust! {r#"
             use ak::{Utf16FlyString, Utf16String};
-            use core::ffi::c_void;
 
-            /// # Safety
-            /// The caller passes a live wrapper of this interface and a live fly string.
             // https://webidl.spec.whatwg.org/#LegacyPlatformObjectGetOwnProperty
-            pub(crate) unsafe extern "C" fn $hook(
-                wrapper: *mut c_void,
-                name: usize,
-                out_value: &mut u64,
-            ) -> bool {
-                // SAFETY: The caller passes a live wrapper.
-                let (vm, realm, wrapper) = unsafe { interface::wrapper_entry_point_arguments(wrapper) };
-                // SAFETY: The caller passes a live fly string.
-                let name = Utf16String::from(unsafe { Utf16FlyString::from_raw_borrowed(name) });
+            pub(crate) fn $hook(
+                vm: &Vm,
+                wrapper: Gc<Object>,
+                name: &Utf16FlyString,
+            ) -> Option<Value> {
+                let name = Utf16String::from(name);
                 let implementation = $receiver;
-                let cx = crate::bindings::CallContext::new(vm, realm);
+                let cx = crate::bindings::CallContext::new(vm, wrapper.shape().realm());
 
                 //         1. Let operation be the operation used to declare the named property getter.
                 //         2. Let value be an uninitialized variable.
@@ -148,7 +140,7 @@ pub fn legacy_platform_object_get_own_property(
                 //         4. Otherwise, operation was defined with an identifier. Set value to the result of performing the
                 //            method steps of operation with O as this and « P » as the argument values.
                 let Ok($value) = cx.with_brand(|cx| Implementation::$method(&implementation, cx, name)) else {
-                    return false;
+                    return None;
                 };
 
                 //         5. Let desc be a newly created Property Descriptor with no fields.
@@ -156,8 +148,7 @@ pub fn legacy_platform_object_get_own_property(
                 let value = cx
                     .with_brand(|cx| value.to_js(cx))
                     .expect("a named property converts to a JS value");
-                *out_value = value.to_raw();
-                true
+                Some(value)
             }
         "#});
 
@@ -179,35 +170,26 @@ pub fn supported_property_names(module: &Ident, receiver: &Expr) -> Source {
     let names = entry_point(module, "supported_property_names");
     let supported = entry_point(module, "is_supported_property_name");
     rust! {r#"
-        /// # Safety
-        /// The wrapper must be live and append must accept names and take ownership of each string.
-        pub(crate) unsafe extern "C" fn $names(
-            wrapper: *mut c_void,
-            names: *mut c_void,
-            append: unsafe extern "C" fn(*mut c_void, usize),
+        pub(crate) fn $names(
+            vm: &Vm,
+            wrapper: Gc<Object>,
+            names: &mut Vec<Utf16FlyString>,
         ) {
-            // SAFETY: The caller passes a live wrapper.
-            let (vm, realm, wrapper) = unsafe { interface::wrapper_entry_point_arguments(wrapper) };
             let implementation = $receiver;
-            let cx = crate::bindings::CallContext::new(vm, realm);
+            let cx = crate::bindings::CallContext::new(vm, wrapper.shape().realm());
             for name in cx.with_brand(|cx| Implementation::supported_property_names(&implementation, cx)) {
-                // SAFETY: append takes the reference handed out by into_raw().
-                unsafe { append(names, Utf16FlyString::from_utf16_string(&name).into_raw()) };
+                names.push(Utf16FlyString::from_utf16_string(&name));
             }
         }
 
-        /// # Safety
-        /// The caller passes a live wrapper of this interface and a live fly string.
-        pub(crate) unsafe extern "C" fn $supported(
-            wrapper: *mut c_void,
-            name: usize,
+        pub(crate) fn $supported(
+            vm: &Vm,
+            wrapper: Gc<Object>,
+            name: &Utf16FlyString,
         ) -> bool {
-            // SAFETY: The caller passes a live wrapper.
-            let (vm, realm, wrapper) = unsafe { interface::wrapper_entry_point_arguments(wrapper) };
-            // SAFETY: The caller passes a live fly string.
-            let name = Utf16String::from(unsafe { Utf16FlyString::from_raw_borrowed(name) });
+            let name = Utf16String::from(name);
             let implementation = $receiver;
-            let cx = crate::bindings::CallContext::new(vm, realm);
+            let cx = crate::bindings::CallContext::new(vm, wrapper.shape().realm());
             cx.with_brand(|cx| Implementation::is_supported_property_name(&implementation, cx, &name))
         }
     "#}
@@ -310,7 +292,7 @@ pub fn invoke_named_setter(module: &Ident, operation: &Setter, receiver: &Expr) 
             /// # Safety
             /// The caller passes a live wrapper of this interface, a live fly string and a live value.
             pub(crate) unsafe extern "C" fn $hook(
-                wrapper: *mut c_void,
+                wrapper: *mut core::ffi::c_void,
                 name: usize,
                 value: u64,
             ) -> libjs_rust::api::RawNativeFunctionResult {
@@ -375,7 +357,7 @@ pub fn legacy_platform_object_delete(module: &Ident, operation: &Deleter, receiv
         /// # Safety
         /// The caller passes a live wrapper of this interface and a live fly string.
         pub(crate) unsafe extern "C" fn $hook(
-            wrapper: *mut c_void,
+            wrapper: *mut core::ffi::c_void,
             name: usize,
         ) -> libjs_rust::api::RawNativeFunctionResult {
             // SAFETY: The caller passes a live wrapper.
