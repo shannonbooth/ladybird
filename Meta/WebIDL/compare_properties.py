@@ -17,9 +17,14 @@ from typing import Optional
 
 from baseline import load_context
 from Generators.generate_libweb_bindings import write_rust_bindings
+from Generators.libweb_bindings.context import GenerationContext
 from Generators.libweb_bindings.intrinsics import collect_interface_sets
 from Generators.libweb_bindings.rust_usage import DefinitionUsage
 from Utils.utils import title_case_to_snake_case
+from Utils.webidl_parser import Interface
+from Utils.webidl_parser import Operation
+from Utils.webidl_parser import Parser
+from Utils.webidl_parser import SpecialOperation
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -44,11 +49,70 @@ CALL = re.compile(
 )
 
 
-def baseline_source() -> str:
-    context = load_context(ROOT)
+def baseline_source(context: GenerationContext) -> str:
     output = StringIO()
     write_rust_bindings(output, context, DefinitionUsage(context), collect_interface_sets(context.modules))
     return output.getvalue()
+
+
+class NamedSpecial(Operation):
+    pass
+
+
+class PropertyOrderParser(Parser):
+    """Keep regular operations declared by a named special in source order for the comparison."""
+
+    def parse_interface_body(self, interface: Interface) -> None:
+        self.interface = interface
+        super().parse_interface_body(interface)
+
+    def parse_special_operation(self, keyword: str, extended_attributes: dict[str, str]) -> SpecialOperation:
+        operation = super().parse_special_operation(keyword, extended_attributes)
+        if operation.name:
+            self.interface.regular_operations.append(
+                NamedSpecial(operation.name, operation.return_type, operation.parameters, operation.extended_attributes)
+            )
+        return operation
+
+
+def property_order(interface: Interface) -> dict[str, list[str]]:
+    """Extract the expected order, removing the comparison markers before invoking the Python generator."""
+    order = {}
+    # https://webidl.spec.whatwg.org/#dfn-regular-operation
+    operations = interface.regular_operations
+    if any(isinstance(op, NamedSpecial) for op in operations):
+        interface.regular_operations = [op for op in operations if not isinstance(op, NamedSpecial)]
+        names = [op.name for op in operations if "LegacyUnforgeable" not in op.extended_attributes]
+        if interface.stringifier and "LegacyUnforgeable" not in interface.stringifier.extended_attributes:
+            names.append("toString")
+        order["initialize_prototype"] = names
+
+    # https://webidl.spec.whatwg.org/#create-an-interface-object
+    names = [op.name for op in operations if "LegacyUnforgeable" in op.extended_attributes]
+    if names:
+        names.extend(
+            attr.name for attr in interface.regular_attributes if "LegacyUnforgeable" in attr.extended_attributes
+        )
+        if interface.stringifier and "LegacyUnforgeable" in interface.stringifier.extended_attributes:
+            names.append("toString")
+        order["define_unforgeable_members"] = names
+    return order
+
+
+def ordered_registrations(source: str, identifiers: list[str]) -> str:
+    """Reorder only the Python baseline. The Rust output must match every call in the specified order."""
+    calls = list(
+        re.finditer(
+            r'define_(?:operation|unforgeable_operation|unforgeable_attribute)\(vm,realm,prototype,(?:INTERFACE_NAME,)?"(\w+)",[^;]*\);',
+            source,
+        )
+    )
+    by_name = {call[1]: call[0] for call in calls}
+    block = "".join(by_name.values())
+    if len(by_name) != len(calls) or by_name.keys() != set(identifiers) or block not in source:
+        raise ValueError("unrecognized Python registrations")
+    ordered = "".join(by_name[name] for name in dict.fromkeys(identifiers))
+    return source.replace(block, ordered, 1)
 
 
 def modules(source: str) -> dict[str, str]:
@@ -218,7 +282,11 @@ def differences(expected: dict[str, str], actual: dict[str, str]) -> list[str]:
 
 
 def compare(directory: Path, baseline: Optional[Path] = None) -> int:
-    expected = modules(baseline.read_text(encoding="utf-8") if baseline else baseline_source())
+    context = load_context(ROOT, PropertyOrderParser)
+    order = {
+        title_case_to_snake_case(name): property_order(interface) for name, interface in context.interfaces.items()
+    }
+    expected = modules(baseline.read_text(encoding="utf-8") if baseline else baseline_source(context))
     if (directory / "modules").is_dir():
         manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
         selected = {title_case_to_snake_case(name) for name in manifest["modules"]}
@@ -235,7 +303,10 @@ def compare(directory: Path, baseline: Optional[Path] = None) -> int:
             failures += 1
             continue
         try:
-            errors = differences(fingerprint(expected[name]), fingerprint(actual[name]))
+            reference = fingerprint(expected[name])
+            for installer, identifiers in order.get(name, {}).items():
+                reference[installer] = ordered_registrations(reference[installer], identifiers)
+            errors = differences(reference, fingerprint(actual[name]))
         except (ValueError, KeyError) as error:
             raise ValueError(f"{name}: {error}") from error
         for difference in errors:
