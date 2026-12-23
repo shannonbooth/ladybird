@@ -8,7 +8,7 @@ mod overload;
 
 use indexmap::IndexSet;
 
-use crate::emit::argument::{argument, setter_value};
+use crate::emit::argument::{argument, branded_arguments, setter_value};
 use crate::emit::interface::{Constructor, Exposure, Interface, Namespace, Property};
 use crate::emit::member::{
     Getter, Setter, attribute_getter, attribute_setter, create_operation_function, operation_call,
@@ -176,9 +176,6 @@ impl<'m, 'a> Bindings<'m, 'a> {
         let mut locals = IndexSet::new();
         for (index, parameter) in parameters.iter().enumerate() {
             self.mapper.parameter_for(receiver, parameter)?;
-            if self.mapper.brands(&parameter.ty) {
-                return Err(format!("branded argument {}", parameter.name));
-            }
             let local = local_name(&parameter.name);
             if !locals.insert(local.clone()) {
                 return Err(format!("duplicate argument local {local}"));
@@ -307,8 +304,10 @@ impl<'m, 'a> Bindings<'m, 'a> {
                 if output.constructor.is_some() {
                     return Err("overloaded constructor".into());
                 }
+                let brands = branded_arguments(self.model, arguments)?;
                 let (conversions, arguments, length) = self.arguments(receiver, receiver.name, arguments, imports)?;
                 output.constructor = Some(Constructor::Single {
+                    brands,
                     method: Ident::new("construct"),
                     conversions,
                     arguments,
@@ -433,7 +432,8 @@ impl<'m, 'a> Bindings<'m, 'a> {
                 let function = Ident::new(format!("{prefix}{}_function", stem(&rust_identifier(name))));
                 let result = self.result(receiver, usage, return_type, imports)?;
                 let (mut body, values, _) = self.arguments(receiver, name, arguments, imports)?;
-                body.append(&operation_call(target, &path, &values, result));
+                let brands = branded_arguments(self.model, arguments)?;
+                body.append(&operation_call(target, &path, &values, &brands, result));
                 let promise = matches!(&self.model.resolve_type(return_type).kind, TypeKind::Parameterized {name,..} if name == "Promise");
                 let (native, length) = create_operation_function(target, &function, &[arguments], body, promise);
                 add_native(&function, native)?;

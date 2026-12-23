@@ -430,6 +430,49 @@ pub fn setter_value(
     Ok(required_value(&Ident::new("idl_value"), &value, &ty, conversion))
 }
 
+pub fn branded_arguments(model: &Model<'_>, parameters: &[Argument]) -> Result<Source, String> {
+    let mut bindings = Source::default();
+    for parameter in parameters {
+        let ty = model.resolve_type(&parameter.ty);
+        let local = Ident::new(local_name(&parameter.name));
+        let optional = parameter.optional && parameter.default_value.is_none();
+        let layers = usize::from(optional) + usize::from(ty.nullable);
+        let method = if ty.is_named("any") {
+            "argument_unchecked"
+        } else if ty.is_named("object") {
+            "object_argument_unchecked"
+        } else if matches!(&ty.kind, TypeKind::Parameterized {name,..} if name == "Promise") {
+            if layers != 0 || parameter.variadic {
+                return Err(format!("unsupported optional or variadic promise {}", parameter.name));
+            }
+            bindings.append(&rust!(
+                "let $local = crate::bindings::world::StoredPromise::from($local);"
+            ));
+            continue;
+        } else {
+            continue;
+        };
+        if parameter.variadic {
+            return Err(format!("variadic script value {}", parameter.name));
+        }
+        let method = Ident::new(method);
+        let value = match layers {
+            0 => rust!("let $local = unsafe { cx.$method($local) };"),
+            1 => rust!("let $local = $local.map(|value| unsafe { cx.$method(value) });"),
+            _ => rust! {r#"
+                let $local = $local.map(|value| {
+                    value.map(|value| unsafe { cx.$method(value) })
+                });
+            "#},
+        };
+        bindings.append(&rust! {r#"
+            // SAFETY: The argument comes from the current native call.
+            $value
+        "#});
+    }
+    Ok(bindings)
+}
+
 pub fn argument(
     model: &Model<'_>,
     mapper: &TypeMapper<'_, '_>,
@@ -471,6 +514,26 @@ pub fn argument(
         // 1. Let V be args[i].
         let v = vm.argument($index);
     "#};
+    if ty.is_named("any") {
+        if argument.optional {
+            let (missing, present) = match &argument.default_value {
+                Some(literal) => (default_value(model, mapper, &ty, literal)?, Expr::new("v")),
+                None => (Expr::new("None"), Expr::new("Some(v)")),
+            };
+            source.append(&rust! {r#"
+                // 4. If optionality is “optional” and V is undefined, then:
+                let $local = if v.is_undefined() {
+                    $missing
+                } else {
+                    // 5. Otherwise, append to values the result of converting V to IDL type type.
+                    $present
+                };
+            "#});
+        } else {
+            source.append(&rust!("let $local = v;"));
+        }
+        return Ok(source);
+    }
     if !argument.optional {
         source.append(&required_value(&local, &value, &ty, convert));
         return Ok(source);
@@ -534,6 +597,23 @@ mod tests {
             source.append(&argument(&model, &mapper, parameter, index)?);
         }
         Ok(source.into_string())
+    }
+
+    #[test]
+    fn script_values_keep_optional_and_nullable_layers() {
+        let modules = [Module::parse(SourceFile {
+            path: "Example/Handler.idl".to_owned(),
+            text: "interface Handler { undefined run(any data, optional object? target); };".to_owned(),
+        })
+        .unwrap()];
+        let model = Model::resolve(&modules).unwrap();
+        let MemberKind::Operation { arguments, .. } = &model.interfaces["Handler"].members[0].member.kind else {
+            panic!()
+        };
+        let source = branded_arguments(&model, arguments).unwrap().into_string();
+        assert!(source.contains("cx.argument_unchecked(idl_data)"));
+        assert!(source.contains("idl_target.map(|value|"));
+        assert!(source.contains("value.map(|value| unsafe { cx.object_argument_unchecked(value) })"));
     }
 
     #[test]
