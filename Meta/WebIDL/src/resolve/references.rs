@@ -141,7 +141,10 @@ impl Model<'_> {
         if let TypeKind::Union(members) = &resolved.kind
             && (members.iter().any(includes_a_nullable_type) || includes_a_dictionary_type(self, resolved))
         {
-            return Err((ty.span.start, "nullable union cannot include another nullable type or a dictionary".into()));
+            return Err((
+                ty.span.start,
+                "nullable union cannot include another nullable type or a dictionary".into(),
+            ));
         }
         Ok(())
     }
@@ -167,10 +170,15 @@ impl Model<'_> {
         if ty.nullable {
             self.check_nullable_type(ty, &resolved)?;
         }
-        if matches!(position, TypePosition::RegularAttribute | TypePosition::OtherAttributeOrConstant)
-            && matches!(&resolved.kind, TypeKind::Parameterized { name, .. } if name == "async_sequence")
+        if matches!(
+            position,
+            TypePosition::RegularAttribute | TypePosition::OtherAttributeOrConstant
+        ) && matches!(&resolved.kind, TypeKind::Parameterized { name, .. } if name == "async_sequence")
         {
-            return Err((ty.span.start, "async_sequence cannot be an attribute or constant type".into()));
+            return Err((
+                ty.span.start,
+                "async_sequence cannot be an attribute or constant type".into(),
+            ));
         }
         let parameters = match &ty.kind {
             TypeKind::Named(name) => {
@@ -263,7 +271,9 @@ impl Model<'_> {
                                         ..
                                     },
                                 ) => TypePosition::RegularAttribute,
-                                (_, MemberKind::Attribute { .. } | MemberKind::Constant { .. }) => TypePosition::OtherAttributeOrConstant,
+                                (_, MemberKind::Attribute { .. } | MemberKind::Constant { .. }) => {
+                                    TypePosition::OtherAttributeOrConstant
+                                }
                                 _ => TypePosition::Other,
                             };
                             member.kind.check_types(|ty| check(ty, position))?;
