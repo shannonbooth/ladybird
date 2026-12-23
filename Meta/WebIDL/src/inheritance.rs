@@ -38,12 +38,6 @@ fn implementation(interface: &Interface<'_>) -> Path {
 pub fn inheritance(model: &Model<'_>, interface: &Interface<'_>) -> Result<Inheritance, String> {
     let mut unforgeable_members = None;
     for ancestor in model.inheritance_stack(interface) {
-        if ancestor.name == "Event" {
-            return Err("event wrapper layout".into());
-        }
-        if ancestor.name == "Location" {
-            return Err("cross-origin receiver".into());
-        }
         if !ancestor.implemented_in_rust() && ancestor.name != "EventTarget" {
             return Err(format!("unsupported C++ parent {}", ancestor.name));
         }

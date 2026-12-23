@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+mod layout;
 mod properties;
 
 pub use properties::Exposure;
@@ -146,11 +147,13 @@ pub fn interface(interface: &Interface<'_>) -> Source {
         "#};
     }
 
-    let has_natives = interface.collections.has_receiver
+    let needs_context = interface.collections.has_receiver
         || interface
             .properties
             .iter()
             .any(|property| matches!(property, Property::Attribute { .. } | Property::Operation { .. }));
+    let has_natives =
+        needs_context || !interface.collections.iterable.is_empty() || !interface.collections.async_iterable.is_empty();
     let has_receiver = interface.collections.has_receiver
         || interface.properties.iter().any(|property| {
             matches!(
@@ -164,7 +167,7 @@ pub fn interface(interface: &Interface<'_>) -> Source {
         rust!("use libjs_rust::api::{ThrowCompletionOr, Value};")
     };
     let mut binding_imports = Source::default();
-    if has_natives {
+    if needs_context {
         binding_imports.append(&rust!("use crate::bindings::CallContext;"));
     }
     binding_imports.append(&rust!(
@@ -180,12 +183,27 @@ pub fn interface(interface: &Interface<'_>) -> Source {
     }
 
     let mut methods = Source::default();
+    if let Some(event) = &interface.layout.event {
+        methods.append(&layout::event_interface(event));
+        methods.line(0);
+    }
+    let direct_getters = layout::direct_getters(interface);
+    if !direct_getters.is_empty() {
+        methods.append(&direct_getters);
+        methods.line(0);
+    }
     if has_receiver {
         let (receiver, ty, get) = if interface.inheritance.descendants.is_empty() {
             (
                 Source::default(),
                 Type::new("Ref<Implementation>"),
                 Expr::new("interface::implementation_of(object)"),
+            )
+        } else if interface.layout.event.is_some() {
+            (
+                Source::default(),
+                Type::new("Ref<Implementation>"),
+                Expr::new("unsafe { crate::dom::event::event_of_wrapper(object) }"),
             )
         } else {
             (
@@ -198,6 +216,13 @@ pub fn interface(interface: &Interface<'_>) -> Source {
             methods.append(&receiver);
             methods.line(0);
         }
+        let check = if interface.layout.location {
+            rust!("interface::perform_a_security_check(vm, Value::from_object(object), identifier, check_type)?;")
+        } else if interface.layout.event.is_some() && !interface.inheritance.descendants.is_empty() {
+            rust!("// SAFETY: this_object checked that the wrapper is of this event interface or a descendant.")
+        } else {
+            Source::default()
+        };
         methods.append(&rust! {r#"
             fn this_implementation<'vm>(
                 vm: &'vm Vm,
@@ -211,6 +236,7 @@ pub fn interface(interface: &Interface<'_>) -> Source {
                     identifier,
                     check_type,
                 )?;
+                $check
                 Ok(($get, CallContext::new(vm, realm)))
             }
 
@@ -219,6 +245,18 @@ pub fn interface(interface: &Interface<'_>) -> Source {
     }
     if !natives.is_empty() {
         methods.append(natives);
+        methods.line(0);
+    }
+    let unforgeable = &interface.collections.unforgeable;
+    if !interface.layout.unforgeable.is_empty() || !unforgeable.is_empty() {
+        let Registrations { attributes, operations } = registrations(interface, Site::Unforgeable);
+        methods.append(&rust! {r#"
+            pub(crate) fn define_unforgeable_members(vm: &Vm, realm: Gc<Realm>, prototype: Gc<Object>) {
+                $attributes
+                $operations
+                $unforgeable
+            }
+        "#});
         methods.line(0);
     }
     let prototype = create_an_interface_prototype_object(interface, &parent, count);
@@ -452,6 +490,19 @@ fn create_an_interface_object(interface: &Interface<'_>, parent: &Expr, constant
                 (resolve, Source::default(), invoke)
             }
         };
+        let initialize_event = if interface.layout.event.is_some() {
+            rust! {r#"
+                let implementation: interface::Ref<Implementation> =
+                    interface::ConstructedObject::into_object(implementation, vm);
+                // https://dom.spec.whatwg.org/#dom-event-istrusted
+                // When an event is created the attribute must be initialized to false.
+                <Implementation as crate::dom::event::EventInterface>::event(&implementation)
+                    .core()
+                    .set_is_trusted(false);
+            "#}
+        } else {
+            Source::default()
+        };
         rust! {r#"
             // https://webidl.spec.whatwg.org/#create-an-interface-object
             fn construct(vm: &Vm, new_target: Gc<Object>) -> ThrowCompletionOr<Value> {
@@ -473,6 +524,7 @@ fn create_an_interface_object(interface: &Interface<'_>, parent: &Expr, constant
 
                 // 9. Perform the constructor steps of constructor with object as this and values as the argument values.
                 $invoke
+                $initialize_event
 
                 // 10. Let O be object, converted to a JavaScript value.
                 let object = interface::construct_wrapper::<Implementation>(vm, realm, prototype, implementation);
@@ -541,10 +593,11 @@ fn create_an_interface_object(interface: &Interface<'_>, parent: &Expr, constant
             // 6. Let F be CreateBuiltinFunction(steps, length, id, « [[Unforgeables]] », realm, constructorProto).
             // NB: The runtime supplies the function and the interface prototype object.
 
-            // FIXME: 7. Let unforgeables be OrdinaryObjectCreate(null).
-            // FIXME: 8. Define the unforgeable regular operations of I on unforgeables, given realm.
-            // FIXME: 9. Define the unforgeable regular attributes of I on unforgeables, given realm.
-            // FIXME: 10. Set F.[[Unforgeables]] to unforgeables.
+            // 7. Let unforgeables be OrdinaryObjectCreate(null).
+            // 8. Define the unforgeable regular operations of I on unforgeables, given realm.
+            // 9. Define the unforgeable regular attributes of I on unforgeables, given realm.
+            // 10. Set F.[[Unforgeables]] to unforgeables.
+            // NB: The runtime caches these functions in the realm and installs them on each new wrapper.
             // Note: this object is never exposed to user code. It exists only to ensure all instances of an interface
             //       with an unforgeable member use the same JavaScript function objects for attribute getters, attribute
             //       setters and operation functions.
