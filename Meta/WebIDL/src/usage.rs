@@ -9,7 +9,7 @@ mod interfaces;
 #[cfg(test)]
 mod tests;
 
-use indexmap::{IndexMap, IndexSet};
+use indexmap::{IndexMap, IndexSet, map::Entry};
 use serde_json::{Value, json};
 
 use crate::syntax::{DeclarationKind, InterfaceKind, Type, TypeKind};
@@ -167,15 +167,23 @@ impl DefinitionUsage {
                 match mapper.rust_type(&union, UseSite::Conversion)? {
                     RustType::Builtin(_) => return Ok(()),
                     RustType::Definition { .. } => {
-                        self.unions
-                            .entry(spelling(&union))
-                            .or_insert_with(|| UnionUse {
-                                distinguishes_overloads: false,
-                                ty: union,
-                                directions: ConversionDirections::default(),
-                            })
-                            .directions
-                            .merge(directions);
+                        // Outer attributes are applied by the caller. Member attributes belong to the shared converter.
+                        union.extended_attributes = Default::default();
+                        match self.unions.entry(spelling(&union)) {
+                            Entry::Vacant(entry) => {
+                                entry.insert(UnionUse {
+                                    distinguishes_overloads: false,
+                                    ty: union,
+                                    directions,
+                                });
+                            }
+                            Entry::Occupied(mut entry) => {
+                                if !crate::overloads::same_type(&entry.get().ty, &union) {
+                                    return Err(format!("conflicting member annotations for union {}", entry.key()));
+                                }
+                                entry.get_mut().directions.merge(directions);
+                            }
+                        }
                     }
                     RustType::Optional(_) => {}
                     _ => return Err(format!("unexpected representation for {}", spelling(ty))),
