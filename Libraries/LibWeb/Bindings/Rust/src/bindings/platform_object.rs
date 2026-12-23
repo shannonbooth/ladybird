@@ -1376,6 +1376,14 @@ unsafe extern "C" fn legacy_platform_object_own_property_keys(
     // SAFETY: The runtime passes the sink of the call.
     let append_to_keys = |key: Value| unsafe { append_to_sink_of_hook(keys, key) };
 
+    #[cfg(debug_assertions)]
+    let mut seen = std::collections::HashSet::new();
+    #[cfg(debug_assertions)]
+    let mut append_to_keys = |key| {
+        debug_assert!(seen.insert(PropertyKey::from_value(vm, key).must()));
+        append_to_keys(key);
+    };
+
     // 2. If O supports indexed properties, then for each index of O’s supported property indices, in ascending
     //    numerical order, append ! ToString(index) to keys.
     if info.supports_indexed_properties {
@@ -1396,6 +1404,10 @@ unsafe extern "C" fn legacy_platform_object_own_property_keys(
         let mut thrown = None;
         for_each_supported_property_name(info, wrapper, |named_property| {
             let property_key = PropertyKey::from(named_property.clone());
+            // AD-HOC: LegacyPlatformObjectGetOwnProperty skips all array indices when considering named properties.
+            if info.supports_indexed_properties && property_key.is_number() {
+                return true;
+            }
             match is_named_property_exposed_on_object(vm, info, wrapper, &property_key, NameIsSupported::Yes) {
                 Ok(true) => append_to_keys(Value::from_string(PrimitiveString::create_from_fly_string(
                     vm,
@@ -1418,8 +1430,7 @@ unsafe extern "C" fn legacy_platform_object_own_property_keys(
     //    append P to keys.
     // 5. For each P of O’s own property keys that is a Symbol, in ascending chronological order of property creation,
     //    append P to keys.
-    // NB: OrdinaryOwnPropertyKeys lists every String key before any Symbol key, but puts array indices first, in
-    //     ascending numeric order, rather than in order of creation.
+    // NB: OrdinaryOwnPropertyKeys lists array indices first, then other strings, then symbols.
     let own_keys = match wrapper.ordinary_own_property_keys(vm) {
         Ok(own_keys) => own_keys,
         Err(throw) => return completion_into_abi::<()>(Err(throw)),
@@ -1428,7 +1439,8 @@ unsafe extern "C" fn legacy_platform_object_own_property_keys(
         append_to_keys(own_keys.get(index).expect("the index is in bounds"));
     }
 
-    // FIXME: 6. Assert: keys has no duplicate items.
+    // 6. Assert: keys has no duplicate items.
+    // NB: Check each key as it is appended to the write-only sink.
 
     // 7. Return keys.
     completion_into_abi(Ok(()))
