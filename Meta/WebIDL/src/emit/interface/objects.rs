@@ -704,14 +704,7 @@ fn create_an_interface_object(
                 Ok(o)
             }
 
-            pub(crate) unsafe extern "C" fn interface_object_construct_steps(
-                _constructor: *mut core::ffi::c_void,
-                new_target: *mut core::ffi::c_void,
-            ) -> libjs_rust::api::RawNativeFunctionResult {
-                // SAFETY: The runtime passes the new target of the construction.
-                let (vm, new_target) = unsafe { interface::construct_arguments(new_target) };
-                libjs_rust::api::RawNativeFunctionResult::from_completion(construct(vm, new_target))
-            }
+            crate::bindings::world_boundary::web_constructor!(construct);
         "#}
     } else {
         Source::default()
@@ -849,7 +842,7 @@ mod tests {
         assert!(module.contains("pub(crate) const INTERFACE_NAME: u16 = 1;"));
         assert!(module.contains("&super::wrapper_classes::EXAMPLE"));
         assert!(module.contains("interface::set_interface_prototype_object_prototype(vm, realm, prototype, None);"));
-        assert!(!module.contains("interface_object_construct_steps"));
+        assert!(!module.contains("web_constructor!"));
         assert!(!module.contains("this_implementation"));
         assert!(!module.contains("web_native!("));
     }
@@ -879,7 +872,7 @@ mod tests {
         assert!(module.contains("web_native!(value_getter), None"));
         assert!(module.contains("web_native!(run_function), 1"));
         assert!(module.rfind("define_attribute").unwrap() < module.find("define_operation").unwrap());
-        assert!(module.contains("fn interface_object_construct_steps("));
+        assert!(module.contains("web_constructor!(construct);"));
         assert!(module.contains("Implementation::construct(cx)"));
     }
 
