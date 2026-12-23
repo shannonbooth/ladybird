@@ -156,19 +156,22 @@ impl From<UsvString> for Utf16String {
 
 /// https://webidl.spec.whatwg.org/#idl-ByteString
 #[derive(Clone, Eq, PartialEq, Trace)]
-pub(crate) struct ByteString(Vec<u8>);
+pub(crate) struct ByteString(Utf16String);
 
 impl ByteString {
-    pub(crate) fn from_bytes(bytes: Vec<u8>) -> Self {
-        Self(bytes)
+    pub(crate) fn from_bytes(bytes: impl AsRef<[u8]>) -> Self {
+        Self(Utf16String::from_latin1(bytes.as_ref()))
     }
 
     pub(crate) fn as_bytes(&self) -> &[u8] {
-        &self.0
+        match self.0.as_units() {
+            Utf16StringUnits::Ascii(bytes) | Utf16StringUnits::Latin1(bytes) => bytes,
+            Utf16StringUnits::Utf16(_) => unreachable!("a ByteString has one byte per code unit"),
+        }
     }
 
     pub(crate) fn into_bytes(self) -> Vec<u8> {
-        self.0
+        self.as_bytes().to_vec()
     }
 }
 
@@ -196,14 +199,13 @@ pub(crate) fn to_usv_string(vm: &Vm, value: Value) -> ThrowCompletionOr<UsvStrin
     Ok(UsvString(to_well_formed(&string)))
 }
 
-/// https://webidl.spec.whatwg.org/#es-ByteString
+// https://webidl.spec.whatwg.org/#es-ByteString
 pub(crate) fn to_byte_string(vm: &Vm, value: Value) -> ThrowCompletionOr<ByteString> {
     // 1. Let x be ? ToString(V).
     let x = value.to_utf16_string(vm)?;
 
-    let code_units = match x.as_units() {
-        Utf16StringUnits::Ascii(bytes) | Utf16StringUnits::Latin1(bytes) => return Ok(ByteString(bytes.to_vec())),
-        Utf16StringUnits::Utf16(code_units) => code_units,
+    let Utf16StringUnits::Utf16(code_units) = x.as_units() else {
+        return Ok(ByteString(x));
     };
 
     // 2. If the value of any element of x is greater than 255, then throw a TypeError.
@@ -216,9 +218,7 @@ pub(crate) fn to_byte_string(vm: &Vm, value: Value) -> ThrowCompletionOr<ByteStr
 
     // 3. Return an IDL ByteString value whose length is the length of x, and where the value of each element is the
     //    value of the corresponding element of x.
-    Ok(ByteString(
-        code_units.iter().map(|code_unit| *code_unit as u8).collect(),
-    ))
+    Ok(ByteString(Utf16String::from_utf16(code_units)))
 }
 
 pub(crate) trait Enumeration: Sized {
@@ -1545,11 +1545,7 @@ impl ToJs for ByteString {
 
 impl From<ByteString> for Utf16String {
     fn from(string: ByteString) -> Self {
-        if string.0.is_ascii() {
-            Self::from_ascii(&string.0)
-        } else {
-            Self::from_utf16(&string.0.iter().map(|byte| u16::from(*byte)).collect::<Vec<_>>())
-        }
+        string.0
     }
 }
 

@@ -1,0 +1,30 @@
+<!doctype html>
+<script src="../include.js"></script>
+<script>
+    test(() => {
+        const headers = new Headers();
+        let calls = 0;
+        const name = {
+            toString() {
+                ++calls;
+                return "X-Example";
+            },
+        };
+        headers.set(name, "\x80\xff");
+        println(headers.has("x-example"));
+        println(headers.get(name) === "\x80\xff");
+        println(calls);
+
+        for (const value of ["\u0100", "a\ud800", "a\u{1f600}"]) {
+            try {
+                headers.set("X-Example", value);
+            } catch (error) {
+                println(error.name);
+            }
+        }
+        println(headers.get("x-example") === "\x80\xff");
+
+        const bytes = Array.from({ length: 256 }, (_, i) => String.fromCharCode(i)).join("");
+        println(atob(btoa(bytes)) === bytes);
+    });
+</script>
