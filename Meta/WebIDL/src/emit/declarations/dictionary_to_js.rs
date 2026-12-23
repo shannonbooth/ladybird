@@ -10,6 +10,7 @@ use crate::names::{definition_path, local_name, rust_identifier};
 use crate::syntax::TypeKind;
 use crate::types::TypeMapper;
 
+// https://webidl.spec.whatwg.org/#dictionary-to-js
 pub fn dictionary_to_js(mapper: &TypeMapper<'_, '_>, name: &str, from_js: bool) -> Result<Source, String> {
     let model = mapper.model;
     let mut dictionary = model
@@ -24,6 +25,14 @@ pub fn dictionary_to_js(mapper: &TypeMapper<'_, '_>, name: &str, from_js: bool) 
         (false, _) => path,
     });
 
+    let mut body = rust! {r#"
+        // 1. Let O be OrdinaryObjectCreate(%Object.prototype%).
+        let o = crate::bindings::interface::create_dictionary_object(cx);
+
+        // 2. Let dictionaries be a list consisting of D and all of D’s inherited dictionaries, in order from least to most derived.
+        // 3. For each dictionary dictionary in dictionaries, in order:
+        // 1. For each dictionary member member declared on dictionary, in lexicographical order:
+    "#};
     let mut dictionaries = vec![dictionary];
     while let Some(parent) = dictionary.parent {
         dictionary = &model.dictionaries[parent];
@@ -31,7 +40,6 @@ pub fn dictionary_to_js(mapper: &TypeMapper<'_, '_>, name: &str, from_js: bool) 
     }
 
     let mut preparation = Source::default();
-    let mut members = Source::default();
     for (depth, dictionary) in dictionaries.iter().enumerate().rev() {
         let prefix = "self".to_owned() + &".parent".repeat(depth);
         for (origin, member) in &dictionary.members {
@@ -69,6 +77,12 @@ pub fn dictionary_to_js(mapper: &TypeMapper<'_, '_>, name: &str, from_js: bool) 
                 let location = origin.source.location(member.span.start);
                 format!("{location}: {name}.{}: {error}", member.name)
             })?;
+            body.append(&rust! {r#"
+                // 1. Let key be the identifier of member.
+                let key = const { &PropertyKey::from_constant_string($key) };
+                // 2. If V[key] exists, then:
+                // 1. Let idlValue be V[key].
+            "#});
             let set = rust! {r#"
                 // 2. Let value be the result of converting idlValue to a JavaScript value.
                 let value = {
@@ -77,27 +91,19 @@ pub fn dictionary_to_js(mapper: &TypeMapper<'_, '_>, name: &str, from_js: bool) 
                 // 3. Perform ! CreateDataPropertyOrThrow(O, key, value).
                 crate::bindings::interface::set_dictionary_member(cx, o, key, value)?;
             "#};
-            let store = if always_present {
-                rust! {r#"
-                    // Note: Recall that if member has a default value, then key will always exist in V.
-                    // 1. Let idlValue be V[key].
+            if always_present {
+                body.append(&rust! {r#"
                     let idl_value = $value;
                     $set
-                "#}
+                    // Note: Recall that if member has a default value, then key will always exist in V.
+                "#});
             } else {
-                rust! {r#"
-                    // 1. Let idlValue be V[key].
+                body.append(&rust! {r#"
                     if let Some(idl_value) = $value {
                         $set
                     }
-                "#}
-            };
-            members.append(&rust! {r#"
-                // 1. Let key be the identifier of member.
-                let key = const { &PropertyKey::from_constant_string($key) };
-                // 2. If V[key] exists, then:
-                $store
-            "#});
+                "#});
+            }
         }
     }
 
@@ -106,13 +112,7 @@ pub fn dictionary_to_js(mapper: &TypeMapper<'_, '_>, name: &str, from_js: bool) 
             // https://webidl.spec.whatwg.org/#dictionary-to-js
             fn to_js(self, cx: &BrandedCallContext<'_>) -> ThrowCompletionOr<Value> {
                 $preparation
-                // 1. Let O be OrdinaryObjectCreate(%Object.prototype%).
-                let o = crate::bindings::interface::create_dictionary_object(cx);
-
-                // 2. Let dictionaries be a list consisting of D and all of D’s inherited dictionaries, in order from least to most derived.
-                // 3. For each dictionary dictionary in dictionaries, in order:
-                // 1. For each dictionary member member declared on dictionary, in lexicographical order:
-                $members
+                $body
 
                 // 4. Return O.
                 Ok(Value::from_object(o))
