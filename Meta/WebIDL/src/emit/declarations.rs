@@ -449,7 +449,7 @@ mod tests {
             r#"enum Mode { "first", "second" };
                dictionary Options { sequence<Mode> modes; };
                dictionary Active { Mode mode; };
-               [ImplementedIn=Rust] interface Source { undefined run(Active input); };"#,
+               [ImplementedIn=Rust] interface Source { undefined run(optional Active input = {}); };"#,
         )
         .unwrap();
         assert!(
@@ -499,7 +499,7 @@ mod tests {
             path: "Example/Fixture.idl".to_owned(),
             text: r#"dictionary Used { boolean active; };
                      dictionary Unused { Used input; };
-                     [ImplementedIn=Rust] interface Fixture { undefined run(Used input); };"#
+                     [ImplementedIn=Rust] interface Fixture { undefined run(optional Used input = {}); };"#
                 .to_owned(),
         })
         .unwrap()];
