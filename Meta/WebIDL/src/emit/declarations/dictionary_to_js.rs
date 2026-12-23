@@ -111,7 +111,8 @@ pub fn dictionary_to_js(mapper: &TypeMapper<'_, '_>, name: &str, from_js: bool) 
                     $conversion
                 }?;
                 //             3. Perform ! CreateDataPropertyOrThrow(O, key, value).
-                crate::bindings::interface::set_dictionary_member(cx, o, key, value)?;
+                // NB: O is a fresh ordinary object with no own properties for these keys.
+                o.define_direct_property(cx.vm(), key, value, libjs_rust::api::DEFAULT_ATTRIBUTES);
             "#};
             if always_present {
                 body.append(&rust! {r#"
@@ -198,5 +199,11 @@ mod tests {
         let a = source.find("if let Some(idl_value) = self.a").unwrap();
         assert!(z < a);
         assert!(source[a..].contains("idl_value.to_js(cx)"));
+        assert_eq!(
+            source
+                .matches("o.define_direct_property(cx.vm(), key, value, libjs_rust::api::DEFAULT_ATTRIBUTES)")
+                .count(),
+            2
+        );
     }
 }
