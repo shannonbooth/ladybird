@@ -10,6 +10,7 @@ pub mod declarations;
 pub mod interface;
 pub mod member;
 pub mod overload;
+pub mod registry;
 mod source;
 
 pub use source::{Arguments, Expr, Ident, Literal, Path, Source, Type};
