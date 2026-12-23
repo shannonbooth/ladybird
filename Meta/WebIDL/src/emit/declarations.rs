@@ -31,10 +31,10 @@ pub use union_from_js::union_from_js;
 pub use union_to_js::union_to_js;
 
 use super::{Ident, Path, Source, Type, rust};
-use crate::names::{definition_path, enumeration_variant, rust_identifier};
+use crate::names::{definition_path, enumeration_variant, module_path, rust_identifier};
 use crate::resolve::Model;
 use crate::syntax::DeclarationKind;
-use crate::types::TypeMapper;
+use crate::types::{RustType, TypeMapper};
 use crate::usage::DefinitionUsage;
 use indexmap::{IndexMap, IndexSet};
 
@@ -171,6 +171,26 @@ fn enumeration(path: &Path, name: &str, values: &[String]) -> Result<NativeDefin
     Ok(NativeDefinition { source, check })
 }
 
+fn use_local_definitions(ty: &mut RustType, module: &str) {
+    match ty {
+        RustType::Definition { path, .. } => {
+            if let Some((owner, name)) = path.rsplit_once("::")
+                && owner == module
+            {
+                *path = name.to_owned();
+            }
+        }
+        RustType::Optional(inner)
+        | RustType::Sequence { element: inner, .. }
+        | RustType::TypedCallback { result: inner, .. } => use_local_definitions(inner, module),
+        RustType::Pair(key, value) => {
+            use_local_definitions(key, module);
+            use_local_definitions(value, module);
+        }
+        _ => {}
+    }
+}
+
 fn dictionary(
     mapper: &TypeMapper<'_, '_>,
     usage: &DefinitionUsage,
@@ -180,15 +200,23 @@ fn dictionary(
     let model = mapper.model;
     let input = |name: &str| usage.dictionaries.get(name).is_none_or(|directions| directions.from_js);
     let dictionary = &model.dictionaries[name];
+    // Unused dictionaries can reference other previews with no handwritten counterpart.
+    let local_module =
+        (!usage.dictionaries.contains_key(name)).then(|| module_path(&model.definitions[name].source.path));
+    let field_type = |mut ty: RustType| {
+        if let Some(module) = &local_module {
+            use_local_definitions(&mut ty, module);
+        }
+        Type::new(ty.declaration_type())
+    };
     let mut fields = Source::default();
     let mut bindings = Source::default();
     let mut seen = IndexSet::new();
     if let Some(parent) = dictionary.parent {
-        let mut path = definition_path(parent, &model.definitions[parent].source.path);
-        if input(parent) && mapper.dictionary_borrows_vm(parent) {
-            path.push_str("<'vm>");
-        }
-        let ty = Type::new(path);
+        let ty = field_type(RustType::Definition {
+            path: definition_path(parent, &model.definitions[parent].source.path),
+            borrows_vm: input(parent) && mapper.dictionary_borrows_vm(parent),
+        });
         fields.append(&rust!("pub(crate) parent: $ty,"));
         bindings.append(&rust!("parent,"));
         seen.insert("parent".to_owned());
@@ -206,7 +234,7 @@ fn dictionary(
             native = native.optional();
         }
         let name = Ident::new(identifier);
-        let ty = Type::new(native.declaration_type());
+        let ty = field_type(native);
         fields.append(&rust!("pub(crate) $name: $ty,"));
         bindings.append(&rust!("$name,"));
     }
@@ -329,10 +357,31 @@ mod tests {
         assert_eq!(
             output["crate::example::fixture::Child"].as_str(),
             r#"pub(crate) struct Child<'vm> {
-    pub(crate) parent: crate::example::fixture::Parent<'vm>,
+    pub(crate) parent: Parent<'vm>,
     pub(crate) r#type: Option<i32>,
 }
 "#
+        );
+    }
+
+    #[test]
+    fn unused_dictionaries_resolve_other_previews_in_their_module() {
+        let output = emit(
+            r#"enum Mode { "first", "second" };
+               dictionary Options { sequence<Mode> modes; };
+               dictionary Active { Mode mode; };
+               [ImplementedIn=Rust] interface Source { undefined run(Active input); };"#,
+        )
+        .unwrap();
+        assert!(
+            output["crate::example::fixture::Options"]
+                .as_str()
+                .contains("modes: Option<Vec<Mode>>")
+        );
+        assert!(
+            output["crate::example::fixture::Active"]
+                .as_str()
+                .contains("mode: Option<crate::example::fixture::Mode>")
         );
     }
 
