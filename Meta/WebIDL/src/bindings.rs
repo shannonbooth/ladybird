@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+mod overload;
+
 use indexmap::IndexSet;
 
 use crate::emit::argument::{argument, setter_value};
@@ -242,6 +244,9 @@ impl<'m, 'a> Bindings<'m, 'a> {
         functions: &mut IndexSet<String>,
     ) -> Result<(), String> {
         let attributes = &usage.extended_attributes;
+        if self.overloaded_member(receiver, usage, output, imports, functions)? {
+            return Ok(());
+        }
         let mut add_native = |function: &Ident, source: Source| -> Result<(), String> {
             if !functions.insert(function.to_string()) {
                 return Err(format!("overloaded or duplicate function {function}"));

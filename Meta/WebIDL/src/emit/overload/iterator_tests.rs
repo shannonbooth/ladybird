@@ -38,7 +38,7 @@ fn fixture_matches_the_generator() {
     ];
     let output = overload_resolution_algorithm(&model, &TypeMapper::new(&model), &f, "f", &calls).unwrap();
     assert_eq!(
-        output.as_str(),
+        output.body.as_str(),
         include_str!("../../../tests/fixtures/overload_iterator.rs.in")
     );
 }
