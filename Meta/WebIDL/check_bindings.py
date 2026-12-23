@@ -71,7 +71,6 @@ def check_manifest(
 
 SHARED_SECTIONS = {
     "serializable_dispatch",
-    "reflected_attributes",
     "wrapper_classes",
     "interface_objects",
     "definitions",

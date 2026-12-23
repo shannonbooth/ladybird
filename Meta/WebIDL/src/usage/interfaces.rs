@@ -21,7 +21,7 @@ impl DefinitionUsage {
             let arguments = match &usage.member.kind {
                 MemberKind::Attribute { ty, readonly, .. } => {
                     let ty = model.resolve_type(ty);
-                    if !attributes.contains("Reflect") && !ty.is_event_handler() {
+                    if !ty.is_event_handler() {
                         self.name_type(
                             mapper,
                             &ty,

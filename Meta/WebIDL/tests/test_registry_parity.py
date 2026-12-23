@@ -21,7 +21,6 @@ from baseline import load_context
 from Generators.generate_libweb_bindings import write_rust_bindings
 from Generators.libweb_bindings import rust_bindings
 from Generators.libweb_bindings import rust_interface_objects
-from Generators.libweb_bindings import rust_reflection
 from Generators.libweb_bindings import rust_structured_serialize
 from Generators.libweb_bindings.context import GenerationContext
 from Generators.libweb_bindings.intrinsics import collect_interface_sets
@@ -35,10 +34,6 @@ def compact(source: str) -> str:
     """Ignore comments, whitespace and trailing commas outside strings in generated tables."""
     tokens = re.findall(r'"[^"]*"|//[^\n]*|\S', source)
     return re.sub(r",(?=[)}\]])", "", "".join(token for token in tokens if not token.startswith("//")))
-
-
-def statics_for_enumerations(source: str) -> list[str]:
-    return re.findall(r"const[A-Z_0-9]+:ReflectedEnumeration=[^;]*;", source)
 
 
 def statics(source: str) -> dict[str, str]:
@@ -101,15 +96,6 @@ class RegistryParityTests(unittest.TestCase):
         self.assertNotIn("WorkerLocation", worklet)
         self.assertNotIn("Blob", worklet)
         self.assertTrue({"Event", "WorkletGlobalScope", "MessagePort", "AudioWorkletProcessor"} <= worklet)
-
-    def test_reflected_attributes_keep_external_indices_and_options(self) -> None:
-        reference = StringIO()
-        rust_reflection.write_rust_reflected_attributes(reference, self.context)
-        expected = compact(reference.getvalue())
-        actual = compact(self.registry["reflected_attributes"])
-        self.assertEqual(statics_for_enumerations(expected), statics_for_enumerations(actual))
-        marker = "reflected_attributes!{"
-        self.assertEqual(expected.split(marker)[1], actual.split(marker)[1])
 
     def test_intrinsics_and_global_tables(self) -> None:
         reference = StringIO()

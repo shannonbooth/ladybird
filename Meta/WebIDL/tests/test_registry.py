@@ -32,7 +32,6 @@ class RegistryTests(unittest.TestCase):
             "wrapper_classes",
             "serializable_dispatch",
             "definitions",
-            "reflected_attributes",
         )
         registry = {name: f"// replacement {name}\n" for name in keys}
         registry["usage"] = "{}"
@@ -49,6 +48,7 @@ class RegistryTests(unittest.TestCase):
         for name in keys:
             self.assertEqual(source.count(registry[name]), 1, name)
         self.assertIn("mod deferred_definitions {", source)
+        self.assertIn("mod reflected_attributes {", source)
         self.assertIn("static CPP_WRAPPER_CLASSES:", source)
         self.assertIn("static EVENT_TARGET_METADATA:", source)
         self.assertNotIn("static TEXT_ENCODER_METADATA:", source)

@@ -65,9 +65,6 @@ pub enum Property<'a> {
         name: &'a str,
         value: i128,
     },
-    Reflected {
-        number: usize,
-    },
     Attribute {
         is_static: bool,
         exposure: Exposure,
