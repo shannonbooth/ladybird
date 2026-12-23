@@ -27,6 +27,8 @@ pub enum Getter {
 }
 
 pub enum Setter {
+    Replaceable,
+    LegacyLenientSetter,
     PutForwards(String),
     Method {
         method: Path,
@@ -303,10 +305,15 @@ pub fn attribute_setter(target: Target<'_>, setter: &Ident, implementation: Sett
     //    extended attribute, return undefined; there is no attribute setter function.
     // 3. Assert: attribute’s type is not a promise type.
     // 4. Let steps be the following series of steps:
+    let value = Ident::new(if matches!(implementation, Setter::LegacyLenientSetter) {
+        "_v"
+    } else {
+        "v"
+    });
     let mut body = rust! {r#"
         // 1. Let V be undefined.
         // 2. If any arguments were passed, then set V to the value of the first argument passed.
-        let v = vm.argument(0);
+        let $value = vm.argument(0);
 
         // 3. Let id be attribute’s identifier.
         // 4. Let idlObject be null.
@@ -319,16 +326,8 @@ pub fn attribute_setter(target: Target<'_>, setter: &Ident, implementation: Sett
         //     3. Let validThis be true if jsValue implements target, or false otherwise.
         //     4. If validThis is false and attribute was not specified with the [LegacyLenientThis] extended
         //        attribute, then throw a TypeError.
-        // FIXME:     5. If attribute is declared with the [Replaceable] extended attribute, then:
-        // FIXME:         1. Perform ? CreateDataPropertyOrThrow(jsValue, id, V).
-        // FIXME:         2. Return undefined.
-        // FIXME:     6. If validThis is false, then return undefined.
-        // FIXME:     7. If attribute is declared with a [LegacyLenientSetter] extended attribute, then return
-        //               undefined.
     "#};
-    //     8. If attribute is declared with a [PutForwards] extended attribute, then:
-    if let Setter::PutForwards(forward_id) = &implementation {
-        let forward_id = Literal(forward_id);
+    if matches!(implementation, Setter::Replaceable | Setter::PutForwards(_)) {
         body.append(&rust! {r#"
             let (js_value, _) = this_object(
                 vm,
@@ -337,6 +336,28 @@ pub fn attribute_setter(target: Target<'_>, setter: &Ident, implementation: Sett
                 $id,
                 SecurityCheckType::Setter,
             )?;
+        "#});
+    }
+    if matches!(implementation, Setter::Replaceable) {
+        body.append(&rust! {r#"
+            //     5. If attribute is declared with the [Replaceable] extended attribute, then:
+            //         1. Perform ? CreateDataPropertyOrThrow(jsValue, id, V).
+            js_value.create_data_property_or_throw(vm, const { &libjs_rust::api::PropertyKey::from_constant_string($id) }, v)?;
+            //         2. Return undefined.
+            Ok(Value::UNDEFINED)
+        "#});
+    // FIXME:     6. If validThis is false, then return undefined.
+    } else if matches!(implementation, Setter::LegacyLenientSetter) {
+        body.append(&rust! {r#"
+            this_implementation(vm, $id, SecurityCheckType::Setter)?;
+            //     7. If attribute is declared with a [LegacyLenientSetter] extended attribute, then return
+            //        undefined.
+            Ok(Value::UNDEFINED)
+        "#});
+    //     8. If attribute is declared with a [PutForwards] extended attribute, then:
+    } else if let Setter::PutForwards(forward_id) = &implementation {
+        let forward_id = Literal(forward_id);
+        body.append(&rust! {r#"
 
             // 1. Let Q be ? Get(jsValue, id).
             let q = js_value.get(vm, const { &libjs_rust::api::PropertyKey::from_constant_string($id) })?;
@@ -357,7 +378,7 @@ pub fn attribute_setter(target: Target<'_>, setter: &Ident, implementation: Sett
         "#});
     } else {
         let (context, conversion, call) = match implementation {
-            Setter::PutForwards(_) => unreachable!(),
+            Setter::Replaceable | Setter::LegacyLenientSetter | Setter::PutForwards(_) => unreachable!(),
             Setter::Method {
                 method,
                 conversion,
