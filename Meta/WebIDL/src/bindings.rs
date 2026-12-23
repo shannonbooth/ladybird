@@ -308,7 +308,10 @@ impl<'m, 'a> Bindings<'m, 'a> {
             MemberKind::Attribute {
                 name, is_static: false, ..
             } if attributes.contains("FIXME") => {
-                check_attributes(attributes, &["FIXME"])?;
+                check_attributes(
+                    attributes,
+                    &["FIXME", "SameObject", "NewObject", "Exposed", "SecureContext"],
+                )?;
                 output.properties.push(Property::UnimplementedAttribute { name });
             }
             MemberKind::Operation {
@@ -316,7 +319,7 @@ impl<'m, 'a> Bindings<'m, 'a> {
                 is_static: false,
                 ..
             } if attributes.contains("FIXME") => {
-                check_attributes(attributes, &["FIXME"])?;
+                check_attributes(attributes, &["FIXME", "NewObject", "Exposed", "SecureContext"])?;
                 output.properties.push(Property::UnimplementedOperation { name });
             }
             MemberKind::Constructor { arguments } => {
