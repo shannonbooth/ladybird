@@ -5,9 +5,11 @@
  */
 
 mod defaults;
+mod enumerations;
 mod to_js;
 
 pub use defaults::empty_dictionary;
+pub use enumerations::enumeration_conversions;
 pub use to_js::to_js;
 
 use super::{Ident, Source, Type, rust};
