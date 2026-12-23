@@ -8,6 +8,7 @@ pub mod emit;
 pub mod input;
 pub mod inventory;
 pub mod names;
+pub mod overloads;
 pub mod parser;
 pub mod resolve;
 pub mod syntax;
