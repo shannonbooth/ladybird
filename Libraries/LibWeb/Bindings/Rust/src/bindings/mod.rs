@@ -14,6 +14,8 @@
 //! Values and cells live in locals while a binding runs, which the collector scans; a binding that gathers values in
 //! a container keeps them in a MarkedVec.
 
+#[cfg(web_idl_bindings)]
+pub(crate) mod anonymous_unions;
 #[allow(
     clippy::unnecessary_wraps,
     reason = "the asynchronous iterator steps are built-in functions, which can throw"
