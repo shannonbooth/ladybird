@@ -199,11 +199,14 @@ pub(super) fn exposure_tables(model: &Model<'_>) -> Result<Source, String> {
         let length = global.count;
         let entries = global.entries;
         tables.append(&rust! {r#"
-            static $table: [ExposedInterface; $length] = [
+            pub(crate) static $table: [ExposedInterface; $length] = [
                 $entries
             ];
         "#});
         tables.newline();
+        if global.interface == "Window" {
+            continue;
+        }
         let module = Ident::new(module_name(global.interface));
         if model.interfaces[global.interface].implemented_in_rust() {
             initialize.append(&rust!(
@@ -214,7 +217,6 @@ pub(super) fn exposure_tables(model: &Model<'_>) -> Result<Source, String> {
             initialize.append(&rust!("$id => $initializer(vm, realm, global),"));
         }
     }
-    let window = interface_id(model, "Window")?;
     let css_style_sheet = interface_id(model, "CSSStyleSheet")?;
     Ok(rust! {r#"
         pub(crate) static INTERFACE_EXPOSURES: [InterfaceExposure; $count] = [
@@ -222,13 +224,12 @@ pub(super) fn exposure_tables(model: &Model<'_>) -> Result<Source, String> {
         ];
 
         $tables
-        pub(crate) const WINDOW_INTERFACE_NAME: u16 = $window;
         pub(crate) const CSS_STYLE_SHEET_INTERFACE_NAME: u16 = $css_style_sheet;
 
         pub(crate) fn initialize_global_object(vm: &Vm, realm: Gc<Realm>, global: Gc<Object>, interface_name: u16) {
             match interface_name {
                 $initialize
-                _ => unreachable!("the interface is that of a global"),
+                _ => unreachable!("the interface is that of a global other than a window"),
             }
         }
     "#})
