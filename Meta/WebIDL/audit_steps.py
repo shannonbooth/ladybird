@@ -156,7 +156,7 @@ def extract_steps(html: str, anchor: str) -> list[str]:
     return list(numbered_steps(algorithm.steps))
 
 
-def comment_blocks(source: str, anchor: str) -> Iterator[tuple[int, list[str]]]:
+def comment_blocks(source: str, anchor: str) -> Iterator[tuple[int, list[str], str]]:
     link = re.compile(r"(\s*)// https?://[^\s#]+#" + re.escape(anchor))
     lines = source.splitlines()
     end_of_function = 0
@@ -170,45 +170,110 @@ def comment_blocks(source: str, anchor: str) -> Iterator[tuple[int, list[str]]]:
             continue
         indent = match[1]
         comments = []
+        code = []
         for index, line in enumerate(lines[line_number:], start=line_number + 1):
             if line == indent + "}" or line.startswith(indent + "// https://"):
                 end_of_function = index - 1
                 break
             comment = line.lstrip()
             if not comment.startswith("//"):
+                code.append(comment)
                 continue
             text = comment[2:].strip().removeprefix("FIXME: ").lstrip()
             if re.match(r"(?:(?:[0-9]+|[a-zA-Z])\.|Note:|And then,|method is not undefined,)\s", text):
                 comments.append(text)
             elif comments and comment.startswith("//  "):
                 comments[-1] += " " + text
-        yield line_number, [normalize(comment) for comment in comments]
+        yield line_number, [normalize(comment) for comment in comments], " ".join(code)
 
 
-def collapse_overload_calls(expected: list[str], comments: list[str]) -> list[str]:
-    # Each overload arm runs steps 6 through 9 of the operation, including the substeps of step 7.
-    start = next((i for i, step in enumerate(expected) if step.startswith("6. ")), None)
-    end = next((i for i, step in enumerate(expected) if step.startswith("9. ")), None)
-    if start is None or end is None or start >= end or expected[start] not in comments:
-        return comments
-    # Ordinary operation arms skip the branch for default method steps.
-    otherwise = next((i for i in range(start, end) if expected[i].startswith("8. ")), None)
-    first = comments.index(expected[start])
-    if otherwise is not None and first + 1 < len(comments) and comments[first + 1] == expected[otherwise]:
-        return collapse_repetitions([expected[start], *expected[otherwise : end + 1]], comments)
-    return collapse_repetitions(expected[start : end + 1], comments)
+def step_sections(steps: list[str]) -> dict[str, list[str]]:
+    """Index the rendered list by step number, including each step's nested list."""
+    sections: dict[str, list[str]] = {}
+    path: list[str] = []
+    for line in steps:
+        depth = (len(line) - len(line.lstrip())) // 4
+        text = normalize(line)
+        number = re.match(r"(\d+|[a-zA-Z])\. ", text)
+        if number:
+            path[depth:] = [number[1]]
+        elif text.startswith("And then,"):
+            # The exception continuation starts a second list numbered from one.
+            path = ["exception"]
+        for level in range(1, len(path) + 1):
+            sections.setdefault(".".join(path[:level]), []).append(text)
+    return sections
 
 
-def collapse_repetitions(call: list[str], comments: list[str]) -> list[str]:
-    if not call or call[0] not in comments:
-        return comments
-    first = comments.index(call[0])
-    after = first
-    while comments[after : after + len(call)] == call:
-        after += len(call)
-    if after == first:
-        return comments
-    return comments[:first] + call + comments[after:]
+def specialized_steps(anchor: str, steps: list[str], code: str) -> list[str]:
+    """Select the steps of the emitted function from the code, independently of its comments."""
+    sections = step_sections(steps)
+
+    def span(parent: str, first: int, last: int) -> list[str]:
+        prefix = parent + "." if parent else ""
+        return [text for number in range(first, last + 1) for text in sections[prefix + str(number)]]
+
+    if anchor == "create-an-interface-object":
+        if "fn initialize_constructor(" in code:
+            return span("", 6, 16)
+        # Each constructor arm creates and initializes its own object.
+        count = max(1, code.count("prototype_from_new_target("))
+        return span("1", 1, 7) + span("1", 8, 9) * count + span("1", 10, 13)
+
+    if anchor in ("dfn-create-operation-function", "dfn-attribute-getter"):
+        operation = anchor == "dfn-create-operation-function"
+        body = "2.1" if operation else "1.1"
+        receiver = body + ".2"
+        result = [sections[body][0], sections[body + ".1"][0], sections[receiver][0]]
+        if "this_implementation(" in code:
+            if operation:
+                result += span(receiver, 1, 4)
+            else:
+                result += span(receiver, 1, 2)
+                result.append(sections[receiver + ".3"][0])
+                lenient = "perform_a_security_check(" in code
+                result += sections[receiver + (".3.1" if lenient else ".3.2")]
+                result += span(receiver, 4, 5)
+        if operation:
+            result += span(body, 3, 5)
+            if "default_to_json(" in code:
+                result += span(body, 6, 7) + sections[body + ".9"]
+            else:
+                count = max(1, len(re.findall(r"\bImplementation::(?:r#)?\w+\s*\(", code)))
+                result += (sections[body + ".6"] + span(body, 8, 9)) * count
+        else:
+            result += span(body, 3, 4)
+        if "create_rejected_promise(" in code:
+            result += [sections["exception"][0], *sections["exception.1"]]
+        return result
+
+    if anchor == "dfn-attribute-setter":
+        result = span("4", 1, 4) + [sections["4.5"][0]] + span("4.5", 1, 4)
+        if "create_data_property_or_throw(" in code:
+            return result + sections["4.5.5"]
+        if "if !valid_this" in code:
+            result += sections["4.5.6"]
+        if "let _v =" in code:
+            return result + sections["4.5.7"]
+        if "let forward_id =" in code:
+            return result + sections["4.5.8"][1:]
+        return result + span("4.5", 9, 10) + span("4", 6, 8)
+
+    if anchor == "default-tojson-steps":
+        attributes = code.count("set_dictionary_member(")
+        return sections["4"] + sections["5"][1:] * attributes + sections["6"]
+
+    if anchor == "LegacyPlatformObjectGetOwnProperty":
+        return span("2.1" if "_named_item_value(" in code else "1.2", 1, 6)
+
+    if anchor == "define-the-asynchronous-iteration-methods":
+        if "fn async_entries_function(" in code:
+            return sections["3.1"][1:]
+        if "fn async_keys_function(" in code:
+            return sections["4.1"][1:]
+        return sections["5.1"][1:]
+
+    return [normalize(step) for step in steps]
 
 
 def check_comments(
@@ -218,27 +283,25 @@ def check_comments(
     specialized: bool = False,
     inlined: Optional[set[str]] = None,
 ) -> bool:
-    expected = [normalize(step) for step in steps]
+    complete = [normalize(step) for step in steps]
     valid = True
     for index, path in enumerate(paths):
         blocks = list(comment_blocks(path.read_text(encoding="utf-8"), anchor))
         if not blocks:
             print(f"{path}: missing spec link for #{anchor}", file=sys.stderr)
             valid = False
-        for line, comments in blocks:
+        for line, comments, code in blocks:
+            expected = complete
+            if specialized and index != 0:
+                try:
+                    expected = specialized_steps(anchor, steps, code)
+                except KeyError as error:
+                    print(f"{path}:{line}: #{anchor} has no step {error.args[0]}", file=sys.stderr)
+                    valid = False
+                    continue
+                if inlined:
+                    comments = [step for step in comments if step in complete or step not in inlined]
             if comments == expected:
-                continue
-            generated = specialized and index != 0
-            if generated and inlined:
-                comments = [step for step in comments if step in expected or step not in inlined]
-            if generated and anchor == "dfn-create-operation-function":
-                comments = collapse_overload_calls(expected, comments)
-            if generated and anchor == "default-tojson-steps":
-                # The nested steps of step 5 occur once per exposed JSON attribute.
-                body = [normalize(step) for step in steps if step.startswith("    ")]
-                comments = collapse_repetitions(body, comments)
-            remaining = iter(expected)
-            if generated and comments and all(comment in remaining for comment in comments):
                 continue
             diff = difflib.unified_diff(expected, comments, f"#{anchor}", f"{path}:{line}", lineterm="")
             print(*diff, sep="\n", file=sys.stderr)
