@@ -1,0 +1,5 @@
+TypeError: Not an object of type fixed-length Int16Array
+TypeError: Not an object of type fixed-length Int16Array
+TypeError: Not an object of type fixed-length BigUint64Array
+TypeError: Not an object of type fixed-length BigUint64Array
+OK
