@@ -9,6 +9,8 @@ mod defaults;
 mod dictionaries;
 mod dictionary_to_js;
 mod enumerations;
+mod json;
+mod polymorphic;
 mod to_js;
 
 pub use bridges::{cpp_interface_names, wrap_for_cpp, wrapper_in_realm};
@@ -16,6 +18,8 @@ pub use defaults::empty_dictionary;
 pub use dictionaries::dictionary_from_js;
 pub use dictionary_to_js::dictionary_to_js;
 pub use enumerations::enumeration_conversions;
+pub use json::dictionary_json_conversions;
+pub use polymorphic::polymorphic_from_js;
 pub use to_js::to_js;
 
 use super::{Ident, Source, Type, rust};
