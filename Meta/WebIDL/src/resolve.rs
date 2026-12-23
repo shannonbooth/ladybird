@@ -5,6 +5,7 @@
  */
 
 mod references;
+mod rust;
 
 use indexmap::{IndexMap, IndexSet};
 

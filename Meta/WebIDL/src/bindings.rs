@@ -236,9 +236,9 @@ impl<'m, 'a> Bindings<'m, 'a> {
             .definition
             .source
             .location(receiver.definition.declaration.span.start);
-        if !receiver.implemented_in_rust() {
-            return Err(format!("{location}: {name} is not implemented in Rust"));
-        }
+        self.model
+            .rust_binding(receiver)
+            .map_err(|error| format!("{location}: {name}: {error}"))?;
         if !matches!(receiver.kind, InterfaceKind::Interface | InterfaceKind::Namespace) {
             return Err(format!("{location}: {name}: unsupported {:?}", receiver.kind));
         }

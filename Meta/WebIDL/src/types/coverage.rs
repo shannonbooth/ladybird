@@ -13,7 +13,12 @@ use serde_json::{Value, json};
 impl TypeMapper<'_, '_> {
     pub fn coverage(&self) -> Result<Value, String> {
         let mut interfaces = serde_json::Map::new();
-        for interface in self.model.interfaces.values().filter(|i| i.implemented_in_rust()) {
+        for interface in self
+            .model
+            .interfaces
+            .values()
+            .filter(|i| self.model.rust_binding(i).is_ok())
+        {
             let path = implementation_path(interface.name, &interface.definition.source.path);
             let mut members = Vec::new();
             for usage in &interface.members {

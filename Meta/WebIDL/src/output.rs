@@ -24,9 +24,6 @@ pub fn shared(bindings: &Bindings<'_, '_>) -> Result<Value, String> {
     shared["event_handler_attributes"] = event_handlers::event_handler_attributes(model).into_string().into();
     shared["reflected_attributes"] = bindings.reflected_attributes()?.into_string().into();
     shared["definitions"] = declarations::definitions(mapper, &usage)?.into_string().into();
-    shared["cpp_interface_names"] = declarations::cpp_interface_names(mapper, &usage)?.into_string().into();
-    shared["wrap_for_cpp"] = declarations::wrap_for_cpp(mapper, &usage)?.into_string().into();
-    shared["wrapper_in_realm"] = declarations::wrapper_in_realm(mapper)?.into_string().into();
     Ok(shared)
 }
 
@@ -61,13 +58,21 @@ impl Output {
 
     pub fn all(bindings: &Bindings<'_, '_>, modules: &[Module]) -> Result<Self, String> {
         let mut output = Self::default();
-        let names = bindings
+        let mut names = Vec::new();
+        let mut deferred = serde_json::Map::new();
+        for interface in bindings
             .model
             .interfaces
             .values()
             .filter(|interface| interface.implemented_in_rust())
-            .map(|interface| interface.name.to_owned())
-            .collect::<Vec<_>>();
+        {
+            match bindings.model.rust_binding(interface) {
+                Ok(()) => names.push(interface.name.to_owned()),
+                Err(reason) => {
+                    deferred.insert(interface.name.to_owned(), json!(reason));
+                }
+            }
+        }
         let interfaces = Self::selected(bindings, &names)?;
         for (file, contents) in interfaces.files {
             output.files.insert(format!("modules/{file}"), contents);
@@ -95,7 +100,9 @@ impl Output {
                 path => path,
             });
         }
-        output.add_manifest(json!({"inputs": inputs, "modules": names, "shared": shared, "native": native}))?;
+        output.add_manifest(
+            json!({"inputs": inputs, "modules": names, "deferred": deferred, "shared": shared, "native": native}),
+        )?;
         Ok(output)
     }
 
