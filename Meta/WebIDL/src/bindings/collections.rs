@@ -6,6 +6,9 @@
 
 use super::*;
 use crate::emit::collections;
+use crate::emit::collections::async_iterable::{
+    AsyncIterator, convert_arguments_for_an_asynchronous_iterator_method, define_the_asynchronous_iteration_methods,
+};
 use crate::emit::collections::iterable::{IteratorKind, define_the_iteration_methods, iterator_prototype};
 use crate::emit::collections::legacy::{self, IndexedGetter, LegacyProperties, NamedGetter};
 use crate::syntax::SpecialOperation;
@@ -39,6 +42,13 @@ pub(crate) fn property_key(model: &Model<'_>, usage: &MemberUse<'_>) -> Option<P
     }
 }
 
+#[derive(Default)]
+struct Declarations {
+    properties: LegacyProperties,
+    iterator: Option<IteratorKind>,
+    async_iterator: Option<AsyncIterator>,
+}
+
 impl<'a> Bindings<'_, 'a> {
     pub(super) fn collections(
         &self,
@@ -47,9 +57,9 @@ impl<'a> Bindings<'_, 'a> {
         imports: &mut Imports,
         functions: &mut IndexSet<String>,
     ) -> Result<(), String> {
-        let mut properties = LegacyProperties::default();
+        let mut declarations = Declarations::default();
         for usage in &receiver.members {
-            self.collection_member(receiver, usage, output, imports, functions, &mut properties)
+            self.collection_member(receiver, usage, output, imports, functions, &mut declarations)
                 .map_err(|error| {
                     let source = usage.origin.source;
                     let span = usage.member.span;
@@ -61,6 +71,11 @@ impl<'a> Bindings<'_, 'a> {
                     )
                 })?;
         }
+        let Declarations {
+            properties,
+            iterator,
+            async_iterator,
+        } = declarations;
         let indexed_property_getter = properties.indexed.is_some();
         let has_descendants = !output.inheritance.descendants.is_empty();
         if indexed_property_getter || properties.named.is_some() {
@@ -83,11 +98,6 @@ impl<'a> Bindings<'_, 'a> {
         if let Some(deleter) = &properties.deleter {
             append_native(output, &legacy::legacy_platform_object_delete(&output.module, deleter));
         }
-        let iterator = receiver.members.iter().find_map(|usage| match &usage.member.kind {
-            MemberKind::Iterable { key_type: Some(_), .. } => Some(IteratorKind::Pair),
-            MemberKind::Iterable { key_type: None, .. } => Some(IteratorKind::Value),
-            _ => None,
-        });
         if iterator == Some(IteratorKind::Value) && !indexed_property_getter {
             return Err(format!(
                 "{} has a value iterator but no indexed property getter",
@@ -102,6 +112,17 @@ impl<'a> Bindings<'_, 'a> {
         }
         let methods = define_the_iteration_methods(indexed_property_getter, iterator);
         output.collections.iterable.append(&methods);
+        let (natives, methods) = define_the_asynchronous_iteration_methods(
+            receiver.name,
+            async_iterator.as_ref(),
+            !output.collections.iterable.is_empty(),
+            receiver.extended_attributes.contains("DefinesAsyncIteratorReturn"),
+        )?;
+        if !natives.is_empty() {
+            append_native(output, &natives);
+            output.collections.has_receiver = true;
+            output.collections.async_iterable = methods;
+        }
         Ok(())
     }
 
@@ -112,8 +133,9 @@ impl<'a> Bindings<'_, 'a> {
         output: &mut Interface<'a>,
         imports: &mut Imports,
         functions: &mut IndexSet<String>,
-        properties: &mut LegacyProperties,
+        declarations: &mut Declarations,
     ) -> Result<(), String> {
+        let properties = &mut declarations.properties;
         let attributes = &usage.extended_attributes;
         match &usage.member.kind {
             MemberKind::Stringifier | MemberKind::Attribute { stringifier: true, .. } => {
@@ -179,7 +201,17 @@ impl<'a> Bindings<'_, 'a> {
                 }
                 output.collections.iterable = registration;
             }
-            MemberKind::Iterable { .. } => check_attributes(attributes, &[])?,
+            MemberKind::Iterable { key_type, .. } => {
+                check_attributes(attributes, &[])?;
+                let iterator = if key_type.is_some() {
+                    IteratorKind::Pair
+                } else {
+                    IteratorKind::Value
+                };
+                if declarations.iterator.replace(iterator).is_some() {
+                    return Err("duplicate iterable declaration".into());
+                }
+            }
             MemberKind::Operation {
                 special: Some(SpecialOperation::Getter),
                 name,
@@ -323,8 +355,41 @@ impl<'a> Bindings<'_, 'a> {
                     }
                 }
             }
-            MemberKind::AsyncIterable { .. } => {
-                return Err("unsupported collection member".into());
+            MemberKind::AsyncIterable {
+                key_type, arguments, ..
+            } => {
+                check_attributes(attributes, &[])?;
+                if declarations.async_iterator.is_some() {
+                    return Err("duplicate asynchronous iterable declaration".into());
+                }
+                let mut locals = IndexSet::new();
+                for parameter in arguments {
+                    check_attributes(
+                        &parameter.extended_attributes,
+                        &[
+                            "Clamp",
+                            "EnforceRange",
+                            "LegacyNullToEmptyString",
+                            "AllowShared",
+                            "AllowResizable",
+                        ],
+                    )?;
+                    if !parameter.optional || parameter.variadic {
+                        return Err("an asynchronous iterator takes only optional arguments".into());
+                    }
+                    if !locals.insert(local_name(&parameter.name)) {
+                        return Err(format!("duplicate argument local {}", parameter.name));
+                    }
+                    self.mapper.parameter_for(receiver, parameter)?;
+                    imports.argument(&self.mapper, &parameter.ty)?;
+                }
+                let (conversions, idl_args) =
+                    convert_arguments_for_an_asynchronous_iterator_method(&self.mapper, arguments)?;
+                declarations.async_iterator = Some(AsyncIterator {
+                    pair: key_type.is_some(),
+                    conversions,
+                    idl_args,
+                });
             }
             _ => {}
         }
@@ -347,9 +412,13 @@ mod tests {
     use crate::resolve::Module;
 
     fn emit(members: &str) -> Result<String, String> {
+        emit_with_attributes("", members)
+    }
+
+    fn emit_with_attributes(attributes: &str, members: &str) -> Result<String, String> {
         let modules = [Module::parse(SourceFile {
             path: "DOM/A.idl".to_owned(),
-            text: format!("[Exposed=*, ImplementedIn=Rust] interface A {{ {members} }};"),
+            text: format!("[Exposed=*, ImplementedIn=Rust{attributes}] interface A {{ {members} }};"),
         })?];
         let model = Model::resolve(&modules)?;
         Ok(interface(&Bindings::new(&model).interface("A")?).into_string())
@@ -477,5 +546,36 @@ mod tests {
         assert!(module.contains("set_value_of_existing_named_property"));
         assert!(module.contains("delete_existing_named_property"));
         assert_eq!(module.matches("with_custom_element_reactions(").count(), 3);
+    }
+
+    #[test]
+    fn async_pair_iterator_preserves_the_entries_security_identifier() {
+        let module = emit("async iterable<DOMString, DOMString>;").unwrap();
+        assert!(module.contains("impl DefaultAsyncIteratorClasses for Implementation"));
+        assert!(module.contains("super::wrapper_classes::A_ASYNC_ITERATOR_HOST_CLASS"));
+        assert!(module.contains(r#"this_implementation(vm, "entries", SecurityCheckType::Method)"#));
+        assert!(module.contains("define_pair_async_iterator_properties("));
+        assert!(module.contains("AsyncIterationKind::KeyValue"));
+        assert!(module.contains("AsyncIterationKind::Key)"));
+        assert!(module.contains("AsyncIterationKind::Value"));
+        assert!(!module.contains("async_iterator_return"));
+    }
+
+    #[test]
+    fn async_value_iterator_converts_its_optional_arguments() {
+        let module = emit_with_attributes(
+            ", DefinesAsyncIteratorReturn",
+            "async iterable<any>(optional boolean reverse = false);",
+        )
+        .unwrap();
+        assert!(module.contains("async_iterable::async_iterator_return::<Implementation>"));
+        assert!(module.contains("let idl_reverse = if v.is_undefined()"));
+        assert!(module.contains("define_async_iterator_properties("));
+        assert!(!module.contains("async_entries_function"));
+        assert!(
+            emit("iterable<long, long>; async iterable<long>;")
+                .unwrap_err()
+                .contains("both synchronous and asynchronous")
+        );
     }
 }
