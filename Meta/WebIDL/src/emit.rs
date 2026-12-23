@@ -47,11 +47,7 @@ impl<'a> Target<'a> {
 pub enum Return {
     Promise,
     CreatesPromise,
-    Branded,
-    ValueOfOtherWorlds,
-    Custom(Source),
-    Convert,
-    Value,
+    Value(Type, Source),
     Undefined,
 }
 
@@ -77,34 +73,28 @@ pub fn native_call(
             "let promise = crate::bindings::promise::create_promise(cx.vm(), cx.realm());"
         ));
     }
-    let discard = matches!(result, Return::CreatesPromise | Return::Undefined);
-    let mut invocation = match (ce_reactions, discard) {
-        (false, true) => rust!("$method$arguments"),
-        (false, false) => rust!("let result = $method$arguments"),
-        (true, true) => rust! {r#"
-            crate::bindings::with_custom_element_reactions(|| {
+    let (binding, completion) = match result {
+        Return::Promise => (
+            Expr::new("result: crate::bindings::world::Promise<'_>"),
+            rust!("Ok(cx.return_value(result))"),
+        ),
+        Return::CreatesPromise => (Expr::new("()"), rust!("promise.to_js(cx)")),
+        Return::Value(ty, conversion) => (Expr::new(format!("result: {ty}")), conversion),
+        Return::Undefined => (Expr::new("()"), rust!("Ok(Value::UNDEFINED)")),
+    };
+    let mut invocation = if ce_reactions {
+        rust! {r#"
+            let $binding = crate::bindings::with_custom_element_reactions(|| {
                 $method$arguments
             })
-        "#},
-        (true, false) => rust! {r#"
-            let result = crate::bindings::with_custom_element_reactions(|| {
-                $method$arguments
-            })
-        "#},
+        "#}
+    } else {
+        rust!("let $binding = $method$arguments")
     };
     invocation.chain(&rust!(
         ".map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;"
     ));
     call.append(&invocation);
-    let completion = match result {
-        Return::CreatesPromise => rust!("promise.to_js(cx)"),
-        Return::Promise | Return::Branded => rust!("Ok(cx.return_value(result))"),
-        Return::ValueOfOtherWorlds => rust!("Ok(result.into_value_for_script())"),
-        Return::Custom(conversion) => conversion,
-        Return::Convert => rust!("result.to_js(cx)"),
-        Return::Value => rust!("Ok(result)"),
-        Return::Undefined => rust!("Ok(Value::UNDEFINED)"),
-    };
     (call, completion)
 }
 
@@ -170,13 +160,13 @@ mod tests {
             Target::Instance("encode").receiver(),
             &Path::new("Implementation::encode"),
             &[Expr::new("input")],
-            Return::Convert,
+            Return::Value(Type::new("ak::Utf16String"), rust!("result.to_js(cx)")),
             false,
         );
         call.append(&completion);
         assert_eq!(
             call.as_str(),
-            r#"let result = Implementation::encode(&implementation, cx, input)
+            r#"let result: ak::Utf16String = Implementation::encode(&implementation, cx, input)
     .map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;
 result.to_js(cx)
 "#
@@ -191,7 +181,7 @@ result.to_js(cx)
         call.append(&completion);
         assert_eq!(
             call.as_str(),
-            r#"Implementation::stop_propagation(&implementation, cx)
+            r#"let () = Implementation::stop_propagation(&implementation, cx)
     .map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;
 Ok(Value::UNDEFINED)
 "#

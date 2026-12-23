@@ -293,6 +293,8 @@ impl TypeMapper<'_, '_> {
                             name,
                             "CSSNumericValue"
                                 | "CSSRule"
+                                | "CSSStyleValue"
+                                | "TextTrackCue"
                                 | "MediaStreamTrack"
                                 | "PerformanceEntry"
                                 | "AnimationEffect"
