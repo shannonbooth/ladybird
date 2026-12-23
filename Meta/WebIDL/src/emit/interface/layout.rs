@@ -160,6 +160,35 @@ pub(super) fn event_interface(event: &Event) -> Source {
     "#}
 }
 
+pub(super) fn inline_classes(interface: &Interface<'_>) -> Source {
+    let mut descendants: Vec<_> = interface.inheritance.descendants.iter().collect();
+    // Match the root-to-leaf order of the class registry.
+    descendants.sort_by_cached_key(|child| {
+        child
+            .intermediate_parents
+            .iter()
+            .rev()
+            .chain([&child.implementation])
+            .map(|path| path.as_str().rsplit("::").next().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    });
+    let mut entries = Source::default();
+    for child in descendants {
+        let path = &child.implementation;
+        let mut projection = format!("interface::InlineClass::<{}>::new()", path.as_str());
+        for parent in &child.intermediate_parents {
+            projection.push_str(&format!(".parent::<{}>()", parent.as_str()));
+        }
+        let projection = Expr::new(projection);
+        entries.append(&rust!("$projection.parent::<Self>(),"));
+    }
+    rust! {r#"
+        const SUBCLASSES: &'static [interface::InlineClass<Self>] = &[
+            $entries
+        ];
+    "#}
+}
+
 pub(super) fn subclass_layout(interface: &Interface<'_>) -> Source {
     let mut imports = Source::default();
     let mut checks = Source::default();

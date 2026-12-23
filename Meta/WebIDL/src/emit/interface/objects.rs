@@ -190,6 +190,11 @@ pub(super) fn module(mapper: &TypeMapper<'_, '_>, interface: &Interface<'_>) -> 
     // NB: FileSystemWritableFileStream keeps its WritableStream in a separate cell.
     let inline_receiver =
         has_receiver && has_descendants && interface.layout.event.is_none() && idl.name != "WritableStream";
+    let subclasses = if has_descendants && idl.name != "WritableStream" {
+        layout::inline_classes(interface)
+    } else {
+        Source::default()
+    };
     if inline_receiver || (has_descendants && !direct_getters.is_empty()) {
         methods.append(&layout::subclass_layout(interface));
         methods.newline();
@@ -200,6 +205,22 @@ pub(super) fn module(mapper: &TypeMapper<'_, '_>, interface: &Interface<'_>) -> 
     }
     if has_receiver && !has_descendants && !interface.layout.location {
         methods.append(&rust!("use interface::ExactReceiver;"));
+        methods.newline();
+    } else if inline_receiver {
+        methods.append(&rust! {r#"
+            const _: () = assert!(SUBCLASSES_SHARE_LAYOUT);
+            type Receiver = interface::Receiver<Implementation>;
+
+            impl Implementation {
+                fn this_implementation<'vm>(
+                    vm: &'vm Vm,
+                    identifier: &str,
+                    check_type: SecurityCheckType,
+                ) -> ThrowCompletionOr<(Receiver, CallContext<'vm>)> {
+                    Receiver::this_implementation(vm, identifier, check_type)
+                }
+            }
+        "#});
         methods.newline();
     } else if has_receiver {
         let (receiver, ty, get) = if interface.inheritance.descendants.is_empty() {
@@ -214,15 +235,6 @@ pub(super) fn module(mapper: &TypeMapper<'_, '_>, interface: &Interface<'_>) -> 
                 Type::new("Ref<Implementation>"),
                 Expr::new("unsafe { crate::dom::event::event_of_wrapper(object) }"),
             )
-        } else if inline_receiver {
-            (
-                rust! {r#"
-                    const _: () = assert!(SUBCLASSES_SHARE_LAYOUT);
-                    type Receiver = interface::Receiver<Implementation>;
-                "#},
-                Type::new("Receiver"),
-                Expr::new("unsafe { Receiver::from_wrapper(object) }"),
-            )
         } else {
             (
                 indirect_receiver(interface),
@@ -236,7 +248,7 @@ pub(super) fn module(mapper: &TypeMapper<'_, '_>, interface: &Interface<'_>) -> 
         }
         let check = if interface.layout.location {
             rust!("interface::perform_a_security_check(vm, Value::from_object(object), identifier, check_type)?;")
-        } else if inline_receiver || (interface.layout.event.is_some() && has_descendants) {
+        } else if interface.layout.event.is_some() {
             rust!("// SAFETY: this_object checked the interface and all descendants share its layout.")
         } else {
             Source::default()
@@ -308,6 +320,7 @@ pub(super) fn module(mapper: &TypeMapper<'_, '_>, interface: &Interface<'_>) -> 
                 const ID: u16 = INTERFACE_NAME;
                 const IDL_NAME: &'static str = $name;
                 $unforgeable_members
+                $subclasses
             }
 
             $methods
@@ -924,8 +937,8 @@ mod tests {
         assert!(module.contains("<Leaf as Inherits<Derived>>::PARENT_IS_AT_START"));
         assert!(module.contains("<Derived as Inherits<Implementation>>::PARENT_IS_AT_START"));
         assert!(module.contains("const _: () = assert!(SUBCLASSES_SHARE_LAYOUT);"));
-        assert!(module.contains("unsafe { Receiver::from_wrapper(object) }"));
-        assert!(module.contains("AD-HOC: Bindings use the receiver’s realm"));
+        assert!(module.contains("Receiver::this_implementation(vm, identifier, check_type)"));
+        assert!(module.contains(".parent::<Self>()"));
         assert!(!module.contains("use interface::ExactReceiver;"));
         assert!(!module.contains("implementation_if::<"));
     }

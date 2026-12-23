@@ -213,7 +213,7 @@ class RegistryParityTests(unittest.TestCase):
 
         for name in ("DOMMatrixReadOnly", "DOMRectReadOnly", "FileSystemHandle", "HTMLCollection", "SourceBuffer"):
             path = rust_interface_path(self.context.interfaces[name])
-            proof = f"unsafe impl crate::bindings::interface::InlineSubclasses for {path}"
+            proof = f"impl crate::bindings::interface::InlineSubclasses for {path}"
             for source in (reference.getvalue(), assembled.getvalue()):
                 self.assertEqual(source.count(proof), 1, name)
                 self.assertNotIn(f"::Any{name} ", source)

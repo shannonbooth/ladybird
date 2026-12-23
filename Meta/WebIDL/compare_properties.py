@@ -335,6 +335,11 @@ def fingerprint(body: str) -> dict[str, str]:
             "let (object, realm) = this_object(vm, Implementation::wrapper_class(), Implementation::NAME, identifier, check_type)?;"
             "Ok((implementation_of(object), CallContext::new(vm, realm)))"
         )
+    projections = re.findall(r"InlineClass::<([\w:]+)>::new\(\)((?:\s*\.parent::<[\w:]+>\(\))+)", normalized(body))
+    if projections:
+        result["projections"] = str([(child, re.findall(r"parent::<([\w:]+)>", chain)) for child, chain in projections])
+    if "Receiver::<Implementation>::this_implementation(" in body:
+        result["receiver_of"] = str(sorted([implementation[1], *(child for child, _ in projections)]))
     if "type Receiver = interface::Receiver<Implementation>;" in body:
         layout = re.search(r"const SUBCLASSES_SHARE_LAYOUT: bool = \{(.*?)\n    \};", body, re.DOTALL)
         if not layout or "const _: () = assert!(SUBCLASSES_SHARE_LAYOUT);" not in body:
@@ -355,8 +360,12 @@ def fingerprint(body: str) -> dict[str, str]:
             continue
         if name in functions:
             source = normalized(functions[name])
-            source = source.replace("unsafe{Receiver::from_wrapper(object)}", "receiver_of(object)")
-            # Python binds the event in a local before returning it.
+            source = source.replace("Receiver::<Implementation>::", "Receiver::")
+            if source == "Receiver::this_implementation(vm,identifier,check_type)":
+                source = (
+                    "let(object,realm)=this_object(vm,Implementation::wrapper_class(),Implementation::NAME,identifier,check_type)?;"
+                    "Ok((receiver_of(object),CallContext::new(vm,realm)))"
+                )
             source = re.sub(r"letevent=(unsafe\{[^}]+\});Ok\(\(event,", r"Ok((\1,", source)
             result[name] = source
     return result

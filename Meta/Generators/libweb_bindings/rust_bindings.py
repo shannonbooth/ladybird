@@ -1633,6 +1633,26 @@ def write_rust_attributes(
 def write_rust_interface(
     out: TextIO, context: GenerationContext, module: Module, interface: Interface, interface_name_value: int
 ) -> None:
+    projections = []
+    if interface.name != "WritableStream":
+        for child in inheriting_interfaces(interface, context):
+            if not is_implemented_in_rust(child):
+                continue
+            path = []
+            ancestor = child
+            while ancestor != interface:
+                path.append(ancestor)
+                ancestor = context.interfaces[ancestor.parent_name]
+            projection = f"crate::bindings::interface::InlineClass::<{rust_interface_path(child)}>::new()"
+            for parent in path[1:]:
+                projection += f".parent::<{rust_interface_path(parent)}>()"
+            projections.append(
+                ([item.name for item in reversed(path)], f"            {projection}.parent::<Self>(),\n")
+            )
+    subclasses = ""
+    if projections:
+        entries = "".join(entry for _, entry in sorted(projections))
+        subclasses = f"        const SUBCLASSES: &'static [crate::bindings::interface::InlineClass<Self>] = &[\n{entries}        ];\n"
     implementation = rust_interface_path(interface)
     members = rust_members(interface)
     parent = context.interfaces.get(interface.parent_name)
@@ -1664,7 +1684,7 @@ def write_rust_interface(
         const ID: u16 = INTERFACE_NAME;
         const IDL_NAME: &'static str = "{interface.namespaced_name}";
         const UNFORGEABLE: Option<u16> = {unforgeable_members_interface};
-    }}
+{subclasses}    }}
 
 """
     )

@@ -695,8 +695,7 @@ def write_any_interface_from_js(out: TextIO, interface: Interface, context: Gene
         use {interface_path};
 {imports}
 {checks}    }};
-    // SAFETY: Each subclass starts with its parent at the same offset in the cell.
-    unsafe impl crate::bindings::interface::InlineSubclasses for {interface_path} {{}}
+    impl crate::bindings::interface::InlineSubclasses for {interface_path} {{}}
 """
         )
         return

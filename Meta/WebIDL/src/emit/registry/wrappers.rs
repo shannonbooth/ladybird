@@ -465,7 +465,7 @@ mod tests {
                     .split_once("\n    }")
                     .unwrap()
                     .0;
-                assert!(body.contains("let implementation = unsafe { Receiver::from_wrapper(wrapper) };"));
+                assert!(body.contains("let implementation = Receiver::from_wrapper(wrapper)"));
                 assert_eq!(classes.matches(&format!("super::collection::{name}")).count(), 3);
             }
         }

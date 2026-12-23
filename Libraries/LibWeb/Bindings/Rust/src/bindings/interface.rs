@@ -28,7 +28,7 @@ use libjs_rust::api::{
     JS_HOST_OBJECT_HOST_DATA_OFFSET, JS_HOST_OBJECT_WRAPPABLE_OFFSET, JSHostClass, JSHostObjectHooks,
     NativeAccessorFunctions, Object, PrimitiveString, PropertyAttributes, PropertyKey, RawNativeFunction,
     RawNativeFunctionPointer, Realm, ScriptOrModule, ThrowCompletionOr, Trace, Value, Vm, WrapperOffsets,
-    get_function_realm, host_class_of, host_data_of, is_host_instance_of,
+    get_function_realm, host_class_of, is_host_instance_of,
 };
 use libweb_rust::dom::bindings::InterfaceObjectRef;
 
@@ -181,23 +181,101 @@ impl<T: Trace> Deref for Wrapped<T> {
 /// An object of the interface that `T` implements.
 pub(crate) type Ref<T> = Gc<EmbedderCell<Wrapped<T>>>;
 
+#[cfg(web_idl_bindings)]
+pub(crate) struct InlineClass<T> {
+    class: &'static JSHostClass,
+    marker: core::marker::PhantomData<fn() -> T>,
+}
+
+#[cfg(web_idl_bindings)]
+impl<T: Interface> InlineClass<T> {
+    pub(crate) const fn new() -> Self {
+        Self {
+            class: T::CLASS.host_class(),
+            marker: core::marker::PhantomData,
+        }
+    }
+
+    pub(crate) const fn parent<P: Interface>(self) -> InlineClass<P>
+    where
+        T: InlineParent<P>,
+    {
+        InlineClass {
+            class: self.class,
+            marker: core::marker::PhantomData,
+        }
+    }
+}
+
 /// A base interface's receiver may be a subclass. Only expose the base implementation, never a wrappable Ref.
 #[repr(transparent)]
+#[derive(Trace)]
 pub(crate) struct Receiver<T: Interface> {
     cell: Gc<CellHeader>,
+    #[gc(untraced)]
     implementation: core::marker::PhantomData<T>,
+}
+
+impl<T: Interface> Copy for Receiver<T> {}
+
+impl<T: Interface> Clone for Receiver<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
 }
 
 impl<T: Interface> Receiver<T> {
     /// # Safety
-    /// The wrapper must hold a T or a subclass whose T starts at the same offset in the cell.
-    pub(crate) unsafe fn from_wrapper(wrapper: Gc<Object>) -> Self {
-        let cell = host_data_of(&wrapper).expect("a wrapper holds the cell of its object");
+    /// The cell must contain a T at its normal implementation offset.
+    pub(crate) unsafe fn from_cell(cell: Gc<CellHeader>) -> Self {
         Self {
-            // SAFETY: The wrapper holds a live cell, possibly of a subclass.
-            cell: unsafe { Gc::from_non_null(cell.cast()) },
+            cell,
             implementation: core::marker::PhantomData,
         }
+    }
+
+    pub(crate) fn cell(&self) -> Gc<CellHeader> {
+        self.cell
+    }
+
+    fn from_host(object: Gc<HostObject>) -> Option<Self> {
+        let actual = object.host_class;
+        let expected = T::wrapper_class();
+        if !core::ptr::eq(actual, expected) {
+            #[cfg(web_idl_bindings)]
+            {
+                let matches = |entry: &InlineClass<T>| core::ptr::eq(actual, entry.class);
+                if expected.embedder_id == 0 {
+                    if !T::SUBCLASSES.iter().any(matches) {
+                        return None;
+                    }
+                } else {
+                    let index = actual.embedder_id.checked_sub(expected.embedder_id + 1)?;
+                    if !T::SUBCLASSES.get(usize::from(index)).is_some_and(matches) {
+                        return None;
+                    }
+                }
+            }
+            #[cfg(not(web_idl_bindings))]
+            return None;
+        }
+        let cell = object.host_data.get()?;
+        // SAFETY: Each accepted static class has a checked chain of inline parent projections to T.
+        Some(unsafe { Self::from_cell(Gc::from_non_null(cell.cast())) })
+    }
+
+    pub(crate) fn from_wrapper(wrapper: Gc<Object>) -> Option<Self> {
+        Self::from_host(wrapper.downcast::<HostObject>()?)
+    }
+
+    pub(in crate::bindings) fn this_implementation<'vm>(
+        vm: &'vm Vm,
+        identifier: &str,
+        check_type: SecurityCheckType,
+    ) -> ThrowCompletionOr<(Self, CallContext<'vm>)> {
+        // AD-HOC: Bindings use the receiver’s realm unless [NeedsCallerRealm] requests the current realm.
+        let (receiver, realm) = this_host_object(vm, T::NAME, identifier, check_type, Self::from_host)?;
+        Ok((receiver, CallContext::new(vm, realm)))
     }
 }
 
@@ -206,23 +284,22 @@ impl<T: Interface> Deref for Receiver<T> {
 
     fn deref(&self) -> &T {
         let cell = self.cell.as_ptr();
-        // SAFETY: from_wrapper requires a T at this offset even when the cell belongs to a subclass.
+        // SAFETY: from_cell requires a T at this offset even when the cell belongs to a subclass.
         unsafe { &*cell.byte_add(Wrapped::<T>::IMPLEMENTATION_OFFSET_IN_CELL).cast::<T>() }
     }
 }
 
-/// # Safety
-/// Every subclass stores this interface at the same offset in its cell.
-pub(crate) unsafe trait InlineSubclasses: Interface {}
+pub(crate) trait InlineSubclasses: Interface {}
 
 impl<T: InlineSubclasses> crate::bindings::conversions::FromJs for Receiver<T> {
     // https://webidl.spec.whatwg.org/#js-to-interface
     fn from_js(vm: &Vm, v: Value) -> ThrowCompletionOr<Self> {
         // 1. If V implements I, then return the IDL interface type value that represents a reference to that
         //    platform object.
-        if v.is_object() && is_wrapper_of::<T>(&v.as_object()) {
-            // SAFETY: The class check identifies T or a subclass, and InlineSubclasses guarantees the layout.
-            return Ok(unsafe { Self::from_wrapper(v.as_object()) });
+        if v.is_object()
+            && let Some(receiver) = Self::from_wrapper(v.as_object())
+        {
+            return Ok(receiver);
         }
 
         // 2. Throw a TypeError.
@@ -304,6 +381,8 @@ impl<T: Wrappable + Trace + 'static> WrapperClass<T> {
 pub(crate) trait Registered: Wrappable + Trace + Sized + 'static {
     #[cfg(web_idl_bindings)]
     const CLASS: &'static WrapperClass<Self>;
+    #[cfg(web_idl_bindings)]
+    const SUBCLASSES: &'static [InlineClass<Self>] = &[];
     const ID: u16;
     const IDL_NAME: &'static str;
     const UNFORGEABLE: Option<u16> = None;
@@ -352,7 +431,9 @@ pub(in crate::bindings) trait ExactReceiver: Interface {
         check_type: SecurityCheckType,
     ) -> ThrowCompletionOr<(Ref<Self>, CallContext<'vm>)> {
         // AD-HOC: Bindings use the receiver’s realm unless [NeedsCallerRealm] requests the current realm.
-        let (object, realm) = this_host_object::<true>(vm, Self::wrapper_class(), Self::NAME, identifier, check_type)?;
+        let (object, realm) = this_host_object(vm, Self::NAME, identifier, check_type, |object| {
+            core::ptr::eq(object.host_class, Self::wrapper_class()).then_some(object)
+        })?;
         let cell = object.host_data.get().expect("a wrapper holds the cell of its object");
         // SAFETY: Only the exact WrapperClass<Self> matched, and its host data is a live cell of Self.
         let implementation = unsafe { Gc::from_non_null(cell.cast()) };
@@ -513,17 +594,18 @@ pub(crate) fn this_object(
     identifier: &str,
     check_type: SecurityCheckType,
 ) -> ThrowCompletionOr<(Gc<Object>, Gc<Realm>)> {
-    this_host_object::<false>(vm, wrapper_class, interface_name, identifier, check_type)
-        .map(|(object, realm)| (object.upcast(), realm))
+    this_host_object(vm, interface_name, identifier, check_type, |object| {
+        has_wrapper_class(object.host_class, wrapper_class).then(|| object.upcast())
+    })
 }
 
-fn this_host_object<const EXACT: bool>(
+fn this_host_object<T>(
     vm: &Vm,
-    wrapper_class: &'static JSHostClass,
     interface_name: &str,
     identifier: &str,
     check_type: SecurityCheckType,
-) -> ThrowCompletionOr<(Gc<HostObject>, Gc<Realm>)> {
+    check: impl FnOnce(Gc<HostObject>) -> Option<T>,
+) -> ThrowCompletionOr<(T, Gc<Realm>)> {
     let mut this_value = vm.this_value();
     if this_value.is_nullish() {
         let current_realm = vm.current_realm().expect("a native function runs in a realm");
@@ -531,15 +613,9 @@ fn this_host_object<const EXACT: bool>(
     }
     if this_value.is_object()
         && let Some(object) = this_value.as_object().downcast::<HostObject>()
+        && let Some(receiver) = check(object)
     {
-        let matches = if EXACT {
-            core::ptr::eq(object.host_class, wrapper_class)
-        } else {
-            has_wrapper_class(object.host_class, wrapper_class)
-        };
-        if matches {
-            return Ok((object, object.shape().realm()));
-        }
+        return Ok((receiver, object.shape().realm()));
     }
     // NB: This runs after the check above, which no Window passes.
     perform_a_security_check(vm, this_value, identifier, check_type)?;
