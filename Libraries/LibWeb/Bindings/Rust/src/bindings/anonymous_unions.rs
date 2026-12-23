@@ -16,8 +16,6 @@ pub(crate) use crate::animations::view_timeline::{
 };
 pub(crate) use crate::bindings::conversions::DOMStringOrDOMStringSequence;
 pub(crate) use crate::bindings::dom_node::NodeOrDOMString;
-pub(crate) use crate::clipboard::clipboard_item::DOMStringOrBlob;
-pub(crate) use crate::crypto::subtle_crypto::{ArrayBufferOrJsonWebKey, CryptoKeyOrCryptoKeyPair};
 pub(crate) use crate::css::css_style_sheet::MediaListOrDOMString;
 pub(crate) use crate::css::font_face::DOMStringOrBufferSource;
 pub(crate) use crate::css::style_property_map::CSSStyleValueOrUSVString;

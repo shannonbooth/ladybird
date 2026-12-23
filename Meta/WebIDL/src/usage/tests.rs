@@ -88,6 +88,21 @@ fn readonly_observable_arrays_can_still_replace_elements() {
 }
 
 #[test]
+fn promise_types_do_not_request_conversions_for_their_fulfillment_values() {
+    let usage = collect(&[(
+        "API/Example.idl",
+        r#"enum Color { "red", "green" };
+           dictionary Item { Color color; };
+           [ImplementedIn=Rust] interface Example {
+               Promise<Item> read(Promise<(long or Color)> input);
+           };"#,
+    )]);
+    assert!(usage.dictionaries.is_empty());
+    assert!(usage.enumerations.is_empty());
+    assert!(usage.unions.is_empty());
+}
+
+#[test]
 fn async_sequences_and_frozen_arrays_need_both_element_conversions() {
     let usage = collect(&[(
         "API/Example.idl",

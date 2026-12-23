@@ -1,3 +1,4 @@
+[GenerateToValue]
 dictionary WebAssemblyInstantiatedSource {
     required Module module;
     required Instance instance;

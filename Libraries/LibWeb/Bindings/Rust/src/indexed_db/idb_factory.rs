@@ -30,12 +30,6 @@ use crate::indexed_db::remote;
 use crate::storage_api::storage_key::obtain_a_storage_key;
 use libwebcommon_rust::indexed_db::backend::{DatabaseInfo, Error as BackendError};
 
-/// The dictionary IDBDatabaseInfo of IndexedDB/IDBFactory.idl.
-pub(crate) struct IDBDatabaseInfo {
-    pub(crate) name: Option<Utf16String>,
-    pub(crate) version: Option<u64>,
-}
-
 // https://w3c.github.io/IndexedDB/#idbfactory
 #[derive(Trace)]
 pub(crate) struct IDBFactory {

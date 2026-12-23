@@ -18,6 +18,7 @@ dictionary LockOptions {
     AbortSignal signal;
 };
 
+[GenerateToValue]
 dictionary LockManagerSnapshot {
     sequence<LockInfo> held;
     sequence<LockInfo> pending;

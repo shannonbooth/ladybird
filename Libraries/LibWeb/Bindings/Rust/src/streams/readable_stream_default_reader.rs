@@ -18,7 +18,7 @@ use libjs_rust::api::{
 use crate::bindings::conversions::BufferSource;
 use crate::bindings::interface::{Ref, Wrappable, allocate};
 use crate::bindings::promise::exception_value;
-use crate::bindings::world::{self, BrandedCallContext, StoredPromise, StoredValue};
+use crate::bindings::world::{self, BrandedCallContext, StoredPromise};
 use crate::bindings::{Exception, WebIdlResult};
 use crate::fetch::body::FullyReadSteps;
 use crate::streams::cpp::{CppBytesSteps, CppFailureSteps, CppReadRequest};
@@ -33,14 +33,6 @@ use crate::streams::readable_stream_generic_reader::{
 };
 use crate::streams::readable_stream_pipe_to::PipeToRef;
 use crate::streams::underlying_source::ReadableStreamController;
-
-/// The dictionary ReadableStreamReadResult of Streams/ReadableStreamDefaultReader.idl, which the bindings convert.
-/// NB: The read requests resolve their promises with iterator result objects, as LibWeb's C++ does, so nothing
-///     creates this.
-pub(crate) struct ReadableStreamReadResult {
-    pub(crate) done: Option<bool>,
-    pub(crate) value: Option<StoredValue>,
-}
 
 // https://streams.spec.whatwg.org/#readablestreamdefaultreader
 #[derive(Trace)]
