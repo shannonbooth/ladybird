@@ -648,6 +648,7 @@ generate_rust_ffi_headers(
         HTML/HTMLTableRowElement.h
         HTML/HTMLTableSectionElement.h
         HTML/HTMLTemplateElement.h
+        HTML/HTMLTextAreaElement.h
         HTML/HTMLTimeElement.h
         HTML/HTMLTitleElement.h
         HTML/HTMLTrackElement.h
