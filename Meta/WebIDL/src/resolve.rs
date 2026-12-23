@@ -195,7 +195,7 @@ impl<'a> Model<'a> {
         for (&name, &definition) in &model.definitions {
             let declaration = definition.declaration;
             match &declaration.kind {
-                DeclarationKind::Interface { kind, parent, members } if *kind != InterfaceKind::Mixin => {
+                DeclarationKind::Interface { kind, parent, members } => {
                     let mut interface = Interface {
                         name,
                         kind: *kind,
@@ -223,6 +223,10 @@ impl<'a> Model<'a> {
                                 interface.add_members(part, Some(&mixin_definition.declaration.extended_attributes))?;
                             }
                         }
+                    }
+                    interface.check_member_names()?;
+                    if *kind == InterfaceKind::Mixin {
+                        continue;
                     }
                     if *kind != InterfaceKind::CallbackInterface
                         || interface
@@ -340,6 +344,36 @@ impl<'a> Model<'a> {
 }
 
 impl<'a> Interface<'a> {
+    // https://webidl.spec.whatwg.org/#idl-operations
+    fn check_member_names(&self) -> Result<(), String> {
+        let mut names = IndexMap::<&str, &MemberUse<'_>>::new();
+        for usage in &self.members {
+            let name = match &usage.member.kind {
+                MemberKind::Constant { name, .. }
+                | MemberKind::Attribute { name, .. }
+                | MemberKind::Operation { name: Some(name), .. } => name,
+                _ => continue,
+            };
+            let Some(first) = names.get(name.as_str()) else {
+                names.insert(name, usage);
+                continue;
+            };
+            if matches!(
+                (&first.member.kind, &usage.member.kind),
+                (MemberKind::Operation { .. }, MemberKind::Operation { .. })
+            ) {
+                continue;
+            }
+            return Err(format!(
+                "{}: duplicate member {}.{name}, first defined at {}",
+                usage.origin.source.location(usage.member.span.start),
+                self.name,
+                first.origin.source.location(first.member.span.start)
+            ));
+        }
+        Ok(())
+    }
+
     fn add_members(
         &mut self,
         origin: Definition<'a>,

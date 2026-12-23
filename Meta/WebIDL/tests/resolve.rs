@@ -115,6 +115,41 @@ fn reports_invalid_relationships() {
 }
 
 #[test]
+fn member_names_are_checked_after_merging_declarations() {
+    for source in [
+        "interface X { attribute long value; undefined value(); };",
+        "interface X { undefined value(); static attribute long value; };",
+        "interface X { const long value = 0; attribute long value; };",
+        "namespace X { readonly attribute long value; undefined value(); };",
+        "callback interface X { const long value = 1; long value(); };",
+        "interface mixin X { attribute long value; }; partial interface mixin X { attribute long value; };",
+        "interface X { attribute long value; }; partial interface X { getter long value(unsigned long index); };",
+    ] {
+        let modules = [module("test.idl", source)];
+        let error = Model::resolve(&modules).unwrap_err();
+        assert!(error.contains("duplicate member X.value"), "{error}");
+    }
+
+    let modules = [
+        module("base.idl", "interface X { attribute long value; }; X includes M;"),
+        module("mixin.idl", "interface mixin M { undefined value(); };"),
+    ];
+    let error = Model::resolve(&modules).unwrap_err();
+    assert!(error.starts_with("mixin.idl:1:"), "{error}");
+    assert!(error.contains("first defined at base.idl:1:"), "{error}");
+}
+
+#[test]
+fn overloads_and_inherited_names_remain_distinct() {
+    let modules = [module(
+        "test.idl",
+        "interface Base { attribute long value; };
+         interface Derived : Base { long value(); long value(long index); static long value(); };",
+    )];
+    Model::resolve(&modules).unwrap();
+}
+
+#[test]
 fn unknown_types_are_diagnosed_at_their_use_site() {
     for (source, message) in [
         ("typedef sequence<Missing> Items;", "18: unknown type Missing"),
