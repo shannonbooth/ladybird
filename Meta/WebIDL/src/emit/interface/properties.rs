@@ -131,6 +131,14 @@ pub(super) fn define_the_attributes(interface: &Interface<'_>, site: Site) -> So
 
     // 1. For each attribute attr of attributes:
     for property in &interface.properties {
+        if let Property::ReflectedAttribute { number } = property {
+            if site == Site::Prototype {
+                attributes.append(&rust! {r#"
+                    crate::bindings::reflection::define_reflected_attribute(vm, realm, prototype, $number);
+                "#});
+            }
+            continue;
+        }
         let Property::Attribute {
             name,
             is_static,
