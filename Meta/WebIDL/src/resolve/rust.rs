@@ -54,10 +54,16 @@ impl Model<'_> {
                     interface.name
                 ));
             }
-            member
-                .kind
-                .check_types(|ty| self.check_rust_type(ty, &mut visited))
-                .map_err(|error| format!("{}: {error}", location()))?;
+            let mut check = |ty: &Type| self.check_rust_type(ty, &mut visited);
+            let returns_js_value = usage.extended_attributes.contains("ReturnsJSValue");
+            match &member.kind {
+                MemberKind::Attribute { readonly: true, .. } if returns_js_value => Ok(()),
+                MemberKind::Operation { arguments, .. } if returns_js_value => {
+                    arguments.iter().try_for_each(|argument| check(&argument.ty))
+                }
+                _ => member.kind.check_types(check),
+            }
+            .map_err(|error| format!("{}: {error}", location()))?;
             if let Some((key, arguments)) = member.kind.overload() {
                 groups.entry(key).or_insert_with(Vec::new).push(arguments);
             }

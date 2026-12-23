@@ -191,3 +191,21 @@ fn only_polymorphic_inputs_need_a_family_converter() {
     )]);
     assert_eq!(usage.polymorphic_inputs.iter().collect::<Vec<_>>(), ["Base"]);
 }
+
+#[test]
+fn raw_js_results_do_not_require_shared_conversions() {
+    let usage = collect(&[(
+        "API/Example.idl",
+        "
+        dictionary Output {};
+        dictionary Input {};
+        [ImplementedIn=Rust] interface Example {
+            [ReturnsJSValue] readonly attribute Output target;
+            [ReturnsJSValue] attribute Input data;
+            [ReturnsJSValue] Output inspect(optional Input options = {});
+        };
+        ",
+    )]);
+    assert!(!usage.dictionaries.contains_key("Output"));
+    assert_eq!(usage.dictionaries["Input"], ConversionDirections::FROM_JS);
+}

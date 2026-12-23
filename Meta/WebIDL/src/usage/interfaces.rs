@@ -21,16 +21,18 @@ impl DefinitionUsage {
             if attributes.contains("FIXME") {
                 continue;
             }
+            let returns_js_value = attributes.contains("ReturnsJSValue");
             let arguments = match &usage.member.kind {
                 MemberKind::Attribute { ty, readonly, .. } => {
                     let ty = model.resolve_type(ty);
-                    if !ty.is_event_handler() {
+                    let from_js = !readonly || ty.observable_array_element().is_some();
+                    if !ty.is_event_handler() && (from_js || !returns_js_value) {
                         self.name_type(
                             mapper,
                             &ty,
                             ConversionDirections {
-                                from_js: !readonly || ty.observable_array_element().is_some(),
-                                to_js: true,
+                                from_js,
+                                to_js: !returns_js_value,
                             },
                         )?;
                     }
@@ -39,7 +41,9 @@ impl DefinitionUsage {
                 MemberKind::Operation {
                     return_type, arguments, ..
                 } => {
-                    self.name_type(mapper, &model.resolve_type(return_type), ConversionDirections::TO_JS)?;
+                    if !returns_js_value {
+                        self.name_type(mapper, &model.resolve_type(return_type), ConversionDirections::TO_JS)?;
+                    }
                     arguments
                 }
                 MemberKind::Constructor { arguments } if !attributes.contains("HTMLConstructor") => arguments,
