@@ -51,7 +51,7 @@ mod tests {
     fn converts_each_specific_type_including_nested_unions() {
         let modules = [Module::parse(SourceFile {
             path: "Example/Fixture.idl".to_owned(),
-            text: "typedef (boolean or (WindowProxy or sequence<DOMString>)) Choice;".to_owned(),
+            text: "typedef (boolean or (long or sequence<DOMString>)) Choice;".to_owned(),
         })
         .unwrap()];
         let model = Model::resolve(&modules).unwrap();
@@ -60,7 +60,7 @@ mod tests {
         };
         let source = union_to_js(&TypeMapper::new(&model), ty).unwrap().into_string();
         assert_eq!(source.matches("(value) =>").count(), 3);
-        assert!(source.contains("conversions::window_proxy_to_js(cx, value)"));
+        assert!(source.contains("Self::Long(value)"));
         assert!(source.contains("conversions::sequence_to_js(cx, value"));
     }
 }

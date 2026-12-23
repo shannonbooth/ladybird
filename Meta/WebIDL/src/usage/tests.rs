@@ -47,7 +47,7 @@ fn directions_merge_across_inheritance_and_recursive_fields() {
 }
 
 #[test]
-fn embedded_rust_steps_and_referenced_external_interfaces_are_counted() {
+fn skipped_bindings_do_not_contribute_conversions() {
     let usage = collect(&[
         (
             "External/Widget.idl",
@@ -55,13 +55,33 @@ fn embedded_rust_steps_and_referenced_external_interfaces_are_counted() {
         ),
         (
             "Rust/Thing.idl",
-            "[ImplementedIn=Rust] interface Thing { readonly attribute Widget widget; };",
+            "[ImplementedIn=Rust] interface Thing { readonly attribute Widget widget; undefined run(Options options); };",
         ),
         ("Rust/Options.idl", "dictionary Options {};"),
     ]);
-    assert_eq!(usage.dictionaries["Options"], ConversionDirections::FROM_JS);
-    assert!(usage.cpp_interfaces_named_by_rust.contains("Widget"));
-    assert!(usage.rust_interfaces_named_by_cpp.contains("Thing"));
+    assert!(usage.dictionaries.is_empty());
+}
+
+#[test]
+fn a_rust_dictionary_with_an_unported_dependency_is_skipped() {
+    let usage = collect(&[(
+        "API/Options.idl",
+        "interface Widget {};
+         [ImplementedIn=Rust] dictionary Options { Widget widget; };
+         [ImplementedIn=Rust] dictionary Plain { boolean active; };",
+    )]);
+    assert!(!usage.dictionaries.contains_key("Options"));
+    assert_eq!(usage.dictionaries["Plain"], ConversionDirections::FROM_JS);
+}
+
+#[test]
+fn static_attributes_contribute_their_result_conversions() {
+    let usage = collect(&[(
+        "API/Control.idl",
+        r#"enum Mode { "idle" };
+           [ImplementedIn=Rust] interface Control { static readonly attribute Mode mode; };"#,
+    )]);
+    assert_eq!(usage.enumerations["Mode"], ConversionDirections::TO_JS);
 }
 
 #[test]

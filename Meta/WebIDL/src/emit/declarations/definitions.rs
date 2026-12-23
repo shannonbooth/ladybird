@@ -63,13 +63,11 @@ pub fn definitions(mapper: &TypeMapper<'_, '_>, usage: &DefinitionUsage) -> Resu
                 ErrorKind, ErrorType, JSONObject, MarkedVec, PropertyKey, ThrowCompletionOr,
                 TypedArrayBase, TypedArrayKind, Utf16View, Value, Vm, is_host_instance_of,
             };
-            use libweb_rust::dom::node_class::NodeClassId;
 
             use crate::bindings::CallContext;
             use crate::bindings::conversions::{
                 self, ArrayBufferView, BufferSource, BufferSourceRules, BufferSourceTypes, FromJs, ToJs,
             };
-            use crate::bindings::dom_node::DomNode;
             use crate::bindings::interface::{Interface, implementation_if, implementation_of};
             use crate::bindings::new_global_object::{run_in_a_new_global_object, serialize_to_json_in_a_new_global_object};
             use crate::bindings::world::BrandedCallContext;
