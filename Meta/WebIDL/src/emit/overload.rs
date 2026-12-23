@@ -22,11 +22,6 @@ fn member_types(ty: &Type) -> Vec<&Type> {
     }
 }
 
-pub struct Dispatch {
-    pub body: Source,
-    pub uses_errors: bool,
-}
-
 // https://webidl.spec.whatwg.org/#dfn-overload-resolution-algorithm
 pub fn overload_resolution_algorithm(
     model: &Model<'_>,
@@ -34,7 +29,7 @@ pub fn overload_resolution_algorithm(
     f: &[&[Argument]],
     name: &str,
     calls: &[Source],
-) -> Result<Dispatch, String> {
+) -> Result<Source, String> {
     use Category::*;
 
     if f.is_empty() || f.len() != calls.len() {
@@ -59,7 +54,6 @@ pub fn overload_resolution_algorithm(
     // NB: Variadic arguments beyond maxarg have the same dispatch as maxarg and are converted in a loop.
     let count = Expr::new(format!("{n}.min({maxarg})"));
     let mut arms = Source::default();
-    let mut uses_errors = false;
     let mut unmatched = rust!("_ => unreachable!(),");
     for argcount in 0..=maxarg {
         // 4. Remove from S all entries whose type list is not of length argcount.
@@ -67,7 +61,6 @@ pub fn overload_resolution_algorithm(
 
         // 5. If S is empty, then throw a TypeError.
         if entries.is_empty() {
-            uses_errors = true;
             let name = Literal(name);
             let required = s.iter().map(|entry| entry.types.len()).min().unwrap();
             let error = if f.len() == 1 && required == 1 {
@@ -383,7 +376,6 @@ pub fn overload_resolution_algorithm(
                 rust!("$callable")
             // 20. Otherwise: throw a TypeError.
             } else {
-                uses_errors = true;
                 rust!("return vm.throw_completion(ErrorKind::TypeError, ErrorType::OverloadResolutionFailed, &[]);")
             };
             values.append(&rust! {r#"
@@ -534,13 +526,12 @@ pub fn overload_resolution_algorithm(
             }
         "#});
     }
-    let body = rust! {r#"
+    Ok(rust! {r#"
         match $count {
             $arms
             $unmatched
         }
-    "#};
-    Ok(Dispatch { body, uses_errors })
+    "#})
 }
 
 #[cfg(test)]
@@ -567,11 +558,7 @@ mod tests {
             })
             .collect();
         let calls: Vec<_> = (0..f.len()).map(|index| rust!("invoke($index)")).collect();
-        Ok(
-            overload_resolution_algorithm(&model, &TypeMapper::new(&model), &f, "f", &calls)?
-                .body
-                .into_string(),
-        )
+        Ok(overload_resolution_algorithm(&model, &TypeMapper::new(&model), &f, "f", &calls)?.into_string())
     }
 
     #[test]

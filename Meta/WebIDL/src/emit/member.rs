@@ -319,7 +319,7 @@ pub fn create_operation_function(
     } else {
         let dispatch =
             super::overload::overload_resolution_algorithm(mapper.model, mapper, parameters, target.name(), &calls)?;
-        steps.append(&dispatch.body);
+        steps.append(&dispatch);
     }
 
     let steps = if promise {

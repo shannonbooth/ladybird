@@ -25,7 +25,6 @@ pub struct Interface<'a> {
     pub inheritance: Inheritance,
     pub layout: Layout,
     pub collections: Collections,
-    pub imports: Source,
     pub natives: Source,
     pub properties: Vec<Property<'a>>,
     pub constructor: Option<Constructor>,
@@ -38,7 +37,6 @@ pub struct Collections {
     pub async_iterable: Source,
     pub unforgeable: Source,
     pub has_receiver: bool,
-    pub converts_value: bool,
 }
 
 pub struct Namespace {
@@ -86,10 +84,16 @@ pub fn interface(interface: &Interface<'_>) -> Source {
     let id = usize::from(interface.id);
     let wrapper = &interface.wrapper;
     let implementation = &interface.implementation;
-    let mut imports = interface.imports.clone();
-    if !imports.is_empty() {
-        imports.newline();
-    }
+    let imports = rust! {r#"
+        #[allow(unused_imports)]
+        use libjs_rust::api::{ErrorKind, ErrorType, Gc, Object, Realm, ThrowCompletionOr, Value, Vm};
+        #[allow(unused_imports)]
+        use crate::bindings::{
+            CallContext,
+            conversions::{self, ToJs},
+            world_boundary::web_native,
+        };
+    "#};
     let natives = &interface.natives;
 
     let parent = match &interface.inheritance.parent_id {
@@ -126,12 +130,8 @@ pub fn interface(interface: &Interface<'_>) -> Source {
         let initialize = create_a_namespace_object(interface, namespace, count);
         return rust! {r#"
             pub(crate) mod $module {
-                use libjs_rust::api::{Gc, Object, Realm, ThrowCompletionOr, Value, Vm};
-
                 $imports
-                use crate::bindings::CallContext;
                 use crate::bindings::interface;
-                use crate::bindings::world_boundary::web_native;
                 use $implementation as Implementation;
                 $constants
 
@@ -142,13 +142,6 @@ pub fn interface(interface: &Interface<'_>) -> Source {
         "#};
     }
 
-    let needs_context = interface.collections.has_receiver
-        || interface
-            .properties
-            .iter()
-            .any(|property| matches!(property, Property::Attribute { .. } | Property::Operation { .. }));
-    let has_natives =
-        needs_context || !interface.collections.iterable.is_empty() || !interface.collections.async_iterable.is_empty();
     let has_receiver = interface.collections.has_receiver
         || interface.properties.iter().any(|property| {
             matches!(
@@ -156,26 +149,6 @@ pub fn interface(interface: &Interface<'_>) -> Source {
                 Property::Attribute { is_static: false, .. } | Property::Operation { is_static: false, .. }
             )
         });
-    let result_types = if needs_context || interface.collections.converts_value || interface.constructor.is_some() {
-        rust!("use libjs_rust::api::{ThrowCompletionOr, Value};")
-    } else {
-        Source::default()
-    };
-    let mut binding_imports = Source::default();
-    if needs_context {
-        binding_imports.append(&rust!("use crate::bindings::CallContext;"));
-    }
-    binding_imports.append(&rust!(
-        "use crate::bindings::interface::{self, Interface, Wrapped, cell_class};"
-    ));
-    if has_receiver {
-        binding_imports.append(&rust!(
-            "use crate::bindings::interface::{Ref, SecurityCheckType, this_object};"
-        ));
-    }
-    if has_natives {
-        binding_imports.append(&rust!("use crate::bindings::world_boundary::web_native;"));
-    }
 
     let mut methods = Source::default();
     if let Some(event) = &interface.layout.event {
@@ -259,11 +232,10 @@ pub fn interface(interface: &Interface<'_>) -> Source {
     let object = create_an_interface_object(interface, &parent, count);
     rust! {r#"
         pub(crate) mod $module {
-            use libjs_rust::api::{EmbedderClass, Gc, JSHostClass, Object, Realm, Vm};
-            $result_types
-
             $imports
-            $binding_imports
+            use libjs_rust::api::{EmbedderClass, JSHostClass};
+            #[allow(unused_imports)]
+            use crate::bindings::interface::{self, Interface, Ref, SecurityCheckType, Wrapped, cell_class, this_object};
             use $implementation as Implementation;
 
             pub(crate) const INTERFACE_NAME: u16 = $id;
@@ -679,7 +651,6 @@ mod tests {
             inheritance: Inheritance::default(),
             layout: Layout::default(),
             collections: Collections::default(),
-            imports: Source::default(),
             natives: Source::default(),
             properties: Vec::new(),
             constructor: None,
@@ -695,7 +666,7 @@ mod tests {
         assert!(module.contains("interface::set_interface_prototype_object_prototype(vm, realm, prototype, None);"));
         assert!(!module.contains("interface_object_construct_steps"));
         assert!(!module.contains("this_implementation"));
-        assert!(!module.contains("web_native"));
+        assert!(!module.contains("web_native!("));
     }
 
     #[test]
@@ -833,7 +804,7 @@ mod tests {
             .unwrap();
         assert!(attribute < operation);
         assert!(!module.contains("this_implementation"));
-        assert!(!module.contains("SecurityCheckType"));
+        assert!(!module.contains("SecurityCheckType::"));
     }
 
     #[test]
@@ -899,7 +870,7 @@ mod tests {
         assert!(module.contains("interface::define_constants(vm, prototype, &CONSTANTS);"));
         assert!(module.contains("interface::define_constants(vm, constructor, &CONSTANTS);"));
         assert!(!module.contains("this_implementation"));
-        assert!(!module.contains("web_native"));
+        assert!(!module.contains("web_native!("));
     }
 
     #[test]
