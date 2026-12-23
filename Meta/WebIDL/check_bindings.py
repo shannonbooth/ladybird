@@ -4,7 +4,7 @@
 #
 # SPDX-License-Identifier: BSD-2-Clause
 
-"""Compile generated interface modules against LibWeb in an isolated Cargo build."""
+"""Compile generated interface modules and shared conversions against LibWeb in an isolated Cargo build."""
 
 import argparse
 import json
@@ -13,7 +13,9 @@ import subprocess
 import sys
 import tempfile
 
+from dataclasses import asdict
 from pathlib import Path
+from typing import Optional
 
 from baseline import load_context
 from Generators.generate_libweb_bindings import write_rust_bindings
@@ -66,28 +68,56 @@ def check_manifest(
             raise ValueError(f"{path}: {name} has {manifest[name]!r}, expected {expected!r}")
 
 
-def check_bindings(directory: Path) -> int:
+def conversion_overrides(usage: DefinitionUsage) -> dict[str, str]:
+    directions = {
+        "dictionaries": {name: asdict(flags) for name, flags in usage.rust_dictionaries.items()},
+        "enumerations": {name: asdict(flags) for name, flags in usage.rust_enumerations.items()},
+    }
+    result = subprocess.run(
+        ["cargo", "run", "--quiet", "--locked", "-p", "webidl", "--example", "conversions"],
+        cwd=ROOT,
+        input=json.dumps(directions),
+        stdout=subprocess.PIPE,
+        text=True,
+        check=True,
+    )
+    sources = json.loads(result.stdout)
+    expected = directions["dictionaries"].keys() | directions["enumerations"].keys()
+    if not isinstance(sources, dict) or sources.keys() != expected:
+        raise ValueError("Rust conversion definitions differ from the requested dictionaries and enumerations")
+    for name, source in sources.items():
+        if not isinstance(source, str) or not source.strip():
+            raise ValueError(f"No conversion emitted for {name}")
+    return sources
+
+
+def check_bindings(directory: Optional[Path], conversions: bool = False) -> int:
     context = load_context(ROOT)
-    overrides = module_overrides(context, directory)
+    overrides = module_overrides(context, directory) if directory is not None else {}
     interface_sets = collect_interface_sets(context.modules)
-    manifest = directory / "manifest.json"
-    if manifest.exists():
-        check_manifest(manifest, context, interface_sets, overrides)
+    if directory is not None:
+        manifest = directory / "manifest.json"
+        if manifest.exists():
+            check_manifest(manifest, context, interface_sets, overrides)
     usage = DefinitionUsage(context)
-    rust_bindings.check_rust_bindings(context, usage, interface_sets.intrinsics, overrides)
+    definitions = conversion_overrides(usage) if conversions else {}
+    rust_bindings.check_rust_bindings(context, usage, interface_sets.intrinsics, overrides, definitions)
 
     build = ROOT / "Build"
     build.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="webidl-", dir=build) as temporary_directory:
         bindings = Path(temporary_directory) / "RustBindings.rs"
         with bindings.open("w", encoding="utf-8") as file:
-            write_rust_bindings(file, context, usage, interface_sets, overrides)
+            write_rust_bindings(file, context, usage, interface_sets, overrides, definitions)
 
         if names := names_that_are_no_constants(context):
             raise ValueError(f"Rust bindings use non-static constant property keys: {names}")
         rust_types.check_raw_script_value_definitions()
 
-        print(f"Checking {', '.join(overrides)} against LibWeb", flush=True)
+        selected = list(overrides)
+        if definitions:
+            selected.append(f"{len(definitions)} dictionary and enumeration definitions")
+        print(f"Checking {', '.join(selected)} against LibWeb", flush=True)
         return subprocess.run(
             ["cargo", "check", "--locked", "-p", "libweb_bindings_rust", "--target-dir", build / "webidl-check"],
             cwd=ROOT,
@@ -97,11 +127,14 @@ def check_bindings(directory: Path) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("directory", type=Path, help="Directory containing generated modules such as TextEncoder.rs")
+    parser.add_argument("directory", type=Path, nargs="?", help="Directory containing generated interface modules")
+    parser.add_argument("--conversions", action="store_true", help="Generate all used dictionary and enum conversions")
     arguments = parser.parse_args()
+    if not arguments.directory and not arguments.conversions:
+        parser.error("Provide a directory of generated modules or --conversions")
     try:
-        return check_bindings(arguments.directory)
-    except (OSError, ValueError, rust_bindings.UnsupportedByRustBindings) as error:
+        return check_bindings(arguments.directory, arguments.conversions)
+    except (OSError, ValueError, subprocess.CalledProcessError, rust_bindings.UnsupportedByRustBindings) as error:
         parser.error(str(error))
 
 

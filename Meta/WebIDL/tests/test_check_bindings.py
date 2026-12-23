@@ -34,8 +34,31 @@ class CheckBindingsTests(unittest.TestCase):
         default = StringIO()
         write_rust_bindings(default, self.context, self.usage, self.interface_sets)
         empty = StringIO()
-        write_rust_bindings(empty, self.context, self.usage, self.interface_sets, {})
+        write_rust_bindings(empty, self.context, self.usage, self.interface_sets, {}, {})
         self.assertEqual(default.getvalue(), empty.getvalue())
+
+    def test_conversion_overrides_replace_both_directions_without_touching_other_definitions(self) -> None:
+        overrides = {
+            "TextDecoderOptions": "// dictionary replacement\n",
+            "PredefinedColorSpace": "// enum replacement\n",
+        }
+        output = StringIO()
+        rust_bindings.write_rust_definitions(output, self.context, self.usage, overrides)
+        source = output.getvalue()
+        for replacement in overrides.values():
+            self.assertEqual(source.count(replacement), 1)
+        self.assertNotIn("impl FromJs for crate::encoding::text_decoder::TextDecoderOptions", source)
+        self.assertNotIn("impl FromJs for crate::html::predefined_color_space::PredefinedColorSpace", source)
+        self.assertNotIn("impl ToJs for crate::html::predefined_color_space::PredefinedColorSpace", source)
+        self.assertIn("impl ToJs for crate::encoding::text_encoder::TextEncoderEncodeIntoResult", source)
+
+    def test_unrequested_or_missing_conversions_are_errors(self) -> None:
+        with self.assertRaisesRegex(ValueError, "No conversion requested for Missing"):
+            rust_bindings.write_rust_definitions(StringIO(), self.context, self.usage, {"Missing": "invalid"})
+        with patch.object(check_bindings.subprocess, "run") as run:
+            run.return_value.stdout = "{}"
+            with self.assertRaisesRegex(ValueError, "differ from the requested"):
+                check_bindings.conversion_overrides(self.usage)
 
     def test_both_renders_replace_only_the_selected_module(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

@@ -89,8 +89,11 @@ def write_rust_bindings(
     usage: DefinitionUsage,
     interface_sets,
     module_overrides: Optional[dict[str, str]] = None,
+    conversion_overrides: Optional[dict[str, str]] = None,
 ) -> None:
-    rust_bindings.write_rust_bindings(out, context, usage, interface_sets.intrinsics, module_overrides)
+    rust_bindings.write_rust_bindings(
+        out, context, usage, interface_sets.intrinsics, module_overrides, conversion_overrides
+    )
     values = rust_bindings.interface_name_values(interface_sets.intrinsics)
     write_rust_interface_objects(out, context, interface_sets, values)
     write_rust_wrapper_classes(out, context, interface_sets, values)
