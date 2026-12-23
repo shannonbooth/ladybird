@@ -160,7 +160,7 @@ pub fn compute_the_effective_overload_set<'a>(f: &[&'a [Argument]], n: usize) ->
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Category<'a> {
+pub(crate) enum Category<'a> {
     Undefined,
     Boolean,
     Numeric,
@@ -175,7 +175,7 @@ enum Category<'a> {
     SequenceLike,
 }
 
-fn category<'a>(model: &'a Model<'_>, ty: &'a Type) -> Option<Category<'a>> {
+pub(crate) fn category<'a>(model: &'a Model<'_>, ty: &'a Type) -> Option<Category<'a>> {
     use Category::*;
 
     let name = match &ty.kind {
@@ -233,11 +233,11 @@ fn category<'a>(model: &'a Model<'_>, ty: &'a Type) -> Option<Category<'a>> {
 }
 
 // https://webidl.spec.whatwg.org/#dfn-includes-a-nullable-type
-fn includes_a_nullable_type(ty: &Type) -> bool {
+pub(crate) fn includes_a_nullable_type(ty: &Type) -> bool {
     ty.nullable || matches!(&ty.kind, TypeKind::Union(members) if members.iter().any(includes_a_nullable_type))
 }
 
-fn includes_a_dictionary_type(model: &Model<'_>, ty: &Type) -> bool {
+pub(crate) fn includes_a_dictionary_type(model: &Model<'_>, ty: &Type) -> bool {
     match &ty.kind {
         TypeKind::Named(name) => model.dictionaries.contains_key(name.as_str()),
         TypeKind::Union(members) => members.iter().any(|member| includes_a_dictionary_type(model, member)),

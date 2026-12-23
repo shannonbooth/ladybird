@@ -65,7 +65,9 @@ class Algorithm(HTMLParser):
         classes = set(attributes.get("class", "").split())
         if (
             self.ignored
-            or classes.intersection({"self-link", "dfn-panel", "example", "issue", "XXX", "mdn-anno", "wpt-tests-block"})
+            or classes.intersection(
+                {"self-link", "dfn-panel", "example", "issue", "XXX", "mdn-anno", "wpt-tests-block"}
+            )
             or "hidden" in attributes
             or attributes.get("aria-hidden") == "true"
             or tag in {"script", "style", "aside", "button"}
@@ -170,7 +172,7 @@ def comment_blocks(source: str, anchor: str) -> Iterator[tuple[int, list[str]]]:
             if not comment.startswith("//"):
                 continue
             text = comment[2:].strip().removeprefix("FIXME: ").lstrip()
-            if re.match(r"(?:(?:[0-9]+|[a-zA-Z])\.|Note:|And then,)\s", text):
+            if re.match(r"(?:(?:[0-9]+|[a-zA-Z])\.|Note:|And then,|method is not undefined,)\s", text):
                 comments.append(text)
             elif comments and comment.startswith("//  "):
                 comments[-1] += " " + text

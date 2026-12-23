@@ -1,0 +1,566 @@
+/*
+ * Copyright (c) 2026-present, the Ladybird developers.
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+use super::argument::{argument, default_value};
+use super::{Expr, Ident, Literal, Source, rust};
+use crate::names::{definition_path, local_name, module_name};
+use crate::overloads::{
+    Category, Optionality, category, compute_the_effective_overload_set, distinguishing_argument_index,
+    includes_a_nullable_type,
+};
+use crate::resolve::Model;
+use crate::syntax::{Argument, Type, TypeKind};
+use crate::types::TypeMapper;
+
+fn member_types(ty: &Type) -> Vec<&Type> {
+    match &ty.kind {
+        TypeKind::Union(members) => members.iter().flat_map(member_types).collect(),
+        _ => vec![ty],
+    }
+}
+
+// https://webidl.spec.whatwg.org/#dfn-overload-resolution-algorithm
+pub fn overload_resolution_algorithm(
+    model: &Model<'_>,
+    mapper: &TypeMapper<'_, '_>,
+    f: &[&[Argument]],
+    name: &str,
+    calls: &[Source],
+) -> Result<Source, String> {
+    use Category::*;
+
+    if f.is_empty() || f.len() != calls.len() {
+        return Err(format!("{name}: expected one call for each overload"));
+    }
+    let s = compute_the_effective_overload_set(f, 0);
+
+    // 1. Let maxarg be the length of the longest type list of the entries in S.
+    let maxarg = s.iter().map(|entry| entry.types.len()).max().unwrap();
+
+    // 2. Let n be the size of args.
+    let n = Expr::new("vm.argument_count()");
+
+    // 3. Initialize argcount to be min(maxarg, n).
+    // NB: Variadic arguments beyond maxarg have the same dispatch as maxarg and are converted in a loop.
+    let count = Expr::new(format!("{n}.min({maxarg})"));
+    let mut arms = Source::default();
+    let mut unmatched = rust!("_ => unreachable!(),");
+    for argcount in 0..=maxarg {
+        // 4. Remove from S all entries whose type list is not of length argcount.
+        let entries: Vec<_> = s.iter().filter(|entry| entry.types.len() == argcount).collect();
+
+        // 5. If S is empty, then throw a TypeError.
+        if entries.is_empty() {
+            let name = Literal(name);
+            let required = s.iter().map(|entry| entry.types.len()).min().unwrap();
+            let error = if f.len() == 1 && required == 1 {
+                rust!("vm.throw_completion(ErrorKind::TypeError, ErrorType::BadArgCountOne, &[&$name])")
+            } else if f.len() == 1 {
+                rust!("vm.throw_completion(ErrorKind::TypeError, ErrorType::BadArgCountMany, &[&$name, &$required])")
+            } else {
+                rust!("vm.throw_completion(ErrorKind::TypeError, ErrorType::OverloadResolutionFailed, &[])")
+            };
+            unmatched = rust! {r#"
+                _ => {
+                    $error
+                }
+            "#};
+            continue;
+        }
+
+        // 6. Initialize d to −1.
+        let mut d = None;
+
+        // 7. Initialize method to undefined.
+        // AD-HOC: Legacy dispatch discards the method after checking for an iterator.
+
+        // 8. If there is more than one entry in S, then set d to be the distinguishing argument index for the entries
+        //    of S.
+        if entries.len() > 1 {
+            d = distinguishing_argument_index(model, &s, argcount)?;
+        }
+
+        // 9. Initialize values to be an empty list, where each entry will be either an IDL value or the special value
+        //    “missing”.
+        let mut values = Source::default();
+
+        // 10. Initialize i to 0.
+        let mut i = 0;
+
+        // FIXME: 11. While i < d:
+        // FIXME:     1. Let V be args[i].
+        // FIXME:     2. Let type be the type at index i in the type list of any entry in S.
+        // Note: All entries in S at this point have the same type and optionality value at index i.
+        // FIXME:     3. Let optionality be the value at index i in the list of optionality values of any entry in S.
+        // FIXME:     4. If optionality is “optional” and V is undefined, then:
+        // FIXME:         1. If the argument at index i is declared with a default value, then append to values that
+        //                   default value.
+        // FIXME:         2. Otherwise, append to values the special value “missing”.
+        // FIXME:     5. Otherwise, append to values the result of converting V to IDL type type.
+        // FIXME:     6. Set i to i + 1.
+        // AD-HOC: Legacy dispatch selects the callable before converting any argument.
+        if let Some(d) = d {
+            i = d;
+        }
+
+        // 12. If i = d, then:
+        if Some(i) == d {
+            // 1. Let V be args[i].
+            // Note: This is the argument that will be used to resolve which overload is selected.
+            values.append(&rust!("let v = vm.argument($i);"));
+            let types: Vec<_> = entries.iter().map(|entry| model.resolve_type(entry.types[i])).collect();
+            let candidates: Vec<_> = entries
+                .iter()
+                .zip(&types)
+                .flat_map(|(entry, ty)| {
+                    member_types(ty)
+                        .into_iter()
+                        .map(move |member| (entry.callable, member, category(model, member)))
+                })
+                .collect();
+            let find = |test: fn(Category<'_>) -> bool| {
+                candidates
+                    .iter()
+                    .find_map(|&(callable, _, category)| category.is_some_and(test).then_some(callable))
+            };
+            let mut tests = Source::default();
+
+            // 2. If V is undefined, and there is an entry in S whose list of optionality values has “optional” at
+            //    index i, then remove from S all other entries.
+            if let Some(entry) = entries
+                .iter()
+                .find(|entry| entry.optionality_values[i] == Optionality::Optional)
+            {
+                let callable = entry.callable;
+                tests.append(&rust!("if v.is_undefined() { break 'resolve $callable; }"));
+            }
+
+            // 3. Otherwise: if V is null or undefined, and there is an entry in S that has one of the following types
+            //    at position i of its type list, a nullable type a dictionary type an annotated type whose inner type
+            //    is one of the above types a union type or annotated union type that includes a nullable type or that
+            //    has a dictionary type in its flattened members then remove from S all other entries.
+            // AD-HOC: Legacy dispatch only considers a dictionary when it is the entire argument type.
+            if let Some(index) = types.iter().position(|ty| {
+                includes_a_nullable_type(ty)
+                    || matches!(&ty.kind, TypeKind::Named(name) if model.dictionaries.contains_key(name.as_str()))
+            }) {
+                let callable = entries[index].callable;
+                tests.append(&rust!("if v.is_nullish() { break 'resolve $callable; }"));
+            }
+
+            // 4. Otherwise: if V is a platform object, and there is an entry in S that has one of the following types
+            //    at position i of its type list, an interface type that V implements object a nullable version of any
+            //    of the above types an annotated type whose inner type is one of the above types a union type,
+            //    nullable union type, or annotated union type that has one of the above types in its flattened member
+            //    types then remove from S all other entries.
+            for &(callable, _, category) in &candidates {
+                if category == Some(Object) {
+                    tests.append(&rust!(
+                        "if v.is_object() && v.as_object().is_platform_object() { break 'resolve $callable; }"
+                    ));
+                } else if let Some(InterfaceLike(name)) = category
+                    && let Some(interface) = model.interfaces.get(name)
+                {
+                    let implements = if interface.implemented_in_rust() {
+                        let path = definition_path(name, &interface.definition.source.path);
+                        Expr::new(format!(
+                            "libjs_rust::api::is_host_instance_of(&v.as_object(), <{path} as crate::bindings::interface::Interface>::wrapper_class())"
+                        ))
+                    } else {
+                        let constant = module_name(name).to_ascii_uppercase();
+                        Expr::new(format!(
+                            "conversions::implements_cpp_interface(v.as_object(), super::cpp_interface_names::{constant})"
+                        ))
+                    };
+                    tests.append(&rust! {r#"
+                        if v.is_object() && $implements {
+                            break 'resolve $callable;
+                        }
+                    "#});
+                }
+            }
+
+            // 5. Otherwise: if V is an Object, V has an [[ArrayBufferData]] internal slot, and there is an entry in S
+            //    that has one of the following types at position i of its type list, ArrayBuffer SharedArrayBuffer
+            //    object a nullable version of either of the above types an annotated type whose inner type is one of
+            //    the above types a union type, nullable union type, or annotated union type that has one of the above
+            //    types in its flattened member types then remove from S all other entries.
+            if let Some(callable) = find(|c| matches!(c, InterfaceLike("ArrayBuffer" | "SharedArrayBuffer") | Object)) {
+                tests.append(&rust! {r#"
+                    if v.is_object() && v.as_object().downcast::<libjs_rust::api::ArrayBuffer>().is_some() {
+                        break 'resolve $callable;
+                    }
+                "#});
+            }
+
+            // 6. Otherwise: if V is an Object, V has a [[DataView]] internal slot, and there is an entry in S that
+            //    has one of the following types at position i of its type list, DataView object a nullable version of
+            //    either of the above types an annotated type whose inner type is one of the above types a union type,
+            //    nullable union type, or annotated union type that has one of the above types in its flattened member
+            //    types then remove from S all other entries.
+            if let Some(callable) = find(|c| matches!(c, InterfaceLike("DataView") | Object)) {
+                tests.append(&rust! {r#"
+                    if v.is_object() && v.as_object().downcast::<libjs_rust::api::DataView>().is_some() {
+                        break 'resolve $callable;
+                    }
+                "#});
+            }
+
+            // 7. Otherwise: if V is an Object, V has a [[TypedArrayName]] internal slot, and there is an entry in S
+            //    that has one of the following types at position i of its type list, a typed array type whose name is
+            //    equal to the value of V’s [[TypedArrayName]] internal slot object a nullable version of either of
+            //    the above types an annotated type whose inner type is one of the above types a union type, nullable
+            //    union type, or annotated union type that has one of the above types in its flattened member types
+            //    then remove from S all other entries.
+            if let Some(callable) = find(|c| c == Object) {
+                tests.append(&rust! {r#"
+                    if v.is_object() && v.as_object().downcast::<libjs_rust::api::TypedArrayBase>().is_some() {
+                        break 'resolve $callable;
+                    }
+                "#});
+            } else {
+                let mut kinds = Source::default();
+                for &(callable, _, category) in &candidates {
+                    if let Some(InterfaceLike(name)) = category
+                        && !model.interfaces.contains_key(name)
+                        && !matches!(name, "ArrayBuffer" | "SharedArrayBuffer" | "DataView")
+                    {
+                        let kind = Ident::new(name);
+                        kinds.append(&rust!(
+                            "libjs_rust::api::TypedArrayKind::$kind => break 'resolve $callable,"
+                        ));
+                    }
+                }
+                if !kinds.as_str().is_empty() {
+                    tests.append(&rust! {r#"
+                        if v.is_object()
+                            && let Some(array) = v.as_object().downcast::<libjs_rust::api::TypedArrayBase>()
+                        {
+                            match array.kind() {
+                                $kinds
+                                _ => {}
+                            }
+                        }
+                    "#});
+                }
+            }
+
+            // 8. Otherwise: if IsCallable(V) is true, and there is an entry in S that has one of the following types
+            //    at position i of its type list, a callback function type object a nullable version of any of the
+            //    above types an annotated type whose inner type is one of the above types a union type, nullable
+            //    union type, or annotated union type that has one of the above types in its flattened member types
+            //    then remove from S all other entries.
+            // AD-HOC: Legacy dispatch only tests object for callable values.
+            if let Some(callable) = find(|c| c == Object) {
+                tests.append(&rust!("if v.is_function() { break 'resolve $callable; }"));
+            }
+
+            // FIXME: 9. Otherwise: if V is an Object and there is an entry in S that has one of the following types
+            //           at position i of its type list, an async sequence type a nullable version of any of the above
+            //           types an annotated type whose inner type is one of the above types a union type, nullable
+            //           union type, or annotated union type that has one of the above types in its flattened member
+            //           types and the following are not all true, V has a [[StringData]] internal slot S has one of
+            //           the following types at position i of its type list, a string type a nullable version of a
+            //           string type an annotated type whose inner type is a string type a union type, nullable union
+            //           type, or annotated union type that has one of the above types in its flattened member types
+            //           and after performing the following steps,
+            // FIXME: 1. Let method be ? GetMethod(V, %Symbol.asyncIterator%).
+            // FIXME:     2. If method is undefined, then set method to ? GetMethod(V, %Symbol.iterator%).
+            // method is not undefined, then remove from S all other entries.
+            if find(|c| c == AsyncSequence).is_some() {
+                return Err(format!("{name}: async sequence overloads are unsupported"));
+            }
+
+            // 10. Otherwise: if V is an Object and there is an entry in S that has one of the following types at
+            //     position i of its type list, a sequence type a nullable version of any of the above types an
+            //     annotated type whose inner type is one of the above types a union type, nullable union type, or
+            //     annotated union type that has one of the above types in its flattened member types and after
+            //     performing the following steps,
+            if let Some(&(callable, ty, _)) = candidates
+                .iter()
+                .find(|(_, ty, _)| matches!(&ty.kind, TypeKind::Parameterized {name,..} if name == "sequence"))
+            {
+                if !matches!(
+                    &f[callable][i].ty.kind,
+                    TypeKind::Parameterized { .. } | TypeKind::Named(_)
+                ) || ty.nullable
+                    || f[callable][i].optional
+                    || f[callable][i].variadic
+                {
+                    return Err(format!("{name}: expected a required sequence at argument index {i}"));
+                }
+
+                // 1. Let method be ? GetMethod(V, %Symbol.iterator%).
+                // method is not undefined, then remove from S all other entries.
+                // AD-HOC: Legacy dispatch treats a throwing iterator getter as an absent method.
+                tests.append(&rust! {r#"
+                    if v.is_object() && conversions::iterator_method(vm, v).is_ok_and(|method| method.is_some()) {
+                        break 'resolve $callable;
+                    }
+                "#});
+            }
+
+            // 11. Otherwise: if V is an Object and there is an entry in S that has one of the following types at
+            //     position i of its type list, a callback interface type a dictionary type a record type object a
+            //     nullable version of any of the above types an annotated type whose inner type is one of the above
+            //     types a union type, nullable union type, or annotated union type that has one of the above types in
+            //     its flattened member types then remove from S all other entries.
+            if let Some(&(callable, _, _)) = candidates.iter().find(|(_, ty, category)| {
+                *category == Some(Object)
+                    || matches!(&ty.kind, TypeKind::Named(name) if model.dictionaries.contains_key(name.as_str()))
+            }) {
+                tests.append(&rust!("if v.is_object() { break 'resolve $callable; }"));
+            }
+
+            // 12. Otherwise: if V is a Boolean and there is an entry in S that has one of the following types at
+            //     position i of its type list, boolean a nullable boolean an annotated type whose inner type is one
+            //     of the above types a union type, nullable union type, or annotated union type that has one of the
+            //     above types in its flattened member types then remove from S all other entries.
+            if let Some(callable) = find(|c| c == Boolean) {
+                tests.append(&rust!("if v.is_boolean() { break 'resolve $callable; }"));
+            }
+
+            // 13. Otherwise: if V is a Number and there is an entry in S that has one of the following types at
+            //     position i of its type list, a numeric type a nullable numeric type an annotated type whose inner
+            //     type is one of the above types a union type, nullable union type, or annotated union type that has
+            //     one of the above types in its flattened member types then remove from S all other entries.
+            if let Some(callable) = find(|c| c == Numeric) {
+                tests.append(&rust!("if v.is_number() { break 'resolve $callable; }"));
+            }
+
+            // 14. Otherwise: if V is a BigInt and there is an entry in S that has one of the following types at
+            //     position i of its type list, bigint a nullable bigint an annotated type whose inner type is one of
+            //     the above types a union type, nullable union type, or annotated union type that has one of the
+            //     above types in its flattened member types then remove from S all other entries.
+            if let Some(callable) = find(|c| c == BigInt) {
+                tests.append(&rust!("if v.is_bigint() { break 'resolve $callable; }"));
+            }
+
+            // 15. Otherwise: if there is an entry in S that has one of the following types at position i of its type
+            //     list, a string type a nullable version of any of the above types an annotated type whose inner type
+            //     is one of the above types a union type, nullable union type, or annotated union type that has one
+            //     of the above types in its flattened member types then remove from S all other entries.
+            let fallback = if let Some(callable) = find(|c| c == String) {
+                rust!("$callable")
+            // 16. Otherwise: if there is an entry in S that has one of the following types at position i of its type
+            //     list, a numeric type a nullable numeric type an annotated type whose inner type is one of the above
+            //     types a union type, nullable union type, or annotated union type that has one of the above types in
+            //     its flattened member types then remove from S all other entries.
+            } else if let Some(callable) = find(|c| c == Numeric) {
+                rust!("$callable")
+            // 17. Otherwise: if there is an entry in S that has one of the following types at position i of its type
+            //     list, boolean a nullable boolean an annotated type whose inner type is one of the above types a
+            //     union type, nullable union type, or annotated union type that has one of the above types in its
+            //     flattened member types then remove from S all other entries.
+            } else if let Some(callable) = find(|c| c == Boolean) {
+                rust!("$callable")
+            // 18. Otherwise: if there is an entry in S that has one of the following types at position i of its type
+            //     list, bigint a nullable bigint an annotated type whose inner type is one of the above types a union
+            //     type, nullable union type, or annotated union type that has one of the above types in its flattened
+            //     member types then remove from S all other entries.
+            } else if let Some(callable) = find(|c| c == BigInt) {
+                rust!("$callable")
+            // 19. Otherwise: if there is an entry in S that has any at position i of its type list, then remove from
+            //     S all other entries.
+            } else if let Some((callable, _, _)) = candidates.iter().find(|(_, ty, _)| ty.is_named("any")) {
+                rust!("$callable")
+            // 20. Otherwise: throw a TypeError.
+            } else {
+                rust!("return vm.throw_completion(ErrorKind::TypeError, ErrorType::OverloadResolutionFailed, &[]);")
+            };
+            values.append(&rust! {r#"
+                let callable = 'resolve: {
+                    $tests
+                    $fallback
+                };
+            "#});
+        }
+
+        // 13. Let callable be the operation or extended attribute of the single entry in S.
+        let mut branches = Source::default();
+        for entry in &entries {
+            let callable = entry.callable;
+            let parameters = f[callable];
+            let mut converted = Source::default();
+            let mut i = 0;
+            // FIXME: 14. If i = d and method is not undefined, then
+            // FIXME:     1. Let V be args[i].
+            // FIXME:     2. Let T be the type at index i in the type list of the remaining entry in S.
+            // FIXME:     3. Assert: T is a sequence type.
+            // FIXME:     4. Append to values the result of creating a sequence of type T from V and method.
+            // FIXME:     5. Set i to i + 1.
+            // AD-HOC: The legacy sequence conversion reads the iterator getter a second time.
+
+            // 15. While i < argcount:
+            while i < argcount {
+                // 1. Let V be args[i].
+                // 2. Let type be the type at index i in the type list of the remaining entry in S.
+                // 3. Let optionality be the value at index i in the list of optionality values of the remaining entry
+                //    in S.
+                let parameter = &parameters[i];
+
+                // 4. If optionality is “optional” and V is undefined, then:
+                //     1. If the argument at index i is declared with a default value, then append to values that
+                //        default value.
+                //     2. Otherwise, append to values the special value “missing”.
+                // 5. Otherwise, append to values the result of converting V to IDL type type.
+                converted.append(&argument(model, mapper, parameter, i)?);
+
+                // 6. Set i to i + 1.
+                i += 1;
+                if parameter.variadic {
+                    break;
+                }
+            }
+
+            // 16. While i is less than the number of arguments callable is declared to take:
+            while i < parameters.len() {
+                let parameter = &parameters[i];
+                let local = Ident::new(local_name(&parameter.name));
+                // 1. If callable’s argument at index i is declared with a default value, then append to values that
+                //    default value.
+                if let Some(literal) = &parameter.default_value {
+                    let default = default_value(model, mapper, &parameter.ty, literal)?;
+                    converted.append(&rust!("let $local = $default;"));
+                // 2. Otherwise, if callable’s argument at index i is not variadic, then append to values the special
+                //    value “missing”.
+                } else if !parameter.variadic {
+                    converted.append(&rust!("let $local = None;"));
+                } else {
+                    converted.append(&argument(model, mapper, parameter, i)?);
+                }
+                // 3. Set i to i + 1.
+                i += 1;
+            }
+
+            // 17. Return the pair <callable, values>.
+            let call = &calls[callable];
+            if d.is_some() {
+                branches.append(&rust! {r#"
+                    $callable => {
+                        $converted
+                        $call
+                    }
+                "#});
+            } else {
+                values.append(&converted);
+                values.append(call);
+            }
+        }
+        if d.is_some() {
+            values.append(&rust! {r#"
+                match callable {
+                    $branches
+                    _ => unreachable!(),
+                }
+            "#});
+        }
+        arms.append(&rust! {r#"
+            $argcount => {
+                $values
+            }
+        "#});
+    }
+    Ok(rust! {r#"
+        match $count {
+            $arms
+            $unmatched
+        }
+    "#})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::input::SourceFile;
+    use crate::resolve::Module;
+    use crate::syntax::MemberKind;
+
+    fn emit(source: &str) -> Result<String, String> {
+        let modules = [Module::parse(SourceFile {
+            path: "DOM/A.idl".to_owned(),
+            text: source.to_owned(),
+        })?];
+        let model = Model::resolve(&modules)?;
+        let f: Vec<_> = model.interfaces["A"]
+            .members
+            .iter()
+            .map(|usage| {
+                let MemberKind::Operation { arguments, .. } = &usage.member.kind else {
+                    panic!("expected operation")
+                };
+                arguments.as_slice()
+            })
+            .collect();
+        let calls: Vec<_> = (0..f.len()).map(|index| rust!("invoke($index)")).collect();
+        Ok(overload_resolution_algorithm(&model, &TypeMapper::new(&model), &f, "f", &calls)?.into_string())
+    }
+
+    #[test]
+    fn preserves_legacy_iterator_lookup_order() {
+        let output = emit(
+            "dictionary Options {};
+             interface A {
+                 undefined f(DOMString input, sequence<long> values);
+                 undefined f(DOMString source, Options options);
+             };",
+        )
+        .unwrap();
+        assert!(output.find("iterator_method").unwrap() < output.find("to_dom_string").unwrap());
+        assert!(output.contains("conversions::iterator_method(vm, v).is_ok_and(|method| method.is_some())"));
+        assert!(output.contains("let idl_values = conversions::sequence_from_js("));
+    }
+
+    #[test]
+    fn chooses_arity_before_converting_and_fills_missing_defaults() {
+        let output = emit(
+            "interface A {
+                 undefined f(boolean flag, optional long count = 3);
+                 undefined f(DOMString name);
+             };",
+        )
+        .unwrap();
+        assert!(output.contains("match vm.argument_count().min(2)"));
+        assert!(output.find("match vm.argument_count()").unwrap() < output.find("vm.argument(0)").unwrap());
+        assert!(output.contains("if v.is_boolean() { break 'resolve 0; }"));
+        assert!(output.contains("let idl_count = 3_i32;"));
+        assert!(output.contains("let idl_count = if v.is_undefined()"));
+    }
+
+    #[test]
+    fn distinguishes_typed_arrays_by_kind() {
+        let output =
+            emit("interface A { undefined f(Uint8Array bytes); undefined f(Float32Array samples); };").unwrap();
+        assert!(output.contains("TypedArrayKind::Uint8Array => break 'resolve 0"));
+        assert!(output.contains("TypedArrayKind::Float32Array => break 'resolve 1"));
+    }
+
+    #[test]
+    fn checks_optional_before_nullable_then_object() {
+        let output = emit(
+            "dictionary Options {};
+             interface A { undefined f(optional DOMString text); undefined f(Options options); };",
+        )
+        .unwrap();
+        assert!(output.find("v.is_undefined()").unwrap() < output.find("v.is_nullish()").unwrap());
+        assert!(output.find("v.is_nullish()").unwrap() < output.find("v.is_object()").unwrap());
+    }
+
+    #[test]
+    fn variadics_consume_all_arguments_after_the_selected_prefix() {
+        let output =
+            emit("interface A { undefined f(long... values); undefined f(DOMString x, boolean y); };").unwrap();
+        assert!(output.contains("match vm.argument_count().min(2)"));
+        assert!(output.contains("for i in 0..vm.argument_count()"));
+        assert!(output.contains("idl_values.push(conversions::to_long(vm, v)?);"));
+    }
+
+    #[test]
+    fn rejects_indistinguishable_overloads() {
+        let error = emit("interface A { undefined f(long value); undefined f(double value); };").unwrap_err();
+        assert!(error.contains("no distinguishing argument index"));
+    }
+}
