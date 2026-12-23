@@ -38,8 +38,11 @@ use crate::types::{RustType, TypeMapper};
 use crate::usage::DefinitionUsage;
 use indexmap::{IndexMap, IndexSet};
 
-pub fn declarations(model: &Model<'_>, mapper: &TypeMapper<'_, '_>) -> Result<IndexMap<String, Source>, String> {
-    let usage = DefinitionUsage::collect(mapper)?;
+fn declarations(
+    mapper: &TypeMapper<'_, '_>,
+    usage: &DefinitionUsage,
+) -> Result<IndexMap<String, NativeDefinition>, String> {
+    let model = mapper.model;
     let mut output = IndexMap::new();
     for (&name, definition) in &model.definitions {
         if matches!(
@@ -47,11 +50,17 @@ pub fn declarations(model: &Model<'_>, mapper: &TypeMapper<'_, '_>) -> Result<In
             DeclarationKind::Enumeration(_) | DeclarationKind::Dictionary { .. }
         ) {
             let path = definition_path(name, &definition.source.path);
-            output.insert(path, named_definition(model, mapper, &usage, name)?.source);
+            let mut definition = named_definition(model, mapper, usage, name)?;
+            if !usage.dictionaries.contains_key(name) && !usage.enumerations.contains_key(name) {
+                definition.check = Source::default();
+            }
+            output.insert(path, definition);
         }
     }
-    for (path, definition) in additional_definitions(mapper, &usage)? {
-        output.insert(path, definition.source);
+    for (path, definition) in additional_definitions(mapper, usage)? {
+        if output.insert(path.clone(), definition).is_some() {
+            return Err(format!("duplicate native definition {path}"));
+        }
     }
     Ok(output)
 }
@@ -282,22 +291,57 @@ fn check_function(path: &Path, target: &Type, borrowed: bool, body: &Source) -> 
     }
 }
 
-pub fn assert_native_types(mapper: &TypeMapper<'_, '_>, usage: &DefinitionUsage) -> Result<Source, String> {
+#[derive(Default)]
+pub(crate) struct NativeModule {
+    pub paths: Vec<String>,
+    pub source: Source,
+    checks: Source,
+}
+
+pub(crate) fn native_modules(mapper: &TypeMapper<'_, '_>) -> Result<IndexMap<String, NativeModule>, String> {
+    let usage = DefinitionUsage::collect(mapper)?;
+    let mut modules = IndexMap::<String, NativeModule>::new();
+    for (path, NativeDefinition { source, check }) in declarations(mapper, &usage)? {
+        let (module, _) = path
+            .rsplit_once("::")
+            .ok_or_else(|| format!("unqualified type {path}"))?;
+        let module = module
+            .strip_prefix("crate::")
+            .ok_or_else(|| format!("external type {path}"))?;
+        let file = format!("native/{}.rs", module.replace("::", "/"));
+        let module = modules.entry(file).or_default();
+        module.paths.push(path);
+        if !module.source.is_empty() {
+            module.source.line(0);
+        }
+        module.source.append(&source);
+        if !check.is_empty() {
+            module.checks.append(&rust! {r#"
+                const _: () = {
+                    $check
+                };
+            "#});
+        }
+    }
+    Ok(modules)
+}
+
+pub fn assert_native_types(mapper: &TypeMapper<'_, '_>) -> Result<Source, String> {
     let mut checks = Source::default();
-    let mut add = |NativeDefinition { source, check }| {
+    for module in native_modules(mapper)?.into_values() {
+        let source = module.source;
+        let assertions = module.checks;
         checks.append(&rust! {r#"
             const _: () = {
-                $source
+                mod preview {
+                    use super::*;
 
-                $check
+                    $source
+
+                    $assertions
+                }
             };
         "#});
-    };
-    for name in usage.dictionaries.keys().chain(usage.enumerations.keys()) {
-        add(named_definition(mapper.model, mapper, usage, name)?);
-    }
-    for definition in additional_definitions(mapper, usage)?.into_values() {
-        add(definition);
     }
 
     Ok(rust! {r#"
@@ -325,7 +369,12 @@ mod tests {
             text: text.to_owned(),
         })?];
         let model = Model::resolve(&modules)?;
-        declarations(&model, &TypeMapper::new(&model))
+        let mapper = TypeMapper::new(&model);
+        let usage = DefinitionUsage::collect(&mapper)?;
+        Ok(declarations(&mapper, &usage)?
+            .into_iter()
+            .map(|(path, definition)| (path, definition.source))
+            .collect())
     }
 
     #[test]
@@ -383,6 +432,26 @@ mod tests {
                 .as_str()
                 .contains("mode: Option<crate::example::fixture::Mode>")
         );
+    }
+
+    #[test]
+    fn preview_groups_include_unused_types_without_requiring_native_implementations() {
+        let modules = [Module::parse(SourceFile {
+            path: "Example/Fixture.idl".to_owned(),
+            text: r#"dictionary Used { boolean active; };
+                     dictionary Unused { Used input; };
+                     [ImplementedIn=Rust] interface Fixture { undefined run(Used input); };"#
+                .to_owned(),
+        })
+        .unwrap()];
+        let model = Model::resolve(&modules).unwrap();
+        let checks = assert_native_types(&TypeMapper::new(&model)).unwrap();
+        let source = checks.as_str();
+        assert_eq!(source.matches("mod preview").count(), 1);
+        assert!(source.contains("struct Used"));
+        assert!(source.contains("struct Unused"));
+        assert!(source.contains("fn check(value: crate::example::fixture::Used)"));
+        assert!(!source.contains("crate::example::fixture::Unused"));
     }
 
     #[test]

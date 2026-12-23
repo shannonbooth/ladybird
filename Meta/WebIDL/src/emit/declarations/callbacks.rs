@@ -30,7 +30,6 @@ mod tests {
     use crate::input::SourceFile;
     use crate::resolve::{Model, Module};
     use crate::types::TypeMapper;
-    use crate::usage::DefinitionUsage;
 
     #[test]
     fn callback_aliases_preserve_result_conversion_and_operation_names() {
@@ -49,14 +48,13 @@ mod tests {
         .unwrap()];
         let model = Model::resolve(&modules).unwrap();
         let mapper = TypeMapper::new(&model);
-        let usage = DefinitionUsage::collect(&mapper).unwrap();
         let format = declaration(&model, &mapper, "Format").unwrap();
         assert!(
             format
                 .as_str()
                 .contains("TypedCallbackFunction<Option<ak::Utf16String>>")
         );
-        let checks = assert_native_types(&mapper, &usage).unwrap();
+        let checks = assert_native_types(&mapper).unwrap();
         assert!(checks.as_str().contains("TypedCallbackInterface<bool>"));
         assert!(checks.as_str().contains("\"test\""));
         assert!(checks.as_str().contains("PromiseCallbackFunction::from_js"));
