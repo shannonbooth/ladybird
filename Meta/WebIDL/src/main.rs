@@ -17,8 +17,8 @@ use webidl::output::{self, Output};
 use webidl::resolve::{Model, Module};
 use webidl::usage::DefinitionUsage;
 
-const USAGE: &str =
-    "usage: webidl [--root DIR] <check|inventory|usage|types|coverage|shared|registry|assert-native-types>
+const USAGE: &str = "usage: webidl [--root DIR] <check|inventory|usage|types|coverage|shared|registry>
+       webidl [--root DIR] assert-native-types [--from DIR]
        webidl [--root DIR] generate [--format] --output-dir DIR (--all | INTERFACE...)
        webidl [--root DIR] declaration NAME";
 
@@ -73,6 +73,13 @@ fn run() -> Result<(), String> {
         ("usage", []) => print_json(DefinitionUsage::collect(&bindings.mapper)?.inventory()),
         ("assert-native-types", []) => {
             print!("{}", declarations::assert_native_types(&bindings.mapper)?);
+            Ok(())
+        }
+        ("assert-native-types", [flag, directory]) if flag == "--from" => {
+            print!(
+                "{}",
+                Output::check_native_files(&bindings, &root, Path::new(directory))?
+            );
             Ok(())
         }
         ("types", []) => print_json(bindings.mapper.coverage()?),

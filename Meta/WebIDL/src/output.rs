@@ -12,7 +12,7 @@ use indexmap::IndexMap;
 use serde_json::{Value, json};
 
 use crate::bindings::Bindings;
-use crate::emit::{declarations, event_handlers, interface::interface, registry};
+use crate::emit::{Source, declarations, event_handlers, interface::interface, registry};
 use crate::resolve::Module;
 use crate::usage::DefinitionUsage;
 
@@ -86,13 +86,7 @@ impl Output {
             output.files.insert(file, contents);
         }
 
-        let mut native = serde_json::Map::new();
-        for (file, module) in declarations::native_modules(&bindings.mapper)? {
-            for path in module.paths {
-                native.insert(path, json!(file));
-            }
-            output.files.insert(file, module.source.into_string());
-        }
+        let native = output.add_native(&declarations::native_modules(&bindings.mapper)?);
 
         let mut inputs = vec!["idl_files.cmake"];
         for module in modules {
@@ -103,6 +97,60 @@ impl Output {
         }
         output.add_manifest(json!({"inputs": inputs, "modules": names, "shared": shared, "native": native}))?;
         Ok(output)
+    }
+
+    fn add_native(&mut self, modules: &IndexMap<String, declarations::NativeModule>) -> Value {
+        let mut native = serde_json::Map::new();
+        for (file, module) in modules {
+            for path in &module.paths {
+                native.insert(path.clone(), json!(file));
+            }
+            self.files.insert(file.clone(), module.source.as_str().to_owned());
+        }
+        Value::Object(native)
+    }
+
+    pub fn check_native_files(bindings: &Bindings<'_, '_>, root: &Path, directory: &Path) -> Result<Source, String> {
+        let directory = directory
+            .canonicalize()
+            .map_err(|error| format!("{}: {error}", directory.display()))?;
+        let path = directory.join("manifest.json");
+        let contents = fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+        let manifest: Value =
+            serde_json::from_slice(&contents).map_err(|error| format!("{}: {error}", path.display()))?;
+        let modules = declarations::native_modules(&bindings.mapper)?;
+        let mut output = Self::default();
+        if manifest["native"] != output.add_native(&modules) {
+            return Err(format!(
+                "{}: native declarations differ from the IDL inventory",
+                path.display()
+            ));
+        }
+        output.validate_directory(&directory.join("native"), "native/")?;
+
+        // Check the unformatted output first so raw builds can run without rustfmt.
+        let mut mismatches = IndexMap::new();
+        for (file, expected) in &output.files {
+            let path = directory.join(file);
+            let actual = fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+            if &actual != expected {
+                mismatches.insert(file.clone(), actual);
+            }
+        }
+        if !mismatches.is_empty() {
+            output.files.retain(|file, _| mismatches.contains_key(file));
+            output.format(root)?;
+            for (file, actual) in mismatches {
+                if actual != output.files[&file] {
+                    return Err(format!(
+                        "{}: stale or modified native declarations",
+                        directory.join(file).display()
+                    ));
+                }
+            }
+        }
+
+        declarations::native_assertions(modules, Some(&directory))
     }
 
     fn validate_directory(&self, directory: &Path, prefix: &str) -> Result<(), String> {
