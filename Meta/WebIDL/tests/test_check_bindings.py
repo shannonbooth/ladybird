@@ -4,6 +4,7 @@
 #
 # SPDX-License-Identifier: BSD-2-Clause
 
+import json
 import sys
 import tempfile
 import unittest
@@ -56,6 +57,25 @@ class CheckBindingsTests(unittest.TestCase):
             self.assertIn("mod text_encoder_stream {", source)
             self.assertIn("mod interface_objects {", source)
             self.assertIn("mod wrapper_classes {", source)
+
+    def test_manifest_tracks_the_complete_selection_and_the_shared_interface_ids(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "manifest.json"
+            ids = rust_bindings.interface_name_values(self.interface_sets.intrinsics)
+            entry = {"file": "TextEncoder.rs", "source": "Encoding/TextEncoder.idl", "id": ids["TextEncoder"]}
+            selection = {"TextEncoder": ""}
+            path.write_text(json.dumps({"TextEncoder": entry}), encoding="utf-8")
+            check_bindings.check_manifest(path, self.context, self.interface_sets, selection)
+            with self.assertRaisesRegex(ValueError, "missing generated modules for TextEncoder"):
+                check_bindings.check_manifest(path, self.context, self.interface_sets, {"TextDecoder": ""})
+            with self.assertRaisesRegex(ValueError, "unexpected generated modules for TextDecoder"):
+                check_bindings.check_manifest(path, self.context, self.interface_sets, {**selection, "TextDecoder": ""})
+
+            for key, value in (("id", 0), ("file", "Old.rs"), ("source", "Old.idl")):
+                with self.subTest(key=key):
+                    path.write_text(json.dumps({"TextEncoder": {**entry, key: value}}), encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "TextEncoder has"):
+                        check_bindings.check_manifest(path, self.context, self.interface_sets, selection)
 
     def test_unknown_definitions_and_cpp_interfaces_are_rejected(self) -> None:
         for name in ("NoSuchInterface", "EventTarget"):

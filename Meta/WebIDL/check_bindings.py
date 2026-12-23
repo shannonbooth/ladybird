@@ -20,6 +20,7 @@ from Generators.generate_libweb_bindings import write_rust_bindings
 from Generators.libweb_bindings import rust_bindings
 from Generators.libweb_bindings import rust_types
 from Generators.libweb_bindings.context import GenerationContext
+from Generators.libweb_bindings.intrinsics import InterfaceSets
 from Generators.libweb_bindings.intrinsics import collect_interface_sets
 from Generators.libweb_bindings.property_keys import names_that_are_no_constants
 from Generators.libweb_bindings.rust_usage import DefinitionUsage
@@ -43,10 +44,35 @@ def module_overrides(context: GenerationContext, directory: Path) -> dict[str, s
     return overrides
 
 
+def check_manifest(
+    path: Path, context: GenerationContext, interface_sets: InterfaceSets, overrides: dict[str, str]
+) -> None:
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(manifest, dict):
+        raise ValueError(f"{path}: expected an object keyed by interface name")
+    if missing := manifest.keys() - overrides.keys():
+        raise ValueError(f"{path}: missing generated modules for {', '.join(sorted(missing))}")
+    if extra := overrides.keys() - manifest.keys():
+        raise ValueError(f"{path}: unexpected generated modules for {', '.join(sorted(extra))}")
+
+    ids = rust_bindings.interface_name_values(interface_sets.intrinsics)
+    for name in overrides:
+        expected = {
+            "file": f"{name}.rs",
+            "source": context.interfaces[name].path.relative_to("LibWeb").as_posix(),
+            "id": ids[name],
+        }
+        if manifest[name] != expected:
+            raise ValueError(f"{path}: {name} has {manifest[name]!r}, expected {expected!r}")
+
+
 def check_bindings(directory: Path) -> int:
     context = load_context(ROOT)
     overrides = module_overrides(context, directory)
     interface_sets = collect_interface_sets(context.modules)
+    manifest = directory / "manifest.json"
+    if manifest.exists():
+        check_manifest(manifest, context, interface_sets, overrides)
     usage = DefinitionUsage(context)
     rust_bindings.check_rust_bindings(context, usage, interface_sets.intrinsics, overrides)
 
