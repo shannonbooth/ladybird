@@ -38,6 +38,7 @@ pub struct Collections {
     pub async_iterable: Source,
     pub unforgeable: Source,
     pub has_receiver: bool,
+    pub converts_value: bool,
 }
 
 pub struct Namespace {
@@ -161,10 +162,10 @@ pub fn interface(interface: &Interface<'_>) -> Source {
                 Property::Attribute { is_static: false, .. } | Property::Operation { is_static: false, .. }
             )
         });
-    let result_types = if !has_natives && interface.constructor.is_none() {
-        Source::default()
-    } else {
+    let result_types = if needs_context || interface.collections.converts_value || interface.constructor.is_some() {
         rust!("use libjs_rust::api::{ThrowCompletionOr, Value};")
+    } else {
+        Source::default()
     };
     let mut binding_imports = Source::default();
     if needs_context {
