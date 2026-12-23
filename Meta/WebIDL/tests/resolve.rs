@@ -1,0 +1,115 @@
+/*
+ * Copyright (c) 2026-present, the Ladybird developers.
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+use std::path::Path;
+use webidl::input::{SourceFile, read_libweb};
+use webidl::resolve::{Model, Module};
+use webidl::syntax::{DeclarationKind, MemberKind, TypeKind};
+
+fn module(path: &str, text: &str) -> Module {
+    Module::parse(SourceFile {
+        path: path.into(),
+        text: text.into(),
+    })
+    .unwrap()
+}
+
+#[test]
+fn resolves_libweb() {
+    let inputs = read_libweb(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Libraries/LibWeb")).unwrap();
+    let modules = inputs
+        .into_iter()
+        .map(Module::parse)
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    let model = Model::resolve(&modules).unwrap();
+    assert!(model.interfaces["TextEncoder"].implemented_in_rust());
+    assert!(
+        model.interfaces["TextEncoder"]
+            .members
+            .iter()
+            .any(|usage| usage.origin.declaration.name == "TextEncoderCommon")
+    );
+    assert_eq!(model.interfaces["EventListener"].id, None);
+    assert!(model.interfaces["NodeFilter"].id.is_some());
+    assert!(model.descendants["Blob"].contains(&"File"));
+}
+
+#[test]
+fn resolves_partial_mixins_and_distinct_installation_sites() {
+    let modules = [
+        module(
+            "a.idl",
+            "A includes M; B includes M; [SecureContext] partial interface mixin M { attribute double c; };",
+        ),
+        module(
+            "b.idl",
+            "interface A {}; interface B : A {}; interface mixin M { attribute double b; };",
+        ),
+        module(
+            "c.idl",
+            "partial interface A { attribute double a; }; [Exposed=Nobody] partial interface A { attribute double x; };",
+        ),
+    ];
+    let model = Model::resolve(&modules).unwrap();
+    let a = &model.interfaces["A"];
+    let b = &model.interfaces["B"];
+    assert_eq!(a.members.len(), 3);
+    assert_eq!(b.members.len(), 2);
+    assert_eq!(a.members[2].origin.source.path, "a.idl");
+    assert!(std::ptr::eq(a.members[2].member, b.members[1].member));
+    assert!(b.members[1].extended_attributes.contains("SecureContext"));
+    assert!(!b.members[0].extended_attributes.contains("SecureContext"));
+    assert_eq!(
+        model.inheritance_stack(b).iter().map(|i| i.name).collect::<Vec<_>>(),
+        ["B", "A"]
+    );
+}
+
+#[test]
+fn alias_resolution_keeps_use_site_information() {
+    let modules = [module(
+        "a.idl",
+        "typedef unsigned long Count; typedef sequence<[Clamp] Count?> Counts; interface A { attribute Counts items; };",
+    )];
+    let model = Model::resolve(&modules).unwrap();
+    let MemberKind::Attribute { ty, .. } = &model.interfaces["A"].members[0].member.kind else {
+        panic!()
+    };
+    let resolved = model.resolve_type(ty);
+    assert!(matches!(&ty.kind,TypeKind::Named(name) if name=="Counts"));
+    assert!(matches!(
+        &model.definitions["Count"].declaration.kind,
+        DeclarationKind::Typedef(_)
+    ));
+    let TypeKind::Parameterized { parameters, .. } = resolved.kind else {
+        panic!()
+    };
+    assert!(matches!(&parameters[0].kind,TypeKind::Named(name) if name=="unsigned long"));
+    assert!(parameters[0].nullable);
+    assert!(parameters[0].extended_attributes.contains("Clamp"));
+}
+
+#[test]
+fn reports_invalid_relationships() {
+    for (text, message) in [
+        ("interface X {}; interface X {};", "duplicate definition"),
+        ("interface X : Y {}; interface Y : X {};", "inheritance cycle"),
+        ("dictionary A : B {}; dictionary B : A {};", "inheritance cycle"),
+        ("typedef sequence<A> B; typedef (B or double) A;", "recursive typedef"),
+        ("interface A : Other {};", "unknown Other"),
+        ("interface A {}; A includes Other;", "unknown Mixin"),
+        ("partial interface X {};", "partial definition"),
+        (
+            "dictionary A { double x; }; partial dictionary A { double x; };",
+            "duplicate member",
+        ),
+    ] {
+        let modules = [module("test.idl", text)];
+        let error = Model::resolve(&modules).unwrap_err();
+        assert!(error.contains("test.idl:1:") && error.contains(message), "{error}");
+    }
+}

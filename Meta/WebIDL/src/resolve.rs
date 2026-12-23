@@ -1,0 +1,429 @@
+/*
+ * Copyright (c) 2026-present, the Ladybird developers.
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+use indexmap::{IndexMap, IndexSet};
+
+use crate::input::SourceFile;
+use crate::parser;
+use crate::syntax::{
+    Declaration, DeclarationKind, DictionaryMember, ExtendedAttributes, InterfaceKind, Member, MemberKind,
+    SpecialOperation, Type, TypeKind,
+};
+
+#[derive(Debug)]
+pub struct Module {
+    pub source: SourceFile,
+    pub declarations: Vec<Declaration>,
+}
+
+impl Module {
+    pub fn parse(source: SourceFile) -> Result<Self, String> {
+        let declarations = parser::parse(&source.text)
+            .map_err(|error| format!("{}: {}", source.location(error.offset), error.message))?;
+        Ok(Self { source, declarations })
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Definition<'a> {
+    pub source: &'a SourceFile,
+    pub declaration: &'a Declaration,
+}
+
+impl Definition<'_> {
+    fn location(&self) -> String {
+        self.source.location(self.declaration.span.start)
+    }
+}
+
+#[derive(Debug)]
+pub struct MemberUse<'a> {
+    pub origin: Definition<'a>,
+    pub member: &'a Member,
+    pub extended_attributes: ExtendedAttributes,
+}
+
+#[derive(Debug)]
+pub struct Interface<'a> {
+    pub name: &'a str,
+    pub kind: InterfaceKind,
+    pub definition: Definition<'a>,
+    pub parent: Option<&'a str>,
+    pub extended_attributes: ExtendedAttributes,
+    pub members: Vec<MemberUse<'a>>,
+    pub id: Option<u16>,
+}
+
+impl Interface<'_> {
+    pub fn implemented_in_rust(&self) -> bool {
+        self.extended_attributes.get("ImplementedIn") == Some("Rust")
+    }
+}
+
+#[derive(Debug)]
+pub struct Dictionary<'a> {
+    pub parent: Option<&'a str>,
+    pub members: Vec<(Definition<'a>, &'a DictionaryMember)>,
+}
+
+#[derive(Debug)]
+pub struct Model<'a> {
+    pub definitions: IndexMap<&'a str, Definition<'a>>,
+    pub interfaces: IndexMap<&'a str, Interface<'a>>,
+    pub dictionaries: IndexMap<&'a str, Dictionary<'a>>,
+    pub descendants: IndexMap<&'a str, Vec<&'a str>>,
+    typedefs: IndexMap<&'a str, Type>,
+}
+
+fn with_defaults(attributes: &ExtendedAttributes, defaults: &ExtendedAttributes) -> ExtendedAttributes {
+    let mut result = attributes.clone();
+    result.0.extend(
+        defaults
+            .0
+            .iter()
+            .filter(|attribute| !attributes.contains(&attribute.name))
+            .cloned(),
+    );
+    result
+}
+
+impl<'a> Model<'a> {
+    pub fn resolve(modules: &'a [Module]) -> Result<Self, String> {
+        let mut definitions: IndexMap<&str, Definition> = IndexMap::new();
+        let mut partials: IndexMap<&str, Vec<Definition>> = IndexMap::new();
+        let mut includes: IndexMap<&str, IndexMap<&str, Definition>> = IndexMap::new();
+
+        for module in modules {
+            for declaration in &module.declarations {
+                let definition = Definition {
+                    source: &module.source,
+                    declaration,
+                };
+                let name = declaration.name.as_str();
+                if let DeclarationKind::Includes { mixin } = &declaration.kind {
+                    includes.entry(name).or_default().entry(mixin).or_insert(definition);
+                } else if declaration.partial {
+                    partials.entry(name).or_default().push(definition);
+                } else if let Some(first) = definitions.insert(name, definition) {
+                    return Err(format!(
+                        "{}: duplicate definition of {name}, first defined at {}",
+                        definition.location(),
+                        first.location()
+                    ));
+                }
+            }
+        }
+
+        for (name, parts) in &partials {
+            for part in parts {
+                let Some(base) = definitions.get(name) else {
+                    return Err(format!("{}: partial definition of unknown {name}", part.location()));
+                };
+                match (&base.declaration.kind, &part.declaration.kind) {
+                    (DeclarationKind::Interface { kind: a, .. }, DeclarationKind::Interface { kind: b, .. })
+                        if a == b => {}
+                    (DeclarationKind::Dictionary { .. }, DeclarationKind::Dictionary { .. }) => {}
+                    _ => {
+                        return Err(format!(
+                            "{}: partial {name} has a different kind from {}",
+                            part.location(),
+                            base.location()
+                        ));
+                    }
+                }
+            }
+        }
+        for (&name, mixins) in &includes {
+            for (&mixin, include) in mixins {
+                for (target, expected) in [(name, InterfaceKind::Interface), (mixin, InterfaceKind::Mixin)] {
+                    let Some(definition) = definitions.get(target) else {
+                        return Err(format!(
+                            "{}: unknown {expected:?} {target} in includes statement",
+                            include.location()
+                        ));
+                    };
+                    if !matches!(definition.declaration.kind, DeclarationKind::Interface {kind, ..} if kind == expected)
+                    {
+                        return Err(format!(
+                            "{}: expected {target} to be a {expected:?}, defined at {}",
+                            include.location(),
+                            definition.location()
+                        ));
+                    }
+                }
+            }
+        }
+
+        let mut model = Model {
+            definitions,
+            interfaces: IndexMap::new(),
+            dictionaries: IndexMap::new(),
+            descendants: IndexMap::new(),
+            typedefs: IndexMap::new(),
+        };
+        let parts = |name| {
+            partials
+                .get(name)
+                .into_iter()
+                .flatten()
+                .copied()
+                .filter(|part| part.declaration.extended_attributes.get("Exposed") != Some("Nobody"))
+        };
+        let mut id = 0u16;
+        for (&name, &definition) in &model.definitions {
+            let declaration = definition.declaration;
+            match &declaration.kind {
+                DeclarationKind::Interface { kind, parent, members } if *kind != InterfaceKind::Mixin => {
+                    let mut interface = Interface {
+                        name,
+                        kind: *kind,
+                        definition,
+                        parent: parent.as_deref(),
+                        extended_attributes: declaration.extended_attributes.clone(),
+                        members: members
+                            .iter()
+                            .map(|member| MemberUse {
+                                origin: definition,
+                                member,
+                                extended_attributes: member.extended_attributes.clone(),
+                            })
+                            .collect(),
+                        id: None,
+                    };
+                    for part in parts(name) {
+                        interface.add_members(part, None)?;
+                    }
+                    if let Some(mixins) = includes.get(name) {
+                        for &mixin in mixins.keys() {
+                            let mixin_definition = model.definitions[mixin];
+                            interface.add_members(mixin_definition, None)?;
+                            for part in parts(mixin) {
+                                interface.add_members(part, Some(&mixin_definition.declaration.extended_attributes))?;
+                            }
+                        }
+                    }
+                    if *kind != InterfaceKind::CallbackInterface
+                        || interface
+                            .members
+                            .iter()
+                            .any(|usage| matches!(usage.member.kind, MemberKind::Constant { .. }))
+                    {
+                        id = id.checked_add(1).ok_or("too many intrinsic definitions")?;
+                        interface.id = Some(id);
+                    }
+                    model.interfaces.insert(name, interface);
+                }
+                DeclarationKind::Dictionary { parent, .. } => {
+                    let mut members = Vec::new();
+                    for origin in std::iter::once(definition).chain(parts(name)) {
+                        let DeclarationKind::Dictionary { members: fields, .. } = &origin.declaration.kind else {
+                            unreachable!()
+                        };
+                        members.extend(fields.iter().map(|field| (origin, field)));
+                    }
+                    members.sort_by_key(|(_, field)| &field.name);
+                    for [(first, a), (second, b)] in members.array_windows() {
+                        if a.name == b.name {
+                            return Err(format!(
+                                "{}: duplicate member {name}.{}, first defined at {}",
+                                second.source.location(b.span.start),
+                                b.name,
+                                first.source.location(a.span.start)
+                            ));
+                        }
+                    }
+                    model.dictionaries.insert(
+                        name,
+                        Dictionary {
+                            parent: parent.as_deref(),
+                            members,
+                        },
+                    );
+                }
+                _ => (),
+            }
+        }
+        model.check_inheritance()?;
+        let mut descendants = IndexMap::<_, Vec<_>>::new();
+        for interface in model.interfaces.values() {
+            for ancestor in model.inheritance_stack(interface).into_iter().skip(1) {
+                descendants.entry(ancestor.name).or_default().push(interface.name);
+            }
+        }
+        model.descendants = descendants;
+        model.resolve_typedefs()?;
+        Ok(model)
+    }
+
+    fn check_inheritance(&self) -> Result<(), String> {
+        for (&name, definition) in &self.definitions {
+            let mut current = name;
+            let mut seen = IndexSet::new();
+            loop {
+                let parent = if let Some(interface) = self.interfaces.get(current) {
+                    interface.parent
+                } else {
+                    self.dictionaries.get(current).and_then(|dictionary| dictionary.parent)
+                };
+                let Some(parent) = parent else { break };
+                let location = || self.definitions[current].location();
+                let Some(base) = self.definitions.get(parent) else {
+                    return Err(format!("{}: {current} inherits from unknown {parent}", location()));
+                };
+                match (self.interfaces.get(current), self.interfaces.get(parent)) {
+                    (Some(child), Some(base)) if child.kind == base.kind => (),
+                    (None, None) if self.dictionaries.contains_key(parent) => (),
+                    _ => {
+                        return Err(format!(
+                            "{}: {current} cannot inherit from {parent} defined at {}",
+                            location(),
+                            base.location()
+                        ));
+                    }
+                }
+                if !seen.insert(current) {
+                    return Err(format!(
+                        "{}: inheritance cycle through {current} at {}",
+                        definition.location(),
+                        location()
+                    ));
+                }
+                current = parent;
+            }
+        }
+        Ok(())
+    }
+
+    // https://webidl.spec.whatwg.org/#create-an-inheritance-stack
+    pub fn inheritance_stack<'m>(&'m self, mut i: &'m Interface<'a>) -> Vec<&'m Interface<'a>> {
+        // 1. Let stack be a new stack.
+        let mut stack = Vec::new();
+
+        // 2. Push I onto stack.
+        stack.push(i);
+
+        // 3. While I inherits from an interface,
+        while let Some(parent) = i.parent {
+            // 1. Let I be that interface.
+            i = &self.interfaces[parent];
+
+            // 2. Push I onto stack.
+            stack.push(i);
+        }
+
+        // 4. Return stack.
+        stack
+    }
+}
+
+impl<'a> Interface<'a> {
+    fn add_members(
+        &mut self,
+        origin: Definition<'a>,
+        mixin_defaults: Option<&ExtendedAttributes>,
+    ) -> Result<(), String> {
+        let DeclarationKind::Interface { members, .. } = &origin.declaration.kind else {
+            unreachable!()
+        };
+        let mut attributes = origin.declaration.extended_attributes.clone();
+        if let Some(defaults) = mixin_defaults {
+            attributes = with_defaults(&attributes, defaults);
+        }
+        if let Some(index) = attributes.0.iter().position(|a| a.name == "LegacyOverrideBuiltIns") {
+            let has_named_getter = members.iter().any(|member| {
+                let MemberKind::Operation {
+                    special: Some(SpecialOperation::Getter),
+                    arguments,
+                    ..
+                } = &member.kind
+                else {
+                    return false;
+                };
+                arguments
+                    .first()
+                    .is_some_and(|argument| matches!(&argument.ty.kind, TypeKind::Named(name) if name == "DOMString"))
+            });
+            if !has_named_getter {
+                return Err(format!(
+                    "{}: [LegacyOverrideBuiltIns] requires a named getter on the same partial interface",
+                    origin.location()
+                ));
+            }
+            self.extended_attributes.0.push(attributes.0.remove(index));
+        }
+        for member in members {
+            self.members.push(MemberUse {
+                origin,
+                member,
+                extended_attributes: with_defaults(&member.extended_attributes, &attributes),
+            });
+        }
+        Ok(())
+    }
+}
+
+impl<'a> Model<'a> {
+    fn resolve_typedefs(&mut self) -> Result<(), String> {
+        let mut visiting = IndexSet::new();
+        for index in 0..self.definitions.len() {
+            let declaration = self.definitions[index].declaration;
+            if let DeclarationKind::Typedef(ty) = &declaration.kind {
+                self.expand_alias(&declaration.name, ty, &mut visiting)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn expand_alias(&mut self, name: &'a str, ty: &'a Type, visiting: &mut IndexSet<&'a str>) -> Result<(), String> {
+        if self.typedefs.contains_key(name) {
+            return Ok(());
+        }
+        if !visiting.insert(name) {
+            let from = visiting.last().unwrap();
+            return Err(format!(
+                "{}: recursive typedef {name} defined at {}",
+                self.definitions[from].location(),
+                self.definitions[name].location()
+            ));
+        }
+        let mut pending = vec![ty];
+        while let Some(inner) = pending.pop() {
+            match &inner.kind {
+                TypeKind::Named(alias) => {
+                    if let Some(definition) = self.definitions.get(alias.as_str())
+                        && let DeclarationKind::Typedef(target) = &definition.declaration.kind
+                    {
+                        self.expand_alias(alias, target, visiting)?;
+                    }
+                }
+                TypeKind::Parameterized { parameters, .. } | TypeKind::Union(parameters) => pending.extend(parameters),
+            }
+        }
+        visiting.pop();
+        self.typedefs.insert(name, self.resolve_type(ty));
+        Ok(())
+    }
+
+    pub fn resolve_type(&self, ty: &Type) -> Type {
+        let mut resolved = ty.clone();
+        match &mut resolved.kind {
+            TypeKind::Named(name) => {
+                if let Some(alias) = self.typedefs.get(name.as_str()) {
+                    resolved = alias.clone();
+                    resolved.span = ty.span;
+                    resolved.nullable |= ty.nullable;
+                    resolved.extended_attributes = with_defaults(&ty.extended_attributes, &alias.extended_attributes);
+                }
+            }
+            TypeKind::Parameterized { parameters, .. } | TypeKind::Union(parameters) => {
+                for parameter in parameters {
+                    *parameter = self.resolve_type(parameter);
+                }
+            }
+        }
+        resolved
+    }
+}
