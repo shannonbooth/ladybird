@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+mod collections;
 pub(crate) mod layout;
 mod overload;
 
@@ -268,6 +269,7 @@ impl<'m, 'a> Bindings<'m, 'a> {
                     format!("{location}: {name}: {error} in {}", &source.text[span.start..span.end])
                 })?;
         }
+        self.collections(receiver, &mut output, &mut imports, &mut functions)?;
         output.imports = imports.emit();
         Ok(output)
     }
@@ -338,7 +340,7 @@ impl<'m, 'a> Bindings<'m, 'a> {
                 readonly,
                 inherit: false,
                 is_static,
-                stringifier: false,
+                stringifier: _,
             } => {
                 check_attributes(
                     attributes,
@@ -503,6 +505,7 @@ impl<'m, 'a> Bindings<'m, 'a> {
                     length,
                 });
             }
+            MemberKind::Stringifier => {}
             _ => return Err("unsupported member".into()),
         }
         Ok(())
