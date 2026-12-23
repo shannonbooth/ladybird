@@ -410,6 +410,9 @@ pub fn setter_value(
     identifier: &str,
 ) -> Result<Source, String> {
     let ty = model.resolve_type(ty);
+    if ty.is_named("any") {
+        return Ok(rust!("let idl_value = v;"));
+    }
     let value = Ident::new("v");
     let conversion = conversion(mapper, &ty, attributes, identifier, &value)?;
     if let TypeKind::Named(name) = &ty.kind

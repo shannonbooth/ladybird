@@ -165,9 +165,6 @@ impl<'m, 'a> Bindings<'m, 'a> {
             return Ok(Return::Undefined);
         }
         if ty.is_named("any") || ty.is_named("object") {
-            if ty.nullable {
-                return Err("nullable branded result".into());
-            }
             return Ok(Return::Branded);
         }
         if ty.nullable || ty.is_named("WindowProxy") || !matches!(ty.kind, TypeKind::Named(_)) {
@@ -446,9 +443,15 @@ impl<'m, 'a> Bindings<'m, 'a> {
                     None
                 } else {
                     self.mapper.setter(ty)?;
-                    if self.mapper.brands(ty) {
-                        return Err("branded setter".into());
-                    }
+                    let value = self.model.resolve_type(ty);
+                    let brand = if value.is_named("any") {
+                        rust! {r#"
+                            // SAFETY: The first argument belongs to the world of the current native call.
+                            let idl_value = unsafe { cx.argument_unchecked(idl_value) };
+                        "#}
+                    } else {
+                        Source::default()
+                    };
                     imports.argument(&self.mapper, ty)?;
                     let conversion = setter_value(self.model, &self.mapper, ty, attributes, name)?;
                     let setter = Ident::new(format!("{callback}_setter"));
@@ -456,7 +459,15 @@ impl<'m, 'a> Bindings<'m, 'a> {
                     output.add_native(
                         functions,
                         &setter,
-                        attribute_setter(target, &setter, Setter::Method(path, conversion)),
+                        attribute_setter(
+                            target,
+                            &setter,
+                            Setter::Method {
+                                method: path,
+                                conversion,
+                                brand,
+                            },
+                        ),
                     )?;
                     Some(setter)
                 };
