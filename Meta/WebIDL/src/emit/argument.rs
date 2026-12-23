@@ -238,6 +238,30 @@ pub(super) fn converted_value(
     name: &str,
     stored: bool,
 ) -> Result<Expr, String> {
+    if matches!(ty.kind, TypeKind::Union(_))
+        && !ty.nullable
+        && (attributes.contains("LegacyNullToEmptyString")
+            || ty.extended_attributes.contains("LegacyNullToEmptyString"))
+    {
+        let members = mapper.classify_union(ty)?;
+        if members.dictionary.is_none()
+            && let Some(string) = members.string.filter(|member| member.is_named("DOMString"))
+        {
+            let path = mapper.union_path(ty)?;
+            let variant = mapper.union_variant(&string)?;
+            let mut ty = ty.clone();
+            let mut attributes = attributes.clone();
+            for list in [&mut ty.extended_attributes, &mut attributes] {
+                list.0.retain(|attribute| attribute.name != "LegacyNullToEmptyString");
+            }
+            let conversion = converted_value(mapper, &ty, &attributes, identifier, name, stored)?;
+            // 1. If V is null and the conversion is to an IDL type associated with the [LegacyNullToEmptyString]
+            //    extended attribute, then return the DOMString value that represents the empty string.
+            return Ok(Expr::new(format!(
+                "if {name}.is_null() {{ Ok({path}::{variant}(ak::Utf16String::default())) }} else {{ {conversion} }}"
+            )));
+        }
+    }
     if (ty.nullable || matches!(&ty.kind, TypeKind::Parameterized { name, .. } if name == "sequence"))
         && attributes.0.is_empty()
         && uses_from_js(mapper, ty)
@@ -691,6 +715,46 @@ mod tests {
             setter.as_str(),
             "let idl_value = conversions::to_dom_string_treating_null_as_empty(vm, v)?;\n"
         );
+    }
+
+    #[test]
+    fn legacy_null_to_empty_string_applies_to_the_string_member_only_at_the_annotated_use() {
+        let modules = [Module::parse(SourceFile {
+            path: "DOM/Sink.idl".to_owned(),
+            text: "[ImplementedIn=Rust] interface TrustedHTML {};
+                   [ImplementedIn=Rust] interface Sink {
+                       [LegacyNullToEmptyString] attribute (TrustedHTML or DOMString) innerHTML;
+                   };"
+            .to_owned(),
+        })
+        .unwrap()];
+        let model = Model::resolve(&modules).unwrap();
+        let module = crate::emit::interface::Bindings::new(&model)
+            .interface("Sink")
+            .unwrap()
+            .into_string();
+        assert!(module.contains("TrustedHTMLOrDOMString::DOMString(ak::Utf16String::default())"));
+
+        let source = emit(
+            "typedef (long or DOMString) Input;",
+            "[LegacyNullToEmptyString] Input legacy, Input ordinary",
+        )
+        .unwrap();
+        assert_eq!(source.matches("if v.is_null()").count(), 1);
+        assert!(source.contains("Input::DOMString(ak::Utf16String::default())"));
+        assert_eq!(
+            source.matches("Input as conversions::FromJs>::from_js(vm, v)").count(),
+            2
+        );
+
+        for ty in ["(long or USVString)", "(long or DOMString)?", "(Options or DOMString)"] {
+            let error = emit(
+                "dictionary Options {};",
+                &format!("[LegacyNullToEmptyString] {ty} value"),
+            )
+            .unwrap_err();
+            assert!(error.contains("requires a non-nullable DOMString"), "{error}");
+        }
     }
 
     #[test]
