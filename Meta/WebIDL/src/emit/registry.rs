@@ -51,6 +51,21 @@ mod tests {
     use std::path::Path;
 
     #[test]
+    fn serializable_interfaces_require_a_wire_format() {
+        let modules = [Module::parse(crate::input::SourceFile {
+            path: "Example/Example.idl".into(),
+            text: "[ImplementedIn=Rust, Exposed=*, Serializable] interface Example {};".into(),
+        })
+        .unwrap()];
+        let model = Model::resolve(&modules).unwrap();
+        let error = serializable::serializable_dispatch(&model).err().unwrap();
+        assert!(
+            error.contains("[Serializable] Example needs a storage identifier"),
+            "{error}"
+        );
+    }
+
+    #[test]
     fn libweb_registry() {
         let libweb = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Libraries/LibWeb");
         let modules = read_libweb(&libweb)
