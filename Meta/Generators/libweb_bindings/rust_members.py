@@ -22,7 +22,6 @@ from Generators.libweb_bindings.rust_names import rust_identifier
 from Generators.libweb_bindings.rust_types import INTEGER_TYPES
 from Generators.libweb_bindings.rust_types import UnsupportedByRustBindings
 from Generators.libweb_bindings.rust_types import idl_integer_value
-from Generators.libweb_bindings.rust_types import is_implemented_in_rust
 from Utils.webidl_parser import Attribute
 from Utils.webidl_parser import Constructor
 from Utils.webidl_parser import IDLType
@@ -67,7 +66,6 @@ SUPPORTED_ATTRIBUTE_EXTENDED_ATTRIBUTES = {
     "ReturnsJSValue",
     "SameObject",
     "SecureContext",
-    # NB: See SUPPORTED_OPERATION_EXTENDED_ATTRIBUTES.
     "Unscopable",
 }
 SUPPORTED_OPERATION_EXTENDED_ATTRIBUTES = {
@@ -89,8 +87,6 @@ SUPPORTED_OPERATION_EXTENDED_ATTRIBUTES = {
     "ReturnsValuesOfOtherWorlds",
     "SameObject",
     "SecureContext",
-    # NB: The C++ bindings define @@unscopables on the interface prototype object, whichever language implements the
-    #     member.
     "Unscopable",
 }
 # NB: A stringifier converts no arguments and returns a string, which the realm of the call does not change.
@@ -705,8 +701,8 @@ def rust_members(interface: Interface) -> RustMembers:
             fail(f"its attribute {attribute.name} is [CachedAttribute] and not a read only [LegacyUnforgeable] one")
         if "PutForwards" in attribute.extended_attributes and not attribute.readonly:
             fail(f"its attribute {attribute.name} is [PutForwards] and not read only")
-        if "Unscopable" in attribute.extended_attributes and is_implemented_in_rust(interface):
-            fail(f"its attribute {attribute.name} is [Unscopable], which only a member of a C++ interface can be")
+        if "Unscopable" in attribute.extended_attributes and interface.is_namespace:
+            fail(f"its namespace attribute {attribute.name} cannot be [Unscopable]")
         if attribute.type.name in ("EventHandler", "EventHandlerNonNull"):
             rust_attribute = event_handler_attribute(attribute)
         else:
@@ -718,7 +714,9 @@ def rust_members(interface: Interface) -> RustMembers:
 
     for attribute in interface.static_attributes:
         check_extended_attributes(
-            attribute.name, attribute.extended_attributes, SUPPORTED_ATTRIBUTE_EXTENDED_ATTRIBUTES - {"FIXME"}
+            attribute.name,
+            attribute.extended_attributes,
+            SUPPORTED_ATTRIBUTE_EXTENDED_ATTRIBUTES - {"FIXME", "Unscopable"},
         )
         check_exposure(attribute.name, attribute.extended_attributes)
         if not attribute.readonly:
@@ -738,8 +736,8 @@ def rust_members(interface: Interface) -> RustMembers:
             ):
                 fail(f"its operation {operation.name} is [CreatesPromise] but does not return a non-nullable promise")
             check_exposure(operation.name, operation.extended_attributes)
-            if "Unscopable" in operation.extended_attributes and is_implemented_in_rust(interface):
-                fail(f"its operation {operation.name} is [Unscopable], which only a member of a C++ interface can be")
+            if "Unscopable" in operation.extended_attributes and (static or interface.is_namespace):
+                fail(f"only a regular operation can be [Unscopable] on {operation.name}")
             if "LegacyUnforgeable" in operation.extended_attributes and static:
                 fail(f"its operation {operation.name} is [LegacyUnforgeable], which only a regular operation can be")
             if "Default" in operation.extended_attributes and (

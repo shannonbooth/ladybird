@@ -23,9 +23,11 @@ from Generators.libweb_bindings import rust_event_handlers
 from Generators.libweb_bindings import rust_interface_objects
 from Generators.libweb_bindings import rust_reflection
 from Generators.libweb_bindings import rust_structured_serialize
+from Generators.libweb_bindings.context import GenerationContext
 from Generators.libweb_bindings.intrinsics import collect_interface_sets
 from Generators.libweb_bindings.rust_types import is_implemented_in_rust
 from Generators.libweb_bindings.rust_types import rust_interface_path
+from Utils.webidl_parser import parse_module
 
 
 def compact(source: str) -> str:
@@ -63,6 +65,24 @@ class RegistryParityTests(unittest.TestCase):
             ["cargo", "run", "--quiet", "--locked", "-p", "webidl", "--", "shared"], cwd=root
         )
         cls.registry = json.loads(output)
+
+    def test_unscopables_follow_member_exposure(self) -> None:
+        source = """
+            [ImplementedIn=Rust] interface Control {
+                [Unscopable] attribute DOMString label;
+                attribute boolean enabled;
+                [Unscopable, SecureContext] undefined select();
+            };
+        """
+        module = parse_module(Path("Libraries/LibWeb/Example/Control.idl"), source)
+        context = GenerationContext([module])
+        output = StringIO()
+        rust_bindings.write_rust_interface(output, context, module, context.interfaces["Control"], 1)
+        body = compact(output.getvalue())
+        self.assertIn('unscopable_names.push("label");', body)
+        self.assertIn('ifrealm_is_secure_context(realm){unscopable_names.push("select");}', body)
+        self.assertEqual(body.count("unscopable_names.push("), 2)
+        self.assertLess(body.index("define_unscopables("), body.index("define_attribute("))
 
     def test_worker_exposure_does_not_include_worklets(self) -> None:
         for scope in (
