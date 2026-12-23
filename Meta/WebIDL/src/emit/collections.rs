@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+pub mod async_iterable;
 pub mod iterable;
 pub mod legacy;
 
