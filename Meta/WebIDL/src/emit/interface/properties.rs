@@ -134,13 +134,6 @@ pub(super) fn registrations(interface: &Interface<'_>, site: Site) -> Registrati
             } if interface.layout.unforgeable.contains(*name) != (site == Site::Unforgeable) => {
                 continue;
             }
-            Property::Reflected { number } => {
-                if site == Site::Prototype {
-                    attributes.append(&rust!(
-                        "crate::bindings::reflection::define_reflected_attribute(vm, realm, prototype, $number);"
-                    ));
-                }
-            }
             Property::Attribute {
                 name,
                 getter,

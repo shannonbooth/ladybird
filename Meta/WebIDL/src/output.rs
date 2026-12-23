@@ -22,7 +22,6 @@ pub fn shared(bindings: &Bindings<'_, '_>) -> Result<Value, String> {
 
 fn shared_sections(bindings: &Bindings<'_, '_>, usage: &DefinitionUsage) -> Result<Value, String> {
     let mut shared = registry::registry(bindings.model)?;
-    shared["reflected_attributes"] = bindings.reflected_attributes()?.into_string().into();
     shared["definitions"] = declarations::definitions(&bindings.mapper, usage)?.into_string().into();
     Ok(shared)
 }
