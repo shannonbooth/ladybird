@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+use super::{RustType, TypeMapper, UseSite};
 use indexmap::{IndexMap, IndexSet};
 
 use crate::names::definition_path;
@@ -51,6 +52,27 @@ struct Owners<'a> {
 #[derive(Default)]
 pub(super) struct Unions<'a> {
     owners: IndexMap<Shape, Owners<'a>>,
+}
+
+impl TypeMapper<'_, '_> {
+    pub fn union_member(&self, path: &str, member: &Type, from_js: bool) -> Result<RustType, String> {
+        match (path, &member.kind) {
+            ("crate::bindings::dom_node::NodeOrDOMString", TypeKind::Named(name)) if name == "Node" => {
+                Ok(RustType::DomNode { class: name.clone() })
+            }
+            ("crate::dom::document::HTMLOrSVGScriptElement", TypeKind::Named(name))
+                if !from_js && matches!(name.as_str(), "HTMLScriptElement" | "SVGScriptElement") =>
+            {
+                Ok(RustType::DomNode { class: name.clone() })
+            }
+            ("crate::html::html_all_collection::HTMLCollectionOrElement", TypeKind::Named(name))
+                if !from_js && name == "HTMLCollection" =>
+            {
+                self.rust_type(member, UseSite::Result)
+            }
+            _ => self.definition_member(member, from_js),
+        }
+    }
 }
 
 fn shared_module(name: &str) -> Option<&'static str> {
