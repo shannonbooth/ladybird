@@ -33,10 +33,6 @@ pub(crate) use libweb_webaudio::rendering::node_message::{DistanceModelType, Pan
 pub(crate) struct PannerNode {
     node: AudioNode,
 
-    // https://webaudio.github.io/web-audio-api/#dom-pannernode-panningmodel
-    #[gc(untraced)]
-    panning_model: Cell<PanningModelType>,
-
     // https://webaudio.github.io/web-audio-api/#dom-pannernode-positionx
     position_x: Ref<AudioParam>,
 
@@ -54,6 +50,10 @@ pub(crate) struct PannerNode {
 
     // https://webaudio.github.io/web-audio-api/#dom-pannernode-orientationz
     orientation_z: Ref<AudioParam>,
+
+    // https://webaudio.github.io/web-audio-api/#dom-pannernode-panningmodel
+    #[gc(untraced)]
+    panning_model: Cell<PanningModelType>,
 
     // https://webaudio.github.io/web-audio-api/#dom-pannernode-distancemodel
     #[gc(untraced)]

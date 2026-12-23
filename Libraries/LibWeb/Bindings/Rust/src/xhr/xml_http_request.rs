@@ -350,17 +350,23 @@ pub(crate) struct XMLHttpRequest {
     #[gc(untraced)]
     send: Cell<bool>,
 
-    // https://xhr.spec.whatwg.org/#timeout
-    // timeout
-    //     An unsigned integer, initially 0.
-    #[gc(untraced)]
-    timeout: Cell<u32>,
-
     // https://xhr.spec.whatwg.org/#cross-origin-credentials
     // cross-origin credentials
     //     A boolean, initially false.
     #[gc(untraced)]
     cross_origin_credentials: Cell<bool>,
+
+    // https://xhr.spec.whatwg.org/#response-type
+    // response type
+    //     One of the empty string, "arraybuffer", "blob", "document", "json", and "text"; initially the empty string.
+    #[gc(untraced)]
+    response_type: Cell<XMLHttpRequestResponseType>,
+
+    // https://xhr.spec.whatwg.org/#timeout
+    // timeout
+    //     An unsigned integer, initially 0.
+    #[gc(untraced)]
+    timeout: Cell<u32>,
 
     // https://xhr.spec.whatwg.org/#request-method
     // request method
@@ -419,12 +425,6 @@ pub(crate) struct XMLHttpRequest {
     //     A byte sequence, initially the empty byte sequence.
     #[gc(untraced)]
     received_bytes: RefCell<Vec<u8>>,
-
-    // https://xhr.spec.whatwg.org/#response-type
-    // response type
-    //     One of the empty string, "arraybuffer", "blob", "document", "json", and "text"; initially the empty string.
-    #[gc(untraced)]
-    response_type: Cell<XMLHttpRequestResponseType>,
 
     // https://xhr.spec.whatwg.org/#response-object
     // response object

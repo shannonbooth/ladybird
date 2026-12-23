@@ -92,6 +92,17 @@ pub(crate) struct VTTCue {
     #[gc(untraced)]
     text: RefCell<Utf16String>,
 
+    // https://w3c.github.io/webvtt/#webvtt-cue-line
+    #[gc(untraced)]
+    line: Cell<LineAndPositionSetting>,
+
+    // https://w3c.github.io/webvtt/#webvtt-cue-position
+    #[gc(untraced)]
+    position: Cell<LineAndPositionSetting>,
+
+    // https://w3c.github.io/webvtt/#webvtt-cue-size
+    size: Cell<f64>,
+
     // https://w3c.github.io/webvtt/#webvtt-cue-writing-direction
     #[gc(untraced)]
     writing_direction: Cell<WritingDirection>,
@@ -99,24 +110,13 @@ pub(crate) struct VTTCue {
     // https://w3c.github.io/webvtt/#webvtt-cue-snap-to-lines-flag
     snap_to_lines: Cell<bool>,
 
-    // https://w3c.github.io/webvtt/#webvtt-cue-line
-    #[gc(untraced)]
-    line: Cell<LineAndPositionSetting>,
-
     // https://w3c.github.io/webvtt/#webvtt-cue-line-alignment
     #[gc(untraced)]
     line_alignment: Cell<LineAlignSetting>,
 
-    // https://w3c.github.io/webvtt/#webvtt-cue-position
-    #[gc(untraced)]
-    position: Cell<LineAndPositionSetting>,
-
     // https://w3c.github.io/webvtt/#webvtt-cue-position-alignment
     #[gc(untraced)]
     position_alignment: Cell<PositionAlignSetting>,
-
-    // https://w3c.github.io/webvtt/#webvtt-cue-size
-    size: Cell<f64>,
 
     // https://w3c.github.io/webvtt/#webvtt-cue-text-alignment
     #[gc(untraced)]

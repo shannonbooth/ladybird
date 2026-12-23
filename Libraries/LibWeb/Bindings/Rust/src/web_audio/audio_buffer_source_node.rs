@@ -37,9 +37,9 @@ pub(crate) struct AudioBufferSourceNode {
     buffer: Cell<Option<Ref<AudioBuffer>>>,
     playback_rate: Ref<AudioParam>,
     detune: Ref<AudioParam>,
-    r#loop: Cell<bool>,
     loop_start: Cell<f64>,
     loop_end: Cell<f64>,
+    r#loop: Cell<bool>,
 
     // https://webaudio.github.io/web-audio-api/#dom-audiobuffersourcenode-buffer-set-slot
     buffer_set: Cell<bool>,
