@@ -152,14 +152,22 @@ class RegistryParityTests(unittest.TestCase):
             else:
                 writer.write_definition(interface)
                 if interface.name in self.eligible:
-                    rust_bindings.write_rust_wrapper_host_class(wrappers, self.context, interface)
+                    rust_bindings.write_rust_wrapper_host_class(wrappers, self.context, interface, indexed=True)
         objects = self.registry["interface_objects"].split("pub(crate) static INTRINSIC_DEFINITIONS:")[0]
         self.assertEqual(statics(definitions.getvalue()), statics(objects))
-        self.assertEqual(statics(wrappers.getvalue()), statics(self.registry["wrapper_classes"]))
+        classes = statics(self.registry["wrapper_classes"])
+        del classes["WRAPPER_CLASSES"]
+        self.assertEqual(statics(wrappers.getvalue()), classes)
 
     def test_assembled_wrappers_match_all_python_statics(self) -> None:
+        rust = StringIO()
+        interfaces = [i for i in self.interfaces.intrinsics if is_implemented_in_rust(i) and not i.is_namespace]
+        for interface in interfaces:
+            rust_bindings.write_rust_wrapper_host_class(rust, self.context, interface, indexed=True)
         reference = StringIO()
-        rust_interface_objects.write_rust_wrapper_classes(reference, self.context, self.interfaces, self.ids)
+        rust_interface_objects.write_rust_wrapper_classes(
+            reference, self.context, self.interfaces, self.ids, rust.getvalue()
+        )
         output = StringIO()
         write_rust_bindings(
             output,
@@ -170,7 +178,25 @@ class RegistryParityTests(unittest.TestCase):
             registry={"wrapper_classes": self.registry["wrapper_classes"]},
         )
         wrappers = output.getvalue().split("pub(crate) mod wrapper_classes {", 1)[1]
-        self.assertEqual(statics(reference.getvalue()), statics(wrappers))
+        classes = statics(wrappers)
+        entries = re.findall(r"\(&([A-Z0-9_]+),(\d+)\)", classes.pop("WRAPPER_CLASSES"))
+        self.assertEqual(statics(reference.getvalue()), classes)
+
+        # Check both directions across the generator boundary, including every deferred class.
+        ids = {key: int(value) for key, value in re.findall(r"const (\w+): u16 = (\d+);", wrappers)}
+        self.assertEqual(len(entries), len(interfaces))
+        by_name = {i.name: ids[rust_bindings.rust_module_name(i).upper()] for i in interfaces}
+        for interface in interfaces:
+            key = rust_bindings.rust_module_name(interface).upper()
+            index = by_name[interface.name]
+            self.assertGreater(index, 0)
+            wrapper, _ = entries[index - 1]
+            self.assertEqual(wrapper, rust_bindings.rust_wrapper_class_names(interface)[0])
+            self.assertIn(f"embedder_id:ids::{key},", classes[wrapper])
+            ancestors = {i.name for i in self.context.inheritance_stack(interface)}
+            expected = ancestors.intersection(by_name)
+            actual = {name for name, start in by_name.items() if start <= index <= int(entries[start - 1][1])}
+            self.assertEqual(actual, expected, interface.name)
 
     def test_partial_definitions_keep_each_requested_conversion_once(self) -> None:
         root = Path(__file__).resolve().parents[3]

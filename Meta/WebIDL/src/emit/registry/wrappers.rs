@@ -12,8 +12,56 @@ use crate::names::{module_name, wrapper_host_class};
 use crate::resolve::{Interface, Model};
 use crate::syntax::{InterfaceKind, MemberKind, SpecialOperation};
 
+// Sorting root-to-leaf paths puts each class immediately before its entire subtree.
+// Include Rust implementations whose bindings are still emitted by Python.
+fn wrapper_ids(model: &Model<'_>) -> Source {
+    let mut paths: Vec<Vec<_>> = model
+        .interfaces
+        .values()
+        .filter(|interface| interface.kind == InterfaceKind::Interface && interface.implemented_in_rust())
+        .map(|interface| {
+            model
+                .inheritance_stack(interface)
+                .into_iter()
+                .rev()
+                .map(|ancestor| ancestor.name)
+                .collect()
+        })
+        .collect();
+    paths.sort_unstable();
+    let mut last = std::collections::HashMap::new();
+    for (index, path) in paths.iter().enumerate() {
+        for &name in path {
+            last.insert(name, index + 1);
+        }
+    }
+
+    let mut ids = Source::default();
+    let mut entries = Source::default();
+    for (index, path) in paths.iter().enumerate() {
+        let name = *path.last().unwrap();
+        let id = Ident::new(module_name(name).to_ascii_uppercase());
+        let class = Ident::new(wrapper_host_class(name));
+        let first = index + 1;
+        let end = last[name];
+        ids.append(&rust!("pub(crate) const $id: u16 = $first;"));
+        entries.append(&rust!("(&$class, $end),"));
+    }
+    rust! {r#"
+        pub(crate) mod ids {
+            $ids
+        }
+
+        pub(crate) static WRAPPER_CLASSES: &[(&JSHostClass, u16)] = &[
+            $entries
+        ];
+    "#}
+}
+
 pub(super) fn wrapper_classes(model: &Model<'_>) -> Source {
     let mut classes = Source::default();
+    classes.block(4, &wrapper_ids(model));
+    classes.newline();
     for interface in model
         .interfaces
         .values()
@@ -51,6 +99,7 @@ pub(super) fn wrapper_classes(model: &Model<'_>) -> Source {
 fn wrapper_class(model: &Model<'_>, interface: &Interface<'_>) -> Source {
     let name = Literal(interface.name);
     let class = Ident::new(wrapper_host_class(interface.name));
+    let id = Ident::new(module_name(interface.name).to_ascii_uppercase());
     let parent = match interface.parent {
         Some(parent) => Path::new(format!("super::wrapper_classes::{}", wrapper_host_class(parent))),
         None => Path::new("crate::bindings::wrapper::web_bindings_rust_interface_wrapper_host_class"),
@@ -135,9 +184,12 @@ fn wrapper_class(model: &Model<'_>, interface: &Interface<'_>) -> Source {
     "#};
     if indexed.is_none() && named.is_none() {
         return rust! {r#"
-            pub(crate) static $class: JSHostClass = JSHostClass::new(
-                $arguments
-            );
+            pub(crate) static $class: JSHostClass = JSHostClass {
+                embedder_id: ids::$id,
+                ..JSHostClass::new(
+                    $arguments
+                )
+            };
         "#};
     }
 
@@ -153,6 +205,7 @@ fn wrapper_class(model: &Model<'_>, interface: &Interface<'_>) -> Source {
         };
 
         pub(crate) static $class: JSHostClass = JSHostClass {
+            embedder_id: ids::$id,
             user_data: (&raw const $info).cast(),
             ..JSHostClass::new(
                 $arguments
@@ -290,7 +343,10 @@ mod tests {
         let model = Model::resolve(&modules).unwrap();
         let output = wrapper_classes(&model).into_string();
         assert!(!output.contains("EXTERNAL_WRAPPER_HOST_CLASS"));
-        assert!(!output.contains("DEFERRED_WRAPPER_HOST_CLASS"));
+        assert!(!output.contains("static DEFERRED_WRAPPER_HOST_CLASS"));
+        assert!(output.contains("(&DEFERRED_WRAPPER_HOST_CLASS, 3)"));
+        assert!(output.contains("(&BASE_WRAPPER_HOST_CLASS, 2)"));
+        assert!(output.contains("(&DERIVED_WRAPPER_HOST_CLASS, 2)"));
         assert!(output.contains("Some(&super::wrapper_classes::BASE_WRAPPER_HOST_CLASS)"));
         let inherited = output
             .split_once("static DERIVED_WRAPPER_LEGACY_PLATFORM_OBJECT_INFO:")

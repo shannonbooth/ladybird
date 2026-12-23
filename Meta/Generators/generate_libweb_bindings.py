@@ -104,7 +104,7 @@ def write_rust_bindings(
         wrappers.write(registry["wrapper_classes"])
         for interface in interface_sets.intrinsics:
             if rust_types.is_implemented_in_rust(interface) and interface.name not in module_overrides:
-                rust_bindings.write_rust_wrapper_host_class(wrappers, context, interface)
+                rust_bindings.write_rust_wrapper_host_class(wrappers, context, interface, indexed=True)
     write_rust_wrapper_classes(out, context, interface_sets, values, wrappers.getvalue() if wrappers else None)
 
 
