@@ -4,5 +4,6 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+pub mod emit;
 pub mod input;
 pub mod syntax;

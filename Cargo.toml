@@ -60,6 +60,7 @@ members = [
     "Meta/Fuzzers/WasmParser",
     "Meta/RustBuildSupport",
     "Meta/WebIDL",
+    "Meta/WebIDL/Template",
     "Services/CameraServer/Rust",
     "Services/Compositor/Rust",
     "Services/Hub/Rust",
