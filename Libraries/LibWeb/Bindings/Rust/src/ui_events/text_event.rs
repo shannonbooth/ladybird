@@ -8,7 +8,6 @@
 
 use core::cell::RefCell;
 use core::ffi::c_void;
-use core::mem::offset_of;
 use core::ptr::NonNull;
 
 use ak::Utf16String;
@@ -21,9 +20,10 @@ use libweb_rust::dom::event::EventKind;
 use libweb_rust::dom::node::NodeCell;
 
 use super::ui_event::UIEvent;
-use crate::bindings::interface::{Inherits, Ref, Wrappable, allocate};
+use crate::bindings::interface::{Ref, Wrappable, allocate};
 use crate::bindings::world::BrandedCallContext;
 use crate::dom::event::EventInterface;
+use crate::dom::event::inherits_event;
 
 // https://w3c.github.io/uievents/#textevent
 #[derive(Trace)]
@@ -34,13 +34,7 @@ pub(crate) struct TextEvent {
     data: RefCell<Utf16String>,
 }
 
-impl Inherits<UIEvent> for TextEvent {
-    const PARENT_IS_AT_START: bool = offset_of!(Self, ui_event) == 0;
-
-    fn parent(&self) -> &UIEvent {
-        &self.ui_event
-    }
-}
+inherits_event!(TextEvent, UIEvent, ui_event);
 
 impl Wrappable for TextEvent {}
 

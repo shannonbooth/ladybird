@@ -7,8 +7,6 @@
 
 //! CookieChangeEvent, https://cookiestore.spec.whatwg.org/#cookiechangeevent
 
-use core::mem::offset_of;
-
 use ak::Utf16String;
 use libjs_rust::api::{Gc, Realm, Trace, Vm};
 
@@ -16,9 +14,10 @@ use crate::bindings::WebIdlResult;
 #[cfg(web_idl_bindings)]
 use crate::bindings::conversions::FrozenArray;
 use crate::bindings::conversions::WorldArrays;
-use crate::bindings::interface::{Inherits, Ref, Wrappable, allocate};
+use crate::bindings::interface::{Ref, Wrappable, allocate};
 use crate::bindings::world::BrandedCallContext;
 use crate::cookie_store::cookie_store::CookieListItem;
+use crate::dom::event::inherits_event;
 use crate::dom::event::{Event, EventInit};
 
 /// The dictionary CookieChangeEventInit of CookieStore/CookieChangeEvent.idl.
@@ -41,13 +40,7 @@ pub(crate) struct CookieChangeEvent {
     deleted_arrays: WorldArrays,
 }
 
-impl Inherits<Event> for CookieChangeEvent {
-    const PARENT_IS_AT_START: bool = offset_of!(Self, event) == 0;
-
-    fn parent(&self) -> &Event {
-        &self.event
-    }
-}
+inherits_event!(CookieChangeEvent, Event, event);
 
 impl Wrappable for CookieChangeEvent {}
 

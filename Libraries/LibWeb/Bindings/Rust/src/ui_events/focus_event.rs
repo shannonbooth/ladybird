@@ -7,7 +7,6 @@
 //! FocusEvent, https://w3c.github.io/uievents/#interface-focusevent
 
 use core::ffi::c_void;
-use core::mem::offset_of;
 use core::ptr::NonNull;
 
 use ak::Utf16String;
@@ -22,9 +21,10 @@ use crate::bindings::WebIdlResult;
 use crate::bindings::conversions::CppInterface;
 use crate::bindings::dom_node::wrap_wrappable;
 use crate::bindings::event_target::current_high_resolution_time_of_node_document;
-use crate::bindings::interface::{Inherits, Ref, Wrappable, allocate};
+use crate::bindings::interface::{Ref, Wrappable, allocate};
 use crate::bindings::world::BrandedCallContext;
 use crate::dom::event::EventInterface;
+use crate::dom::event::inherits_event;
 
 unsafe extern "C" {
     /// The WindowProxy of the relevant Window of the node, which it writes to `window` if that is not null.
@@ -44,13 +44,7 @@ pub(crate) struct FocusEvent {
     ui_event: UIEvent,
 }
 
-impl Inherits<UIEvent> for FocusEvent {
-    const PARENT_IS_AT_START: bool = offset_of!(Self, ui_event) == 0;
-
-    fn parent(&self) -> &UIEvent {
-        &self.ui_event
-    }
-}
+inherits_event!(FocusEvent, UIEvent, ui_event);
 
 impl Wrappable for FocusEvent {}
 
