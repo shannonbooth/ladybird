@@ -142,6 +142,9 @@ impl<'a> Bindings<'a> {
                 && matches!(&usage.member.kind, MemberKind::Operation {name: Some(name), ..} if name == "toJSON")
         }) {
             for attr in &i.members {
+                if attr.extended_attributes.contains("FIXME") {
+                    continue;
+                }
                 let MemberKind::Attribute {
                     name,
                     ty,
@@ -201,6 +204,7 @@ mod tests {
                 [ImplementedIn=Rust] interface Base {
                     readonly attribute long x;
                     readonly attribute any ignored;
+                    [FIXME] readonly attribute long unavailable;
                     [Default] object toJSON();
                 };
                 [ImplementedIn=Rust] interface Point : Base {
@@ -225,5 +229,7 @@ mod tests {
         let label = body.find("label_getter(vm)?").unwrap();
         assert!(x < guard && guard < label);
         assert!(!body.contains("ignored_getter"));
+        assert!(!body.contains("unavailable_getter"));
+        assert!(!body.contains("\"unavailable\""));
     }
 }
