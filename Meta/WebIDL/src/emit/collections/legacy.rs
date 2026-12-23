@@ -10,6 +10,20 @@ use crate::emit::{Arguments, Expr, Ident, Source, rust};
 pub struct LegacyProperties {
     pub indexed: Option<IndexedGetter>,
     pub named: Option<NamedGetter>,
+    pub indexed_setter: Option<Setter>,
+    pub named_setter: Option<Setter>,
+    pub deleter: Option<Deleter>,
+}
+
+pub struct Setter {
+    pub method: Option<Ident>,
+    pub conversion: Source,
+    pub ce_reactions: bool,
+}
+
+pub struct Deleter {
+    pub method: Option<Ident>,
+    pub ce_reactions: bool,
 }
 
 pub struct IndexedGetter {
@@ -221,4 +235,200 @@ pub fn supported_property_names(module: &Ident, has_descendants: bool) -> Source
             })
         }
     "#}
+}
+
+// https://webidl.spec.whatwg.org/#invoke-indexed-setter
+pub fn invoke_indexed_setter(module: &Ident, operation: &Setter) -> Source {
+    // 1. Let index be the result of calling ? ToUint32(P).
+    // 2. Let creating be true if index is not a supported property index, and false otherwise.
+    // 3. Let operation be the operation used to declare the indexed property setter.
+    // NB: The wrapper passes a converted index and selects the hook according to whether the property exists.
+    let mut hooks = Source::default();
+    for creating in [true, false] {
+        // 4. Let T be the type of the second argument of operation.
+        // 5. Let value be the result of converting V to an IDL value of type T.
+        let conversion = &operation.conversion;
+
+        // 6. If operation was defined without an identifier, then:
+        //     1. If creating is true, then perform the steps listed in the interface description to set the value of a
+        //        new indexed property with index as the index and value as the value.
+        let method = if creating {
+            Ident::new("set_value_of_new_indexed_property")
+        //     2. Otherwise, creating is false. Perform the steps listed in the interface description to set the value
+        //        of an existing indexed property with index as the index and value as the value.
+        } else {
+            Ident::new("set_value_of_existing_indexed_property")
+        };
+        // FIXME: 7. Otherwise, operation was defined with an identifier. Perform the method steps of operation
+        //           with O as this and « index, value » as the argument values.
+        let hook = entry_point(module, method.as_str());
+        let call = property_call(&method, &["index", "idl_value"], operation.ce_reactions);
+        if !hooks.is_empty() {
+            hooks.line(0);
+        }
+        hooks.append(&rust! {r#"
+            /// # Safety
+            /// The caller passes a live wrapper of this interface and the raw bits of a live value.
+            pub(crate) unsafe extern "C" fn $hook(
+                wrapper: *mut core::ffi::c_void,
+                index: u32,
+                value: u64,
+            ) -> libjs_rust::api::RawNativeFunctionResult {
+                // SAFETY: The caller passes a live wrapper.
+                let (vm, realm, wrapper) = unsafe { interface::wrapper_entry_point_arguments(wrapper) };
+                // SAFETY: The caller passes the raw bits of a live value.
+                let v = unsafe { Value::from_raw(value) };
+                let steps = || -> ThrowCompletionOr<Value> {
+                    let implementation = interface::implementation_of::<Implementation>(wrapper);
+                    let cx = crate::bindings::CallContext::new(vm, realm);
+                    $conversion
+                    $call
+                    result.map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;
+                    Ok(Value::UNDEFINED)
+                };
+                libjs_rust::api::RawNativeFunctionResult::from_completion(steps())
+            }
+        "#});
+    }
+    hooks
+}
+
+// https://webidl.spec.whatwg.org/#invoke-named-setter
+pub fn invoke_named_setter(module: &Ident, operation: &Setter) -> Source {
+    // 1. Let creating be true if P is not a supported property name, and false otherwise.
+    // 2. Let operation be the operation used to declare the named property setter.
+    // NB: The wrapper selects the hook according to whether the property exists.
+    let mut hooks = Source::default();
+
+    // 3. Let T be the type of the second argument of operation.
+    // 4. Let value be the result of converting V to an IDL value of type T.
+    let conversion = &operation.conversion;
+
+    // 5. If operation was defined without an identifier, then:
+    let names: &[&str] = if operation.method.is_none() {
+        // 1. If creating is true, then perform the steps listed in the interface description to set the value of a new
+        //    named property with P as the name and value as the value.
+        // 2. Otherwise, creating is false. Perform the steps listed in the interface description to set the value of
+        //    an existing named property with P as the name and value as the value.
+        &[
+            "set_value_of_new_named_property",
+            "set_value_of_existing_named_property",
+        ]
+    // 6. Otherwise, operation was defined with an identifier. Perform the method steps of operation with O as this and
+    //    « P, value » as the argument values.
+    } else {
+        &["set_value_of_named_property"]
+    };
+    for &name in names {
+        let hook = entry_point(module, name);
+        let method = operation.method.clone().unwrap_or_else(|| Ident::new(name));
+        let call = property_call(&method, &["name", "idl_value"], operation.ce_reactions);
+        if !hooks.is_empty() {
+            hooks.line(0);
+        }
+        hooks.append(&rust! {r#"
+            /// # Safety
+            /// The caller passes a live wrapper of this interface, a live fly string and a live value.
+            pub(crate) unsafe extern "C" fn $hook(
+                wrapper: *mut c_void,
+                name: usize,
+                value: u64,
+            ) -> libjs_rust::api::RawNativeFunctionResult {
+                // SAFETY: The caller passes a live wrapper.
+                let (vm, realm, wrapper) = unsafe { interface::wrapper_entry_point_arguments(wrapper) };
+                // SAFETY: The caller passes a live fly string.
+                let name = Utf16String::from(unsafe { Utf16FlyString::from_raw_borrowed(name) });
+                // SAFETY: The caller passes the raw bits of a live value.
+                let v = unsafe { Value::from_raw(value) };
+                let implementation = interface::implementation_of::<Implementation>(wrapper);
+                let cx = crate::bindings::CallContext::new(vm, realm);
+                let steps = || -> ThrowCompletionOr<Value> {
+                    $conversion
+                    $call
+                    result.map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;
+                    Ok(Value::UNDEFINED)
+                };
+                libjs_rust::api::RawNativeFunctionResult::from_completion(steps())
+            }
+        "#});
+    }
+    hooks
+}
+
+// https://webidl.spec.whatwg.org/#legacy-platform-object-delete
+pub fn legacy_platform_object_delete(module: &Ident, operation: &Deleter) -> Source {
+    // 1. If O supports indexed properties and P is an array index, then:
+    //     1. Let index be the result of calling ! ToUint32(P).
+    //     2. If index is not a supported property index, then return true.
+    //     3. Return false.
+    // 2. If O supports named properties, O does not implement an interface with the [Global] extended attribute and
+    //    the result of calling the named property visibility algorithm with property name P and object O is true,
+    //    then:
+    //     1. If O does not implement an interface with a named property deleter, then return false.
+    // NB: The wrapper calls this hook only for a visible named property with a deleter.
+
+    //     2. Let operation be the operation used to declare the named property deleter.
+    //     3. If operation was defined without an identifier, then:
+    let method = if operation.method.is_none() {
+        //         1. Perform the steps listed in the interface description to delete an existing named property with P
+        //            as the name.
+        // FIXME: 2. If the steps indicated that the deletion failed, then return false.
+        Ident::new("delete_existing_named_property")
+    //     4. Otherwise, operation was defined with an identifier:
+    } else {
+        //         1. Perform method steps of operation with O as this and « P » as the argument values.
+        // FIXME: 2. If operation was declared with a return type of boolean and the steps returned false, then
+        //           return false.
+        operation.method.clone().unwrap()
+    };
+    let hook = entry_point(module, "delete_value");
+    let call = property_call(&method, &["name"], operation.ce_reactions);
+
+    //     5. Return true.
+    // NB: These deleters return undefined on success.
+    let deleter = rust! {r#"
+        /// # Safety
+        /// The caller passes a live wrapper of this interface and a live fly string.
+        pub(crate) unsafe extern "C" fn $hook(
+            wrapper: *mut c_void,
+            name: usize,
+        ) -> libjs_rust::api::RawNativeFunctionResult {
+            // SAFETY: The caller passes a live wrapper.
+            let (vm, realm, wrapper) = unsafe { interface::wrapper_entry_point_arguments(wrapper) };
+            // SAFETY: The caller passes a live fly string.
+            let name = Utf16String::from(unsafe { Utf16FlyString::from_raw_borrowed(name) });
+            let implementation = interface::implementation_of::<Implementation>(wrapper);
+            let cx = crate::bindings::CallContext::new(vm, realm);
+            $call
+            let result = result
+                .map(|()| libjs_rust::api::Value::UNDEFINED)
+                .map_err(|exception| exception.throw_in_current_realm(cx.vm()));
+            libjs_rust::api::RawNativeFunctionResult::from_completion(result)
+        }
+    "#};
+
+    // 3. If O has an own property with name P, then:
+    //     1. If the property is not configurable, then return false.
+    //     2. Otherwise, remove the property from O.
+    // 4. Return true.
+    // NB: The wrapper handles ordinary deletion.
+    deleter
+}
+
+fn property_call(method: &Ident, values: &[&str], ce_reactions: bool) -> Source {
+    let arguments = Arguments::new(
+        ["&implementation", "cx"]
+            .into_iter()
+            .chain(values.iter().copied())
+            .map(Expr::new),
+    );
+    if ce_reactions {
+        rust! {r#"
+            let result = crate::bindings::with_custom_element_reactions(|| {
+                cx.with_brand(|cx| Implementation::$method$arguments)
+            });
+        "#}
+    } else {
+        rust!("let result = cx.with_brand(|cx| Implementation::$method$arguments);")
+    }
 }
