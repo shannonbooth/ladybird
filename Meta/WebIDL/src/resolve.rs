@@ -79,6 +79,12 @@ impl Interface<'_> {
         identifier.to_owned()
     }
 
+    pub fn declares_unforgeable_members(&self) -> bool {
+        self.members
+            .iter()
+            .any(|usage| usage.extended_attributes.contains("LegacyUnforgeable"))
+    }
+
     pub fn implemented_in_rust(&self) -> bool {
         self.extended_attributes.get("ImplementedIn") == Some("Rust")
     }

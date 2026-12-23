@@ -34,11 +34,7 @@ fn implementation(interface: &Interface<'_>) -> Path {
 pub fn inheritance(model: &Model<'_>, interface: &Interface<'_>) -> Result<Inheritance, String> {
     let mut unforgeable_members = None;
     for ancestor in model.inheritance_stack(interface) {
-        if ancestor
-            .members
-            .iter()
-            .any(|usage| usage.extended_attributes.contains("LegacyUnforgeable"))
-        {
+        if ancestor.declares_unforgeable_members() {
             if unforgeable_members.is_some() {
                 return Err("several interfaces in the inheritance chain declare unforgeable members".into());
             }

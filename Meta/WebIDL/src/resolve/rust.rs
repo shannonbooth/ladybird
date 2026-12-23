@@ -20,6 +20,14 @@ pub struct RustBinding {
 impl Model<'_> {
     pub fn rust_binding(&self, interface: &Interface<'_>) -> Result<RustBinding, String> {
         self.rust_family(interface)?;
+        // Bindings reference the direct parent and any ancestor that installs unforgeable members.
+        for ancestor in self.inheritance_stack(interface).into_iter().skip(1) {
+            if !ancestor.implemented_in_rust()
+                && (interface.parent == Some(ancestor.name) || ancestor.declares_unforgeable_members())
+            {
+                return Err(format!("{} is not implemented in Rust", ancestor.name));
+            }
+        }
         let mut visited = HashSet::new();
         let mut groups = IndexMap::new();
         for usage in &interface.members {
@@ -77,10 +85,8 @@ impl Model<'_> {
     }
 
     fn rust_family(&self, interface: &Interface<'_>) -> Result<(), String> {
-        for base in self.inheritance_stack(interface) {
-            if !base.implemented_in_rust() {
-                return Err(format!("{} is not implemented in Rust", base.name));
-            }
+        if !interface.implemented_in_rust() {
+            return Err(format!("{} is not implemented in Rust", interface.name));
         }
         if let Some(descendants) = self.descendants.get(interface.name) {
             for name in descendants {
