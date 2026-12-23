@@ -46,6 +46,16 @@ pub(super) fn serializable_dispatch(model: &Model<'_>) -> Result<Source, String>
     let mut serialize = Source::default();
     let mut deserialize = Source::default();
     for interface in serializable {
+        // RTCCertificate always throws DataCloneError before it can produce a record.
+        if !STORAGE_IDENTIFIERS.contains(&interface.name)
+            && !IPC_ONLY_INTERFACES.contains(&interface.name)
+            && interface.name != "RTCCertificate"
+        {
+            return Err(format!(
+                "{}: [Serializable] {} needs a storage identifier or an IPC-only registration",
+                interface.definition.source.path, interface.name
+            ));
+        }
         let path = Path::new(implementation_path(interface.name, &interface.definition.source.path));
         let id = usize::from(
             interface
