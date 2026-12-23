@@ -174,7 +174,7 @@ impl<'m, 'a> Bindings<'m, 'a> {
         if ty.is_named("any") || ty.is_named("object") {
             return Ok(Return::Branded);
         }
-        if ty.nullable || ty.is_named("WindowProxy") || !matches!(ty.kind, TypeKind::Named(_)) {
+        if ty.nullable || !matches!(ty.kind, TypeKind::Named(_)) {
             imports.conversions = true;
             let conversion = crate::emit::declarations::to_js(&self.mapper, &ty, &Expr::new("result"))?;
             return Ok(Return::Custom(conversion));
@@ -185,7 +185,6 @@ impl<'m, 'a> Bindings<'m, 'a> {
 
     fn arguments(
         &self,
-        receiver: &resolve::Interface<'_>,
         name: &str,
         parameters: &[Argument],
         imports: &mut Imports,
@@ -197,30 +196,13 @@ impl<'m, 'a> Bindings<'m, 'a> {
         let mut arguments = Vec::new();
         let mut locals = IndexSet::new();
         for (index, parameter) in parameters.iter().enumerate() {
-            let native = self.mapper.parameter_for(receiver, parameter)?;
+            self.mapper.parameter(parameter)?;
             let local = local_name(&parameter.name);
             if !locals.insert(local.clone()) {
                 return Err(format!("duplicate argument local {local}"));
             }
-            if let RustType::DomNode { class } = native {
-                let name = crate::emit::Literal(&class);
-                let node_class = Ident::new(&class);
-                let id = Ident::new(&local);
-                conversions.append(&rust! {r#"
-                    // 1. Let V be args[i].
-                    let v = vm.argument($index);
-                    // 5. Otherwise, append to values the result of converting V to IDL type type.
-                    let $id = crate::bindings::dom_node::to_dom_node(
-                        vm,
-                        v,
-                        libweb_rust::dom::node_class::NodeClassId::$node_class,
-                        $name,
-                    )?;
-                "#});
-            } else {
-                imports.argument(&self.mapper, &parameter.ty)?;
-                conversions.append(&argument(self.model, &self.mapper, parameter, index)?);
-            }
+            imports.argument(&self.mapper, &parameter.ty)?;
+            conversions.append(&argument(self.model, &self.mapper, parameter, index)?);
             arguments.push(Expr::new(local));
         }
         Ok((conversions, arguments, length))
@@ -372,7 +354,7 @@ impl<'m, 'a> Bindings<'m, 'a> {
                     return Err("overloaded constructor".into());
                 }
                 let brands = branded_arguments(self.model, arguments)?;
-                let (conversions, arguments, length) = self.arguments(receiver, receiver.name, arguments, imports)?;
+                let (conversions, arguments, length) = self.arguments(receiver.name, arguments, imports)?;
                 output.constructor = Some(Constructor::Single {
                     brands,
                     method: Ident::new("construct"),
@@ -691,7 +673,7 @@ impl<'m, 'a> Bindings<'m, 'a> {
         let prefix = if *is_static { "static_" } else { "" };
         let function = Ident::new(format!("{prefix}{}_function", stem(&rust_identifier(name))));
         let result = self.result(receiver, usage, return_type, imports)?;
-        let (mut body, values, _) = self.arguments(receiver, name, arguments, imports)?;
+        let (mut body, values, _) = self.arguments(name, arguments, imports)?;
         let brands = branded_arguments(self.model, arguments)?;
         let promise = matches!(&self.model.resolve_type(return_type).kind, TypeKind::Parameterized {name,..} if name == "Promise");
         let ce_reactions = attributes.contains("CEReactions");

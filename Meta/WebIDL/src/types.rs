@@ -14,7 +14,7 @@ mod union_members;
 mod unions;
 
 use crate::names::definition_path;
-use crate::resolve::{Interface, Model};
+use crate::resolve::Model;
 use crate::syntax::{Argument, DeclarationKind, InterfaceKind, MemberKind, Type, TypeKind};
 use native::plain_data;
 pub use native::{RustType, UseSite};
@@ -72,14 +72,6 @@ impl Type {
 
 impl TypeMapper<'_, '_> {
     pub fn parameter(&self, argument: &Argument) -> Result<RustType, String> {
-        self.parameter_type(None, argument)
-    }
-
-    pub fn parameter_for(&self, interface: &Interface<'_>, argument: &Argument) -> Result<RustType, String> {
-        self.parameter_type(Some(interface.name), argument)
-    }
-
-    fn parameter_type(&self, owner: Option<&str>, argument: &Argument) -> Result<RustType, String> {
         let ty = self.model.resolve_type(&argument.ty);
         let mut native = if argument.variadic {
             let site = if is_script_value(&ty) {
@@ -88,31 +80,14 @@ impl TypeMapper<'_, '_> {
                 UseSite::Conversion
             };
             RustType::Sequence {
-                element: Box::new(self.member_type(owner, &ty, site)?),
+                element: Box::new(self.map(&ty, site)?),
                 rooted: self.holds_cells(&ty),
             }
         } else {
-            self.member_type(owner, &ty, UseSite::Argument)?
+            self.map(&ty, UseSite::Argument)?
         };
         if argument.optional && argument.default_value.is_none() {
             native = native.optional();
-        }
-        Ok(native)
-    }
-
-    fn member_type(&self, owner: Option<&str>, ty: &Type, site: UseSite) -> Result<RustType, String> {
-        let native = self.map(ty, site)?;
-        if matches!(owner, Some("Range" | "AbstractRange"))
-            && let TypeKind::Named(name) = &ty.kind
-            && (name == "Node"
-                || self
-                    .model
-                    .descendants
-                    .get("Node")
-                    .is_some_and(|children| children.contains(&name.as_str())))
-        {
-            let node = RustType::DomNode { class: name.clone() };
-            return Ok(if ty.nullable { node.optional() } else { node });
         }
         Ok(native)
     }
@@ -221,7 +196,6 @@ impl TypeMapper<'_, '_> {
                 return Ok(RustType::Builtin("Gc<TypedArrayBase>"));
             }
             "ArrayBuffer" | "SharedArrayBuffer" => return Ok(RustType::Builtin("Gc<ArrayBuffer>")),
-            "WindowProxy" => return Ok(RustType::CppInterface),
             _ => {}
         }
 
@@ -258,7 +232,7 @@ impl TypeMapper<'_, '_> {
                 ..
             } => {
                 if !self.model.interfaces[name].implemented_in_rust() {
-                    return Ok(RustType::CppInterface);
+                    return Err(format!("{name} is not implemented in Rust"));
                 }
                 let polymorphic = matches!(name, "DOMException" | "Event")
                     || (!result && self.model.descendants.contains_key(name))
@@ -322,16 +296,11 @@ impl TypeMapper<'_, '_> {
             let other = if a.is_named("undefined") { b } else { a };
             return Ok(self.map(other, UseSite::Conversion)?.optional());
         }
-        let mut all_cpp = true;
         let mut borrows_vm = false;
         for member in self.unions.members(ty) {
             // The same union enum stores its members in every conversion direction.
             let native = self.map(member, UseSite::DictionaryMember)?;
-            all_cpp &= matches!(native, RustType::CppInterface);
             borrows_vm |= native.borrows_vm();
-        }
-        if all_cpp && self.unions.aliases(ty).is_empty() {
-            return Ok(RustType::CppInterface);
         }
         Ok(RustType::Definition {
             path: self.unions.path(self.model, ty)?,

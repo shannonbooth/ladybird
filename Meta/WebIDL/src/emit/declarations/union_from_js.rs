@@ -6,7 +6,7 @@
 
 use crate::emit::argument::{Conversion, conversion, converter};
 use crate::emit::{Arguments, Expr, Ident, Path, Source, rust};
-use crate::names::{definition_path, implementation_path, module_name};
+use crate::names::{definition_path, implementation_path};
 use crate::syntax::Type;
 use crate::types::{RustType, TypeMapper, UnionMembers, UseSite};
 
@@ -103,48 +103,21 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type) -> Result<Source, S
     }
     for name in &types.interfaces {
         let variant = Ident::new(name);
-        if name == "WindowProxy" {
-            objects.append(&rust! {r#"
-                if let Some(proxy) = conversions::window_proxy_from_object(v.as_object()) {
-                    return Ok(Self::WindowProxy(proxy));
-                }
-            "#});
-            continue;
-        }
-        if name == "Node" && path.as_str() == "crate::bindings::dom_node::NodeOrDOMString" {
-            objects.append(&rust! {r#"
-                if let Some(node) = DomNode::of_wrapper(&v.as_object(), NodeClassId::Node) {
-                    return Ok(Self::Node(node));
-                }
-            "#});
-            continue;
-        }
         let interface = &model.interfaces[name.as_str()];
-        if interface.implemented_in_rust() {
-            let file = &interface.definition.source.path;
-            let base = Path::new(implementation_path(name, file));
-            let object = if model.descendants.contains_key(name.as_str()) {
-                let family = Path::new(definition_path(&format!("Any{name}"), file));
-                Expr::new(format!("{family}::from_js(vm, v)?"))
-            } else {
-                Expr::new(format!("implementation_of::<{base}>(v.as_object())"))
-            };
-            objects.append(&rust! {r#"
-                if is_host_instance_of(&v.as_object(), <$base as Interface>::wrapper_class()) {
-                    let object = $object;
-                    return Ok(Self::$variant(object));
-                }
-            "#});
+        let file = &interface.definition.source.path;
+        let base = Path::new(implementation_path(name, file));
+        let object = if model.descendants.contains_key(name.as_str()) {
+            let family = Path::new(definition_path(&format!("Any{name}"), file));
+            Expr::new(format!("{family}::from_js(vm, v)?"))
         } else {
-            let constant = Ident::new(module_name(name).to_ascii_uppercase());
-            objects.append(&rust! {r#"
-                if conversions::implements_cpp_interface(v.as_object(), super::cpp_interface_names::$constant) {
-                    // SAFETY: The object is a wrapper of an object that implements the interface.
-                    let object = unsafe { conversions::CppInterface::from_wrapper(v.as_object()) };
-                    return Ok(Self::$variant(object));
-                }
-            "#});
-        }
+            Expr::new(format!("implementation_of::<{base}>(v.as_object())"))
+        };
+        objects.append(&rust! {r#"
+            if is_host_instance_of(&v.as_object(), <$base as Interface>::wrapper_class()) {
+                let object = $object;
+                return Ok(Self::$variant(object));
+            }
+        "#});
     }
 
     //     2. If types includes object, then return the IDL value that is a reference to the object V.

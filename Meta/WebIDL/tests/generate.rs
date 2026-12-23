@@ -63,6 +63,12 @@ fn invalid_selection_cannot_publish_a_partial_set() {
     let directory = std::env::temp_dir().join(format!("webidl-invalid-{}", std::process::id()));
     for (name, reason) in [
         ("EventTarget", "not implemented in Rust"),
+        ("AbortSignal", "EventTarget is not implemented in Rust"),
+        (
+            "IntersectionObserver",
+            "IntersectionObserverInit.root: Element is not implemented in Rust",
+        ),
+        ("ImageData", "unimplemented member"),
         ("UnknownInterface", "unknown interface"),
         ("TextEncoder", "duplicate output"),
     ] {
@@ -104,16 +110,13 @@ fn enumeration_setters_propagate_string_conversion_errors() {
 #[test]
 fn caller_realm_members_keep_the_receiver_check() {
     let directory = std::env::temp_dir().join(format!("webidl-realms-{}", std::process::id()));
-    let output = generate(&directory, &["IDBRecord", "AbortSignal", "WebAssembly", "CSS"]);
+    let output = generate(&directory, &["IDBRecord", "WebAssembly", "CSS"]);
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let record = fs::read_to_string(directory.join("IDBRecord.rs")).unwrap();
     let receiver = record.find(r#"this_implementation(vm, "key""#).unwrap();
     let current = record.find("vm.current_realm()").unwrap();
     let invoke = record.find("Implementation::key(").unwrap();
     assert!(receiver < current && current < invoke);
-    let signal = fs::read_to_string(directory.join("AbortSignal.rs")).unwrap();
-    assert!(signal.contains("Implementation::abort(cx, idl_reason)"));
-    assert!(signal.contains("cx.argument_unchecked(value)"));
     let namespace = fs::read_to_string(directory.join("WebAssembly.rs")).unwrap();
     assert!(namespace.contains("Implementation::instantiate_bytes("));
     assert!(namespace.contains("Implementation::instantiate_module("));

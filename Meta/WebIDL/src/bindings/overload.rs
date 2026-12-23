@@ -188,7 +188,7 @@ impl<'a> Bindings<'_, 'a> {
             };
             let mut locals = IndexSet::new();
             for parameter in parameters {
-                self.mapper.parameter_for(receiver, parameter)?;
+                self.mapper.parameter(parameter)?;
                 if !locals.insert(local_name(&parameter.name)) {
                     return Err(format!("duplicate argument {} of overloaded {name}", parameter.name));
                 }

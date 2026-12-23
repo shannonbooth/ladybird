@@ -116,7 +116,8 @@ mod tests {
     fn nullable_elements_keep_the_sequence_rooted() {
         let modules = [Module::parse(SourceFile {
             path: "Example/Fixture.idl".to_owned(),
-            text: "interface Item {}; interface Source { FrozenArray<Item?> items(); };".to_owned(),
+            text: "[ImplementedIn=Rust] interface Item {}; interface Source { FrozenArray<Item?> items(); };"
+                .to_owned(),
         })
         .unwrap()];
         let model = Model::resolve(&modules).unwrap();

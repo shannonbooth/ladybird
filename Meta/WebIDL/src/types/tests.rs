@@ -120,95 +120,19 @@ fn unsupported_types_are_errors() {
 }
 
 #[test]
-fn node_result_policy_keeps_the_expected_class_and_leaves_arguments_alone() {
-    let modules = [module(
-        "
-        interface Node {};
-        interface ShadowRoot : Node {};
-        [ImplementedIn=Rust] interface ElementInternals { readonly attribute ShadowRoot? shadowRoot; };
-    ",
-    )];
+fn non_rust_interfaces_have_no_native_type() {
+    let modules = [module("interface External {}; dictionary Options { External? item; };")];
     let model = Model::resolve(&modules).unwrap();
     let mapper = TypeMapper::new(&model);
-    let receiver = &model.interfaces["ElementInternals"];
-    let usage = &receiver.members[0];
-    assert_eq!(
-        mapper.result(receiver, usage).unwrap(),
-        RustType::DomNode {
-            class: "ShadowRoot".to_owned()
-        }
-        .optional()
-    );
-    let MemberKind::Attribute { ty, .. } = &usage.member.kind else {
-        panic!()
-    };
-    assert_eq!(mapper.setter(ty).unwrap(), RustType::CppInterface.optional());
-}
-
-#[test]
-fn getter_policy_must_match_the_declared_result() {
-    let modules = [module(
-        "[ImplementedIn=Rust] interface CSSUnitValue { readonly attribute DOMString unit; };",
-    )];
-    let model = Model::resolve(&modules).unwrap();
-    let mapper = TypeMapper::new(&model);
-    let receiver = &model.interfaces["CSSUnitValue"];
-    let error = mapper.result(receiver, &receiver.members[0]).unwrap_err();
-    assert!(error.contains("Fixture.idl:1:"));
-    assert!(error.contains("CSSUnitValue.unit: stale result policy: expected USVString"));
-}
-
-#[test]
-fn getter_storage_does_not_change_arguments() {
-    let modules = [module(
-        "[ImplementedIn=Rust] interface CSSKeywordValue { attribute USVString value; };",
-    )];
-    let model = Model::resolve(&modules).unwrap();
-    let mapper = TypeMapper::new(&model);
-    let receiver = &model.interfaces["CSSKeywordValue"];
-    let usage = &receiver.members[0];
-    assert_eq!(mapper.result(receiver, usage).unwrap().to_string(), "Utf16String");
-    let MemberKind::Attribute { ty, .. } = &usage.member.kind else {
-        panic!()
-    };
-    assert_eq!(mapper.setter(ty).unwrap().to_string(), "UsvString");
-}
-
-#[test]
-fn range_methods_exchange_node_handles() {
-    let modules = [module(
-        "
-        interface Node {};
-        interface DocumentFragment : Node {};
-        [ImplementedIn=Rust] interface Range { DocumentFragment extract(Node root); };
-    ",
-    )];
-    let model = Model::resolve(&modules).unwrap();
-    let mapper = TypeMapper::new(&model);
-    let receiver = &model.interfaces["Range"];
-    let usage = &receiver.members[0];
-    assert_eq!(
-        mapper.result(receiver, usage).unwrap(),
-        RustType::DomNode {
-            class: "DocumentFragment".to_owned()
-        }
-    );
-    let MemberKind::Operation { arguments, .. } = &usage.member.kind else {
-        panic!()
-    };
-    assert_eq!(
-        mapper.parameter_for(receiver, &arguments[0]).unwrap(),
-        RustType::DomNode {
-            class: "Node".to_owned()
-        }
-    );
+    let ty = &model.dictionaries["Options"].members[0].1.ty;
+    assert_eq!(mapper.setter(ty).unwrap_err(), "External is not implemented in Rust");
 }
 
 #[test]
 fn a_rooted_union_has_a_lifetime_in_both_conversion_directions() {
     let modules = [module(
         "
-        interface Item {};
+        [ImplementedIn=Rust] interface Item {};
         dictionary Options { (DOMString or sequence<Item>) items; };
     ",
     )];

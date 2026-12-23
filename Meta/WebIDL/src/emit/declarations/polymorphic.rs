@@ -13,7 +13,6 @@ pub fn polymorphic_from_js(mapper: &TypeMapper<'_, '_>, name: &str) -> Result<So
     let interface = model
         .interfaces
         .get(name)
-        .filter(|interface| interface.implemented_in_rust())
         .ok_or_else(|| format!("{name} is not a Rust interface"))?;
     let descendants = model
         .descendants
@@ -31,9 +30,6 @@ pub fn polymorphic_from_js(mapper: &TypeMapper<'_, '_>, name: &str) -> Result<So
     } else {
         let mut cases = Source::default();
         for candidate in std::iter::once(interface).chain(descendants.iter().map(|name| &model.interfaces[name])) {
-            if !candidate.implemented_in_rust() {
-                return Err(format!("cannot convert C++ descendant {} of {name}", candidate.name));
-            }
             let ty = Path::new(implementation_path(candidate.name, &candidate.definition.source.path));
             let variant = Ident::new(candidate.name);
             cases.append(&rust! {r#"

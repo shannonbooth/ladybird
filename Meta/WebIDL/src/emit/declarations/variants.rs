@@ -15,7 +15,7 @@ pub(super) fn union(mapper: &TypeMapper<'_, '_>, path: &str, usage: &UnionUse) -
     let mut variants = IndexMap::new();
     for member in mapper.union_members(&usage.ty) {
         let name = mapper.union_variant(&member)?;
-        let ty = mapper.union_member(path, &member, usage.directions.from_js)?;
+        let ty = mapper.definition_member(&member, usage.directions.from_js)?;
         if variants.insert(name.clone(), ty).is_some() {
             return Err(format!("{path}: duplicate union variant {name}"));
         }
@@ -53,9 +53,6 @@ pub(super) fn family(mapper: &TypeMapper<'_, '_>, path: &str, name: &str) -> Res
         .ok_or_else(|| format!("{name} has no derived interfaces"))?;
     for &descendant in descendants {
         let child = &model.interfaces[descendant];
-        if !child.implemented_in_rust() {
-            return Err(format!("{path}: C++ descendant {descendant} has no Rust variant"));
-        }
         let implementation = implementation_path(descendant, &child.definition.source.path);
         variants.insert(descendant.to_owned(), RustType::Exact(implementation));
     }
