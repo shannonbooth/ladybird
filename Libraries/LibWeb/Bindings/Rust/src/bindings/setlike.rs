@@ -9,8 +9,9 @@
 use core::cell::RefCell;
 
 use libjs_rust::api::{
-    Attribute, ErrorKind, ErrorType, Gc, GcWeak, MarkedVec, Object, PropertyAttributes, PropertyKey, PropertyKind,
-    RawNativeFunctionPointer, Realm, Set, SetIterator, ThrowCompletionOr, Trace, Value, Vm, call,
+    Attribute, ErrorKind, ErrorType, Gc, GcWeak, MarkedVec, NAMES, Object, PropertyAttributes, PropertyKey,
+    PropertyKind, RawNativeFunction, RawNativeFunctionPointer, Realm, Set, SetIterator, ThrowCompletionOr, Trace,
+    Value, Vm, call,
 };
 
 use crate::bindings::CallContext;
@@ -119,7 +120,7 @@ pub(crate) trait SetlikeDeclaration: Setlike {
     fn convert_value(vm: &Vm, value: Value) -> ThrowCompletionOr<Value>;
 }
 
-/// Defines the properties that every setlike declaration has, https://webidl.spec.whatwg.org/#es-setlike
+// https://webidl.spec.whatwg.org/#js-setlike
 #[expect(clippy::too_many_arguments, reason = "these are the functions of the declaration")]
 pub(crate) fn define_setlike_properties(
     vm: &Vm,
@@ -133,12 +134,22 @@ pub(crate) fn define_setlike_properties(
 ) {
     define_attribute(vm, realm, prototype, "size", size, None);
     define_operation(vm, realm, prototype, "entries", entries, 0);
-    define_operation(vm, realm, prototype, "keys", values, 0);
-    define_operation(vm, realm, prototype, "values", values, 0);
+    let values = Value::from_object(RawNativeFunction::create(
+        vm,
+        values,
+        0,
+        &NAMES.values,
+        Some(realm),
+        None,
+        None,
+    ));
+    let attributes = PropertyAttributes::new(Attribute::WRITABLE | Attribute::ENUMERABLE | Attribute::CONFIGURABLE);
+    prototype.define_direct_property(vm, &NAMES.keys, values, attributes);
+    prototype.define_direct_property(vm, &NAMES.values, values, attributes);
     prototype.define_direct_property(
         vm,
         &PropertyKey::from(vm.well_known_symbols().iterator),
-        prototype.get_without_side_effects(vm, const { &PropertyKey::from_constant_string("values") }),
+        values,
         PropertyAttributes::new(Attribute::CONFIGURABLE | Attribute::WRITABLE),
     );
     define_operation(vm, realm, prototype, "forEach", for_each, 1);

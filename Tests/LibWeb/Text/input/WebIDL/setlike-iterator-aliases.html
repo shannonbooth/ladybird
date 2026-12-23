@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script>
+    test(() => {
+        for (const { name, prototype } of [Highlight, CustomStateSet, FontFaceSet]) {
+            const { keys, values } = prototype;
+            println(`${name}: ${keys === values}, ${values === prototype[Symbol.iterator]}, ${keys.name}`);
+            const methods = Object.keys(prototype).filter(key => ["entries", "keys", "values"].includes(key));
+            println(methods.join(", "));
+        }
+        const range = new Range();
+        const highlight = new Highlight(range);
+        println([...highlight.keys()][0] === range);
+    });
+</script>
