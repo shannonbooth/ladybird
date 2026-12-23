@@ -134,7 +134,7 @@ impl TypeMapper<'_, '_> {
 
         let native = match &ty.kind {
             TypeKind::Named(name) => self.named(ty, name, site)?,
-            TypeKind::Union(members) => self.union(ty, members, site)?,
+            TypeKind::Union(members) => self.union(ty, members)?,
             TypeKind::Parameterized { name, parameters } => match (name.as_str(), parameters.as_slice()) {
                 ("Promise", [_]) => RustType::Builtin(match site {
                     UseSite::Argument | UseSite::DictionaryMember => "crate::bindings::world::StoredPromise",
@@ -293,7 +293,7 @@ impl TypeMapper<'_, '_> {
         }))
     }
 
-    fn union(&self, ty: &Type, members: &[Type], site: UseSite) -> Result<RustType, String> {
+    fn union(&self, ty: &Type, members: &[Type]) -> Result<RustType, String> {
         if let Some(name) = self.unions.runtime_type(ty) {
             return Ok(RustType::Builtin(name));
         }
@@ -306,7 +306,8 @@ impl TypeMapper<'_, '_> {
         let mut all_cpp = true;
         let mut borrows_vm = false;
         for member in self.unions.members(ty) {
-            let native = self.map(member, site)?;
+            // The same union enum stores its members in every conversion direction.
+            let native = self.map(member, UseSite::DictionaryMember)?;
             all_cpp &= matches!(native, RustType::CppInterface);
             borrows_vm |= native.borrows_vm();
         }

@@ -203,3 +203,24 @@ fn range_methods_exchange_node_handles() {
         }
     );
 }
+
+#[test]
+fn a_rooted_union_has_a_lifetime_in_both_conversion_directions() {
+    let modules = [module(
+        "
+        interface Item {};
+        dictionary Options { (DOMString or sequence<Item>) items; };
+    ",
+    )];
+    let model = Model::resolve(&modules).unwrap();
+    let mapper = TypeMapper::new(&model);
+    let ty = &model.dictionaries["Options"].members[0].1.ty;
+    for site in [
+        UseSite::Argument,
+        UseSite::Conversion,
+        UseSite::DictionaryMember,
+        UseSite::Result,
+    ] {
+        assert!(mapper.rust_type(ty, site).unwrap().borrows_vm());
+    }
+}
