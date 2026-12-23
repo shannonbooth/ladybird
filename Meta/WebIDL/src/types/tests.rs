@@ -118,3 +118,58 @@ fn unsupported_types_are_errors() {
     };
     assert!(mapper.rust_type(ty, UseSite::Result).unwrap_err().contains("symbol"));
 }
+
+#[test]
+fn node_result_policy_keeps_the_expected_class_and_leaves_arguments_alone() {
+    let modules = [module(
+        "
+        interface Node {};
+        interface ShadowRoot : Node {};
+        [ImplementedIn=Rust] interface ElementInternals { readonly attribute ShadowRoot? shadowRoot; };
+    ",
+    )];
+    let model = Model::resolve(&modules).unwrap();
+    let mapper = TypeMapper::new(&model);
+    let receiver = &model.interfaces["ElementInternals"];
+    let usage = &receiver.members[0];
+    assert_eq!(
+        mapper.result(receiver, usage).unwrap(),
+        RustType::DomNode {
+            class: "ShadowRoot".to_owned()
+        }
+        .optional()
+    );
+    let MemberKind::Attribute { ty, .. } = &usage.member.kind else {
+        panic!()
+    };
+    assert_eq!(mapper.setter(ty).unwrap(), RustType::CppInterface.optional());
+}
+
+#[test]
+fn getter_policy_must_match_the_declared_result() {
+    let modules = [module(
+        "[ImplementedIn=Rust] interface CSSUnitValue { readonly attribute DOMString unit; };",
+    )];
+    let model = Model::resolve(&modules).unwrap();
+    let mapper = TypeMapper::new(&model);
+    let receiver = &model.interfaces["CSSUnitValue"];
+    let error = mapper.result(receiver, &receiver.members[0]).unwrap_err();
+    assert!(error.contains("Fixture.idl:1:"));
+    assert!(error.contains("CSSUnitValue.unit: stale result policy: expected USVString"));
+}
+
+#[test]
+fn getter_storage_does_not_change_arguments() {
+    let modules = [module(
+        "[ImplementedIn=Rust] interface CSSKeywordValue { attribute USVString value; };",
+    )];
+    let model = Model::resolve(&modules).unwrap();
+    let mapper = TypeMapper::new(&model);
+    let receiver = &model.interfaces["CSSKeywordValue"];
+    let usage = &receiver.members[0];
+    assert_eq!(mapper.result(receiver, usage).unwrap().to_string(), "Utf16String");
+    let MemberKind::Attribute { ty, .. } = &usage.member.kind else {
+        panic!()
+    };
+    assert_eq!(mapper.setter(ty).unwrap().to_string(), "UsvString");
+}
