@@ -7,7 +7,7 @@
 use super::*;
 use crate::emit::member::operation_call;
 use crate::emit::overload::overload_resolution_algorithm;
-use crate::overloads::{Optionality, same_type, validate_overloads};
+use crate::overloads::same_type;
 
 struct Overload<'a> {
     method: String,
@@ -97,29 +97,16 @@ impl<'a> Bindings<'_, 'a> {
         imports: &mut Imports,
         functions: &mut IndexSet<String>,
     ) -> Result<bool, String> {
-        let (name, constructor, is_static) = match &usage.member.kind {
-            MemberKind::Constructor { .. } => (receiver.name, true, false),
-            MemberKind::Operation {
-                name: Some(name),
-                special: None,
-                is_static,
-                ..
-            } => (name.as_str(), false, *is_static),
-            _ => return Ok(false),
+        let Some((key, _)) = usage.member.kind.overload() else {
+            return Ok(false);
         };
+        let constructor = key.name.is_none();
+        let name = key.name.unwrap_or(receiver.name);
+        let is_static = key.is_static;
         let group: Vec<_> = receiver
             .members
             .iter()
-            .filter(|member| match &member.member.kind {
-                MemberKind::Constructor { .. } => constructor,
-                MemberKind::Operation {
-                    name: Some(other),
-                    special: None,
-                    is_static: other_static,
-                    ..
-                } => !constructor && *other_static == is_static && other == name,
-                _ => false,
-            })
+            .filter(|item| item.member.kind.overload().is_some_and(|(other, _)| other == key))
             .collect();
         if group.len() <= 1 {
             return Ok(false);
@@ -219,34 +206,12 @@ impl<'a> Bindings<'_, 'a> {
             calls.push(call);
         }
         let f: Vec<_> = overloads.iter().map(|overload| overload.parameters).collect();
-        let mut s = compute_the_effective_overload_set(&f, 0);
-        // AD-HOC: URLPattern's two-argument constructors disagree about the optionality of input.
-        if constructor
-            && name == "URLPattern"
-            && let [[input, base_url, _], [default_input, options]] = f.as_slice()
-            && input.ty.is_named("URLPatternInput")
-            && !input.optional
-            && same_type(&input.ty, &default_input.ty)
-            && default_input.optional
-            && default_input.default_value.as_deref() == Some("{}")
-            && base_url.ty.is_named("USVString")
-            && options.ty.is_named("URLPatternOptions")
-        {
-            for entry in &mut s {
-                if entry.types.len() == 2 && entry.callable == 1 {
-                    entry.optionality_values[0] = Optionality::Required;
-                }
-            }
-        }
-        for size in 0..=s.iter().map(|entry| entry.types.len()).max().unwrap() {
-            validate_overloads(self.model, &s, size)
-                .map_err(|error| format!("{name} with {size} arguments: {error}"))?;
-        }
         let dispatch = overload_resolution_algorithm(self.model, &self.mapper, &f, name, &calls)?;
         imports.conversions = true;
         imports.errors |= dispatch.uses_errors;
         let dispatch = dispatch.body;
         if constructor {
+            let s = compute_the_effective_overload_set(&f, 0);
             let length = s.iter().map(|entry| entry.types.len()).min().unwrap();
             output.constructor = Some(Constructor::Overloaded { length, dispatch });
             return Ok(true);
