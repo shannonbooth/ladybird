@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+pub mod iterable;
+
 use super::argument::{Conversion, conversion};
 use super::{Arguments, Expr, Ident, Source, rust};
 use crate::syntax::{ExtendedAttributes, Type};

@@ -6,6 +6,8 @@
 
 use super::*;
 use crate::emit::collections;
+use crate::emit::collections::iterable::{IteratorKind, define_the_iteration_methods, iterator_prototype};
+use crate::syntax::SpecialOperation;
 
 impl<'a> Bindings<'_, 'a> {
     pub(super) fn collections(
@@ -28,6 +30,30 @@ impl<'a> Bindings<'_, 'a> {
                     )
                 })?;
         }
+        let indexed_property_getter = receiver.members.iter().any(|usage| {
+            matches!(&usage.member.kind,
+                MemberKind::Operation { special: Some(SpecialOperation::Getter), arguments, .. }
+                if arguments.first().is_some_and(|argument| self.model.resolve_type(&argument.ty).is_named("unsigned long")))
+        });
+        let iterator = receiver.members.iter().find_map(|usage| match &usage.member.kind {
+            MemberKind::Iterable { key_type: Some(_), .. } => Some(IteratorKind::Pair),
+            MemberKind::Iterable { key_type: None, .. } => Some(IteratorKind::Value),
+            _ => None,
+        });
+        if iterator == Some(IteratorKind::Value) && !indexed_property_getter {
+            return Err(format!(
+                "{} has a value iterator but no indexed property getter",
+                receiver.name
+            ));
+        }
+        if iterator == Some(IteratorKind::Pair) {
+            if indexed_property_getter || !output.collections.iterable.is_empty() {
+                return Err(format!("{} has incompatible iteration methods", receiver.name));
+            }
+            append_native(output, &iterator_prototype(receiver.name));
+        }
+        let methods = define_the_iteration_methods(indexed_property_getter, iterator);
+        output.collections.iterable.append(&methods);
         Ok(())
     }
 
@@ -104,9 +130,10 @@ impl<'a> Bindings<'_, 'a> {
                 }
                 output.collections.iterable = registration;
             }
-            MemberKind::Iterable { .. }
-            | MemberKind::AsyncIterable { .. }
-            | MemberKind::Operation { special: Some(_), .. } => return Err("unsupported collection member".into()),
+            MemberKind::Iterable { .. } => check_attributes(attributes, &[])?,
+            MemberKind::AsyncIterable { .. } | MemberKind::Operation { special: Some(_), .. } => {
+                return Err("unsupported collection member".into());
+            }
             _ => {}
         }
         Ok(())
@@ -173,5 +200,20 @@ mod tests {
         assert!(module.contains("set_add::<Implementation>"));
         assert!(module.contains("set_delete::<Implementation>"));
         assert!(module.contains("set_clear::<Implementation>"));
+    }
+
+    #[test]
+    fn pair_iterators_install_the_runtime_methods_and_prototype() {
+        let module = emit("iterable<DOMString, DOMString>;").unwrap();
+        assert!(module.contains("impl DefaultIteratorClasses for Implementation"));
+        assert!(module.contains("super::wrapper_classes::A_ITERATOR_HOST_CLASS"));
+        assert!(module.contains("iterable::define_pair_iterator_properties("));
+        assert!(module.contains("web_native!(iterable::for_each::<Implementation>)"));
+        assert!(!module.contains("define_indexed_properties_iterator"));
+        assert!(
+            emit("iterable<DOMString>;")
+                .unwrap_err()
+                .contains("no indexed property")
+        );
     }
 }
