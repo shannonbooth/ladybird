@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use crate::emit::argument::{Conversion, conversion, converter};
+use crate::emit::argument::{Conversion, conversion, converted_value, converter};
 use crate::emit::{Arguments, Expr, Ident, Path, Source, rust};
 use crate::names::{definition_path, implementation_path};
 use crate::syntax::Type;
@@ -238,10 +238,10 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type) -> Result<Source, S
             $result
         "#});
     } else if let Some(ty) = &types.record {
-        let Conversion { function, arguments } = member_conversion(mapper, ty)?;
+        let record = converted_value(mapper, ty, &ty.extended_attributes, "value", "v", false)?;
         objects.append(&rust! {r#"
             //     5. If types includes a record type, then return the result of converting V to that record type.
-            return Ok(Self::Record($function$arguments?));
+            return Ok(Self::Record($record?));
         "#});
     } else if types.object {
         // FIXME:     6. If types includes a callback interface type, then return the result of converting V to that callback interface type.

@@ -61,6 +61,9 @@ pub fn to_js(mapper: &TypeMapper<'_, '_>, ty: &Type, value: &Expr) -> Result<Sou
             if mapper.holds_cells(item) {
                 return Err("cannot convert a record containing unrooted cells to JavaScript".to_owned());
             }
+            if uses_to_js(mapper, item) {
+                return Ok(rust!("conversions::Record($value).to_js(cx)"));
+            }
             let conversion = to_js(mapper, item, &Expr::new("item"))?;
             Ok(rust! {r#"
                 conversions::record_to_js(cx, $value, |item| {
@@ -113,6 +116,27 @@ mod tests {
     use crate::input::SourceFile;
     use crate::resolve::{Model, Module};
     use crate::syntax::MemberKind;
+
+    #[test]
+    fn records_use_object_conversion_and_sequences_use_array_conversion() {
+        let modules = [Module::parse(SourceFile {
+            path: "Example/Fixture.idl".to_owned(),
+            text: "interface Source { record<ByteString, USVString> headers(); sequence<USVString> names(); };"
+                .to_owned(),
+        })
+        .unwrap()];
+        let model = Model::resolve(&modules).unwrap();
+        let mapper = TypeMapper::new(&model);
+        let convert = |index: usize| {
+            let MemberKind::Operation { return_type, .. } = &model.interfaces["Source"].members[index].member.kind
+            else {
+                panic!()
+            };
+            to_js(&mapper, return_type, &Expr::new("result")).unwrap().into_string()
+        };
+        assert_eq!(convert(0).trim(), "conversions::Record(result).to_js(cx)");
+        assert_eq!(convert(1).trim(), "result.to_js(cx)");
+    }
 
     #[test]
     fn nullable_elements_keep_the_sequence_rooted() {

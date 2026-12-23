@@ -1216,6 +1216,28 @@ impl FromJs for UsvString {
     }
 }
 
+impl FromJs for ByteString {
+    fn from_js(vm: &Vm, value: Value) -> ThrowCompletionOr<Self> {
+        to_byte_string(vm, value)
+    }
+}
+
+#[repr(transparent)]
+pub(crate) struct Record<K, V>(pub(crate) Vec<(K, V)>);
+
+impl<K: FromJs + PartialEq, V: FromJs> FromJs for Record<K, V> {
+    fn from_js(vm: &Vm, value: Value) -> ThrowCompletionOr<Self> {
+        record_from_js(
+            vm,
+            value,
+            Vec::new(),
+            |key| K::from_js(vm, key),
+            |value| V::from_js(vm, value),
+        )
+        .map(Self)
+    }
+}
+
 impl<T: FromJs> FromJs for Option<T> {
     fn from_js(vm: &Vm, value: Value) -> ThrowCompletionOr<Self> {
         nullable_from_js(value, || T::from_js(vm, value))
@@ -1307,6 +1329,12 @@ impl<T: ToJs> ToJs for Option<T> {
 impl<T: ToJs> ToJs for Vec<T> {
     fn to_js(self, cx: &BrandedCallContext<'_>) -> ThrowCompletionOr<Value> {
         sequence_to_js(cx, self, |element| element.to_js(cx))
+    }
+}
+
+impl<K: Into<Utf16String>, V: ToJs> ToJs for Record<K, V> {
+    fn to_js(self, cx: &BrandedCallContext<'_>) -> ThrowCompletionOr<Value> {
+        record_to_js(cx, self.0, |value| value.to_js(cx))
     }
 }
 
@@ -1465,12 +1493,17 @@ impl ToJs for ByteString {
         // The result of converting an IDL ByteString value to a JavaScript value is a String value whose length is the
         // length of the ByteString, and the value of each element of which is the value of the corresponding element
         // of the ByteString.
-        let string = if self.0.is_ascii() {
-            Utf16String::from_ascii(&self.0)
+        Utf16String::from(self).to_js(cx)
+    }
+}
+
+impl From<ByteString> for Utf16String {
+    fn from(string: ByteString) -> Self {
+        if string.0.is_ascii() {
+            Self::from_ascii(&string.0)
         } else {
-            Utf16String::from_utf16(&self.0.iter().map(|byte| u16::from(*byte)).collect::<Vec<_>>())
-        };
-        string.to_js(cx)
+            Self::from_utf16(&string.0.iter().map(|byte| u16::from(*byte)).collect::<Vec<_>>())
+        }
     }
 }
 
