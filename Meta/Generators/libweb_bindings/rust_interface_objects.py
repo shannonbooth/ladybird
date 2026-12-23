@@ -490,17 +490,31 @@ static {constant}: InterfaceDefinition = InterfaceDefinition {{
         )
 
     def write_named_properties_object(self, interface: Interface) -> None:
-        # NB: Window is the only [Global] interface with a named property getter, see
-        #     crate::bindings::platform_object::create_window_named_properties_object().
         if interface.name != "Window":
-            raise RuntimeError(f"{interface.name} would need a named properties object, which only Window has")
+            raise RuntimeError(f"{interface.name} needs a named property getter for its global object")
         name = snake(interface)
         self.out.write(
             f"""
-/// https://webidl.spec.whatwg.org/#named-properties-object
+// https://webidl.spec.whatwg.org/#create-a-named-properties-object
 fn create_{name}_named_properties_object(vm: &Vm, realm: Gc<Realm>) -> Gc<Object> {{
-    let prototype = interface_prototype_object(realm, {self.value(interface.parent_name)});
-    crate::bindings::platform_object::create_window_named_properties_object(vm, realm, prototype)
+    use crate::bindings::platform_object::NamedPropertiesObjectClass;
+    static CLASS: NamedPropertiesObjectClass = NamedPropertiesObjectClass::new("{interface.name}Properties");
+
+    // 1. Let proto be null.
+    // 2. If interface is declared to inherit from another interface, then set proto to the interface prototype
+    //    object in realm for the inherited interface.
+    let proto = interface_prototype_object(realm, {self.value(interface.parent_name)});
+    // 3. Otherwise, set proto to realm.[[Intrinsics]].[[%Object.prototype%]].
+
+    // 4. Let obj be MakeBasicObject(« [[Prototype]], [[Extensible]] »).
+    // 5. Set obj.[[GetOwnProperty]] as specified in § 3.7.4.1 [[GetOwnProperty]].
+    // 6. Set obj.[[DefineOwnProperty]] as specified in § 3.7.4.2 [[DefineOwnProperty]].
+    // 7. Set obj.[[Delete]] as specified in § 3.7.4.3 [[Delete]].
+    // 8. Set obj.[[SetPrototypeOf]] as specified in § 3.7.4.4 [[SetPrototypeOf]].
+    // 9. Set obj.[[PreventExtensions]] as specified in § 3.7.4.5 [[PreventExtensions]].
+    // 10. Set obj.[[Prototype]] to proto.
+    // 11. Return obj.
+    CLASS.create(vm, realm, proto)
 }}
 """
         )

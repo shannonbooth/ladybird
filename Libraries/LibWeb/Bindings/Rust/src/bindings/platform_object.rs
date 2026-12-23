@@ -315,8 +315,11 @@ fn item_value(vm: &Vm, info: &LegacyPlatformObjectInfo, wrapper: Gc<Object>, ind
 
 fn named_item_value(info: &LegacyPlatformObjectInfo, wrapper: Gc<Object>, name: &Utf16FlyString) -> Value {
     let Some(named_item_value) = info.named_item_value else {
-        // NB: The named properties of a document and of a form element are found here, as for no other interface
-        //     implemented in C++.
+        // NB: Window, Document and HTMLFormElement supply their named getters directly.
+        if info.has_global_interface_extended_attribute {
+            let window = window_from_global_object(wrapper).expect("Window is the only such global");
+            return window_named_item_value(wrapper.shape().realm(), &window, name);
+        }
         if let Some(document) = DomNode::of_wrapper(&wrapper, NodeClassId::Document) {
             return document_named_item_value(wrapper.shape().realm(), document.cell(), name);
         }
@@ -500,9 +503,8 @@ fn is_named_property_exposed_on_object(
     while let Some(object) = prototype {
         // 1. If prototype is not a named properties object, and prototype has an own property named P, then return
         //    false.
-        // NB: Window's is the only named properties object.
         let is_named_properties_object = host_class_of(&object)
-            .is_some_and(|host_class| core::ptr::eq(host_class, &raw const WINDOW_PROPERTIES_HOST_CLASS));
+            .is_some_and(|class| class.hooks == (&raw const NAMED_PROPERTIES_OBJECT_HOOKS).cast());
         if !is_named_properties_object && object.has_own_property(vm, property_key)? {
             return Ok(false);
         }
@@ -515,18 +517,18 @@ fn is_named_property_exposed_on_object(
     Ok(true)
 }
 
-/// The hooks of Window's named properties object, https://webidl.spec.whatwg.org/#named-properties-object
-static WINDOW_PROPERTIES_HOOKS: JSHostObjectHooks = JSHostObjectHooks {
+// https://webidl.spec.whatwg.org/#named-properties-object
+static NAMED_PROPERTIES_OBJECT_HOOKS: JSHostObjectHooks = JSHostObjectHooks {
     get_prototype_of: None,
     set_prototype_of: None,
     is_extensible: None,
-    prevent_extensions: Some(window_properties_prevent_extensions),
-    get_own_property: Some(window_properties_get_own_property),
-    define_own_property: Some(window_properties_define_own_property),
+    prevent_extensions: Some(named_properties_object_prevent_extensions),
+    get_own_property: Some(named_properties_object_get_own_property),
+    define_own_property: Some(named_properties_object_define_own_property),
     has_property: None,
     get: None,
     set: None,
-    delete_property: Some(window_properties_delete_property),
+    delete_property: Some(named_properties_object_delete_property),
     own_property_keys: None,
     is_cacheable_for_inherited_property: None,
     error_data: None,
@@ -535,33 +537,43 @@ static WINDOW_PROPERTIES_HOOKS: JSHostObjectHooks = JSHostObjectHooks {
     preserve_identity: None,
 };
 
-// https://webidl.spec.whatwg.org/#named-properties-object-setprototypeof
-// NB: Only a ShadowRealm's global prototype chain is mutable, so [[SetPrototypeOf]] is always SetImmutablePrototype, which
-//     the class flag gives the object.
-static WINDOW_PROPERTIES_HOST_CLASS: JSHostClass = JSHostClass::new(
-    JS_HOST_CLASS_OBJECT,
-    "WindowProperties",
-    None,
-    (&raw const WINDOW_PROPERTIES_HOOKS).cast(),
-    JS_HOST_CLASS_MAY_INTERFERE_WITH_INDEXED_PROPERTY_ACCESS
-        | JS_HOST_CLASS_IMMUTABLE_PROTOTYPE
-        | JS_HOST_CLASS_NOT_CACHEABLE_FOR_PROPERTY_ABSENCE
-        | JS_HOST_CLASS_NOT_ELIGIBLE_FOR_OWN_PROPERTY_ENUMERATION_FAST_PATH,
-);
-
-/// Creates Window's named properties object in the realm, https://webidl.spec.whatwg.org/#named-properties-object, with
-/// the interface prototype object of the interface Window inherits from as its prototype.
-pub(crate) fn create_window_named_properties_object(vm: &Vm, realm: Gc<Realm>, prototype: Gc<Object>) -> Gc<Object> {
-    // SAFETY: The class is of kind JS_HOST_CLASS_OBJECT, and the object has neither a wrappable nor host data.
-    let named_properties_object =
-        unsafe { HostObject::create(vm, realm, &WINDOW_PROPERTIES_HOST_CLASS, Some(prototype), None, None) }
-            .upcast::<Object>();
-    define_to_string_tag(vm, named_properties_object, "WindowProperties");
-    named_properties_object
+pub(crate) struct NamedPropertiesObjectClass {
+    host_class: JSHostClass,
+    class_string: &'static str,
 }
 
-// https://webidl.spec.whatwg.org/#named-properties-object-getownproperty
-unsafe extern "C" fn window_properties_get_own_property(
+impl NamedPropertiesObjectClass {
+    pub(crate) const fn new(class_string: &'static str) -> Self {
+        // https://webidl.spec.whatwg.org/#named-properties-object-setprototypeof
+        // 1. If O’s associated realm’s is global prototype chain mutable is true, return ? OrdinarySetPrototypeOf(O, V).
+        // NB: Only ShadowRealm has a mutable global prototype chain.
+        // 2. Return ? SetImmutablePrototype(O, V).
+        let host_class = JSHostClass::new(
+            JS_HOST_CLASS_OBJECT,
+            class_string,
+            None,
+            (&raw const NAMED_PROPERTIES_OBJECT_HOOKS).cast(),
+            JS_HOST_CLASS_MAY_INTERFERE_WITH_INDEXED_PROPERTY_ACCESS
+                | JS_HOST_CLASS_IMMUTABLE_PROTOTYPE
+                | JS_HOST_CLASS_NOT_CACHEABLE_FOR_PROPERTY_ABSENCE
+                | JS_HOST_CLASS_NOT_ELIGIBLE_FOR_OWN_PROPERTY_ENUMERATION_FAST_PATH,
+        );
+        Self {
+            host_class,
+            class_string,
+        }
+    }
+
+    pub(crate) fn create(&'static self, vm: &Vm, realm: Gc<Realm>, proto: Gc<Object>) -> Gc<Object> {
+        // SAFETY: The class is of kind JS_HOST_CLASS_OBJECT, and the object has neither a wrappable nor host data.
+        let obj =
+            unsafe { HostObject::create(vm, realm, &self.host_class, Some(proto), None, None) }.upcast::<Object>();
+        define_to_string_tag(vm, obj, self.class_string);
+        obj
+    }
+}
+
+unsafe extern "C" fn named_properties_object_get_own_property(
     named_properties_object: *mut JSObject,
     property_key: JSPropertyKey,
     out: *mut JSPropertyDescriptor,
@@ -573,7 +585,7 @@ unsafe extern "C" fn window_properties_get_own_property(
             property_key_lent_to_hook(&property_key),
         )
     };
-    let descriptor = window_properties_get_own_property_steps(vm, named_properties_object, property_key);
+    let descriptor = named_properties_object_get_own_property_steps(vm, named_properties_object, property_key);
     if let Ok(descriptor) = &descriptor {
         // SAFETY: The runtime passes a descriptor to write to.
         unsafe { out.write(property_descriptor_for_hook(descriptor.as_ref())) };
@@ -581,50 +593,76 @@ unsafe extern "C" fn window_properties_get_own_property(
     completion_into_abi(descriptor.map(|_| ()))
 }
 
-fn window_properties_get_own_property_steps(
+// https://webidl.spec.whatwg.org/#named-properties-object-getownproperty
+fn named_properties_object_get_own_property_steps(
     vm: &Vm,
     named_properties_object: Gc<Object>,
     property_key: &PropertyKey,
 ) -> ThrowCompletionOr<Option<PropertyDescriptor>> {
+    // 1. Let A be the interface for the named properties object O.
+    // 2. Let object be O.[[Realm]]'s global object.
     let realm = named_properties_object.shape().realm();
-    let window_wrapper = realm.global_object();
-    let info = legacy_platform_object_info_of(window_wrapper);
-    if is_named_property_exposed_on_object(vm, info, window_wrapper, property_key, NameIsSupported::No)? {
-        let window = window_from_global_object(window_wrapper)
-            .expect("the global object of the realm of Window's named properties object is a Window");
-        let value = window_named_item_value(realm, &window, &property_key_to_utf16_fly_string(property_key));
-        verify_value_is_of_world_of_realm(vm, realm, value, "the named property of", &|| "Window".into());
-        // NB: Window is [LegacyUnenumerableNamedProperties].
+    let object = realm.global_object();
+
+    // 3. Assert: object implements A.
+    let info = legacy_platform_object_info_of(object);
+    debug_assert!(info.has_global_interface_extended_attribute && info.supports_named_properties);
+
+    // 4. If the result of running the named property visibility algorithm with property name P and object object is
+    //    true, then:
+    if is_named_property_exposed_on_object(vm, info, object, property_key, NameIsSupported::No)? {
+        //     1. Let operation be the operation used to declare the named property getter.
+        //     2. Let value be an uninitialized variable.
+        //     3. If operation was defined without an identifier, then set value to the result of performing the steps
+        //        listed in the interface description to determine the value of a named property with P as the name.
+        //     4. Otherwise, operation was defined with an identifier. Set value to the result of performing the steps
+        //        listed in the description of operation with P as the only argument value.
+        let name = property_key_to_utf16_fly_string(property_key);
+        let value = named_item_value(info, object, &name);
+
+        //     5. Let desc be a newly created Property Descriptor with no fields.
+        //     6. Set desc.[[Value]] to the result of converting value to a JavaScript value.
+        verify_value_is_of_world_of_realm(vm, realm, value, "the named property of", &|| {
+            interface_name_of_wrapper(object)
+        });
+
+        //     7. If A implements an interface with the [LegacyUnenumerableNamedProperties] extended attribute, then
+        //        set desc.[[Enumerable]] to false, otherwise set it to true.
+        //     8. Set desc.[[Writable]] to true and desc.[[Configurable]] to true.
+        //     9. Return desc.
         return Ok(Some(PropertyDescriptor {
             value: Some(value),
+            enumerable: Some(!info.has_legacy_unenumerable_named_properties_interface_extended_attribute),
             writable: Some(true),
-            enumerable: Some(false),
             configurable: Some(true),
             ..Default::default()
         }));
     }
 
+    // 5. Return OrdinaryGetOwnProperty(O, P).
     named_properties_object.ordinary_get_own_property(vm, property_key)
 }
 
 // https://webidl.spec.whatwg.org/#named-properties-object-defineownproperty
-unsafe extern "C" fn window_properties_define_own_property(
+unsafe extern "C" fn named_properties_object_define_own_property(
     _: *mut JSObject,
     _: JSPropertyKey,
     _: *mut JSPropertyDescriptor,
     _: *const JSPropertyDescriptor,
 ) -> JSCompletion {
+    // 1. Return false.
     completion_into_abi(Ok(false))
 }
 
 // https://webidl.spec.whatwg.org/#named-properties-object-delete
-unsafe extern "C" fn window_properties_delete_property(_: *mut JSObject, _: JSPropertyKey) -> JSCompletion {
+unsafe extern "C" fn named_properties_object_delete_property(_: *mut JSObject, _: JSPropertyKey) -> JSCompletion {
+    // 1. Return false.
     completion_into_abi(Ok(false))
 }
 
 // https://webidl.spec.whatwg.org/#named-properties-object-preventextensions
-// NB: Failing keeps the named properties object extensible.
-unsafe extern "C" fn window_properties_prevent_extensions(_: *mut JSObject) -> JSCompletion {
+unsafe extern "C" fn named_properties_object_prevent_extensions(_: *mut JSObject) -> JSCompletion {
+    // 1. Return false.
     completion_into_abi(Ok(false))
 }
 
