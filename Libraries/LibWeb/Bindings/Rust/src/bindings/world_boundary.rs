@@ -49,6 +49,24 @@ macro_rules! web_native {
 
 pub(crate) use web_native;
 
+macro_rules! web_constructor {
+    ($construct:path) => {
+        /// # Safety
+        ///
+        /// The pointers must be the interface object and the new target of a construction.
+        pub(crate) unsafe extern "C" fn interface_object_construct_steps(
+            _constructor: *mut core::ffi::c_void,
+            new_target: *mut core::ffi::c_void,
+        ) -> libjs_rust::api::RawNativeFunctionResult {
+            // SAFETY: The caller passes the live new target of the construction.
+            let (vm, new_target) = unsafe { $crate::bindings::interface::construct_arguments(new_target) };
+            libjs_rust::api::RawNativeFunctionResult::from_completion($construct(vm, new_target))
+        }
+    };
+}
+
+pub(crate) use web_constructor;
+
 /// Verifies that the value that a native function returns or throws is of the wrapper world of the current realm,
 /// which is the realm of the function, if it is an object. `checkpoint` and `name` say which function it is, for the
 /// message of a failure.
