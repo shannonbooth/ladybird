@@ -30,11 +30,17 @@ pub struct Namespace {
     pub with_initializer: bool,
 }
 
-pub struct Constructor {
-    pub method: Ident,
-    pub length: usize,
-    pub conversions: Source,
-    pub arguments: Vec<Expr>,
+pub enum Constructor {
+    Single {
+        method: Ident,
+        length: usize,
+        conversions: Source,
+        arguments: Vec<Expr>,
+    },
+    Overloaded {
+        length: usize,
+        dispatch: Source,
+    },
 }
 
 pub enum Property<'a> {
@@ -365,26 +371,47 @@ fn create_an_interface_prototype_object(interface: &Interface<'_>, parent: &Expr
 fn create_an_interface_object(interface: &Interface<'_>, parent: &Expr, constant_count: usize) -> Source {
     // 1. Let steps be I’s overridden constructor steps if they exist, or the following steps otherwise:
     let steps = if let Some(constructor) = &interface.constructor {
-        let method = &constructor.method;
-        let arguments = Arguments::new(
-            [Expr::new("cx")]
-                .into_iter()
-                .chain(constructor.arguments.iter().cloned()),
-        );
         let lookup = rust! {r#"
             let realm = vm.current_realm().expect("a construction runs in a realm");
             let prototype = interface::prototype_from_new_target(vm, new_target, INTERFACE_NAME)?;
         "#};
-        let (resolve, create) = if constructor.arguments.is_empty() {
-            (rust!("// NB: The only constructor takes no arguments."), lookup)
-        } else {
-            let conversions = &constructor.conversions;
-            let resolve = rust! {r#"
-                // AD-HOC: LibWeb reads newTarget.prototype before checking and converting the arguments.
-                $lookup
-                $conversions
-            "#};
-            (resolve, Source::default())
+        let (resolve, create, invoke) = match constructor {
+            Constructor::Single {
+                method,
+                arguments,
+                conversions,
+                ..
+            } => {
+                let (resolve, create) = if arguments.is_empty() {
+                    (rust!("// NB: The only constructor takes no arguments."), lookup)
+                } else {
+                    let resolve = rust! {r#"
+                        // AD-HOC: LibWeb reads newTarget.prototype before checking and converting the arguments.
+                        $lookup
+                        $conversions
+                    "#};
+                    (resolve, Source::default())
+                };
+                let arguments = Arguments::new([Expr::new("cx")].into_iter().chain(arguments.iter().cloned()));
+                let invoke = rust! {r#"
+                    let implementation = cx
+                        .with_brand(|cx| Implementation::$method$arguments)
+                        .map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;
+                "#};
+                (resolve, create, invoke)
+            }
+            Constructor::Overloaded { dispatch, .. } => {
+                let resolve = rust! {r#"
+                    // AD-HOC: LibWeb reads newTarget.prototype before checking and converting the arguments.
+                    $lookup
+                "#};
+                let invoke = rust! {r#"
+                    let implementation = {
+                        $dispatch
+                    }?;
+                "#};
+                (resolve, Source::default(), invoke)
+            }
         };
         rust! {r#"
             // https://webidl.spec.whatwg.org/#create-an-interface-object
@@ -406,9 +433,7 @@ fn create_an_interface_object(interface: &Interface<'_>, parent: &Expr, constant
                 let cx = crate::bindings::CallContext::new(vm, realm);
 
                 // 9. Perform the constructor steps of constructor with object as this and values as the argument values.
-                let implementation = cx
-                    .with_brand(|cx| Implementation::$method$arguments)
-                    .map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;
+                $invoke
 
                 // 10. Let O be object, converted to a JavaScript value.
                 let object = interface::construct_wrapper::<Implementation>(vm, realm, prototype, implementation);
@@ -448,8 +473,10 @@ fn create_an_interface_object(interface: &Interface<'_>, parent: &Expr, constant
         // 1. Compute the effective overload set for constructors with identifier id on interface I and with argument
         //    count 0, and let S be the result.
         // 2. Set length to the length of the shortest type list of the entries in S.
-        // NB: The binding model computes the length of the single constructor.
-        length = constructor.length;
+        // NB: The binding model computes the length from the effective overload set.
+        length = match constructor {
+            Constructor::Single { length, .. } | Constructor::Overloaded { length, .. } => *length,
+        };
     }
 
     let arguments = Arguments::new([
@@ -575,7 +602,7 @@ mod tests {
     #[test]
     fn attributes_are_installed_before_operations() {
         let mut input = example();
-        input.constructor = Some(Constructor {
+        input.constructor = Some(Constructor::Single {
             method: Ident::new("construct"),
             length: 0,
             conversions: Source::default(),
@@ -633,15 +660,15 @@ mod tests {
         assert!(getter.as_str().contains("Implementation::enabled(cx)"));
         assert!(!getter.as_str().contains("this_implementation("));
 
-        let (operation, _) = create_operation_function(
-            Target::Static("create"),
-            &Ident::new("static_create"),
+        let target = Target::Static("create");
+        let mut body = rust!("let value = convert(vm)?;");
+        body.append(&crate::emit::member::operation_call(
+            target,
             &Path::new("Implementation::create"),
-            &[],
-            &rust!("let value = convert(vm)?;"),
             &[Expr::new("value")],
             Return::Convert,
-        );
+        ));
+        let (operation, _) = create_operation_function(target, &Ident::new("static_create"), &[&[]], body, false);
         let code = operation.as_str();
         let realm = code.find("vm.current_realm()").unwrap();
         let conversion = code.find("let value = convert(vm)?;").unwrap();
@@ -788,7 +815,7 @@ mod tests {
     #[test]
     fn constructor_reads_prototype_before_converting_arguments() {
         let mut input = example();
-        input.constructor = Some(Constructor {
+        input.constructor = Some(Constructor::Single {
             method: Ident::new("construct"),
             length: 1,
             conversions: rust!("let idl_name = to_dom_string(vm, vm.argument(0))?;"),
