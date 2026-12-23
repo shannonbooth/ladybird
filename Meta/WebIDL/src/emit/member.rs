@@ -102,19 +102,41 @@ pub fn attribute_getter(target: Target<'_>, getter: &Ident, implementation: Gett
     steps
 }
 
+pub fn operation_call(target: Target<'_>, method: &Path, arguments: &[Expr], result: Return) -> Source {
+    let (call, conversion) = native_call(target, method, arguments, result);
+    let context = if target.is_instance() {
+        Source::default()
+    } else {
+        rust!("let cx = CallContext::new(vm, realm);")
+    };
+    rust! {r#"
+        $context
+        cx.with_brand(|cx| {
+            // 6. Let R be null.
+            // FIXME: 7. If operation is declared with a [Default] extended attribute, then:
+            // FIXME:     1. Assert: operation has default method steps.
+            // FIXME:     2. Set R to the result of running the default method steps for operation, with
+            //               idlObject as this and values as the argument values.
+            // 8. Otherwise, set R to the result of running the method steps of operation, with idlObject as
+            //    this and values as the argument values.
+            $call
+
+            // 9. Return R, converted to a JavaScript value.
+            $conversion
+        })
+    "#}
+}
+
 // https://webidl.spec.whatwg.org/#dfn-create-operation-function
 pub fn create_operation_function(
     target: Target<'_>,
     function: &Ident,
-    method: &Path,
-    parameters: &[Argument],
-    conversions: &Source,
-    arguments: &[Expr],
-    result: Return,
+    parameters: &[&[Argument]],
+    body: Source,
+    promise: bool,
 ) -> (Source, usize) {
     // 1. Let id be op’s identifier.
     let id = Literal(target.name());
-    let (call, conversion) = native_call(target, method, arguments, result);
 
     // 2. Let steps be the following series of steps, given function argument values args:
     let mut receiver = rust! {r#"
@@ -122,7 +144,7 @@ pub fn create_operation_function(
         //     1. Let idlObject be null.
         //     2. If target is an interface, and op is not a static operation:
     "#};
-    let context = if target.is_instance() {
+    if target.is_instance() {
         receiver.append(&rust! {r#"
             //         1. Let jsValue be the this value, if it is not null or undefined, or realm’s global object
             //            otherwise. (This will subsequently cause a TypeError in a few steps, if the global
@@ -133,51 +155,55 @@ pub fn create_operation_function(
             //         4. Set idlObject to the IDL interface type value that represents a reference to jsValue.
             let (implementation, cx) = this_implementation(vm, $id, SecurityCheckType::Method)?;
         "#});
-        Source::default()
     } else {
         receiver.append(&rust! {r#"
             let realm = vm.current_realm().expect("a native function runs in a realm");
         "#});
-        rust!("let cx = CallContext::new(vm, realm);")
-    };
+    }
     let steps = rust! {r#"
-        // https://webidl.spec.whatwg.org/#dfn-create-operation-function
-        fn $function(vm: &Vm) -> ThrowCompletionOr<Value> {
-            $receiver
+        $receiver
 
-            // 3. Let n be the size of args.
-            // 4. Compute the effective overload set for regular operations (if op is a regular operation) or for
-            //    static operations (if op is a static operation) with identifier id on target and with argument
-            //    count n, and let S be the result.
-            // 5. Let <operation, values> be the result of passing S and args to the overload resolution
-            //    algorithm.
-            $conversions
-            $context
-
-            cx.with_brand(|cx| {
-                // 6. Let R be null.
-                // FIXME: 7. If operation is declared with a [Default] extended attribute, then:
-                // FIXME:     1. Assert: operation has default method steps.
-                // FIXME:     2. Set R to the result of running the default method steps for operation, with
-                //               idlObject as this and values as the argument values.
-                // 8. Otherwise, set R to the result of running the method steps of operation, with idlObject as
-                //    this and values as the argument values.
-                $call
-
-                // 9. Return R, converted to a JavaScript value.
-                $conversion
-            })
-            // And then, if an exception E was thrown:
-            // FIXME:     1. If op has a return type that is a promise type, then return ! Call(%Promise.reject%,
-            //               %Promise%, «E»).
-            //     2. Otherwise, end these steps and allow the exception to propagate.
-        }
+        // 3. Let n be the size of args.
+        // 4. Compute the effective overload set for regular operations (if op is a regular operation) or for
+        //    static operations (if op is a static operation) with identifier id on target and with argument
+        //    count n, and let S be the result.
+        // 5. Let <operation, values> be the result of passing S and args to the overload resolution
+        //    algorithm.
+        $body
     "#};
+
+    // 6. Let R be null.
+    // FIXME: 7. If operation is declared with a [Default] extended attribute, then:
+    // FIXME:     1. Assert: operation has default method steps.
+    // FIXME:     2. Set R to the result of running the default method steps for operation, with
+    //               idlObject as this and values as the argument values.
+    // 8. Otherwise, set R to the result of running the method steps of operation, with idlObject as
+    //    this and values as the argument values.
+    // 9. Return R, converted to a JavaScript value.
+    // NB: Each selected operation supplies these steps inside its branded call.
+
+    let steps = if promise {
+        rust! {r#"
+            let steps = || -> ThrowCompletionOr<Value> {
+                $steps
+            };
+            // And then, if an exception E was thrown:
+            // 1. If op has a return type that is a promise type, then return ! Call(%Promise.reject%, %Promise%, «E»).
+            steps().or_else(|throw| {
+                let realm = vm.current_realm().expect("a native function runs in a realm");
+                let rejected = crate::bindings::promise::create_rejected_promise(vm, realm, throw.value());
+                Ok(Value::from_object(rejected.promise()))
+            })
+        "#}
+    } else {
+        // 2. Otherwise, end these steps and allow the exception to propagate.
+        steps
+    };
 
     // 3. Compute the effective overload set for regular operations (if op is a regular operation) or for static
     //    operations (if op is a static operation) with identifier id on target and with argument count 0, and let
     //    S be the result.
-    let s = compute_the_effective_overload_set(&[parameters], 0);
+    let s = compute_the_effective_overload_set(parameters, 0);
 
     // 4. Let length be the length of the shortest type list of the entries in S.
     let length = s.iter().map(|entry| entry.types.len()).min().unwrap();
@@ -185,7 +211,13 @@ pub fn create_operation_function(
     // 5. Let F be CreateBuiltinFunction(steps, length, id, « », realm).
     // 6. Return F.
     // NB: define_operation creates the built-in function when installing the property.
-    (steps, length)
+    let function = rust! {r#"
+        // https://webidl.spec.whatwg.org/#dfn-create-operation-function
+        fn $function(vm: &Vm) -> ThrowCompletionOr<Value> {
+            $steps
+        }
+    "#};
+    (function, length)
 }
 
 // https://webidl.spec.whatwg.org/#dfn-attribute-setter
