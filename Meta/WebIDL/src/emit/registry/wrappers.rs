@@ -217,7 +217,10 @@ fn legacy_platform_object_info(
                 "has_legacy_unenumerable_named_properties_interface_extended_attribute: true,"
             ));
         }
-        if interface.extended_attributes.contains("LegacyOverrideBuiltIns") {
+        if chain
+            .iter()
+            .any(|owner| owner.extended_attributes.contains("LegacyOverrideBuiltIns"))
+        {
             flags.append(&rust!(
                 "has_legacy_override_built_ins_interface_extended_attribute: true,"
             ));
@@ -296,6 +299,24 @@ mod tests {
             .0;
         assert!(inherited.contains("super::base::web_rust_base_item_value"));
         assert!(inherited.contains("super::derived::web_rust_derived_named_item_value"));
+    }
+
+    #[test]
+    fn named_property_visibility_honors_inherited_legacy_override_built_ins() {
+        let modules = [Module::parse(SourceFile {
+            path: "Example/Collection.idl".to_owned(),
+            text: "[ImplementedIn=Rust] interface Collection {};
+                   [LegacyOverrideBuiltIns] partial interface Collection { getter DOMString (DOMString name); };
+                   [ImplementedIn=Rust] interface Derived : Collection {};
+                   [ImplementedIn=Rust] interface Leaf : Derived {};
+                   [ImplementedIn=Rust] interface Other { getter DOMString (DOMString name); };"
+                .to_owned(),
+        })
+        .unwrap()];
+        let model = Model::resolve(&modules).unwrap();
+        let output = wrapper_classes(&model).into_string();
+        let flag = "has_legacy_override_built_ins_interface_extended_attribute: true";
+        assert_eq!(output.matches(flag).count(), 3);
     }
 
     #[test]
