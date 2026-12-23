@@ -131,6 +131,32 @@ fn async_sequences_cannot_retain_an_iteration_vm_borrow() {
 }
 
 #[test]
+fn frozen_array_inputs_preserve_identity_and_existing_setters_take_elements() {
+    let modules = [module(
+        "dictionary Settings { FrozenArray<object> items; };
+        interface Metadata { [ReturnsJSValue] attribute FrozenArray<object> artwork; };",
+    )];
+    let model = Model::resolve(&modules).unwrap();
+    let mapper = TypeMapper::new(&model);
+    let ty = &model.dictionaries["Settings"].members[0].1.ty;
+    for site in [UseSite::Argument, UseSite::Conversion, UseSite::DictionaryMember] {
+        let native = mapper.rust_type(ty, site).unwrap();
+        assert_eq!(native.to_string(), "crate::bindings::conversions::FrozenArray");
+    }
+    assert!(!mapper.dictionary_borrows_vm("Settings"));
+    assert!(mapper.holds_cells(ty));
+    let attributes = &model.interfaces["Metadata"].members[0].extended_attributes;
+    assert_eq!(
+        mapper.setter(ty, attributes).unwrap().to_string(),
+        "MarkedVec<'_, StoredValue>"
+    );
+    assert_eq!(
+        mapper.definition_member(ty, false).unwrap().to_string(),
+        "Vec<StoredValue>"
+    );
+}
+
+#[test]
 fn dictionary_roots_survive_nesting_and_inheritance() {
     let modules = [module(
         "
@@ -168,7 +194,10 @@ fn non_rust_interfaces_have_no_native_type() {
     let model = Model::resolve(&modules).unwrap();
     let mapper = TypeMapper::new(&model);
     let ty = &model.dictionaries["Options"].members[0].1.ty;
-    assert_eq!(mapper.setter(ty).unwrap_err(), "External is not implemented in Rust");
+    assert_eq!(
+        mapper.setter(ty, &ExtendedAttributes::default()).unwrap_err(),
+        "External is not implemented in Rust"
+    );
 }
 
 #[test]

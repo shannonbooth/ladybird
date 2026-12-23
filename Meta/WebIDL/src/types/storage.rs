@@ -64,9 +64,7 @@ impl TypeMapper<'_, '_> {
                         matches!(definition.declaration.kind, DeclarationKind::Enumeration(_))
                     })
             }
-            TypeKind::Parameterized { name, parameters }
-                if matches!(name.as_str(), "sequence" | "FrozenArray" | "record") =>
-            {
+            TypeKind::Parameterized { name, parameters } if matches!(name.as_str(), "sequence" | "record") => {
                 parameters
                     .iter()
                     .any(|ty| self.storage(ty, Storage::ContainsCells, enclosing))

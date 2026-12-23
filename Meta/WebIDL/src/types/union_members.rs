@@ -19,6 +19,7 @@ pub struct UnionMembers {
     pub array_buffer: Option<Type>,
     pub shared_array_buffer: Option<Type>,
     pub array_buffer_view: Option<Type>,
+    pub data_view: Option<Type>,
     pub callback_function: Option<Type>,
     pub callback_interface: Option<Type>,
     pub async_sequence_element: Option<Type>,
@@ -70,6 +71,7 @@ impl TypeMapper<'_, '_> {
                 "ArrayBuffer" if members.array_buffer.is_none() => members.array_buffer = Some(ty),
                 "SharedArrayBuffer" if members.shared_array_buffer.is_none() => members.shared_array_buffer = Some(ty),
                 "ArrayBufferView" if members.array_buffer_view.is_none() => members.array_buffer_view = Some(ty),
+                "DataView" if members.data_view.is_none() => members.data_view = Some(ty),
                 "object" if !members.object => members.object = true,
                 "boolean" if !members.boolean => members.boolean = true,
                 "ByteString" | "USVString" | "DOMString" if members.string.is_none() => {

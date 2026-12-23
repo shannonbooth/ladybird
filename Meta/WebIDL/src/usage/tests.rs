@@ -60,6 +60,24 @@ fn readonly_observable_arrays_can_still_replace_elements() {
 }
 
 #[test]
+fn async_sequences_and_frozen_arrays_need_both_element_conversions() {
+    let usage = collect(&[(
+        "API/Example.idl",
+        r#"enum Color { "red", "green" };
+           dictionary Item { long id; };
+           [ImplementedIn=Rust] interface Example {
+               undefined receive(FrozenArray<Color> colors, async_sequence<Item> items);
+           };"#,
+    )]);
+    let both = ConversionDirections {
+        from_js: true,
+        to_js: true,
+    };
+    assert_eq!(usage.enumerations["Color"], both);
+    assert_eq!(usage.dictionaries["Item"], both);
+}
+
+#[test]
 fn placeholders_need_no_input_or_output_conversions() {
     let usage = collect(&[(
         "API/Example.idl",

@@ -145,7 +145,11 @@ impl DefinitionUsage {
                     self.enumerations.entry(name.clone()).or_default().merge(directions);
                 }
             }
-            TypeKind::Parameterized { parameters, .. } => {
+            TypeKind::Parameterized { name, parameters } => {
+                let mut directions = directions;
+                if directions.from_js && matches!(name.as_str(), "FrozenArray" | "async_sequence") {
+                    directions.to_js = true;
+                }
                 for parameter in parameters {
                     self.name_type(mapper, parameter, directions)?;
                 }
