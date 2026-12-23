@@ -118,10 +118,12 @@ fn wrapper_class(model: &Model<'_>, interface: &Interface<'_>) -> Source {
         } else {
             "web_bindings_platform_object_hooks"
         };
-        (
-            hooks,
-            rust!("JS_HOST_CLASS_IS_PLATFORM_OBJECT | JS_HOST_CLASS_REQUIRES_SLOW_ADD_OWN_PROPERTY,"),
-        )
+        let flags = if chain.iter().any(|ancestor| !ancestor.implemented_in_rust()) {
+            rust!("PLATFORM_OBJECT_HOST_CLASS_FLAGS,")
+        } else {
+            rust!("JS_HOST_CLASS_IS_PLATFORM_OBJECT | JS_HOST_CLASS_REQUIRES_SLOW_ADD_OWN_PROPERTY,")
+        };
+        (hooks, flags)
     };
     let hooks = Ident::new(hooks);
     let arguments = rust! {r#"
