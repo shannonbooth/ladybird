@@ -202,6 +202,25 @@ impl<T: Interface> Deref for Receiver<T> {
     }
 }
 
+/// # Safety
+/// Every subclass stores this interface at the same offset in its cell.
+pub(crate) unsafe trait InlineSubclasses: Interface {}
+
+impl<T: InlineSubclasses> crate::bindings::conversions::FromJs for Receiver<T> {
+    // https://webidl.spec.whatwg.org/#js-to-interface
+    fn from_js(vm: &Vm, v: Value) -> ThrowCompletionOr<Self> {
+        // 1. If V implements I, then return the IDL interface type value that represents a reference to that
+        //    platform object.
+        if v.is_object() && is_host_instance_of(&v.as_object(), T::wrapper_class()) {
+            // SAFETY: The class check identifies T or a subclass, and InlineSubclasses guarantees the layout.
+            return Ok(unsafe { Self::from_wrapper(v.as_object()) });
+        }
+
+        // 2. Throw a TypeError.
+        vm.throw_completion(ErrorKind::TypeError, ErrorType::NotAnObjectOfType, &[&T::NAME])
+    }
+}
+
 /// What the implementation of an interface that inherits from another implements, for the implementation of that
 /// interface: where an object of the interface keeps what it is as an object of the inherited interface. The
 /// attributes and operations of the inherited interface run on that.
