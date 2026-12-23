@@ -27,7 +27,11 @@ pub enum Getter {
 
 pub enum Setter {
     PutForwards(String),
-    Method(Path, Source),
+    Method {
+        method: Path,
+        conversion: Source,
+        brand: Source,
+    },
     EventHandler(Option<Path>),
 }
 
@@ -326,11 +330,18 @@ pub fn attribute_setter(target: Target<'_>, setter: &Ident, implementation: Sett
     } else {
         let (context, conversion, call) = match implementation {
             Setter::PutForwards(_) => unreachable!(),
-            Setter::Method(method, conversion) => {
+            Setter::Method {
+                method,
+                conversion,
+                brand,
+            } => {
                 let call = rust! {r#"
-                cx.with_brand(|cx| $method(&implementation, cx, idl_value))
+                    cx.with_brand(|cx| {
+                        $brand
+                        $method(&implementation, cx, idl_value)
+                    })
                     .map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;
-            "#};
+                "#};
                 (Expr::new("cx"), conversion, call)
             }
             Setter::EventHandler(None) => {
