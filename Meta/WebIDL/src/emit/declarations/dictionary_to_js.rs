@@ -31,7 +31,7 @@ pub fn dictionary_to_js(mapper: &TypeMapper<'_, '_>, name: &str, from_js: bool) 
 
         // 2. Let dictionaries be a list consisting of D and all of D’s inherited dictionaries, in order from least to most derived.
         // 3. For each dictionary dictionary in dictionaries, in order:
-        // 1. For each dictionary member member declared on dictionary, in lexicographical order:
+        //     1. For each dictionary member member declared on dictionary, in lexicographical order:
     "#};
     let mut dictionaries = vec![dictionary];
     while let Some(parent) = dictionary.parent {
@@ -78,24 +78,24 @@ pub fn dictionary_to_js(mapper: &TypeMapper<'_, '_>, name: &str, from_js: bool) 
                 format!("{location}: {name}.{}: {error}", member.name)
             })?;
             body.append(&rust! {r#"
-                // 1. Let key be the identifier of member.
+                //         1. Let key be the identifier of member.
                 let key = const { &PropertyKey::from_constant_string($key) };
-                // 2. If V[key] exists, then:
-                // 1. Let idlValue be V[key].
+                //         2. If V[key] exists, then:
+                //             1. Let idlValue be V[key].
             "#});
             let set = rust! {r#"
-                // 2. Let value be the result of converting idlValue to a JavaScript value.
+                //             2. Let value be the result of converting idlValue to a JavaScript value.
                 let value = {
                     $conversion
                 }?;
-                // 3. Perform ! CreateDataPropertyOrThrow(O, key, value).
+                //             3. Perform ! CreateDataPropertyOrThrow(O, key, value).
                 crate::bindings::interface::set_dictionary_member(cx, o, key, value)?;
             "#};
             if always_present {
                 body.append(&rust! {r#"
                     let idl_value = $value;
                     $set
-                    // Note: Recall that if member has a default value, then key will always exist in V.
+                    //         Note: Recall that if member has a default value, then key will always exist in V.
                 "#});
             } else {
                 body.append(&rust! {r#"

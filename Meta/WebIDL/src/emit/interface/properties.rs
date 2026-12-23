@@ -148,7 +148,7 @@ pub(super) fn define_the_attributes(interface: &Interface<'_>, site: Site) -> So
         let getter = Expr::new(format!("web_native!({getter})"));
 
         //     3. Let setter be the result of creating an attribute setter given attr, definition, and realm.
-        // Note: the algorithm to create an attribute setter returns undefined if attr is read only.
+        //     Note: the algorithm to create an attribute setter returns undefined if attr is read only.
         let setter = match setter {
             Some(setter) => Expr::new(format!("web_native!({setter})")),
             None => Expr::new("None"),

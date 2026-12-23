@@ -204,11 +204,11 @@ impl<'a> Bindings<'_, 'a> {
             } else {
                 let arguments = Arguments::new([Expr::new("cx")].into_iter().chain(arguments));
                 calls.push(rust! {r#"
-                    // 8. Let object be the result of internally creating a new object implementing I, with realm and NewTarget.
+                    //     8. Let object be the result of internally creating a new object implementing I, with realm and NewTarget.
                     let prototype = interface::prototype_from_new_target(vm, new_target, INTERFACE_NAME)?;
                     let cx = crate::bindings::CallContext::new(vm, realm);
 
-                    // 9. Perform the constructor steps of constructor with object as this and values as the argument values.
+                    //     9. Perform the constructor steps of constructor with object as this and values as the argument values.
                     cx.with_brand(|cx| {
                         $brands
                         $method$arguments

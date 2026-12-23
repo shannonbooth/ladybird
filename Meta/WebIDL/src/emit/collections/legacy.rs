@@ -60,8 +60,8 @@ pub fn legacy_platform_object_get_own_property(
         let hook = entry_point(module, "item_value");
         let method = &operation.method;
         let length = &operation.length;
-        // 1. Let index be the result of calling ! ToUint32(P).
-        // 2. If index is a supported property index, then:
+        //     1. Let index be the result of calling ! ToUint32(P).
+        //     2. If index is a supported property index, then:
         // NB: The wrapper passes a converted index. A nullable getter reports unsupported indices with None.
         let bounds = if operation.nullable {
             Source::default()
@@ -87,28 +87,28 @@ pub fn legacy_platform_object_get_own_property(
                 let cx = CallContext::new(vm, wrapper.shape().realm());
                 $bounds
 
-                // 1. Let operation be the operation used to declare the indexed property getter.
-                // 2. Let value be an uninitialized variable.
-                // 3. If operation was defined without an identifier, then set value to the result of performing the
-                //    steps listed in the interface description to determine the value of an indexed property with
-                //    index as the index.
-                // 4. Otherwise, operation was defined with an identifier. Set value to the result of performing the
-                //    method steps of operation with O as this and « index » as the argument values.
+                //         1. Let operation be the operation used to declare the indexed property getter.
+                //         2. Let value be an uninitialized variable.
+                //         3. If operation was defined without an identifier, then set value to the result of performing the
+                //            steps listed in the interface description to determine the value of an indexed property with
+                //            index as the index.
+                //         4. Otherwise, operation was defined with an identifier. Set value to the result of performing the
+                //            method steps of operation with O as this and « index » as the argument values.
                 let Ok($value) = cx.with_brand(|cx| Implementation::$method(&implementation, cx, index)) else {
                     return None;
                 };
 
-                // 5. Let desc be a newly created Property Descriptor with no fields.
-                // 6. Set desc.[[Value]] to the result of converting value to a JavaScript value.
+                //         5. Let desc be a newly created Property Descriptor with no fields.
+                //         6. Set desc.[[Value]] to the result of converting value to a JavaScript value.
                 Some(cx.with_brand(|cx| value.to_js(cx)).expect("an indexed property converts to a JS value"))
             }
         "#});
 
-        //     7. If O implements an interface with an indexed property setter, then set desc.[[Writable]] to true,
-        //        otherwise set it to false.
-        //     8. Set desc.[[Enumerable]] and desc.[[Configurable]] to true.
-        //     9. Return desc.
-        // 3. Set ignoreNamedProps to true.
+        //         7. If O implements an interface with an indexed property setter, then set desc.[[Writable]] to true,
+        //            otherwise set it to false.
+        //         8. Set desc.[[Enumerable]] and desc.[[Configurable]] to true.
+        //         9. Return desc.
+        //     3. Set ignoreNamedProps to true.
         // NB: The wrapper constructs the descriptor and handles unsupported indices.
     }
 
@@ -116,8 +116,8 @@ pub fn legacy_platform_object_get_own_property(
     if let Some(operation) = &properties.named {
         let hook = entry_point(module, "named_item_value");
         let method = &operation.method;
-        // 1. If the result of running the named property visibility algorithm with property name P and object O is
-        //    true, then:
+        //     1. If the result of running the named property visibility algorithm with property name P and object O is
+        //        true, then:
         let value = if operation.anonymous {
             Expr::new("value")
         } else {
@@ -145,19 +145,19 @@ pub fn legacy_platform_object_get_own_property(
                 let implementation = $receiver;
                 let cx = crate::bindings::CallContext::new(vm, realm);
 
-                // 1. Let operation be the operation used to declare the named property getter.
-                // 2. Let value be an uninitialized variable.
-                // 3. If operation was defined without an identifier, then set value to the result of performing the
-                //    steps listed in the interface description to determine the value of a named property with P as
-                //    the name.
-                // 4. Otherwise, operation was defined with an identifier. Set value to the result of performing the
-                //    method steps of operation with O as this and « P » as the argument values.
+                //         1. Let operation be the operation used to declare the named property getter.
+                //         2. Let value be an uninitialized variable.
+                //         3. If operation was defined without an identifier, then set value to the result of performing the
+                //            steps listed in the interface description to determine the value of a named property with P as
+                //            the name.
+                //         4. Otherwise, operation was defined with an identifier. Set value to the result of performing the
+                //            method steps of operation with O as this and « P » as the argument values.
                 let Ok($value) = cx.with_brand(|cx| Implementation::$method(&implementation, cx, name)) else {
                     return false;
                 };
 
-                // 5. Let desc be a newly created Property Descriptor with no fields.
-                // 6. Set desc.[[Value]] to the result of converting value to a JavaScript value.
+                //         5. Let desc be a newly created Property Descriptor with no fields.
+                //         6. Set desc.[[Value]] to the result of converting value to a JavaScript value.
                 let value = cx
                     .with_brand(|cx| value.to_js(cx))
                     .expect("a named property converts to a JS value");
@@ -166,12 +166,12 @@ pub fn legacy_platform_object_get_own_property(
             }
         "#});
 
-        //     7. If O implements an interface with a named property setter, then set desc.[[Writable]] to true,
-        //        otherwise set it to false.
-        //     8. If O implements an interface with the [LegacyUnenumerableNamedProperties] extended attribute, then
-        //        set desc.[[Enumerable]] to false, otherwise set it to true.
-        //     9. Set desc.[[Configurable]] to true.
-        //     10. Return desc.
+        //         7. If O implements an interface with a named property setter, then set desc.[[Writable]] to true,
+        //            otherwise set it to false.
+        //         8. If O implements an interface with the [LegacyUnenumerableNamedProperties] extended attribute, then
+        //            set desc.[[Enumerable]] to false, otherwise set it to true.
+        //         9. Set desc.[[Configurable]] to true.
+        //         10. Return desc.
         // NB: The wrapper constructs the descriptor.
     }
 
@@ -299,10 +299,10 @@ pub fn invoke_named_setter(module: &Ident, operation: &Setter) -> Source {
 
     // 5. If operation was defined without an identifier, then:
     let names: &[&str] = if operation.method.is_none() {
-        // 1. If creating is true, then perform the steps listed in the interface description to set the value of a new
-        //    named property with P as the name and value as the value.
-        // 2. Otherwise, creating is false. Perform the steps listed in the interface description to set the value of
-        //    an existing named property with P as the name and value as the value.
+        //     1. If creating is true, then perform the steps listed in the interface description to set the value of a new
+        //        named property with P as the name and value as the value.
+        //     2. Otherwise, creating is false. Perform the steps listed in the interface description to set the value of
+        //        an existing named property with P as the name and value as the value.
         &[
             "set_value_of_new_named_property",
             "set_value_of_existing_named_property",

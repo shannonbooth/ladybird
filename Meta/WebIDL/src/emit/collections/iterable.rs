@@ -52,80 +52,80 @@ pub fn define_the_iteration_methods(indexed_property_getter: bool, iterator: Opt
 
     // 1. If definition has an indexed property getter, then:
     if indexed_property_getter {
-        // 1. Perform DefineMethodProperty(target, %Symbol.iterator%, %Array.prototype.values%, false).
+        //     1. Perform DefineMethodProperty(target, %Symbol.iterator%, %Array.prototype.values%, false).
         methods.append(&rust!(
             "interface::define_indexed_properties_iterator(vm, realm, prototype);"
         ));
 
-        // 2. If definition has a value iterator, then:
+        //     2. If definition has a value iterator, then:
         if iterator == Some(IteratorKind::Value) {
-            //     1. Perform ! CreateDataPropertyOrThrow(target, "entries", %Array.prototype.entries%).
-            //     2. Perform ! CreateDataPropertyOrThrow(target, "keys", %Array.prototype.keys%).
-            //     3. Perform ! CreateDataPropertyOrThrow(target, "values", %Array.prototype.values%).
-            //     4. Perform ! CreateDataPropertyOrThrow(target, "forEach", %Array.prototype.forEach%).
+            //         1. Perform ! CreateDataPropertyOrThrow(target, "entries", %Array.prototype.entries%).
+            //         2. Perform ! CreateDataPropertyOrThrow(target, "keys", %Array.prototype.keys%).
+            //         3. Perform ! CreateDataPropertyOrThrow(target, "values", %Array.prototype.values%).
+            //         4. Perform ! CreateDataPropertyOrThrow(target, "forEach", %Array.prototype.forEach%).
             methods.append(&rust!(
                 "interface::define_value_iterator_properties(vm, realm, prototype);"
             ));
         }
     // 2. Otherwise, if definition has a pair iterator, then:
     } else if iterator == Some(IteratorKind::Pair) {
-        // 1. Define the %Symbol.iterator% and entries methods:
-        //     1. Let steps be the following series of steps:
-        //         1. Let jsValue be ? ToObject(this value).
-        //         2. If jsValue is a platform object, then perform a security check, passing jsValue,
-        //            "%Symbol.iterator%", and "method".
-        //         3. If jsValue does not implement definition, then throw a TypeError.
-        //         4. Return a newly created default iterator object for definition, with jsValue as its target,
-        //            "key+value" as its kind, and index set to 0.
+        //     1. Define the %Symbol.iterator% and entries methods:
+        //         1. Let steps be the following series of steps:
+        //             1. Let jsValue be ? ToObject(this value).
+        //             2. If jsValue is a platform object, then perform a security check, passing jsValue,
+        //                "%Symbol.iterator%", and "method".
+        //             3. If jsValue does not implement definition, then throw a TypeError.
+        //             4. Return a newly created default iterator object for definition, with jsValue as its target,
+        //                "key+value" as its kind, and index set to 0.
         let entries = Expr::new("web_native!(iterable::entries::<Implementation>)");
-        //     2. Let F be CreateBuiltinFunction(steps, 0, "entries", « », realm).
-        //     3. Perform DefineMethodProperty(target, %Symbol.iterator%, F, false).
-        //     4. Perform ! CreateDataPropertyOrThrow(target, "entries", F).
+        //         2. Let F be CreateBuiltinFunction(steps, 0, "entries", « », realm).
+        //         3. Perform DefineMethodProperty(target, %Symbol.iterator%, F, false).
+        //         4. Perform ! CreateDataPropertyOrThrow(target, "entries", F).
 
-        // 2. Define the keys method:
-        //     1. Let steps be the following series of steps:
-        //         1. Let jsValue be ? ToObject(this value).
-        //         2. If jsValue is a platform object, then perform a security check, passing jsValue, "keys", and
-        //            "method".
-        //         3. If jsValue does not implement definition, then throw a TypeError.
-        //         4. Return a newly created default iterator object for definition, with jsValue as its target, "key"
-        //            as its kind, and index set to 0.
+        //     2. Define the keys method:
+        //         1. Let steps be the following series of steps:
+        //             1. Let jsValue be ? ToObject(this value).
+        //             2. If jsValue is a platform object, then perform a security check, passing jsValue, "keys", and
+        //                "method".
+        //             3. If jsValue does not implement definition, then throw a TypeError.
+        //             4. Return a newly created default iterator object for definition, with jsValue as its target, "key"
+        //                as its kind, and index set to 0.
         let keys = Expr::new("web_native!(iterable::keys::<Implementation>)");
-        //     2. Let F be CreateBuiltinFunction(steps, 0, "keys", « », realm).
-        //     3. Perform ! CreateDataPropertyOrThrow(target, "keys", F).
+        //         2. Let F be CreateBuiltinFunction(steps, 0, "keys", « », realm).
+        //         3. Perform ! CreateDataPropertyOrThrow(target, "keys", F).
 
-        // 3. Define the values method:
-        //     1. Let steps be the following series of steps:
-        //         1. Let jsValue be ? ToObject(this value).
-        //         2. If jsValue is a platform object, then perform a security check, passing jsValue, "values", and
-        //            "method".
-        //         3. If jsValue does not implement definition, then throw a TypeError.
-        //         4. Return a newly created default iterator object for definition, with jsValue as its target,
-        //            "value" as its kind, and index set to 0.
+        //     3. Define the values method:
+        //         1. Let steps be the following series of steps:
+        //             1. Let jsValue be ? ToObject(this value).
+        //             2. If jsValue is a platform object, then perform a security check, passing jsValue, "values", and
+        //                "method".
+        //             3. If jsValue does not implement definition, then throw a TypeError.
+        //             4. Return a newly created default iterator object for definition, with jsValue as its target,
+        //                "value" as its kind, and index set to 0.
         let values = Expr::new("web_native!(iterable::values::<Implementation>)");
-        //     2. Let F be CreateBuiltinFunction(steps, 0, "values", « », realm).
-        //     3. Perform ! CreateDataPropertyOrThrow(target, "values", F).
+        //         2. Let F be CreateBuiltinFunction(steps, 0, "values", « », realm).
+        //         3. Perform ! CreateDataPropertyOrThrow(target, "values", F).
 
-        // 4. Define the forEach method:
-        //     1. Let steps be the following series of steps, given function argument values callback and thisArg:
-        //         1. Let jsValue be ? ToObject(this value).
-        //         2. If jsValue is a platform object, then perform a security check, passing jsValue, "forEach", and
-        //            "method".
-        //         3. If jsValue does not implement definition, then throw a TypeError.
-        //         4. Let idlCallback be callback, converted to a Function.
-        //         5. Let idlObject be the IDL interface type value that represents a reference to jsValue.
-        //         6. Let pairs be idlObject’s list of value pairs to iterate over.
-        //         7. Let i be 0.
-        //         8. While i < pairs’s size:
-        //             1. Let pair be pairs[i].
-        //             2. Invoke idlCallback with « pair’s value, pair’s key, idlObject » and with thisArg as the
-        //                callback this value.
-        //             3. Set pairs to idlObject’s current list of value pairs to iterate over. (It might have
-        //                changed.)
-        //             4. Set i to i + 1.
+        //     4. Define the forEach method:
+        //         1. Let steps be the following series of steps, given function argument values callback and thisArg:
+        //             1. Let jsValue be ? ToObject(this value).
+        //             2. If jsValue is a platform object, then perform a security check, passing jsValue, "forEach", and
+        //                "method".
+        //             3. If jsValue does not implement definition, then throw a TypeError.
+        //             4. Let idlCallback be callback, converted to a Function.
+        //             5. Let idlObject be the IDL interface type value that represents a reference to jsValue.
+        //             6. Let pairs be idlObject’s list of value pairs to iterate over.
+        //             7. Let i be 0.
+        //             8. While i < pairs’s size:
+        //                 1. Let pair be pairs[i].
+        //                 2. Invoke idlCallback with « pair’s value, pair’s key, idlObject » and with thisArg as the
+        //                    callback this value.
+        //                 3. Set pairs to idlObject’s current list of value pairs to iterate over. (It might have
+        //                    changed.)
+        //                 4. Set i to i + 1.
         let for_each = Expr::new("web_native!(iterable::for_each::<Implementation>)");
-        //     2. Let F be CreateBuiltinFunction(steps, 1, "forEach", « », realm).
-        //     3. Perform ! CreateDataPropertyOrThrow(target, "forEach", F).
+        //         2. Let F be CreateBuiltinFunction(steps, 1, "forEach", « », realm).
+        //         3. Perform ! CreateDataPropertyOrThrow(target, "forEach", F).
         // NB: The runtime creates and installs all four functions together.
         methods.append(&rust! {r#"
             iterable::define_pair_iterator_properties(

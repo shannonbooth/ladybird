@@ -86,7 +86,7 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type) -> Result<Source, S
         steps.append(&rust! {r#"
             // 4. If V is null or undefined, then:
             if v.is_nullish() {
-                // 1. If types includes a dictionary type, then return the result of converting V to that dictionary type.
+                //     1. If types includes a dictionary type, then return the result of converting V to that dictionary type.
                 $result
             }
         "#});
@@ -194,7 +194,7 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type) -> Result<Source, S
         objects.append(&rust! {r#"
             // 10. If IsCallable(V) is true, then:
             if v.as_object().is_function() {
-                // 1. If types includes a callback function type, then return the result of converting V to that callback function type.
+                //     1. If types includes a callback function type, then return the result of converting V to that callback function type.
                 return Ok(Self::$variant($function$arguments?));
             }
         "#});
@@ -244,7 +244,7 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type) -> Result<Source, S
             return Ok(Self::Record($function$arguments?));
         "#});
     } else if types.object {
-        // FIXME: 6. If types includes a callback interface type, then return the result of converting V to that callback interface type.
+        // FIXME:     6. If types includes a callback interface type, then return the result of converting V to that callback interface type.
         objects.append(&rust! {r#"
             //     7. If types includes object, then return the IDL value that is a reference to the object V.
             return Ok(Self::Object(crate::bindings::world::StoredValue::from(v)));
@@ -262,7 +262,7 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type) -> Result<Source, S
         steps.append(&rust! {r#"
             // 12. If V is a Boolean, then:
             if v.is_boolean() {
-                // 1. If types includes boolean, then return the result of converting V to boolean.
+                //     1. If types includes boolean, then return the result of converting V to boolean.
                 return Ok(Self::Boolean(v.as_bool()));
             }
         "#});
@@ -279,7 +279,7 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type) -> Result<Source, S
         steps.append(&rust! {r#"
             // 13. If V is a Number, then:
             if v.is_number() {
-                // 1. If types includes a numeric type, then return the result of converting V to that numeric type.
+                //     1. If types includes a numeric type, then return the result of converting V to that numeric type.
                 return Ok(Self::$variant($function$arguments?));
             }
         "#});

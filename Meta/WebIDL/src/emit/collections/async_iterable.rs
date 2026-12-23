@@ -38,18 +38,18 @@ pub fn convert_arguments_for_an_asynchronous_iterator_method(
         let ty = mapper.model.resolve_type(&parameter.ty);
         let local = Ident::new(local_name(&parameter.name));
 
-        // 1. If i ≥ args’s size, or if args[i] is undefined, then:
-        //     1. If the argument to the asynchronously iterable declaration at index i is declared with a default
-        //        value, then append that default value to idlArgs.
+        //     1. If i ≥ args’s size, or if args[i] is undefined, then:
+        //         1. If the argument to the asynchronously iterable declaration at index i is declared with a default
+        //            value, then append that default value to idlArgs.
         let missing = if let Some(literal) = &parameter.default_value {
             default_value(mapper.model, mapper, &ty, literal)?
-        //     2. Otherwise, append to idlArgs the special value "missing".
+        //         2. Otherwise, append to idlArgs the special value "missing".
         } else {
             Expr::new("None")
         };
 
-        // 2. Otherwise, append to idlArgs the result of converting args[i] to the IDL type given in the
-        //    asynchronously iterable declaration’s argument list at index i.
+        //     2. Otherwise, append to idlArgs the result of converting args[i] to the IDL type given in the
+        //        asynchronously iterable declaration’s argument list at index i.
         let Conversion { function, arguments } = conversion(
             mapper,
             &ty,
@@ -73,7 +73,7 @@ pub fn convert_arguments_for_an_asynchronous_iterator_method(
         "#});
         idl_args.push(Expr::new(local.as_str()));
 
-        // 3. Set i to i + 1.
+        //     3. Set i to i + 1.
         i += 1;
     }
 
@@ -164,109 +164,109 @@ pub fn define_the_asynchronous_iteration_methods(
     // 3. If definition has a pair asynchronously iterable declaration, then define the %Symbol.asyncIterator% and
     //    entries methods:
     if declaration.pair {
-        // 1. Let steps be the following series of steps, given function argument values args:
+        //     1. Let steps be the following series of steps, given function argument values args:
         natives.newline();
         natives.append(&rust! {r#"
             // https://webidl.spec.whatwg.org/#define-the-asynchronous-iteration-methods
             fn async_entries_function(vm: &Vm) -> ThrowCompletionOr<Value> {
-                // 1. Let jsValue be ? ToObject(this value).
-                // 2. If jsValue is a platform object, then perform a security check, passing jsValue,
-                //    "%Symbol.asyncIterator%", and "method".
-                // 3. If jsValue does not implement definition, then throw a TypeError.
-                // 4. Let idlObject be the IDL interface type value that represents a reference to jsValue.
+                //         1. Let jsValue be ? ToObject(this value).
+                //         2. If jsValue is a platform object, then perform a security check, passing jsValue,
+                //            "%Symbol.asyncIterator%", and "method".
+                //         3. If jsValue does not implement definition, then throw a TypeError.
+                //         4. Let idlObject be the IDL interface type value that represents a reference to jsValue.
                 let (idl_object, cx) = this_implementation(vm, "%Symbol.asyncIterator%", SecurityCheckType::Method)?;
 
-                // 5. Let idlArgs be the result of converting arguments for an asynchronous iterator method given args.
+                //         5. Let idlArgs be the result of converting arguments for an asynchronous iterator method given args.
                 $conversions
 
-                // 6. Let iterator be a newly created default asynchronous iterator object for definition with
-                //    idlObject as its target, "key+value" as its kind, and is finished set to false.
-                // 7. Run the asynchronous iterator initialization steps for definition with idlObject, iterator, and
-                //    idlArgs, if any such steps exist.
+                //         6. Let iterator be a newly created default asynchronous iterator object for definition with
+                //            idlObject as its target, "key+value" as its kind, and is finished set to false.
+                //         7. Run the asynchronous iterator initialization steps for definition with idlObject, iterator, and
+                //            idlArgs, if any such steps exist.
                 let state = cx
                     .with_brand(|cx| Implementation::asynchronous_iterator_initialization_steps$arguments)
                     .map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;
 
-                // 8. Return iterator.
+                //         8. Return iterator.
                 Ok(cx.with_brand(|cx| {
                     create_default_async_iterator::<Implementation>(cx, state, AsyncIterationKind::KeyValue)
                 }))
             }
         "#});
-        // 2. Let F be CreateBuiltinFunction(steps, 0, "entries", « », realm).
-        // 3. Perform DefineMethodProperty(target, %Symbol.asyncIterator%, F, false).
-        // 4. Perform ! CreateDataPropertyOrThrow(target, "entries", F).
+        //     2. Let F be CreateBuiltinFunction(steps, 0, "entries", « », realm).
+        //     3. Perform DefineMethodProperty(target, %Symbol.asyncIterator%, F, false).
+        //     4. Perform ! CreateDataPropertyOrThrow(target, "entries", F).
     }
 
     // 4. If definition has a pair asynchronously iterable declaration, then define the keys method:
     if declaration.pair {
-        // 1. Let steps be the following series of steps, given function argument values args:
+        //     1. Let steps be the following series of steps, given function argument values args:
         natives.newline();
         natives.append(&rust! {r#"
             // https://webidl.spec.whatwg.org/#define-the-asynchronous-iteration-methods
             fn async_keys_function(vm: &Vm) -> ThrowCompletionOr<Value> {
-                // 1. Let jsValue be ? ToObject(this value).
-                // 2. If jsValue is a platform object, then perform a security check, passing jsValue, "keys", and
-                //    "method".
-                // 3. If jsValue does not implement definition, then throw a TypeError.
-                // 4. Let idlObject be the IDL interface type value that represents a reference to jsValue.
+                //         1. Let jsValue be ? ToObject(this value).
+                //         2. If jsValue is a platform object, then perform a security check, passing jsValue, "keys", and
+                //            "method".
+                //         3. If jsValue does not implement definition, then throw a TypeError.
+                //         4. Let idlObject be the IDL interface type value that represents a reference to jsValue.
                 let (idl_object, cx) = this_implementation(vm, "keys", SecurityCheckType::Method)?;
 
-                // 5. Let idlArgs be the result of converting arguments for an asynchronous iterator method given args.
+                //         5. Let idlArgs be the result of converting arguments for an asynchronous iterator method given args.
                 $conversions
 
-                // 6. Let iterator be a newly created default asynchronous iterator object for definition with
-                //    idlObject as its target, "key" as its kind, and is finished set to false.
-                // 7. Run the asynchronous iterator initialization steps for definition with idlObject, iterator, and
-                //    idlArgs, if any such steps exist.
+                //         6. Let iterator be a newly created default asynchronous iterator object for definition with
+                //            idlObject as its target, "key" as its kind, and is finished set to false.
+                //         7. Run the asynchronous iterator initialization steps for definition with idlObject, iterator, and
+                //            idlArgs, if any such steps exist.
                 let state = cx
                     .with_brand(|cx| Implementation::asynchronous_iterator_initialization_steps$arguments)
                     .map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;
 
-                // 8. Return iterator.
+                //         8. Return iterator.
                 Ok(cx.with_brand(|cx| {
                     create_default_async_iterator::<Implementation>(cx, state, AsyncIterationKind::Key)
                 }))
             }
         "#});
-        // 2. Let F be CreateBuiltinFunction(steps, 0, "keys, « », realm).
-        // 3. Perform ! CreateDataPropertyOrThrow(target, "keys", F).
+        //     2. Let F be CreateBuiltinFunction(steps, 0, "keys, « », realm).
+        //     3. Perform ! CreateDataPropertyOrThrow(target, "keys", F).
     }
 
     // 5. Define the values, and possibly %Symbol.asyncIterator%, methods:
-    // 1. Let steps be the following series of steps, given function argument values args:
+    //     1. Let steps be the following series of steps, given function argument values args:
     natives.newline();
     natives.append(&rust! {r#"
         // https://webidl.spec.whatwg.org/#define-the-asynchronous-iteration-methods
         fn async_values_function(vm: &Vm) -> ThrowCompletionOr<Value> {
-            // 1. Let jsValue be ? ToObject(this value).
-            // 2. If jsValue is a platform object, then perform a security check, passing jsValue, "values", and
-            //    "method".
-            // 3. If jsValue does not implement definition, then throw a TypeError.
-            // 4. Let idlObject be the IDL interface type value that represents a reference to jsValue.
+            //         1. Let jsValue be ? ToObject(this value).
+            //         2. If jsValue is a platform object, then perform a security check, passing jsValue, "values", and
+            //            "method".
+            //         3. If jsValue does not implement definition, then throw a TypeError.
+            //         4. Let idlObject be the IDL interface type value that represents a reference to jsValue.
             let (idl_object, cx) = this_implementation(vm, "values", SecurityCheckType::Method)?;
 
-            // 5. Let idlArgs be the result of converting arguments for an asynchronous iterator method given args.
+            //         5. Let idlArgs be the result of converting arguments for an asynchronous iterator method given args.
             $conversions
 
-            // 6. Let iterator be a newly created default asynchronous iterator object for definition with idlObject as
-            //    its target, "value" as its kind, and is finished set to false.
-            // 7. Run the asynchronous iterator initialization steps for definition with idlObject, iterator, and
-            //    idlArgs, if any such steps exist.
+            //         6. Let iterator be a newly created default asynchronous iterator object for definition with idlObject as
+            //            its target, "value" as its kind, and is finished set to false.
+            //         7. Run the asynchronous iterator initialization steps for definition with idlObject, iterator, and
+            //            idlArgs, if any such steps exist.
             let state = cx
                 .with_brand(|cx| Implementation::asynchronous_iterator_initialization_steps$arguments)
                 .map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;
 
-            // 8. Return iterator.
+            //         8. Return iterator.
             Ok(cx.with_brand(|cx| {
                 create_default_async_iterator::<Implementation>(cx, state, AsyncIterationKind::Value)
             }))
         }
     "#});
-    // 2. Let F be CreateBuiltinFunction(steps, 0, "values", « », realm).
-    // 3. Perform ! CreateDataPropertyOrThrow(target, "values", F).
-    // 4. If definition has a value asynchronously iterable declaration, then perform ! DefineMethodProperty(target,
-    //    %Symbol.asyncIterator%, F, false).
+    //     2. Let F be CreateBuiltinFunction(steps, 0, "values", « », realm).
+    //     3. Perform ! CreateDataPropertyOrThrow(target, "values", F).
+    //     4. If definition has a value asynchronously iterable declaration, then perform ! DefineMethodProperty(target,
+    //        %Symbol.asyncIterator%, F, false).
     // NB: The runtime creates and installs the functions together.
     let methods = if !declaration.pair {
         rust! {r#"
