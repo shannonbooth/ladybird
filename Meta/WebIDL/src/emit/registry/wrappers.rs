@@ -392,8 +392,9 @@ mod tests {
             .unwrap()];
             let model = Model::resolve(&modules).unwrap();
             let module = Bindings::new(&model).interface("Collection").unwrap().into_string();
-            assert!(module.contains("fn receiver_of("));
-            assert!(module.contains("Receiver::Leaf(object)"));
+            assert!(module.contains("const _: () = assert!(SUBCLASSES_SHARE_LAYOUT);"));
+            assert!(module.contains("<Leaf as Inherits<Derived>>::PARENT_IS_AT_START"));
+            assert!(!module.contains("enum Receiver"));
             let classes = wrapper_classes(&model).into_string();
             for hook in hooks {
                 let name = format!("web_rust_collection_{hook}");
@@ -404,7 +405,7 @@ mod tests {
                     .split_once("\n    }")
                     .unwrap()
                     .0;
-                assert!(body.contains("let implementation = receiver_of(wrapper);"));
+                assert!(body.contains("let implementation = unsafe { Receiver::from_wrapper(wrapper) };"));
                 assert_eq!(classes.matches(&format!("super::collection::{name}")).count(), 3);
             }
         }

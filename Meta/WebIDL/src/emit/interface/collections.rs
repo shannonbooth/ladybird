@@ -94,7 +94,7 @@ impl<'a> Bindings<'a> {
             Expr::new("interface::implementation_of::<Implementation>(wrapper)")
         } else {
             output.collections.has_receiver |= indexed_property_getter || properties.named.is_some();
-            Expr::new("receiver_of(wrapper)")
+            Expr::new("unsafe { Receiver::from_wrapper(wrapper) }")
         };
         if indexed_property_getter || properties.named.is_some() {
             let getter = legacy::legacy_platform_object_get_own_property(&output.module, &properties, &implementation);
