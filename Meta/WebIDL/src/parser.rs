@@ -16,7 +16,7 @@ use indexmap::IndexSet;
 
 use crate::syntax::{
     Argument, Declaration, DeclarationKind, DictionaryMember, ExtendedAttribute, ExtendedAttributes, InterfaceKind,
-    Member, Span,
+    Member, MemberKind, Span,
 };
 use lexer::{Kind, Lexer, Token};
 
@@ -138,6 +138,56 @@ impl<'a> Parser<'a> {
             "enum" => self.enumeration()?,
             _ => self.includes_statement()?,
         };
+        let (position, allowed): (_, &[&str]) = match &kind {
+            DeclarationKind::Interface {
+                kind: InterfaceKind::Namespace,
+                ..
+            } => (
+                "namespace",
+                &["Exposed", "ImplementedIn", "SecureContext", "WithInitializer"],
+            ),
+            DeclarationKind::Interface {
+                kind: InterfaceKind::Mixin,
+                ..
+            } => ("interface mixin", &["Exposed", "SecureContext", "Experimental"]),
+            DeclarationKind::Interface {
+                kind: InterfaceKind::CallbackInterface,
+                ..
+            } => (
+                "callback interface",
+                &["Exposed", "SecureContext", "LegacyNoInterfaceObject"],
+            ),
+            DeclarationKind::Interface { .. } => (
+                "interface",
+                &[
+                    "DefinesAsyncIteratorReturn",
+                    "Experimental",
+                    "Exposed",
+                    "Global",
+                    "ImplementedIn",
+                    "LegacyFactoryFunction",
+                    "LegacyNamespace",
+                    "LegacyNoInterfaceObject",
+                    "LegacyOverrideBuiltIns",
+                    "LegacyUnenumerableNamedProperties",
+                    "LegacyWindowAlias",
+                    "NavigatorCompatibilityMode",
+                    "NotSharedAcrossWorlds",
+                    "SecureContext",
+                    "Serializable",
+                    "Transferable",
+                ],
+            ),
+            DeclarationKind::Dictionary { .. } => (
+                "dictionary",
+                &["GenerateFromJSON", "GenerateToJSON", "GenerateToValue", "ImplementedIn"],
+            ),
+            DeclarationKind::Enumeration(_) => ("enumeration", &["InvalidValueDefault", "MissingValueDefault"]),
+            DeclarationKind::Typedef(_) => ("typedef", &[]),
+            DeclarationKind::Callback { .. } => ("callback", &["LegacyTreatNonObjectAsNull"]),
+            DeclarationKind::Includes { .. } => ("includes statement", &[]),
+        };
+        check_attributes(&extended_attributes, position, allowed)?;
         self.expect(";")?;
         Ok(Declaration {
             span: self.span_from(start),
@@ -237,6 +287,73 @@ impl<'a> Parser<'a> {
                 InterfaceKind::Namespace => self.namespace_member()?,
                 InterfaceKind::CallbackInterface => self.callback_interface_member()?,
             };
+            let (position, allowed): (_, &[&str]) = match &kind {
+                MemberKind::Attribute { .. } => (
+                    "attribute",
+                    &[
+                        "AttributeCallbackName",
+                        "CEReactions",
+                        "CachedAccessor",
+                        "CachedAttribute",
+                        "Clamp",
+                        "DirectGetter",
+                        "EnforceRange",
+                        "Enumerated",
+                        "Experimental",
+                        "Exposed",
+                        "FIXME",
+                        "ImplementedAs",
+                        "LegacyLenientSetter",
+                        "LegacyLenientThis",
+                        "LegacyNullToEmptyString",
+                        "LegacyUnforgeable",
+                        "NavigatorCompatibilityMode",
+                        "NeedsCallerRealm",
+                        "NewObject",
+                        "PutForwards",
+                        "Reflect",
+                        "ReflectDefault",
+                        "ReflectNonNegative",
+                        "ReflectPositive",
+                        "ReflectPositiveWithFallback",
+                        "ReflectRange",
+                        "ReflectSetter",
+                        "Replaceable",
+                        "ReturnsJSValue",
+                        "SameObject",
+                        "SecureContext",
+                        "URL",
+                        "Unscopable",
+                    ],
+                ),
+                MemberKind::Operation { .. } => (
+                    "operation",
+                    &[
+                        "CEReactions",
+                        "CreatesPromise",
+                        "Default",
+                        "DirectGetter",
+                        "Experimental",
+                        "Exposed",
+                        "FIXME",
+                        "ImplementedAs",
+                        "LegacyUnforgeable",
+                        "NavigatorCompatibilityMode",
+                        "NeedsCallerRealm",
+                        "NewObject",
+                        "ReturnsJSValue",
+                        "ReturnsValuesOfOtherWorlds",
+                        "SameObject",
+                        "SecureContext",
+                        "Unscopable",
+                    ],
+                ),
+                MemberKind::Constructor { .. } => ("constructor", &["HTMLConstructor", "ImplementedAs"]),
+                MemberKind::Stringifier => ("stringifier", &["Exposed", "LegacyUnforgeable", "SecureContext"]),
+                MemberKind::Constant { .. } => ("constant", &["Exposed", "SecureContext"]),
+                _ => ("collection declaration", &["Exposed", "SecureContext"]),
+            };
+            check_attributes(&extended_attributes, position, allowed)?;
             self.expect(";")?;
             members.push(Member {
                 span: self.span_from(start),
@@ -268,6 +385,7 @@ impl<'a> Parser<'a> {
         if required {
             self.append_extended_attributes(&mut extended_attributes)?;
         }
+        check_attributes(&extended_attributes, "dictionary member", TYPE_ATTRIBUTES)?;
         let ty = self.ty()?;
         let name = self.identifier()?;
         if required && self.token.text == "=" {
@@ -312,6 +430,7 @@ impl<'a> Parser<'a> {
         if optional {
             self.append_extended_attributes(&mut extended_attributes)?;
         }
+        check_attributes(&extended_attributes, "argument", TYPE_ATTRIBUTES)?;
         let ty = self.ty()?;
         let variadic = !optional && self.consume("...")?;
         let name = if self.token.kind == Kind::ArgumentNameKeyword {
@@ -373,12 +492,6 @@ impl<'a> Parser<'a> {
         loop {
             let start = self.token.start;
             let name = self.identifier()?;
-            if !ALLOWED_EXTENDED_ATTRIBUTES.contains(&name.as_str()) {
-                return Err(ParseError::new(
-                    start,
-                    format!("unsupported extended attribute '{name}'"),
-                ));
-            }
             if attributes.contains(&name) {
                 return Err(ParseError::new(start, format!("duplicate extended attribute '{name}'")));
             }
@@ -443,64 +556,23 @@ impl<'a> Parser<'a> {
     }
 }
 
-const ALLOWED_EXTENDED_ATTRIBUTES: &[&str] = &[
+const TYPE_ATTRIBUTES: &[&str] = &[
     "AllowResizable",
     "AllowShared",
-    "AttributeCallbackName",
-    "CEReactions",
-    "CachedAccessor",
-    "CachedAttribute",
     "Clamp",
-    "CreatesPromise",
-    "Default",
-    "DefinesAsyncIteratorReturn",
-    "DirectGetter",
     "EnforceRange",
-    "Enumerated",
-    "Experimental",
-    "Exposed",
-    "FIXME",
     "FlyString",
-    "GenerateFromJSON",
-    "GenerateToJSON",
-    "GenerateToValue",
-    "Global",
-    "HTMLConstructor",
-    "ImplementedAs",
-    "ImplementedIn",
-    "InvalidValueDefault",
-    "LegacyFactoryFunction",
-    "LegacyLenientSetter",
-    "LegacyLenientThis",
-    "LegacyNamespace",
-    "LegacyNoInterfaceObject",
     "LegacyNullToEmptyString",
-    "LegacyOverrideBuiltIns",
-    "LegacyTreatNonObjectAsNull",
-    "LegacyUnenumerableNamedProperties",
-    "LegacyUnforgeable",
-    "LegacyWindowAlias",
-    "MissingValueDefault",
-    "NavigatorCompatibilityMode",
-    "NeedsCallerRealm",
-    "NewObject",
-    "NotSharedAcrossWorlds",
-    "PutForwards",
-    "Reflect",
-    "ReflectDefault",
-    "ReflectNonNegative",
-    "ReflectPositive",
-    "ReflectPositiveWithFallback",
-    "ReflectRange",
-    "ReflectSetter",
-    "Replaceable",
-    "ReturnsJSValue",
-    "ReturnsValuesOfOtherWorlds",
-    "SameObject",
-    "SecureContext",
-    "Serializable",
-    "Transferable",
-    "URL",
-    "Unscopable",
-    "WithInitializer",
 ];
+
+fn check_attributes(attributes: &ExtendedAttributes, position: &str, allowed: &[&str]) -> Result<(), ParseError> {
+    for attribute in &attributes.0 {
+        if !allowed.contains(&attribute.name.as_str()) {
+            return Err(ParseError::new(
+                attribute.span.start,
+                format!("unsupported [{}] on {position}", attribute.name),
+            ));
+        }
+    }
+    Ok(())
+}

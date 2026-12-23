@@ -313,6 +313,13 @@ fn enumeration_values_are_distinct_case_sensitive_strings() {
 fn reports_invalid_token_offsets() {
     for test in [
         "[^Unsure] interface A {};",
+        "[^EnforceRange] typedef long A;",
+        "typedef [^SecureContext] long A;",
+        "dictionary A { [^SecureContext] long x; };",
+        "dictionary A { required [^FIXME] long x; };",
+        "[^LegacyTreatNonObjectAsNull] interface A {};",
+        "interface A { undefined f([^Exposed=Window] long a); };",
+        "interface A { [^CreatesPromise] constructor(); };",
         "[Clamp, ^Clamp] typedef long A;",
         "[Exposed=(Window,^)] interface A {};",
         "dictionary A { required long value ^= 1; };",

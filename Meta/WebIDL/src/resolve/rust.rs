@@ -144,6 +144,14 @@ impl Model<'_> {
             DeclarationKind::Typedef(ty) => self.check_rust_type(ty, visited),
             DeclarationKind::Dictionary { .. } => self.check_rust_dictionary(name, visited),
             DeclarationKind::Callback { return_type, arguments } => {
+                if definition
+                    .declaration
+                    .extended_attributes
+                    .contains("LegacyTreatNonObjectAsNull")
+                    && !ty.is_event_handler()
+                {
+                    return Err(format!("unsupported [LegacyTreatNonObjectAsNull] callback {name}"));
+                }
                 self.check_rust_type(return_type, visited)?;
                 arguments
                     .iter()
