@@ -19,10 +19,10 @@ includes the getter from `TextEncoderCommon`. The checker substitutes just
 the requested modules in an isolated Cargo build. Python still supplies
 `TextEncoderStream` and the shared definitions.
 
-Use a separate output directory for each selection. The generator plans the
-whole request before writing, rejects unexpected files and leaves unchanged
-files alone. Naming an ineligible interface fails the request with an IDL
-location and a reason.
+Use a separate output directory for each selection. The generator renders
+every requested module before writing, rejects unexpected files and leaves
+unchanged files alone. Naming an ineligible interface fails the request with
+an IDL location and a reason.
 
 ## Which modules qualify?
 
@@ -84,8 +84,14 @@ implementations remain handwritten.
 
 The [property comparison](compare_properties.py) checks installation order,
 names, lengths, exposure guards, receivers, direct getter layouts and native
-dispatch targets. To compare the ordered inputs, resolved declarations and
-interface numbering separately, run the inventory check.
+dispatch targets. For named special operations and unforgeable members,
+the checker derives the expected order from the IDL and adjusts the Python
+reference only. For example, `Storage.prototype.getItem` is declared before `clear`.
+The shared pair iterator implementation installs `entries`, `keys`, `values`
+and `forEach` in that order for both generators.
+
+To compare the ordered inputs, resolved declarations and interface
+numbering separately, run the inventory check.
 
 ```sh
 python3 -B Meta/WebIDL/baseline.py --inventory-only > Build/python-inventory.json
@@ -123,13 +129,22 @@ verbatim in order, preserving punctuation, nested numbering and notes.
 Mark unimplemented steps with `// FIXME: N. …`. Keep each algorithm in one
 function and retain the original numbers in specialized output. The
 [template macro](Template/src/lib.rs) handles typed fragments and indentation.
+Use `--format` to let rustfmt wrap generated Rust.
 
-`--spec` checks the [listed algorithms](audit_steps.py) and the steps emitted
-for each linked specialization, including repeated calls in overload arms.
-It normalizes whitespace. Check unnumbered prose, tables and runtime behavior
-separately. Remaining gaps include observable-array accessors, async sequence
-overloads, named properties on globals and some union conversions, including
-nullable members, callback interfaces, frozen arrays and bigint.
+Keep [overload resolution](src/emit/overload.rs) separate from the
+[operation](src/emit/member.rs) and [constructor](src/emit/interface/objects.rs)
+steps. Each overload arm includes the complete sequence of steps for its
+call, including the conditional default method steps on ordinary operations.
+
+`--spec` checks the [listed algorithms](audit_steps.py), including the runtime
+nullable conversions, and each linked specialization. Indent nested steps by
+four spaces per level after `// ` or `// FIXME: `. The checker ignores wrapping
+within a step and verifies its nesting, order and text.
+
+Check unnumbered prose, tables and runtime behavior separately. Remaining
+gaps include observable-array accessors, async sequence overloads, named
+properties on globals and some union conversions, including nullable members,
+`undefined` inputs, callback interfaces, frozen arrays and bigint.
 
 ## Tests
 
