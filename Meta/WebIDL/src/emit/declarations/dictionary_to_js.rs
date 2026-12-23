@@ -140,6 +140,6 @@ mod tests {
         let z = source.find("let idl_value = self.parent.z;").unwrap();
         let a = source.find("if let Some(idl_value) = self.a").unwrap();
         assert!(z < a);
-        assert!(source[a..].contains("None => Ok(libjs_rust::api::Value::NULL)"));
+        assert!(source[a..].contains("idl_value.to_js(cx)"));
     }
 }

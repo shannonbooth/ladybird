@@ -4,33 +4,43 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use crate::emit::{Expr, Source, rust};
+use crate::emit::{Expr, Ident, Source, rust};
 use crate::syntax::{Type, TypeKind};
-use crate::types::{TypeMapper, UseSite};
+use crate::types::TypeMapper;
+
+// A record and a sequence can both use Vec, and both null and undefined can be represented by None.
+fn uses_to_js(mapper: &TypeMapper<'_, '_>, ty: &Type) -> bool {
+    match &ty.kind {
+        TypeKind::Named(name) => {
+            !mapper.model.dictionaries.contains_key(name.as_str()) || !mapper.dictionary_borrows_vm(name)
+        }
+        TypeKind::Union(members) => {
+            !matches!(members.as_slice(), [a, b] if a.is_named("undefined") || b.is_named("undefined"))
+        }
+        TypeKind::Parameterized { name, parameters } if name == "sequence" => uses_to_js(mapper, &parameters[0]),
+        TypeKind::Parameterized { name, .. } => !matches!(name.as_str(), "FrozenArray" | "record"),
+    }
+}
 
 pub fn to_js(mapper: &TypeMapper<'_, '_>, ty: &Type, value: &Expr) -> Result<Source, String> {
     let ty = mapper.model.resolve_type(ty);
-    mapper.rust_type(&ty, UseSite::Result)?;
+    if uses_to_js(mapper, &ty) {
+        return Ok(rust!("$value.to_js(cx)"));
+    }
     if ty.nullable {
         let mut inner = ty;
         inner.nullable = false;
         let conversion = to_js(mapper, &inner, &Expr::new("value"))?;
         return Ok(rust! {r#"
-            // https://webidl.spec.whatwg.org/#nullable-to-js
-            match $value {
-                // 1. If the IDL nullable type T? value is null, then the JavaScript value is null.
-                None => Ok(libjs_rust::api::Value::NULL),
-                // 2. Otherwise, the JavaScript value is the result of converting the IDL nullable type value to the inner IDL type T.
-                Some(value) => {
-                    $conversion
-                }
-            }
+            $value.map(|value| {
+                $conversion
+            }).transpose()?.to_js(cx)
         "#});
     }
 
     match &ty.kind {
-        TypeKind::Union(members) if matches!(members.as_slice(), [a, b] if a.is_named("undefined") || b.is_named("undefined")) =>
-        {
+        TypeKind::Named(_) => Ok(rust!("$value.to_js(cx)")),
+        TypeKind::Union(members) => {
             let other = if members[0].is_named("undefined") {
                 &members[1]
             } else {
@@ -46,30 +56,40 @@ pub fn to_js(mapper: &TypeMapper<'_, '_>, ty: &Type, value: &Expr) -> Result<Sou
                 }
             "#})
         }
-        TypeKind::Parameterized { name, parameters } if matches!(name.as_str(), "sequence" | "FrozenArray") => {
+        TypeKind::Parameterized { name, parameters } if name == "record" => {
+            let item = &parameters[1];
+            if mapper.holds_cells(item) {
+                return Err("cannot convert a record containing unrooted cells to JavaScript".to_owned());
+            }
+            let conversion = to_js(mapper, item, &Expr::new("item"))?;
+            Ok(rust! {r#"
+                conversions::record_to_js(cx, $value, |item| {
+                    $conversion
+                })
+            "#})
+        }
+        TypeKind::Parameterized { name, parameters } => {
             let element = &parameters[0];
-            let array = if mapper.holds_cells(element) {
-                let conversion = match &element.kind {
-                    TypeKind::Named(name)
-                        if mapper.model.dictionaries.contains_key(name.as_str())
-                            && mapper.dictionary_borrows_vm(name) =>
-                    {
-                        if element.nullable {
-                            return Err("unsupported nullable dictionary in rooted sequence".to_owned());
-                        }
-                        rust!("conversions::ToJs::to_js(element, cx)")
-                    }
-                    _ => to_js(mapper, element, &Expr::new("ToOwned::to_owned(element)"))?,
-                };
-                rust! {r#"
-                    conversions::rooted_sequence_to_js(cx, $value, |element| {
-                        $conversion
-                    })
-                "#}
+            let array = if uses_to_js(mapper, element) {
+                rust!("$value.to_js(cx)")
             } else {
-                let conversion = to_js(mapper, element, &Expr::new("element"))?;
+                let rooted = mapper.holds_cells(element);
+                let function = Ident::new(if rooted {
+                    "rooted_sequence_to_js"
+                } else {
+                    "sequence_to_js"
+                });
+                let input = Expr::new(if rooted && !matches!(element.kind, TypeKind::Named(_)) {
+                    "ToOwned::to_owned(element)"
+                } else {
+                    "element"
+                });
+                if rooted && element.nullable && matches!(element.kind, TypeKind::Named(_)) {
+                    return Err("unsupported nullable dictionary in rooted sequence".to_owned());
+                }
+                let conversion = to_js(mapper, element, &input)?;
                 rust! {r#"
-                    conversions::sequence_to_js(cx, $value, |element| {
+                    conversions::$function(cx, $value, |element| {
                         $conversion
                     })
                 "#}
@@ -84,24 +104,6 @@ pub fn to_js(mapper: &TypeMapper<'_, '_>, ty: &Type, value: &Expr) -> Result<Sou
                 Ok(array)
             }
         }
-        TypeKind::Parameterized { name, parameters } if name == "record" => {
-            let item = &parameters[1];
-            if mapper.holds_cells(item) {
-                return Err("cannot convert a record containing unrooted cells to JavaScript".to_owned());
-            }
-            let conversion = to_js(mapper, item, &Expr::new("item"))?;
-            Ok(rust! {r#"
-                conversions::record_to_js(cx, $value, |item| {
-                    $conversion
-                })
-            "#})
-        }
-        TypeKind::Named(name)
-            if mapper.model.dictionaries.contains_key(name.as_str()) && mapper.dictionary_borrows_vm(name) =>
-        {
-            Ok(rust!("conversions::ToJs::to_js(&$value, cx)"))
-        }
-        _ => Ok(rust!("conversions::ToJs::to_js($value, cx)")),
     }
 }
 
@@ -127,8 +129,7 @@ mod tests {
         };
         let source = to_js(&mapper, return_type, &Expr::new("result")).unwrap().into_string();
         assert!(source.contains("conversions::frozen_array_to_js(cx,"));
-        assert!(source.contains("conversions::rooted_sequence_to_js(cx, result,"));
-        assert!(source.contains("match ToOwned::to_owned(element)"));
-        assert!(source.contains("None => Ok(libjs_rust::api::Value::NULL)"));
+        assert!(source.contains("result.to_js(cx)"));
+        assert!(!source.contains("sequence_to_js("));
     }
 }
