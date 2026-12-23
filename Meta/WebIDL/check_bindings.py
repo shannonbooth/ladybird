@@ -117,7 +117,11 @@ def shared_sources() -> dict[str, str]:
 
 
 def check_bindings(
-    directory: Optional[Path], conversions: bool = False, spec: Optional[Path] = None, shared: bool = False
+    directory: Optional[Path],
+    conversions: bool = False,
+    spec: Optional[Path] = None,
+    shared: bool = False,
+    check_native_types: bool = False,
 ) -> int:
     if spec is not None:
         audit_steps.check_bindings(spec.read_text(encoding="utf-8"), directory)
@@ -140,12 +144,18 @@ def check_bindings(
         bindings = Path(temporary_directory) / "RustBindings.rs"
         with bindings.open("w", encoding="utf-8") as file:
             write_rust_bindings(file, context, usage, interface_sets, overrides, definitions, registry)
+            if check_native_types:
+                command = ["cargo", "run", "--quiet", "--locked", "-p", "webidl", "--", "assert-native-types"]
+                file.flush()
+                subprocess.run(command, cwd=ROOT, check=True, stdout=file)
 
         if names := names_that_are_no_constants(context):
             raise ValueError(f"Rust bindings use non-static constant property keys: {names}")
         rust_types.check_raw_script_value_definitions()
 
         selected = list(overrides) if len(overrides) <= 8 else [f"{len(overrides)} modules"]
+        if check_native_types:
+            selected.append("native type checks")
         if registry:
             selected.extend(registry)
         if definitions:
@@ -158,7 +168,9 @@ def check_bindings(
         ).returncode
 
 
-def check_available_modules(conversions: bool, spec: Optional[Path] = None, shared: bool = False) -> int:
+def check_available_modules(
+    conversions: bool, spec: Optional[Path] = None, shared: bool = False, check_native_types: bool = False
+) -> int:
     command = ["cargo", "run", "--quiet", "--locked", "-p", "webidl", "--"]
     result = subprocess.run([*command, "coverage"], cwd=ROOT, check=True, stdout=subprocess.PIPE)
     coverage = json.loads(result.stdout)
@@ -174,7 +186,7 @@ def check_available_modules(conversions: bool, spec: Optional[Path] = None, shar
         manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
         if list(manifest) != names:
             raise ValueError("The generated manifest does not match the coverage report")
-        return check_bindings(directory, conversions, spec, shared)
+        return check_bindings(directory, conversions, spec, shared, check_native_types)
 
 
 def main() -> int:
@@ -185,6 +197,9 @@ def main() -> int:
         "--available", action="store_true", help="Compile every module marked emittable by webidl coverage"
     )
     parser.add_argument("--shared", action="store_true", help="Compile Rust-generated shared definitions")
+    parser.add_argument(
+        "--check-native-types", action="store_true", help="Check IDL declarations against the handwritten Rust types"
+    )
     parser.add_argument("--spec", type=Path, help="Audit step comments using this rendered Web IDL HTML file")
     arguments = parser.parse_args()
     if arguments.shared and arguments.conversions:
@@ -192,12 +207,22 @@ def main() -> int:
     if arguments.available and arguments.directory:
         parser.error("--available generates its own temporary modules")
 
-    if not (arguments.directory or arguments.conversions or arguments.available or arguments.shared):
+    if not (
+        arguments.directory
+        or arguments.conversions
+        or arguments.available
+        or arguments.shared
+        or arguments.check_native_types
+    ):
         parser.error("Provide a module directory, --available, --conversions or --shared")
     try:
         if arguments.available:
-            return check_available_modules(arguments.conversions, arguments.spec, arguments.shared)
-        return check_bindings(arguments.directory, arguments.conversions, arguments.spec, arguments.shared)
+            return check_available_modules(
+                arguments.conversions, arguments.spec, arguments.shared, arguments.check_native_types
+            )
+        return check_bindings(
+            arguments.directory, arguments.conversions, arguments.spec, arguments.shared, arguments.check_native_types
+        )
     except (OSError, ValueError, subprocess.CalledProcessError, rust_bindings.UnsupportedByRustBindings) as error:
         parser.error(str(error))
 
