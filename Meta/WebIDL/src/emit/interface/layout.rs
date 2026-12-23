@@ -4,9 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use indexmap::{IndexMap, IndexSet};
-
-use super::{Exposure, Interface};
+use super::{Exposure, Interface, MemberUse};
 use crate::emit::{Arguments, Expr, Ident, Path, Source, rust};
 use crate::names::{implementation_path, module_name};
 use crate::resolve::{self, Model};
@@ -16,11 +14,15 @@ use crate::syntax::{InterfaceKind, MemberKind, Type, TypeKind};
 pub struct Layout {
     pub event: Option<Event>,
     pub location: bool,
-    pub direct_getters: IndexMap<String, DirectGetter>,
-    pub cached_accessors: IndexSet<String>,
-    pub cached_attributes: IndexSet<String>,
-    pub unforgeable: IndexSet<String>,
-    pub unscopable: IndexMap<String, Exposure>,
+}
+
+pub struct PropertyLayout {
+    pub exposure: Exposure,
+    pub direct_getter: Option<DirectGetter>,
+    pub cached_accessor: bool,
+    pub cached_attribute: bool,
+    pub unforgeable: bool,
+    pub unscopable: bool,
 }
 
 pub struct Event {
@@ -66,12 +68,12 @@ fn direct_getter(model: &Model<'_>, ty: &Type, name: &str, field: &str) -> Resul
     })
 }
 
-pub fn layout(model: &Model<'_>, interface: &resolve::Interface<'_>) -> Result<Layout, String> {
+pub fn layout(model: &Model<'_>, interface: &resolve::Interface<'_>) -> Layout {
     let event = model
         .inheritance_stack(interface)
         .iter()
         .any(|ancestor| ancestor.name == "Event");
-    let mut layout = Layout {
+    Layout {
         event: event.then(|| Event {
             parent: interface.parent.map(|name| {
                 Path::new(implementation_path(
@@ -81,79 +83,60 @@ pub fn layout(model: &Model<'_>, interface: &resolve::Interface<'_>) -> Result<L
             }),
         }),
         location: interface.name == "Location",
-        ..Layout::default()
-    };
-
-    let mut operations = IndexSet::new();
-    for usage in &interface.members {
-        let attributes = &usage.extended_attributes;
-        if attributes.contains("FIXME") {
-            continue;
-        }
-        let unforgeable = attributes.contains("LegacyUnforgeable");
-        let (name, ty) = match &usage.member.kind {
-            MemberKind::Attribute {
-                name,
-                ty,
-                readonly,
-                is_static: false,
-                ..
-            } => {
-                if attributes.contains("CachedAccessor") {
-                    if !readonly {
-                        return Err(format!("[CachedAccessor] requires a read-only attribute on {name}"));
-                    }
-                    layout.cached_accessors.insert(name.clone());
-                }
-                if attributes.contains("CachedAttribute") {
-                    if !readonly || !unforgeable {
-                        return Err(format!(
-                            "[CachedAttribute] requires a read-only [LegacyUnforgeable] attribute on {name}"
-                        ));
-                    }
-                    layout.cached_attributes.insert(name.clone());
-                }
-                (name, ty)
-            }
-            MemberKind::Operation {
-                name: Some(name),
-                return_type,
-                arguments,
-                is_static: false,
-                ..
-            } => {
-                let first = operations.insert(name);
-                if (attributes.contains("DirectGetter") && (!first || !arguments.is_empty() || unforgeable))
-                    || layout.direct_getters.contains_key(name)
-                {
-                    return Err(format!(
-                        "[DirectGetter] requires one regular zero-argument operation on {name}"
-                    ));
-                }
-                (name, return_type)
-            }
-            _ if attributes.contains("Unscopable") => {
-                return Err("[Unscopable] requires a regular attribute or operation".into());
-            }
-            _ => continue,
-        };
-        if let Some(value) = attributes.get("Unscopable") {
-            if !value.is_empty() || interface.kind == InterfaceKind::Namespace {
-                return Err(format!("invalid [Unscopable] on {name}"));
-            }
-            let exposure = Exposure::new(&interface.extended_attributes, attributes)?;
-            layout.unscopable.insert(name.clone(), exposure);
-        }
-        if unforgeable {
-            layout.unforgeable.insert(name.clone());
-        }
-        if let Some(field) = attributes.get("DirectGetter") {
-            layout
-                .direct_getters
-                .insert(name.clone(), direct_getter(model, ty, name, field)?);
-        }
     }
-    Ok(layout)
+}
+
+pub fn property_layout(
+    model: &Model<'_>,
+    interface: &resolve::Interface<'_>,
+    usage: &MemberUse<'_>,
+) -> Result<PropertyLayout, String> {
+    let attributes = &usage.extended_attributes;
+    let (name, ty, is_static, readonly) = match &usage.member.kind {
+        MemberKind::Attribute {
+            name,
+            ty,
+            is_static,
+            readonly,
+            ..
+        } => (name, ty, *is_static, *readonly),
+        MemberKind::Operation {
+            name: Some(name),
+            return_type,
+            is_static,
+            ..
+        } => (name, return_type, *is_static, false),
+        _ => unreachable!(),
+    };
+    let unforgeable = attributes.contains("LegacyUnforgeable");
+    let cached_accessor = attributes.contains("CachedAccessor");
+    let cached_attribute = attributes.contains("CachedAttribute");
+    let unscopable = attributes.contains("Unscopable");
+    if cached_accessor && (!readonly || is_static) {
+        return Err(format!("[CachedAccessor] requires a read-only attribute on {name}"));
+    }
+    if cached_attribute && (!readonly || !unforgeable || is_static) {
+        return Err(format!(
+            "[CachedAttribute] requires a read-only [LegacyUnforgeable] attribute on {name}"
+        ));
+    }
+    if unscopable
+        && (attributes.get("Unscopable") != Some("") || is_static || interface.kind == InterfaceKind::Namespace)
+    {
+        return Err(format!("invalid [Unscopable] on {name}"));
+    }
+    let direct_getter = attributes
+        .get("DirectGetter")
+        .map(|field| direct_getter(model, ty, name, field))
+        .transpose()?;
+    Ok(PropertyLayout {
+        exposure: Exposure::new(&interface.extended_attributes, attributes)?,
+        direct_getter,
+        cached_accessor,
+        cached_attribute,
+        unforgeable,
+        unscopable,
+    })
 }
 
 pub(super) fn event_interface(event: &Event) -> Source {
@@ -177,7 +160,11 @@ pub(super) fn event_interface(event: &Event) -> Source {
 
 pub(super) fn direct_getters(interface: &Interface<'_>) -> Source {
     let mut result = Source::default();
-    if interface.layout.direct_getters.is_empty() {
+    let mut getters = interface
+        .property_layouts()
+        .filter_map(|(name, layout)| layout.direct_getter.as_ref().map(|getter| (name, getter)))
+        .peekable();
+    if getters.peek().is_none() {
         return result;
     }
 
@@ -216,7 +203,7 @@ pub(super) fn direct_getters(interface: &Interface<'_>) -> Source {
     } else {
         Expr::new("SUBCLASSES_SHARE_LAYOUT")
     };
-    for (name, getter) in &interface.layout.direct_getters {
+    for (name, getter) in getters {
         let descriptor = &getter.descriptor;
         let field = &getter.field;
         let message = format!("Invalid [DirectGetter] field for {}.{name}", interface.idl.name);
@@ -308,7 +295,7 @@ mod tests {
             })
             .unwrap()];
             let model = Model::resolve(&modules).unwrap();
-            assert!(super::layout(&model, &model.interfaces["Example"]).is_err());
+            assert!(Bindings::new(&model).interface("Example").is_err());
         }
     }
 }

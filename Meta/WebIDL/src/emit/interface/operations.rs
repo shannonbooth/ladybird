@@ -155,6 +155,16 @@ impl<'a> Bindings<'a> {
                     ],
                 )?;
             }
+            if attributes.contains("DirectGetter")
+                && (group.len() != 1
+                    || is_static
+                    || attributes.contains("LegacyUnforgeable")
+                    || !matches!(&member.member.kind, MemberKind::Operation{arguments,..} if arguments.is_empty()))
+            {
+                return Err(format!(
+                    "[DirectGetter] requires one regular zero-argument operation on {name}"
+                ));
+            }
             if group.len() > 1 && !attributes.contains("ImplementedAs") {
                 return Err(format!("overload of {name} has no [ImplementedAs]"));
             }
@@ -261,7 +271,7 @@ impl<'a> Bindings<'a> {
         output.properties.push(Property::Operation {
             is_static,
             returns_values_of_other_worlds: usage.extended_attributes.contains("ReturnsValuesOfOtherWorlds"),
-            exposure: Exposure::new(&receiver.extended_attributes, &usage.extended_attributes)?,
+            layout: layout::property_layout(self.model, receiver, usage)?,
             name,
             function,
             length,

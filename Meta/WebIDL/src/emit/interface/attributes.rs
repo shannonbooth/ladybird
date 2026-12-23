@@ -123,7 +123,7 @@ impl<'a> Bindings<'a> {
         };
         output.properties.push(Property::Attribute {
             is_static: *is_static,
-            exposure: Exposure::new(&receiver.extended_attributes, attributes)?,
+            layout: layout::property_layout(self.model, receiver, usage)?,
             name,
             getter,
             setter,
