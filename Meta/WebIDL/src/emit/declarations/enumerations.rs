@@ -20,15 +20,15 @@ pub fn enumeration_conversions(model: &Model<'_>, name: &str, from_js: bool, to_
     let path = Path::new(definition_path(name, &definition.source.path));
     let name = Literal(name);
     let mut literals = Source::default();
-    let mut indices = Source::default();
+    let mut choices = Source::default();
     let mut variants = Source::default();
-    for (index, value) in values.iter().enumerate() {
+    for value in values {
         let variant = Ident::new(enumeration_variant(value)?);
         let literal = Literal(value);
         literals.append(&rust!("$literal,"));
-        indices.append(&rust!("$index => Self::$variant,"));
+        choices.append(&rust!("Self::$variant,"));
         variants.append(&rust!(
-            "Self::$variant => const { conversions::EnumerationValue::new($literal) },"
+            "Self::$variant => const { &PropertyKey::from_constant_string($literal) },"
         ));
     }
 
@@ -41,10 +41,9 @@ pub fn enumeration_conversions(model: &Model<'_>, name: &str, from_js: bool, to_
                         $literals
                     ];
                     let index = conversions::enumeration_index(s, VALUES)?;
-                    Some(match index {
-                        $indices
-                        _ => unreachable!("index is within VALUES"),
-                    })
+                    [
+                        $choices
+                    ].into_iter().nth(index)
                 }
             }
 
@@ -73,7 +72,8 @@ pub fn enumeration_conversions(model: &Model<'_>, name: &str, from_js: bool, to_
                     let enumeration_value = match self {
                         $variants
                     };
-                    Ok(conversions::enumeration_value_to_js(cx, enumeration_value))
+                    let string = libjs_rust::api::PrimitiveString::create_from_fly_string(cx.vm(), enumeration_value.as_string());
+                    Ok(Value::from_string(string))
                 }
             }
         "#});
@@ -98,8 +98,10 @@ mod tests {
         let source = enumeration_conversions(&model, "Mode", true, true)
             .unwrap()
             .into_string();
-        assert!(source.contains("0 => Self::FastMode,\n            1 => Self::Empty,"));
-        assert!(source.contains(r#"Self::FastMode => const { conversions::EnumerationValue::new("fast-mode") },"#));
-        assert!(source.contains(r#"Self::Empty => const { conversions::EnumerationValue::new("") },"#));
+        assert!(source.contains("Self::FastMode,\n            Self::Empty,"));
+        assert!(source.contains(r#"Self::FastMode => const { &PropertyKey::from_constant_string("fast-mode") },"#));
+        assert!(source.contains(r#"Self::Empty => const { &PropertyKey::from_constant_string("") },"#));
+        assert!(source.contains("PrimitiveString::create_from_fly_string"));
+        assert!(!source.contains("unreachable!"));
     }
 }
