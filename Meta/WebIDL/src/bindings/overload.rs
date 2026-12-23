@@ -13,6 +13,7 @@ struct Overload<'a> {
     method: String,
     parameters: &'a [Argument],
     return_type: Option<&'a Type>,
+    creates_promise: bool,
 }
 
 fn same_parameter(model: &Model<'_>, a: &Argument, b: &Argument) -> bool {
@@ -47,6 +48,9 @@ fn native_arguments(
     };
 
     let method = &overload.method;
+    if overload.creates_promise != other.creates_promise {
+        return Err(format!("overloads sharing {method} disagree on [CreatesPromise]"));
+    }
     let invalid = || format!("overloads sharing {method} must differ by one required parameter");
     if !instance || shared.next().is_some() {
         return Err(invalid());
@@ -124,6 +128,7 @@ impl<'a> Bindings<'_, 'a> {
                 attributes,
                 &[
                     "ImplementedAs",
+                    "CreatesPromise",
                     "SameObject",
                     "NewObject",
                     "ReturnsJSValue",
@@ -135,6 +140,10 @@ impl<'a> Bindings<'_, 'a> {
                     "NavigatorCompatibilityMode",
                 ],
             )?;
+            let creates_promise = attributes.contains("CreatesPromise");
+            if creates_promise && constructor {
+                return Err("[CreatesPromise] requires a promise-returning operation".into());
+            }
             if !attributes.contains("ImplementedAs") {
                 return Err(format!("overload of {name} has no [ImplementedAs]"));
             }
@@ -176,6 +185,7 @@ impl<'a> Bindings<'_, 'a> {
                 method: method_name(attributes, name)?,
                 parameters,
                 return_type,
+                creates_promise,
             });
         }
 
@@ -284,6 +294,41 @@ mod tests {
     }
 
     #[test]
+    fn creates_the_promise_after_selecting_and_converting_the_overload() {
+        let module = emit(
+            "dictionary Options {};",
+            "[CreatesPromise, ImplementedAs=create] Promise<any> create(long image, optional Options options = {});
+             [CreatesPromise, ImplementedAs=create_part] Promise<any> create(long image, long x, long y, optional Options options = {});",
+        )
+        .unwrap();
+        let body = module.split_once("fn create_function(").unwrap().1;
+        assert_eq!(body.matches("create_rejected_promise(").count(), 1);
+        assert_eq!(body.matches("promise.to_js(cx)").count(), 4);
+        let mut arms = body.split("let promise = crate::bindings::promise::create_promise(cx.vm(), cx.realm());");
+        let prefix = arms.next().unwrap();
+        assert!(prefix.find("match vm.argument_count()").unwrap() < prefix.find("let idl_options =").unwrap());
+        let calls: Vec<_> = arms.map(|arm| arm.split_whitespace().collect::<String>()).collect();
+        assert_eq!(calls.len(), 4);
+        for (arm, method) in calls.iter().zip(["create", "create", "create_part", "create_part"]) {
+            assert!(arm.starts_with(&format!(
+                "Implementation::{method}(&implementation,cx,crate::bindings::world::StoredPromise::from(promise),idl_image,"
+            )));
+        }
+    }
+
+    #[test]
+    fn creates_promise_applies_only_to_the_selected_native_method() {
+        let module = emit(
+            "",
+            "[CreatesPromise, ImplementedAs=request] Promise<any> request(long id);
+             [ImplementedAs=by_name] Promise<any> request(DOMString name);",
+        )
+        .unwrap();
+        assert_eq!(module.matches("StoredPromise::from(promise)").count(), 1);
+        assert!(module.contains("let result = Implementation::by_name(&implementation, cx, idl_name)"));
+    }
+
+    #[test]
     fn constructors_share_wrapper_creation() {
         let module = emit(
             "",
@@ -350,6 +395,18 @@ mod tests {
             (
                 "[ImplementedAs=f] boolean f(long x); [ImplementedAs=g] Promise<any> f(DOMString x);",
                 "return a promise",
+            ),
+            (
+                "[ImplementedAs=f, CreatesPromise] boolean f(long x); [ImplementedAs=g] boolean f(DOMString x);",
+                "requires a promise-returning operation",
+            ),
+            (
+                "[ImplementedAs=f, CreatesPromise] constructor(long x); [ImplementedAs=g] constructor(DOMString x);",
+                "requires a promise-returning operation",
+            ),
+            (
+                "[ImplementedAs=f, CreatesPromise] Promise<any> f(long x); [ImplementedAs=f] Promise<any> f(long x, long y);",
+                "disagree on [CreatesPromise]",
             ),
         ] {
             let error = emit("", members).unwrap_err();
