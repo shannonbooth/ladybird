@@ -13,9 +13,7 @@ use indexmap::IndexSet;
 
 use crate::emit::argument::{argument, branded_arguments, setter_value};
 use crate::emit::interface::{Constructor, Exposure, Interface, Namespace, Property};
-use crate::emit::member::{
-    Getter, Operation, Setter, attribute_getter, attribute_setter, create_operation_function, operation_call,
-};
+use crate::emit::member::{Getter, Operation, Setter, attribute_getter, attribute_setter, create_operation_function};
 use crate::emit::{Arguments, Expr, Ident, Path, Return, Source, Target, rust};
 use crate::names::{implementation_path, local_name, module_name, rust_identifier, wrapper_host_class};
 use crate::overloads::compute_the_effective_overload_set;
@@ -544,12 +542,14 @@ impl<'m, 'a> Bindings<'m, 'a> {
                 }
                 let function = Ident::new("to_json_function");
                 let (native, length) = create_operation_function(
+                    &self.mapper,
                     Target::Instance(name),
                     &function,
                     &[arguments],
-                    Operation::DefaultToJson,
+                    Source::default(),
+                    vec![Operation::DefaultToJson],
                     false,
-                );
+                )?;
                 output.add_native(functions, &function, native)?;
                 output.add_native(
                     functions,
@@ -643,16 +643,29 @@ impl<'m, 'a> Bindings<'m, 'a> {
         let prefix = if *is_static { "static_" } else { "" };
         let function = Ident::new(format!("{prefix}{}_function", stem(&rust_identifier(name))));
         let result = self.result(receiver, usage, return_type, imports)?;
-        let (mut body, values, _) = self.arguments(name, arguments, imports)?;
+        let (conversions, values, _) = self.arguments(name, arguments, imports)?;
         let brands = branded_arguments(self.model, arguments)?;
         let promise = matches!(&self.model.resolve_type(return_type).kind, TypeKind::Parameterized {name,..} if name == "Promise");
         let ce_reactions = attributes.contains("CEReactions");
         if promise && ce_reactions {
             return Err("promise-returning operation with [CEReactions]".into());
         }
-        body.append(&operation_call(target, &path, &values, &brands, result, ce_reactions));
-        let (native, length) =
-            create_operation_function(target, &function, &[arguments], Operation::Method(body), promise);
+        let operation = Operation::Method {
+            method: path,
+            arguments: values,
+            brands,
+            result,
+            ce_reactions,
+        };
+        let (native, length) = create_operation_function(
+            &self.mapper,
+            target,
+            &function,
+            &[arguments],
+            conversions,
+            vec![operation],
+            promise,
+        )?;
         output.add_native(functions, &function, native)?;
         output.properties.push(Property::Operation {
             is_static: *is_static,

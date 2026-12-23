@@ -189,48 +189,27 @@ pub fn attribute_getter(target: Target<'_>, getter: &Ident, implementation: Gett
     steps
 }
 
-pub fn operation_call(
-    target: Target<'_>,
-    method: &Path,
-    arguments: &[Expr],
-    brands: &Source,
-    result: Return,
-    ce_reactions: bool,
-) -> Source {
-    let (call, conversion) = native_call(target.receiver(), method, arguments, result, ce_reactions);
-    let context = if target.is_instance() {
-        Source::default()
-    } else {
-        rust!("let cx = CallContext::new(vm, realm);")
-    };
-    rust! {r#"
-        $context
-        cx.with_brand(|cx| {
-            $brands
-            // 6. Let R be null.
-            // 8. Otherwise, set R to the result of running the method steps of operation, with idlObject as
-            //    this and values as the argument values.
-            $call
-
-            // 9. Return R, converted to a JavaScript value.
-            $conversion
-        })
-    "#}
-}
-
 pub enum Operation {
-    Method(Source),
     DefaultToJson,
+    Method {
+        method: Path,
+        arguments: Vec<Expr>,
+        brands: Source,
+        result: Return,
+        ce_reactions: bool,
+    },
 }
 
 // https://webidl.spec.whatwg.org/#dfn-create-operation-function
 pub fn create_operation_function(
+    mapper: &crate::types::TypeMapper<'_, '_>,
     target: Target<'_>,
     function: &Ident,
     parameters: &[&[Argument]],
-    operation: Operation,
+    conversions: Source,
+    operations: Vec<Operation>,
     promise: bool,
-) -> (Source, usize) {
+) -> Result<(Source, usize), String> {
     // 1. Let id be op’s identifier.
     let id = Literal(target.name());
 
@@ -241,9 +220,9 @@ pub fn create_operation_function(
         //     2. If target is an interface, and op is not a static operation:
     "#};
     if target.is_instance() {
-        let (implementation, context, caller_realm) = match &operation {
-            Operation::DefaultToJson => (Expr::new("_"), Expr::new("_"), Source::default()),
-            Operation::Method(_) => {
+        let (implementation, context, caller_realm) = match operations.as_slice() {
+            [Operation::DefaultToJson] => (Expr::new("_"), Expr::new("_"), Source::default()),
+            _ => {
                 let (context, caller_realm) = receiver_context(target, Expr::new("cx"));
                 (Expr::new("implementation"), context, caller_realm)
             }
@@ -274,24 +253,73 @@ pub fn create_operation_function(
         // 5. Let <operation, values> be the result of passing S and args to the overload resolution
         //    algorithm.
     "#};
-    match &operation {
-        Operation::DefaultToJson => steps.append(&rust! {r#"
+    let mut calls = Vec::new();
+    for operation in operations {
+        let start = rust! {r#"
             // 6. Let R be null.
             // 7. If operation is declared with a [Default] extended attribute, then:
             //     1. Assert: operation has default method steps.
             //     2. Set R to the result of running the default method steps for operation, with
             //        idlObject as this and values as the argument values.
-            let result = default_to_json(vm)?;
-        "#}),
-        // 8. Otherwise, set R to the result of running the method steps of operation, with idlObject as
-        //    this and values as the argument values.
-        Operation::Method(body) => steps.append(body),
+        "#};
+        let (call, conversion, brands) = match operation {
+            Operation::DefaultToJson => (
+                rust!("let result = default_to_json(vm)?;"),
+                rust!("Ok(Value::from_object(result))"),
+                None,
+            ),
+            Operation::Method {
+                method,
+                arguments,
+                result,
+                ce_reactions,
+                brands,
+            } => {
+                let (call, conversion) = native_call(target.receiver(), &method, &arguments, result, ce_reactions);
+                (call, conversion, Some(brands))
+            }
+        };
+        let otherwise = rust! {r#"
+            // 8. Otherwise, set R to the result of running the method steps of operation, with idlObject as
+            //    this and values as the argument values.
+        "#};
+        let end = rust!("// 9. Return R, converted to a JavaScript value.");
+        let body = if let Some(brands) = brands {
+            let context = if target.is_instance() {
+                Source::default()
+            } else {
+                rust!("let cx = CallContext::new(vm, realm);")
+            };
+            rust! {r#"
+                $context
+                cx.with_brand(|cx| {
+                    $brands
+                    $start
+                    $otherwise
+                    $call
+
+                    $end
+                    $conversion
+                })
+            "#}
+        } else {
+            rust! {r#"
+                $start
+                $call
+                $otherwise
+                $end
+                $conversion
+            "#}
+        };
+        calls.push(body);
     }
-    if let Operation::DefaultToJson = operation {
-        steps.append(&rust! {r#"
-            // 9. Return R, converted to a JavaScript value.
-            Ok(Value::from_object(result))
-        "#});
+    if let [call] = calls.as_slice() {
+        steps.append(&conversions);
+        steps.append(call);
+    } else {
+        let dispatch =
+            super::overload::overload_resolution_algorithm(mapper.model, mapper, parameters, target.name(), &calls)?;
+        steps.append(&dispatch.body);
     }
 
     let steps = if promise {
@@ -329,7 +357,7 @@ pub fn create_operation_function(
             $steps
         }
     "#};
-    (function, length)
+    Ok((function, length))
 }
 
 // https://webidl.spec.whatwg.org/#dfn-attribute-setter

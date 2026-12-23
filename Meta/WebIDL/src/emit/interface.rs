@@ -779,22 +779,24 @@ mod tests {
         assert!(!getter.as_str().contains("this_implementation("));
 
         let target = Target::Static("create");
-        let mut body = rust!("let value = convert(vm)?;");
-        body.append(&crate::emit::member::operation_call(
-            target,
-            &Path::new("Implementation::create"),
-            &[Expr::new("value")],
-            &Source::default(),
-            Return::Convert,
-            false,
-        ));
+        let model = crate::resolve::Model::resolve(&[]).unwrap();
+        let mapper = crate::types::TypeMapper::new(&model);
         let (operation, _) = create_operation_function(
+            &mapper,
             target,
             &Ident::new("static_create"),
             &[&[]],
-            Operation::Method(body),
+            rust!("let value = convert(vm)?;"),
+            vec![Operation::Method {
+                method: Path::new("Implementation::create"),
+                arguments: vec![Expr::new("value")],
+                brands: Source::default(),
+                result: Return::Convert,
+                ce_reactions: false,
+            }],
             false,
-        );
+        )
+        .unwrap();
         let code = operation.as_str();
         let realm = code.find("vm.current_realm()").unwrap();
         let conversion = code.find("let value = convert(vm)?;").unwrap();

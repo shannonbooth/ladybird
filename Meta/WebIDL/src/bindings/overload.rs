@@ -5,7 +5,6 @@
  */
 
 use super::*;
-use crate::emit::member::operation_call;
 use crate::emit::overload::overload_resolution_algorithm;
 use crate::overloads::same_type;
 
@@ -190,16 +189,23 @@ impl<'a> Bindings<'_, 'a> {
         }
 
         let mut calls = Vec::new();
+        let mut operations = Vec::new();
         for (member, overload) in group.iter().zip(&overloads) {
             let arguments = native_arguments(self.model, &overloads, overload, target.is_instance() && !constructor)?;
             let method = Path::new(format!("Implementation::{}", overload.method));
             let brands = branded_arguments(self.model, overload.parameters)?;
-            let call = if let Some(return_type) = overload.return_type {
+            if let Some(return_type) = overload.return_type {
                 let result = self.result(receiver, member, return_type, imports)?;
-                operation_call(target, &method, &arguments, &brands, result, false)
+                operations.push(Operation::Method {
+                    method,
+                    arguments,
+                    brands,
+                    result,
+                    ce_reactions: false,
+                });
             } else {
                 let arguments = Arguments::new([Expr::new("cx")].into_iter().chain(arguments));
-                rust! {r#"
+                calls.push(rust! {r#"
                     // 8. Let object be the result of internally creating a new object implementing I, with realm and NewTarget.
                     let prototype = interface::prototype_from_new_target(vm, new_target, INTERFACE_NAME)?;
                     let cx = crate::bindings::CallContext::new(vm, realm);
@@ -211,16 +217,15 @@ impl<'a> Bindings<'_, 'a> {
                     })
                         .map(|implementation| (prototype, implementation))
                         .map_err(|exception| exception.throw_in_current_realm(cx.vm()))
-                "#}
-            };
-            calls.push(call);
+                "#});
+            }
         }
         let f: Vec<_> = overloads.iter().map(|overload| overload.parameters).collect();
-        let dispatch = overload_resolution_algorithm(self.model, &self.mapper, &f, name, &calls)?;
         imports.conversions = true;
-        imports.errors |= dispatch.uses_errors;
-        let dispatch = dispatch.body;
         if constructor {
+            let dispatch = overload_resolution_algorithm(self.model, &self.mapper, &f, name, &calls)?;
+            imports.errors |= dispatch.uses_errors;
+            let dispatch = dispatch.body;
             let s = compute_the_effective_overload_set(&f, 0);
             let length = s.iter().map(|entry| entry.types.len()).min().unwrap();
             output.constructor = Some(Constructor::Overloaded { length, dispatch });
@@ -229,15 +234,17 @@ impl<'a> Bindings<'_, 'a> {
 
         let prefix = if is_static { "static_" } else { "" };
         let function = Ident::new(format!("{prefix}{}_function", stem(&rust_identifier(name))));
-        let (native, length) =
-            create_operation_function(target, &function, &f, Operation::Method(dispatch), promise.unwrap());
-        if !functions.insert(function.to_string()) {
-            return Err(format!("duplicate function {function}"));
-        }
-        if functions.len() > 1 {
-            output.natives.newline();
-        }
-        output.natives.append(&native);
+        imports.errors = true;
+        let (native, length) = create_operation_function(
+            &self.mapper,
+            target,
+            &function,
+            &f,
+            Source::default(),
+            operations,
+            promise.unwrap(),
+        )?;
+        output.add_native(functions, &function, native)?;
         output.properties.push(Property::Operation {
             is_static,
             exposure: Exposure::new(&receiver.extended_attributes, &usage.extended_attributes)?,
