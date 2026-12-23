@@ -11,7 +11,7 @@ use core::cell::{Cell, RefCell};
 use core::ffi::c_void;
 
 use ak::Utf16String;
-use libjs_rust::api::{CellRoot, EmbedderCell, Gc, MarkedVec, Realm, Vm, is_host_instance_of};
+use libjs_rust::api::{Gc, MarkedVec, Realm, Vm, is_host_instance_of};
 use liburl_rust::FfiOrigin;
 use liburl_rust::origin::Origin;
 
@@ -19,7 +19,7 @@ use crate::bindings::cpp_cell::{LentCppCell, cpp_class};
 use crate::bindings::environment_settings_object::settings_object_argument;
 use crate::bindings::event_target::CppEventTarget;
 use crate::bindings::interface::{
-    Interface, Ref, Wrapped, implementation_of, upcast, with_temporary_execution_context,
+    Interface, Receiver, RootedReceiver, implementation_of, with_temporary_execution_context,
 };
 use crate::bindings::world::StoredValue;
 use crate::bindings::world::with_call_context;
@@ -51,7 +51,7 @@ type OnExtendedEventLeftSet = unsafe extern "C" fn(*mut c_void, u64);
 
 struct ExtendedEvent {
     id: u64,
-    event: CellRoot<EmbedderCell<Wrapped<ExtendableEvent>>>,
+    event: RootedReceiver<ExtendableEvent>,
     on_ended: Option<(*mut c_void, OnExtendedEventEnded)>,
 }
 
@@ -101,21 +101,21 @@ fn report_pending_events(has_pending_events: bool) {
     unsafe { on_pending_events_changed(ctx, has_pending_events) };
 }
 
-fn extended_event_is_not_active(_: &Vm, event: Ref<ExtendableEvent>) {
+fn extended_event_is_not_active(_: &Vm, event: Receiver<ExtendableEvent>) {
     let (became_empty, ended, ids, on_extended_event_left_set) = SET_OF_EXTENDED_EVENTS.with(|set| {
         let mut items = set.items.borrow_mut();
         let had_items = !items.is_empty();
         let ended: Vec<_> = items
             .iter()
-            .filter(|item| item.event.cell() == event)
+            .filter(|item| item.event.receiver().cell() == event.cell())
             .filter_map(|item| item.on_ended)
             .collect();
         let ids: Vec<_> = items
             .iter()
-            .filter(|item| item.event.cell() == event)
+            .filter(|item| item.event.receiver().cell() == event.cell())
             .map(|item| item.id)
             .collect();
-        items.retain(|item| item.event.cell() != event);
+        items.retain(|item| item.event.receiver().cell() != event.cell());
         (
             had_items && items.is_empty(),
             ended,
@@ -141,14 +141,14 @@ fn extended_event_is_not_active(_: &Vm, event: Ref<ExtendableEvent>) {
 }
 
 /// Returns the id of the event if the event is in the set afterwards.
-pub(crate) fn update_service_worker_extended_events_set(vm: &Vm, event: Ref<ExtendableEvent>) -> Option<u64> {
+pub(crate) fn update_service_worker_extended_events_set(vm: &Vm, event: Receiver<ExtendableEvent>) -> Option<u64> {
     update_service_worker_extended_events_set_with_end_steps(vm, event, None)
 }
 
 // https://w3c.github.io/ServiceWorker/#update-service-worker-extended-events-set-algorithm
 pub(crate) fn update_service_worker_extended_events_set_with_end_steps(
     vm: &Vm,
-    event: Ref<ExtendableEvent>,
+    event: Receiver<ExtendableEvent>,
     on_ended: Option<(*mut c_void, OnExtendedEventEnded)>,
 ) -> Option<u64> {
     // 1. Assert: event's dispatch flag is unset.
@@ -173,7 +173,7 @@ pub(crate) fn update_service_worker_extended_events_set_with_end_steps(
         let became_non_empty = items.is_empty();
         items.push(ExtendedEvent {
             id,
-            event: CellRoot::new(event),
+            event: RootedReceiver::new(event),
             on_ended,
         });
         (id, became_non_empty)
@@ -291,7 +291,7 @@ fn dispatch_message_event(
         destination.dispatch_event(event);
 
         // 6.2.7. Invoke Update Service Worker Extended Events Set with serviceWorker and e.
-        update_service_worker_extended_events_set(vm, upcast(event))
+        update_service_worker_extended_events_set(vm, Receiver::from_child(event))
     })
 }
 
@@ -362,7 +362,7 @@ pub extern "C" fn web_rust_service_worker_time_out_extended_event(id: u64) {
             .borrow()
             .iter()
             .find(|item| item.id == id)
-            .map(|item| item.event.cell())
+            .map(|item| item.event.receiver())
     });
     if let Some(event) = event {
         ExtendableEvent::time_out(event, vm);

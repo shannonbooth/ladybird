@@ -188,8 +188,7 @@ pub(super) fn module(mapper: &TypeMapper<'_, '_>, interface: &Interface<'_>) -> 
     let direct_getters = layout::direct_getters(interface);
     let has_descendants = !interface.inheritance.descendants.is_empty();
     // NB: FileSystemWritableFileStream keeps its WritableStream in a separate cell.
-    let inline_receiver =
-        has_receiver && has_descendants && interface.layout.event.is_none() && idl.name != "WritableStream";
+    let inline_receiver = has_receiver && has_descendants && idl.name != "WritableStream";
     let subclasses = if has_descendants && idl.name != "WritableStream" {
         layout::inline_classes(interface)
     } else {
@@ -229,12 +228,6 @@ pub(super) fn module(mapper: &TypeMapper<'_, '_>, interface: &Interface<'_>) -> 
                 Type::new("Ref<Implementation>"),
                 Expr::new("interface::implementation_of(object)"),
             )
-        } else if interface.layout.event.is_some() {
-            (
-                Source::default(),
-                Type::new("Ref<Implementation>"),
-                Expr::new("unsafe { crate::dom::event::event_of_wrapper(object) }"),
-            )
         } else {
             (
                 indirect_receiver(interface),
@@ -248,8 +241,6 @@ pub(super) fn module(mapper: &TypeMapper<'_, '_>, interface: &Interface<'_>) -> 
         }
         let check = if interface.layout.location {
             rust!("interface::perform_a_security_check(vm, Value::from_object(object), identifier, check_type)?;")
-        } else if interface.layout.event.is_some() {
-            rust!("// SAFETY: this_object checked the interface and all descendants share its layout.")
         } else {
             Source::default()
         };
