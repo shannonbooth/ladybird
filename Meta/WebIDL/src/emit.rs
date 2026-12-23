@@ -43,7 +43,13 @@ pub enum Return {
     Undefined,
 }
 
-pub fn native_call(target: Target<'_>, method: &Path, arguments: &[Expr], result: Return) -> (Source, Source) {
+pub fn native_call(
+    target: Target<'_>,
+    method: &Path,
+    arguments: &[Expr],
+    result: Return,
+    ce_reactions: bool,
+) -> (Source, Source) {
     let receiver = target.is_instance().then(|| Expr::new("&implementation"));
     let promise = matches!(result, Return::CreatesPromise)
         .then(|| Expr::new("crate::bindings::world::StoredPromise::from(promise)"));
@@ -54,31 +60,39 @@ pub fn native_call(target: Target<'_>, method: &Path, arguments: &[Expr], result
             .chain(promise)
             .chain(arguments.iter().cloned()),
     );
-    let completion = match result {
-        Return::CreatesPromise => {
-            let call = rust! {r#"
-                let promise = crate::bindings::promise::create_promise(cx.vm(), cx.realm());
+    let mut call = Source::default();
+    if matches!(result, Return::CreatesPromise) {
+        call.append(&rust!(
+            "let promise = crate::bindings::promise::create_promise(cx.vm(), cx.realm());"
+        ));
+    }
+    let discard = matches!(result, Return::CreatesPromise | Return::Undefined);
+    let invocation = match (ce_reactions, discard) {
+        (false, true) => rust!("$method$arguments"),
+        (false, false) => rust!("let result = $method$arguments"),
+        (true, true) => rust! {r#"
+            crate::bindings::with_custom_element_reactions(|| {
                 $method$arguments
-                    .map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;
-            "#};
-            return (call, rust!("promise.to_js(cx)"));
-        }
+            })
+        "#},
+        (true, false) => rust! {r#"
+            let result = crate::bindings::with_custom_element_reactions(|| {
+                $method$arguments
+            })
+        "#},
+    };
+    call.append(&rust! {r#"
+        $invocation
+            .map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;
+    "#});
+    let completion = match result {
+        Return::CreatesPromise => rust!("promise.to_js(cx)"),
         Return::Promise | Return::Branded => rust!("Ok(cx.return_value(result))"),
         Return::Custom(conversion) => conversion,
         Return::Convert => rust!("result.to_js(cx)"),
         Return::Value => rust!("Ok(result)"),
-        Return::Undefined => {
-            let call = rust! {r#"
-                $method$arguments
-                    .map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;
-            "#};
-            return (call, rust!("Ok(Value::UNDEFINED)"));
-        }
+        Return::Undefined => rust!("Ok(Value::UNDEFINED)"),
     };
-    let call = rust! {r#"
-        let result = $method$arguments
-            .map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;
-    "#};
     (call, completion)
 }
 
@@ -151,6 +165,7 @@ mod tests {
             &Path::new("Implementation::encode"),
             &[Expr::new("input")],
             Return::Convert,
+            false,
         );
         call.append(&completion);
         assert_eq!(
@@ -165,6 +180,7 @@ result.to_js(cx)
             &Path::new("Implementation::stop_propagation"),
             &[],
             Return::Undefined,
+            false,
         );
         call.append(&completion);
         assert_eq!(

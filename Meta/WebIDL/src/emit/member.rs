@@ -39,7 +39,7 @@ pub fn attribute_getter(target: Target<'_>, getter: &Ident, implementation: Gett
     let event_handler = matches!(implementation, Getter::EventHandler);
     let (context, call, conversion) = match implementation {
         Getter::Method(method, result) => {
-            let (call, conversion) = native_call(target, &method, &[], result);
+            let (call, conversion) = native_call(target, &method, &[], result, false);
             (Expr::new("cx"), call, conversion)
         }
         Getter::EventHandler => {
@@ -138,8 +138,9 @@ pub fn operation_call(
     arguments: &[Expr],
     brands: &Source,
     result: Return,
+    ce_reactions: bool,
 ) -> Source {
-    let (call, conversion) = native_call(target, method, arguments, result);
+    let (call, conversion) = native_call(target, method, arguments, result, ce_reactions);
     let context = if target.is_instance() {
         Source::default()
     } else {
