@@ -175,7 +175,7 @@ pub fn define_the_asynchronous_iteration_methods(
                 //            "%Symbol.asyncIterator%", and "method".
                 //         3. If jsValue does not implement definition, then throw a TypeError.
                 //         4. Let idlObject be the IDL interface type value that represents a reference to jsValue.
-                let (idl_object, cx) = this_implementation(vm, "%Symbol.asyncIterator%", SecurityCheckType::Method)?;
+                let (idl_object, cx) = Implementation::this_implementation(vm, "%Symbol.asyncIterator%", SecurityCheckType::Method)?;
 
                 //         5. Let idlArgs be the result of converting arguments for an asynchronous iterator method given args.
                 $conversions
@@ -211,7 +211,7 @@ pub fn define_the_asynchronous_iteration_methods(
                 //            "method".
                 //         3. If jsValue does not implement definition, then throw a TypeError.
                 //         4. Let idlObject be the IDL interface type value that represents a reference to jsValue.
-                let (idl_object, cx) = this_implementation(vm, "keys", SecurityCheckType::Method)?;
+                let (idl_object, cx) = Implementation::this_implementation(vm, "keys", SecurityCheckType::Method)?;
 
                 //         5. Let idlArgs be the result of converting arguments for an asynchronous iterator method given args.
                 $conversions
@@ -245,7 +245,7 @@ pub fn define_the_asynchronous_iteration_methods(
             //            "method".
             //         3. If jsValue does not implement definition, then throw a TypeError.
             //         4. Let idlObject be the IDL interface type value that represents a reference to jsValue.
-            let (idl_object, cx) = this_implementation(vm, "values", SecurityCheckType::Method)?;
+            let (idl_object, cx) = Implementation::this_implementation(vm, "values", SecurityCheckType::Method)?;
 
             //         5. Let idlArgs be the result of converting arguments for an asynchronous iterator method given args.
             $conversions
