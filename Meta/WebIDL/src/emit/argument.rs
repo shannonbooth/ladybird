@@ -419,7 +419,7 @@ pub(crate) fn default_value(
                 let text = string.filter(|s| s.is_ascii()).ok_or_else(invalid)?;
                 match name.as_str() {
                     "USVString" => format!("conversions::UsvString::from_ascii(b{text:?})"),
-                    "ByteString" => format!("conversions::ByteString::from_bytes(b{text:?}.to_vec())"),
+                    "ByteString" => format!("conversions::ByteString::from_bytes(b{text:?})"),
                     _ => format!("ak::Utf16String::from_ascii(b{text:?})"),
                 }
             }
@@ -784,10 +784,11 @@ mod tests {
     fn defaults_use_idl_types_and_preserve_missing_and_null() {
         let source = emit(
             r#"enum Kind { "a-b", "b" }; typedef unsigned long Size;"#,
-            r#"optional Size size = 1, optional Kind kind = "a-b", optional long? x, optional DOMString? y = null"#,
+            r#"optional Size size = 1, optional Kind kind = "a-b", optional long? x, optional DOMString? y = null, optional ByteString method = "GET""#,
         )
         .unwrap();
         assert!(source.contains("1_u32"));
+        assert!(source.contains(r#"ByteString::from_bytes(b"GET")"#));
         assert!(source.contains("crate::encoding::codec::Kind::AB"));
         assert!(source.contains("Some(conversions::nullable_from_js(v, false, || conversions::to_long(vm, v))?)"));
         assert!(source.contains("conversions::FromJs::from_js(vm, v)?"));
