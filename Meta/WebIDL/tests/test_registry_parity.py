@@ -228,7 +228,9 @@ class RegistryParityTests(unittest.TestCase):
                 continue
             path = rust_interface_path(interface)
             value = self.ids[interface.name]
-            self.assertIn(f"core::ptr::eq(class,<{path}asInterface>::wrapper_class()){{returnSome({value});}}", dispatch)
+            self.assertIn(
+                f"core::ptr::eq(class,<{path}asInterface>::wrapper_class()){{returnSome({value});}}", dispatch
+            )
             self.assertIn(f"{value}=>{{structured_data::serialization_steps::<{path}>", dispatch)
             self.assertIn(f"{value}=>{{structured_data::deserialization_steps::<{path}>", dispatch)
 

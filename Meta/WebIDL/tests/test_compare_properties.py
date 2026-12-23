@@ -66,7 +66,9 @@ class PropertyTests(unittest.TestCase):
     def test_descriptor_aliases_preserve_the_security_check_identifier(self) -> None:
         start = SOURCE.index("    pub(super) fn length_getter")
         end = SOURCE.index("    pub(crate) fn initialize_prototype")
-        shared = SOURCE[:start] + """
+        shared = (
+            SOURCE[:start]
+            + """
     pub(super) fn shared_length_getter(vm: &Vm, identifier: &str) {
         let (implementation, cx) = Implementation::this_implementation(vm, identifier, SecurityCheckType::Getter)?;
         Implementation::len(&implementation, cx)
@@ -75,7 +77,9 @@ class PropertyTests(unittest.TestCase):
     pub(super) fn length_getter(vm: &Vm) {
         shared_length_getter(vm, "length")
     }
-""" + SOURCE[end:]
+"""
+            + SOURCE[end:]
+        )
         self.assertEqual(fingerprint(SOURCE), fingerprint(shared))
         for change in (
             shared.replace('getter(vm, "length")', 'getter(vm, "other")'),
@@ -84,14 +88,17 @@ class PropertyTests(unittest.TestCase):
             self.assertNotEqual(fingerprint(SOURCE), fingerprint(change))
 
     def test_constructor_entry_point_selects_the_compared_callback(self) -> None:
-        module = SOURCE.replace("    static CONSTANTS", """
+        module = SOURCE.replace(
+            "    static CONSTANTS",
+            """
     fn construct(vm: &Vm, new_target: Gc<Object>) {
         Implementation::create(cx)
     }
 
     crate::bindings::world_boundary::web_constructor!(construct);
 
-    static CONSTANTS""")
+    static CONSTANTS""",
+        )
         for change in (
             module.replace("web_constructor!(construct);", ""),
             module.replace("web_constructor!(construct);", "web_constructor!(item_function);"),
@@ -102,12 +109,16 @@ class PropertyTests(unittest.TestCase):
     def test_constant_tables_preserve_guard_order_and_signatures(self) -> None:
         start = SOURCE.index("        define_attribute(")
         end = SOURCE.index("        define_indexed_properties_iterator(")
-        table = SOURCE[:start] + """
+        table = (
+            SOURCE[:start]
+            + """
         Property::define(vm, realm, prototype, const { &[
             Property::attribute("length", web_native!(length_getter), None),
             Property::operation("item", web_native!(item_function), 1).when(&[Condition::Window]),
         ] });
-""" + SOURCE[end:]
+"""
+            + SOURCE[end:]
+        )
         self.assertEqual(fingerprint(SOURCE), fingerprint(table))
         for change in (table.replace("Window", "DedicatedWorker"), table.replace("), 1)", "), 2)")):
             self.assertNotEqual(fingerprint(SOURCE), fingerprint(change))
@@ -115,14 +126,20 @@ class PropertyTests(unittest.TestCase):
     def test_receivers_compare_checked_classes(self) -> None:
         start = SOURCE.index("    fn this_implementation")
         end = SOURCE.index("    fn item_function")
-        python = SOURCE[:start] + """
+        python = (
+            SOURCE[:start]
+            + """
     fn receiver_of(object: Gc<Object>) -> Receiver {
         if let Some(object) = implementation_if::<Implementation>(object) { return Receiver::Sample(object); }
         if let Some(object) = implementation_if::<crate::sample::Child>(object) { return Receiver::Child(object); }
         unreachable!()
     }
-""" + SOURCE[end:]
-        rust = SOURCE[:start] + """
+"""
+            + SOURCE[end:]
+        )
+        rust = (
+            SOURCE[:start]
+            + """
     const SUBCLASSES_SHARE_LAYOUT: bool = {
         use crate::bindings::interface::Inherits;
         use crate::sample::Child;
@@ -130,7 +147,9 @@ class PropertyTests(unittest.TestCase):
     };
     const _: () = assert!(SUBCLASSES_SHARE_LAYOUT);
     type Receiver = interface::Receiver<Implementation>;
-""" + SOURCE[end:]
+"""
+            + SOURCE[end:]
+        )
         self.assertEqual(fingerprint(python), fingerprint(rust))
         wrapped = python.replace("::<crate::sample::Child>", "::<\n            crate::sample::Child,\n        >")
         self.assertEqual(fingerprint(python), fingerprint(wrapped))
@@ -241,7 +260,10 @@ class PropertyTests(unittest.TestCase):
         field = "let field = Implementation::LENGTH_GETTER; assert!(matches!(field.kind, Uint32));"
         getter = field + " rust_direct_getter::<Implementation>(field, SUBCLASSES_SHARE_LAYOUT)"
         parent = "<Child as Inherits<Implementation>>::PARENT_IS_AT_START"
-        layout = parent + " && Wrapped::<Child>::IMPLEMENTATION_OFFSET_IN_CELL\n == Wrapped::<Implementation>::IMPLEMENTATION_OFFSET_IN_CELL"
+        layout = (
+            parent
+            + " && Wrapped::<Child>::IMPLEMENTATION_OFFSET_IN_CELL\n == Wrapped::<Implementation>::IMPLEMENTATION_OFFSET_IN_CELL"
+        )
         inline = getter.replace("SUBCLASSES_SHARE_LAYOUT", parent)
         self.assertEqual(
             compare_properties.descriptor(getter, "Sample", layout),
