@@ -19,7 +19,7 @@ use webidl::inventory::inventory;
 use webidl::resolve::{Model, Module};
 use webidl::usage::DefinitionUsage;
 
-const USAGE: &str = "usage: webidl [--root DIR] <check|inventory|usage|types|coverage|shared|registry>
+const USAGE: &str = "usage: webidl [--root DIR] <check|inventory|usage|types|coverage|shared|registry|assert-native-types>
        webidl [--root DIR] generate --output-dir DIR INTERFACE...
        webidl [--root DIR] declaration NAME";
 
@@ -102,6 +102,11 @@ fn run() -> Result<(), String> {
         }
         ("inventory", []) => print_json(inventory(&modules, &model)),
         ("usage", []) => print_json(DefinitionUsage::collect(&bindings.mapper)?.inventory()),
+        ("assert-native-types", []) => {
+            let usage = DefinitionUsage::collect(&bindings.mapper)?;
+            print!("{}", declarations::assert_native_types(&bindings.mapper, &usage)?);
+            Ok(())
+        }
         ("types", []) => print_json(bindings.mapper.coverage()?),
         ("registry", []) => print_json(webidl::emit::registry::registry(&model)?),
         ("shared", []) => {
