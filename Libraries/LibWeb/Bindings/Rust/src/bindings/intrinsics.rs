@@ -76,11 +76,23 @@ struct UnforgeableFunctionKey(u16, &'static str, UnforgeableFunctionType);
 pub(crate) struct Intrinsics {
     objects: GcRefCell<IntrinsicMap<IntrinsicKey>>,
     unforgeable_functions: GcRefCell<IntrinsicMap<UnforgeableFunctionKey>>,
+    unforgeable_accessor: GcRefCell<Option<UnforgeableAccessor>>,
     /// The table of interfaces, by the value of Web::Bindings::InterfaceName, which is empty until the first interface
     /// is added to it.
     /// OPTIMIZATION: Each new wrapper needs the interface prototype object of its interface, which the table gives by
     ///               the value of InterfaceName, without making a fly string of the name and hashing it.
     interfaces: GcRefCell<Vec<InterfaceEntry>>,
+}
+
+#[derive(Clone, Copy, Trace)]
+struct UnforgeableAccessor {
+    #[gc(untraced)]
+    interface: u16,
+    #[gc(untraced)]
+    name: &'static str,
+    initial_shape: Gc<Shape>,
+    shape: Gc<Shape>,
+    accessor: Value,
 }
 
 /// What the table of interfaces of a realm keeps for an interface.
@@ -695,6 +707,27 @@ pub(crate) fn define_unforgeable_attribute(
     cached_in_main_world: bool,
     direct_getter: Option<&'static DirectGetter>,
 ) {
+    // A non-configurable, getter-only accessor cannot change after installation.
+    let initial_shape = object.shape();
+    let share = direct_getter.is_some()
+        && setter.is_none()
+        && !cached_in_main_world
+        && initial_shape.property_count() == 0
+        && !initial_shape.is_dictionary()
+        && !initial_shape.is_prototype_shape();
+    if share
+        && let Some(entry) = *realm_data(vm, realm).intrinsics.unforgeable_accessor.borrow()
+        && entry.interface == interface_name
+        && entry.name == name
+        && entry.initial_shape == initial_shape
+        && !entry.shape.is_slot_watched(0)
+    {
+        // Replay the transition on a fresh wrapper of the same lineage.
+        object.unsafe_set_shape(entry.shape);
+        object.initialize_direct(0, entry.accessor);
+        return;
+    }
+
     let getter_function = ensure_unforgeable_function(
         vm,
         realm,
@@ -715,7 +748,7 @@ pub(crate) fn define_unforgeable_attribute(
             None,
         )
     });
-    let property_key = PropertyKey::from_utf8(name);
+    let property_key = vm.static_property_key(name);
     let attributes = PropertyAttributes::new(Attribute::ENUMERABLE);
     if cached_in_main_world && wrapper_world_of(vm, realm).is_main_world() {
         object.define_direct_cached_accessor(
@@ -728,6 +761,16 @@ pub(crate) fn define_unforgeable_attribute(
         );
     } else {
         object.define_direct_accessor(vm, &property_key, Some(getter_function), setter_function, attributes);
+        let shape = object.shape();
+        if share && shape.property_count() == 1 && !shape.is_dictionary() && !shape.is_prototype_shape() {
+            *realm_data(vm, realm).intrinsics.unforgeable_accessor.borrow_mut(vm) = Some(UnforgeableAccessor {
+                interface: interface_name,
+                name,
+                initial_shape,
+                shape,
+                accessor: object.get_direct(0),
+            });
+        }
     }
 }
 

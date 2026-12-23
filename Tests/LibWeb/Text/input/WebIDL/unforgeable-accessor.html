@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<body>
+<script src="../include.js"></script>
+<script>
+    test(() => {
+        const getter = event => Object.getOwnPropertyDescriptor(event, "isTrusted").get;
+        const first = new Event("first");
+        first.extra = 1;
+        Object.freeze(first);
+        const second = new Event("second");
+        const third = new Event("third");
+        println(getter(first) === getter(second) && getter(second) === getter(third));
+        println(Reflect.defineProperty(third, "isTrusted", { get() { return true; } }));
+        println([first.isTrusted, second.isTrusted, third.isTrusted].join(", "));
+        println(Object.keys(second).join(", "));
+        class Custom extends Event {}
+        const custom = new Custom("custom");
+        println(Object.getPrototypeOf(custom) === Custom.prototype && getter(custom) === getter(first));
+        const frame = document.body.appendChild(document.createElement("iframe"));
+        const other = new frame.contentWindow.Event("other");
+        println(getter(other) !== getter(first));
+    });
+</script>
