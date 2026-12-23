@@ -24,7 +24,10 @@ use unions::Unions;
 
 // These arguments only expose the base. Returning the object to JS requires its concrete interface.
 pub(crate) fn borrows_base(name: &str) -> bool {
-    matches!(name, "DOMMatrixReadOnly" | "FileSystemHandle")
+    matches!(
+        name,
+        "DOMMatrixReadOnly" | "DOMRectReadOnly" | "FileSystemHandle" | "HTMLCollection" | "SourceBuffer"
+    )
 }
 
 pub struct TypeMapper<'m, 'a> {

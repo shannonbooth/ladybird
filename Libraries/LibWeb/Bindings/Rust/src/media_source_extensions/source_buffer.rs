@@ -13,7 +13,6 @@
 
 use core::cell::{Cell, OnceCell, RefCell};
 use core::ffi::c_void;
-use core::ops::Deref;
 use core::ptr::NonNull;
 use std::rc::Rc;
 
@@ -32,7 +31,7 @@ use libwebcommon_rust::mime_sniff::mime_type::MimeType;
 use crate::bindings::conversions::BufferSource;
 use crate::bindings::dom_node::{DomNode, dom_exception};
 use crate::bindings::event_target::{CppEventTarget, GetTheParent};
-use crate::bindings::interface::{Inherits, InterfaceCell, Ref, Wrappable, allocate, cell_into_abi};
+use crate::bindings::interface::{InterfaceCell, Ref, Wrappable, allocate, cell_into_abi};
 use crate::bindings::world::BrandedCallContext;
 use crate::bindings::{Exception, WebIdlResult};
 use crate::clipboard::clipboard::string_to_code_points;
@@ -45,7 +44,6 @@ use crate::html::time_ranges::{TimeRange, TimeRanges};
 use crate::html::track_event::VideoTrackOrAudioTrackOrTextTrack;
 use crate::html::video_track::VideoTrack;
 use crate::html::video_track_list::VideoTrackList;
-use crate::media_source_extensions::managed_source_buffer::ManagedSourceBuffer;
 use crate::media_source_extensions::media_source::{
     AnyMediaSource, EndOfStreamError, ReadyState, TrackListKind, create_text_track, media_element_track_list,
     playback_manager_of, type_is_supported, web_media_source_queue_media_element_track_event,
@@ -337,27 +335,6 @@ impl SourceBufferEngine {
 impl Drop for SourceBufferEngine {
     fn drop(&mut self) {
         self.clear_callbacks();
-    }
-}
-
-/// An object of SourceBuffer or of ManagedSourceBuffer, which inherits from it.
-#[derive(Clone, Copy, Trace)]
-pub(crate) enum AnySourceBuffer {
-    SourceBuffer(Ref<SourceBuffer>),
-    ManagedSourceBuffer(Ref<ManagedSourceBuffer>),
-}
-
-impl Deref for AnySourceBuffer {
-    type Target = SourceBuffer;
-
-    fn deref(&self) -> &SourceBuffer {
-        match self {
-            Self::SourceBuffer(source_buffer) => source_buffer,
-            Self::ManagedSourceBuffer(source_buffer) => {
-                let source_buffer: &ManagedSourceBuffer = source_buffer;
-                source_buffer.parent()
-            }
-        }
     }
 }
 

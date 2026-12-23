@@ -42,7 +42,7 @@ use crate::bindings::cpp_cell::CppCell;
 use crate::bindings::dom_node::{DomNode, dom_exception};
 use crate::bindings::event_target::{CppEventTarget, GetTheParent};
 use crate::bindings::interface::{
-    Inherits, InterfaceCell, Ref, Wrappable, allocate, cell_if_abi, cell_into_abi, interface_cell,
+    Inherits, InterfaceCell, Receiver, Ref, Wrappable, allocate, cell_if_abi, cell_into_abi, interface_cell,
 };
 use crate::bindings::promise::{pending_steps, run_pending_steps};
 use crate::bindings::world::BrandedCallContext;
@@ -56,7 +56,7 @@ use crate::html::text_track_list::TextTrackList;
 use crate::html::track_event::{VideoTrackOrAudioTrackOrTextTrack, create_track_event};
 use crate::html::video_track_list::VideoTrackList;
 use crate::media_source_extensions::managed_media_source::ManagedMediaSource;
-use crate::media_source_extensions::source_buffer::{AnySourceBuffer, SourceBuffer};
+use crate::media_source_extensions::source_buffer::SourceBuffer;
 use crate::media_source_extensions::source_buffer_list::SourceBufferList;
 use crate::webidl::quota_exceeded_error;
 
@@ -752,7 +752,7 @@ impl MediaSource {
     pub(crate) fn remove_source_buffer(
         &self,
         cx: &BrandedCallContext<'_>,
-        source_buffer: AnySourceBuffer,
+        source_buffer: Receiver<SourceBuffer>,
     ) -> WebIdlResult<()> {
         let vm = cx.vm();
 

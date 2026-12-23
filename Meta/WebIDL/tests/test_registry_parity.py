@@ -185,6 +185,13 @@ class RegistryParityTests(unittest.TestCase):
         assembled.write(self.registry["definitions"])
         rust_bindings.write_rust_definitions(assembled, self.context, usage, generated_usage=json.loads(generated))
 
+        for name in ("DOMMatrixReadOnly", "DOMRectReadOnly", "FileSystemHandle", "HTMLCollection", "SourceBuffer"):
+            path = rust_interface_path(self.context.interfaces[name])
+            proof = f"unsafe impl crate::bindings::interface::InlineSubclasses for {path}"
+            for source in (reference.getvalue(), assembled.getvalue()):
+                self.assertEqual(source.count(proof), 1, name)
+                self.assertNotIn(f"::Any{name} ", source)
+
         module = root / "Libraries/LibWeb/Bindings/Rust/src/bindings/anonymous_unions.rs"
         reexports = {
             name: f"{path}::{name}"

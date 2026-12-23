@@ -23,8 +23,6 @@ use crate::bindings::dom_node::wrap_node;
 use crate::bindings::interface::{Ref, Wrappable, Wrapped, allocate};
 use crate::bindings::world::BrandedCallContext;
 use crate::dom::node::node_of;
-use crate::html::html_form_controls_collection::HTMLFormControlsCollection;
-use crate::html::html_options_collection::HTMLOptionsCollection;
 
 // https://dom.spec.whatwg.org/#interface-htmlcollection
 #[derive(Trace)]
@@ -101,13 +99,4 @@ impl HTMLCollection {
                 .map(|element| CppInterface::from_wrapper(wrap_node(cx, node_of(element))))
         })
     }
-}
-
-/// An object that implements HTMLCollection: an HTMLCollection, or an object of an interface that inherits from it.
-#[allow(clippy::enum_variant_names, reason = "the variants have the interfaces’ names")]
-#[derive(Clone, Trace)]
-pub(crate) enum AnyHTMLCollection {
-    HTMLCollection(Ref<HTMLCollection>),
-    HTMLFormControlsCollection(Ref<HTMLFormControlsCollection>),
-    HTMLOptionsCollection(Ref<HTMLOptionsCollection>),
 }

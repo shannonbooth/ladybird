@@ -16,7 +16,7 @@ use crate::bindings::WebIdlResult;
 use crate::bindings::event_target::{CppEventTarget, GetTheParent};
 use crate::bindings::interface::{Ref, Wrappable, allocate};
 use crate::bindings::world::BrandedCallContext;
-use crate::media_source_extensions::source_buffer::{AnySourceBuffer, SourceBuffer};
+use crate::media_source_extensions::source_buffer::SourceBuffer;
 
 // https://w3c.github.io/media-source/#dom-sourcebufferlist
 #[derive(Trace)]
@@ -104,8 +104,7 @@ impl SourceBufferList {
     }
 
     /// The buffer of the list that is the object, if the list has it.
-    pub(crate) fn find(&self, buffer: &AnySourceBuffer) -> Option<Ref<SourceBuffer>> {
-        let buffer: &SourceBuffer = buffer;
+    pub(crate) fn find(&self, buffer: &SourceBuffer) -> Option<Ref<SourceBuffer>> {
         self.buffers
             .borrow()
             .iter()
