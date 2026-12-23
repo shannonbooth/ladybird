@@ -250,6 +250,7 @@ def check_bindings(html: str, directory: Optional[Path]) -> None:
     algorithms = {
         "create-an-inheritance-stack": "resolve.rs",
         "dfn-exposure-set": "emit/registry/exposures.rs",
+        "qualified-name": "resolve.rs",
         "collect-attribute-values": "bindings/json.rs",
         "collect-attribute-values-of-an-inheritance-stack": "bindings/json.rs",
         "default-tojson-steps": "bindings/json.rs",
