@@ -19,7 +19,7 @@ use webidl::inventory::inventory;
 use webidl::resolve::{Model, Module};
 use webidl::usage::DefinitionUsage;
 
-const USAGE: &str = "usage: webidl [--root DIR] <check|inventory|usage|types|coverage|shared>
+const USAGE: &str = "usage: webidl [--root DIR] <check|inventory|usage|types|coverage|shared|registry>
        webidl [--root DIR] generate --output-dir DIR INTERFACE...
        webidl [--root DIR] declaration NAME";
 
@@ -103,14 +103,15 @@ fn run() -> Result<(), String> {
         ("inventory", []) => print_json(inventory(&modules, &model)),
         ("usage", []) => print_json(DefinitionUsage::collect(&bindings.mapper)?.inventory()),
         ("types", []) => print_json(bindings.mapper.coverage()?),
+        ("registry", []) => print_json(webidl::emit::registry::registry(&model)?),
         ("shared", []) => {
             let mapper = &bindings.mapper;
             let usage = DefinitionUsage::collect(mapper)?;
-            print_json(json!({
-                "cpp_interface_names": declarations::cpp_interface_names(mapper, &usage)?.into_string(),
-                "wrap_for_cpp": declarations::wrap_for_cpp(mapper, &usage)?.into_string(),
-                "wrapper_in_realm": declarations::wrapper_in_realm(mapper)?.into_string(),
-            }))
+            let mut shared = webidl::emit::registry::registry(&model)?;
+            shared["cpp_interface_names"] = declarations::cpp_interface_names(mapper, &usage)?.into_string().into();
+            shared["wrap_for_cpp"] = declarations::wrap_for_cpp(mapper, &usage)?.into_string().into();
+            shared["wrapper_in_realm"] = declarations::wrapper_in_realm(mapper)?.into_string().into();
+            print_json(shared)
         }
         ("coverage", []) => {
             let mut rows = serde_json::Map::new();

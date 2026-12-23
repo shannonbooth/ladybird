@@ -97,7 +97,7 @@ def shared_sources() -> dict[str, str]:
     command = ["cargo", "run", "--quiet", "--locked", "-p", "webidl", "--", "shared"]
     result = subprocess.run(command, cwd=ROOT, check=True, stdout=subprocess.PIPE)
     sources = json.loads(result.stdout)
-    expected = {"cpp_interface_names", "wrap_for_cpp", "wrapper_in_realm"}
+    expected = {"cpp_interface_names", "wrap_for_cpp", "wrapper_in_realm", "serializable_dispatch"}
     if not isinstance(sources, dict) or sources.keys() != expected:
         raise ValueError("Shared Rust definitions differ from the requested set")
     for name, source in sources.items():
