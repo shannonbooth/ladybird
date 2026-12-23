@@ -81,11 +81,18 @@ pub(super) fn conversion(
         }
         "object" => "conversions::to_object".to_owned(),
         "Promise" => "conversions::to_promise".to_owned(),
+        "async_sequence" => {
+            let TypeKind::Parameterized { parameters, .. } = &ty.kind else {
+                return Err(format!("expected parameters for {name}"));
+            };
+            args.push(async_sequence_converter(mapper, &parameters[0], identifier)?);
+            "crate::bindings::async_sequence::AsyncSequence::from_js".to_owned()
+        }
         "sequence" | "FrozenArray" | "record" => {
             let TypeKind::Parameterized { parameters, .. } = &ty.kind else {
                 return Err(format!("expected parameters for {name}"));
             };
-            args.push(Expr::new(if mapper.holds_cells(ty) {
+            args.push(Expr::new(if parameters.iter().any(|ty| mapper.holds_cells(ty)) {
                 "libjs_rust::api::MarkedVec::new(vm)"
             } else {
                 "Vec::new()"
@@ -309,6 +316,29 @@ pub(super) fn converted_value(
     Ok(Expr::new(expression))
 }
 
+pub(super) fn async_sequence_converter(
+    mapper: &TypeMapper<'_, '_>,
+    element: &Type,
+    identifier: &str,
+) -> Result<Expr, String> {
+    let conversion = converted_value(
+        mapper,
+        element,
+        &ExtendedAttributes::default(),
+        identifier,
+        "value",
+        false,
+    )?;
+    let vm = if element.is_named("boolean") || element.is_named("any") {
+        "_vm"
+    } else {
+        "vm"
+    };
+    Ok(Expr::new(format!(
+        "|{vm}, value| {{ let value = value.raw(); {conversion} }}"
+    )))
+}
+
 pub(super) fn converter(
     mapper: &TypeMapper<'_, '_>,
     ty: &Type,
@@ -317,7 +347,10 @@ pub(super) fn converter(
     stored: bool,
     callback: bool,
 ) -> Result<Expr, String> {
-    if matches!(ty.kind, TypeKind::Parameterized { .. }) && mapper.holds_cells(ty) && !stored {
+    if matches!(&ty.kind, TypeKind::Parameterized { name, .. } if matches!(name.as_str(), "sequence" | "record"))
+        && mapper.holds_cells(ty)
+        && !stored
+    {
         return Err(format!("nested collection of cells in {identifier}"));
     }
     let expression = converted_value(mapper, ty, &ExtendedAttributes::default(), identifier, name, stored)?;
@@ -779,6 +812,31 @@ mod tests {
             .unwrap_err();
             assert!(error.contains("requires a non-nullable DOMString"), "{error}");
         }
+    }
+
+    #[test]
+    fn async_sequences_convert_elements_only_when_iterated() {
+        let output = emit(
+            "",
+            "async_sequence<long> values, sequence<async_sequence<DOMString>> nested, async_sequence<Promise<long>> promises",
+        )
+        .unwrap();
+        assert_eq!(output.matches("async_sequence::AsyncSequence::from_js").count(), 3);
+        assert!(output.contains("|vm, value| { let value = value.raw(); conversions::to_long(vm, value) }"));
+        assert!(output.contains("|vm, value| { let value = value.raw(); conversions::to_promise(vm, value) }"));
+        assert!(output.contains("libjs_rust::api::MarkedVec::new(vm)"));
+
+        let modules = [Module::parse(SourceFile {
+            path: "Example/Options.idl".to_owned(),
+            text: "dictionary Options { async_sequence<async_sequence<any>> streams; };".to_owned(),
+        })
+        .unwrap()];
+        let model = Model::resolve(&modules).unwrap();
+        let output = crate::emit::declarations::dictionary_from_js(&TypeMapper::new(&model), "Options")
+            .unwrap()
+            .into_string();
+        assert_eq!(output.matches("async_sequence::AsyncSequence::from_js").count(), 2);
+        assert!(output.contains("|_vm, value| { let value = value.raw();"));
     }
 
     #[test]
