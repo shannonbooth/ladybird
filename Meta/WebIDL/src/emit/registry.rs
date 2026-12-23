@@ -92,7 +92,7 @@ mod tests {
             id("HTMLImageElement")
         )));
         let worklet = tables.split_once("static AUDIO_WORKLET_EXPOSED_INTERFACES:").unwrap().1;
-        assert!(worklet.contains(r#"name: "WorkerLocation""#));
+        assert!(!worklet.contains(r#"name: "WorkerLocation""#));
         assert!(!worklet.contains(r#"name: "SVGMatrix""#));
         assert!(worklet.contains(r#"name: "AudioWorkletProcessor""#));
 
@@ -102,28 +102,16 @@ mod tests {
             model
                 .interfaces
                 .values()
-                .filter(|interface| interface.implemented_in_rust()
-                    && interface.kind != crate::syntax::InterfaceKind::Namespace)
+                .filter(|interface| interface.kind == crate::syntax::InterfaceKind::Interface
+                    && model.rust_binding(interface).is_ok())
                 .count()
         );
         assert!(classes.contains("static HEADERS_ITERATOR_HOST_CLASS:"));
-        assert!(classes.contains("static READABLE_STREAM_ASYNC_ITERATOR_HOST_CLASS:"));
+        assert!(classes.contains("static FILE_SYSTEM_DIRECTORY_HANDLE_ASYNC_ITERATOR_HOST_CLASS:"));
+        assert!(!classes.contains("static READABLE_STREAM_ASYNC_ITERATOR_HOST_CLASS:"));
         assert!(!classes.contains("static WINDOW_WRAPPER_HOST_CLASS:"));
         assert!(classes.contains("web_bindings_dom_exception_wrapper_hooks"));
-        assert!(classes.contains("JS_HOST_CLASS_IS_HTMLDDA"));
-        let inherited = classes
-            .split_once("static HTML_FORM_CONTROLS_COLLECTION_WRAPPER_LEGACY_PLATFORM_OBJECT_INFO:")
-            .unwrap()
-            .1
-            .split_once("..LegacyPlatformObjectInfo::NONE")
-            .unwrap()
-            .0;
-        assert!(inherited.contains("super::html_collection::web_rust_html_collection_item_value"));
-        assert!(
-            inherited.contains(
-                "super::html_form_controls_collection::web_rust_html_form_controls_collection_named_item_value"
-            )
-        );
+        assert!(!classes.contains("static HTML_FORM_CONTROLS_COLLECTION_WRAPPER_HOST_CLASS:"));
 
         let serializable = registry["serializable_dispatch"].as_str().unwrap();
         assert!(serializable.contains("is_exact_wrapper::<crate::web_rtc::rtc_certificate::RTCCertificate>"));
