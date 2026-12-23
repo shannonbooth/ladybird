@@ -191,7 +191,12 @@ def collapse_overload_calls(expected: list[str], comments: list[str]) -> list[st
     end = next((i for i, step in enumerate(expected) if step.startswith("9. ")), None)
     if start is None or end is None or start >= end or expected[start] not in comments:
         return comments
-    call = expected[start : end + 1]
+    return collapse_repetitions(expected[start : end + 1], comments)
+
+
+def collapse_repetitions(call: list[str], comments: list[str]) -> list[str]:
+    if not call or call[0] not in comments:
+        return comments
     first = comments.index(call[0])
     after = first
     while comments[after : after + len(call)] == call:
@@ -224,6 +229,10 @@ def check_comments(
                 comments = [step for step in comments if step in expected or step not in inlined]
             if specialized and anchor == "dfn-create-operation-function":
                 comments = collapse_overload_calls(expected, comments)
+            if specialized and anchor == "default-tojson-steps":
+                # The nested steps of step 5 occur once per exposed JSON attribute.
+                body = [normalize(step) for step in steps if step.startswith("    ")]
+                comments = collapse_repetitions(body, comments)
             remaining = iter(expected)
             if specialized and comments and all(comment in remaining for comment in comments):
                 continue
@@ -240,6 +249,10 @@ def check_bindings(html: str, directory: Optional[Path]) -> None:
     source = Path(__file__).resolve().parent / "src"
     algorithms = {
         "create-an-inheritance-stack": "resolve.rs",
+        "dfn-exposure-set": "emit/registry/exposures.rs",
+        "collect-attribute-values": "bindings/json.rs",
+        "collect-attribute-values-of-an-inheritance-stack": "bindings/json.rs",
+        "default-tojson-steps": "bindings/json.rs",
         "compute-the-effective-overload-set": "overloads.rs",
         "dfn-distinguishable": "overloads.rs",
         "dfn-overload-resolution-algorithm": "emit/overload.rs",
