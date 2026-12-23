@@ -437,6 +437,17 @@ mod tests {
     }
 
     #[test]
+    fn collection_methods_store_converted_values() {
+        let module = emit("maplike<DOMString, DOMString>;").unwrap();
+        assert!(module.contains("fn convert_value("));
+        assert!(module.contains("PrimitiveString::create(vm, converted)"));
+        for member in ["setlike<long>;", "maplike<DOMString, long>;", "setlike<DOMString?>;"] {
+            let error = emit(member).unwrap_err();
+            assert!(error.contains("collection values must be"), "{error}");
+        }
+    }
+
+    #[test]
     fn writable_maplike_methods_respect_explicit_operations() {
         let module = emit("maplike<DOMString, DOMString>; undefined set(DOMString key, DOMString value);").unwrap();
         assert!(module.contains("maplike::define_maplike_properties("));

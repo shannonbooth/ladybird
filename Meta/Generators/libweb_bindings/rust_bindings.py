@@ -1004,37 +1004,33 @@ def pair_iterator_types(
 def write_rust_collection_declaration(
     out: TextIO, context: GenerationContext, interface: Interface, members: RustMembers
 ) -> None:
-    """The value check of the operations that the bindings define for a setlike or maplike declaration."""
-    what = f"the value type of the declaration of {interface.name}"
+    """Convert values for generated setlike and maplike operations."""
     if members.setlike is not None:
-        conversion = rust_to_idl_value(members.setlike.value_type, {}, "value", "value", context, what)
-        # NB: The value of a string type is the JS string of the converted string, and that of an interface type is the
-        #     object itself.
-        if is_string_type(members.setlike.value_type.name):
-            converted_value = f"Ok(Value::from_string(libjs_rust::api::PrimitiveString::create(vm, {conversion}?)))"
-        else:
-            converted_value = f"{conversion}?;\n            Ok(value)"
-        out.write(
-            f"""
-    impl crate::bindings::setlike::SetlikeDeclaration for Implementation {{
+        declaration = "setlike::SetlikeDeclaration"
+        value_type = members.setlike.value_type
+    elif members.maplike is not None and "set" in members.maplike.writable_operations:
+        declaration = "maplike::MaplikeDeclaration"
+        value_type = members.maplike.value_type
+    else:
+        return
+
+    what = f"the value type of the declaration of {interface.name}"
+    conversion = rust_to_idl_value(value_type, {}, "value", "value", context, what)
+    if is_string_type(value_type.name):
+        converted_value = f"Ok(Value::from_string(libjs_rust::api::PrimitiveString::create(vm, {conversion}?)))"
+    elif value_type.name in context.interfaces:
+        converted_value = f"{conversion}?;\n            Ok(value)"
+    else:
+        raise RuntimeError(f"Unsupported {what}: {value_type.name}")
+    out.write(
+        f"""
+    impl crate::bindings::{declaration} for Implementation {{
         fn convert_value(vm: &Vm, value: Value) -> ThrowCompletionOr<Value> {{
             {converted_value}
         }}
     }}
 """
-        )
-    if members.maplike is not None and "set" in members.maplike.writable_operations:
-        conversion = rust_to_idl_value(members.maplike.value_type, {}, "value", "value", context, what)
-        out.write(
-            f"""
-    impl crate::bindings::maplike::MaplikeDeclaration for Implementation {{
-        fn check_value(vm: &Vm, value: Value) -> ThrowCompletionOr<()> {{
-            {conversion}?;
-            Ok(())
-        }}
-    }}
-"""
-        )
+    )
 
 
 def write_rust_collection_properties(out: TextIO, members: RustMembers, defined_property_names: list[str]) -> None:

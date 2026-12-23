@@ -54,8 +54,7 @@ pub(crate) trait WritableMaplike: Maplike {
 
 /// What the generated bindings of a maplike declaration with operations of the bindings define.
 pub(crate) trait MaplikeDeclaration: Maplike {
-    /// Throws unless the JS value converts to the value type of the declaration.
-    fn check_value(vm: &Vm, value: Value) -> ThrowCompletionOr<()>;
+    fn convert_value(vm: &Vm, value: Value) -> ThrowCompletionOr<Value>;
 }
 
 /// Defines the properties that every maplike declaration has, https://webidl.spec.whatwg.org/#es-maplike
@@ -221,20 +220,22 @@ pub(crate) fn map_set<T: MaplikeDeclaration + WritableMaplike>(vm: &Vm) -> Throw
     // 1. Let O be the this value, implementation-checked against A with identifier "set" and type "method".
     let (wrapper, implementation, cx) = this_implementation::<T>(vm, "set", SecurityCheckType::Method)?;
 
+    // 2. Let map be the map entries of the IDL value that represents a reference to O.
+    let map = &implementation;
+
     // 3. Let keyType be the key type specified in the maplike declaration, and valueType be the value type.
-    // 4. Let keyArg be the first argument passed to this function, or undefined if not supplied.
-    // 5. Let key be keyArg converted to an IDL value of type keyType.
+    // 4. Let key be keyArg converted to an IDL value of type keyType.
     let key = to_dom_string(vm, vm.argument(0))?;
 
-    // 7. Let valueArg be the second argument passed to this function, or undefined if not supplied.
-    // 8. Let value be valueArg converted to an IDL value of type valueType.
-    let value = vm.argument(1);
-    T::check_value(vm, value)?;
+    // 5. If key is -0, set key to +0.
+    // NB: DOMString conversion cannot produce a numeric -0 key.
+    // 6. Let value be valueArg converted to an IDL value of type valueType.
+    let value = T::convert_value(vm, vm.argument(1))?;
 
-    // 9. Set map[key] to value.
-    cx.with_brand(|cx| implementation.map_set(cx, key, value));
+    // 7. Set map[key] to value.
+    cx.with_brand(|cx| map.map_set(cx, key, value));
 
-    // 10. Return O.
+    // 8. Return O.
     Ok(Value::from_object(wrapper))
 }
 
