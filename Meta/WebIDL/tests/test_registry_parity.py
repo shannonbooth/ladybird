@@ -64,6 +64,19 @@ class RegistryParityTests(unittest.TestCase):
         )
         cls.registry = json.loads(output)
 
+    def test_worker_exposure_does_not_include_worklets(self) -> None:
+        for scope in (
+            self.interfaces.dedicated_worker_exposed,
+            self.interfaces.shared_worker_exposed,
+            self.interfaces.service_worker_exposed,
+        ):
+            self.assertIn("WorkerLocation", {interface.name for interface in scope})
+
+        worklet = {interface.name for interface in self.interfaces.audio_worklet_exposed}
+        self.assertNotIn("WorkerLocation", worklet)
+        self.assertNotIn("Blob", worklet)
+        self.assertTrue({"Event", "WorkletGlobalScope", "MessagePort", "AudioWorkletProcessor"} <= worklet)
+
     def test_attribute_tables_keep_external_indices_and_options(self) -> None:
         for name, write_table in (
             ("reflected_attributes", rust_reflection.write_rust_reflected_attributes),

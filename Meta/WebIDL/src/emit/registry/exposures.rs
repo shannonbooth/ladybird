@@ -129,9 +129,7 @@ pub(super) fn exposure_tables(model: &Model<'_>) -> Result<Source, String> {
 
         let mut ids = Vec::new();
         for global in &mut globals {
-            // AD-HOC: Ladybird also exposes [Exposed=Worker] interfaces in audio worklets.
-            let worker = global.interface == "AudioWorkletGlobalScope" && exposure.contains(&"Worker");
-            if !worker && !exposure.contains(&"*") && !global.names.iter().any(|name| exposure.contains(name)) {
+            if !exposure.contains(&"*") && !global.names.iter().any(|name| exposure.contains(name)) {
                 continue;
             }
             ids.push(global.id.to_string());
