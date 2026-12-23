@@ -167,6 +167,7 @@ pub fn attribute_getter(target: Target<'_>, getter: &Ident, implementation: Gett
             //     1. If attribute’s type is a promise type, then return ! Call(%Promise.reject%, %Promise%, «E»).
             steps().or_else(|throw| {
                 let realm = vm.current_realm().expect("a native function runs in a realm");
+                // AD-HOC: Reject a fresh promise capability directly instead of calling %Promise.reject%.
                 let rejected = crate::bindings::promise::create_rejected_promise(vm, realm, throw.value());
                 Ok(Value::from_object(rejected.promise()))
             })
@@ -331,6 +332,7 @@ pub fn create_operation_function(
             // 1. If op has a return type that is a promise type, then return ! Call(%Promise.reject%, %Promise%, «E»).
             steps().or_else(|throw| {
                 let realm = vm.current_realm().expect("a native function runs in a realm");
+                // AD-HOC: Reject a fresh promise capability directly instead of calling %Promise.reject%.
                 let rejected = crate::bindings::promise::create_rejected_promise(vm, realm, throw.value());
                 Ok(Value::from_object(rejected.promise()))
             })

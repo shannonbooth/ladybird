@@ -205,6 +205,7 @@ pub fn interface(interface: &Interface<'_>) -> Source {
                     check_type,
                 )?;
                 $check
+                // AD-HOC: Bindings use the receiver’s realm unless [NeedsCallerRealm] requests the current realm.
                 Ok(($get, CallContext::new(vm, realm)))
             }
 
