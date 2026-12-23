@@ -8,40 +8,77 @@ use super::{Expr, Ident, Literal, Path, Return, Source, native_call, rust};
 use crate::overloads::compute_the_effective_overload_set;
 use crate::syntax::Argument;
 
+pub enum Getter {
+    Method(Path, Return),
+    EventHandler,
+}
+
+pub enum Setter {
+    Method(Path, Source),
+    EventHandler(Option<Path>),
+}
+
 // https://webidl.spec.whatwg.org/#dfn-attribute-getter
-pub fn attribute_getter(name: &str, getter: &Ident, method: &Path, result: Return) -> Source {
+pub fn attribute_getter(name: &str, getter: &Ident, implementation: Getter) -> Source {
     let id = Literal(name);
-    let (call, conversion) = native_call(method, &[], result);
+    let event_handler = matches!(implementation, Getter::EventHandler);
+    let (context, call, conversion) = match implementation {
+        Getter::Method(method, result) => {
+            let (call, conversion) = native_call(&method, &[], result);
+            (Expr::new("cx"), call, conversion)
+        }
+        Getter::EventHandler => {
+            let event_type = Literal(name.strip_prefix("on").unwrap());
+            let call = rust! {r#"
+                let object: &Implementation = &implementation;
+                let result = crate::bindings::event_target::event_handler_attribute(vm, object, $event_type);
+            "#};
+            (Expr::new("_"), call, rust!("Ok(result)"))
+        }
+    };
 
     // 1. Let steps be the following series of steps:
+    let receiver = rust! {r#"
+        // 1. Try running the following steps:
+        //     1. Let idlObject be null.
+        //     2. If target is an interface, and attribute is a regular attribute:
+        //         1. Let jsValue be the this value, if it is not null or undefined, or realm’s global object
+        //            otherwise. (This will subsequently cause a TypeError in a few steps, if the global
+        //            object does not implement target and [LegacyLenientThis] is not specified.)
+        //         2. If jsValue is a platform object, then perform a security check, passing jsValue,
+        //            attribute’s identifier, and "getter".
+        //         3. If jsValue does not implement target, then:
+        // FIXME:             1. If attribute was specified with the [LegacyLenientThis] extended attribute,
+        //                       then return undefined.
+        //             2. Otherwise, throw a TypeError.
+        // FIXME:         4. If attribute’s type is an observable array type, then return jsValue’s backing
+        //                   observable array exotic object for attribute.
+        //         5. Set idlObject to the IDL interface type value that represents a reference to jsValue.
+        let (implementation, $context) = this_implementation(vm, $id, SecurityCheckType::Getter)?;
+    "#};
+    let body = rust! {r#"
+        // 3. Let R be the result of running the getter steps of attribute with idlObject as this.
+        $call
+
+        // 4. Return the result of converting R to a JavaScript value of the type attribute is declared
+        //    as.
+        $conversion
+    "#};
+    let body = if event_handler {
+        body
+    } else {
+        rust! {r#"
+            cx.with_brand(|cx| {
+                $body
+            })
+        "#}
+    };
     let steps = rust! {r#"
         // https://webidl.spec.whatwg.org/#dfn-attribute-getter
         pub(super) fn $getter(vm: &Vm) -> ThrowCompletionOr<Value> {
-            // 1. Try running the following steps:
-            //     1. Let idlObject be null.
-            //     2. If target is an interface, and attribute is a regular attribute:
-            //         1. Let jsValue be the this value, if it is not null or undefined, or realm’s global object
-            //            otherwise. (This will subsequently cause a TypeError in a few steps, if the global
-            //            object does not implement target and [LegacyLenientThis] is not specified.)
-            //         2. If jsValue is a platform object, then perform a security check, passing jsValue,
-            //            attribute’s identifier, and "getter".
-            //         3. If jsValue does not implement target, then:
-            // FIXME:             1. If attribute was specified with the [LegacyLenientThis] extended attribute,
-            //                       then return undefined.
-            //             2. Otherwise, throw a TypeError.
-            // FIXME:         4. If attribute’s type is an observable array type, then return jsValue’s backing
-            //                   observable array exotic object for attribute.
-            //         5. Set idlObject to the IDL interface type value that represents a reference to jsValue.
-            let (implementation, cx) = this_implementation(vm, $id, SecurityCheckType::Getter)?;
+            $receiver
 
-            cx.with_brand(|cx| {
-                // 3. Let R be the result of running the getter steps of attribute with idlObject as this.
-                $call
-
-                // 4. Return the result of converting R to a JavaScript value of the type attribute is declared
-                //    as.
-                $conversion
-            })
+            $body
             // And then, if an exception E was thrown:
             // FIXME:     1. If attribute’s type is a promise type, then return ! Call(%Promise.reject%,
             //               %Promise%, «E»).
@@ -129,8 +166,35 @@ pub fn create_operation_function(
 }
 
 // https://webidl.spec.whatwg.org/#dfn-attribute-setter
-pub fn attribute_setter(name: &str, setter: &Ident, method: &Path, conversion: &Source) -> Source {
+pub fn attribute_setter(name: &str, setter: &Ident, implementation: Setter) -> Source {
     let id = Literal(name);
+    let (context, conversion, call) = match implementation {
+        Setter::Method(method, conversion) => {
+            let call = rust! {r#"
+                cx.with_brand(|cx| $method(&implementation, cx, idl_value))
+                    .map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;
+            "#};
+            (Expr::new("cx"), conversion, call)
+        }
+        Setter::EventHandler(None) => {
+            let event_type = Literal(name.strip_prefix("on").unwrap());
+            let call = rust! {r#"
+                let object: &Implementation = &implementation;
+                crate::bindings::event_target::set_event_handler_attribute(vm, object, $event_type, v);
+            "#};
+            (Expr::new("_"), Source::default(), call)
+        }
+        Setter::EventHandler(Some(method)) => {
+            let call = rust! {r#"
+                cx.with_brand(|cx| {
+                    // SAFETY: v is the first argument of this native function.
+                    let value = unsafe { cx.argument_unchecked(v) };
+                    $method(&implementation, cx, value);
+                });
+            "#};
+            (Expr::new("cx"), Source::default(), call)
+        }
+    };
 
     // FIXME: 1. If target is a namespace:
     // FIXME:     1. Assert: attribute is read only.
@@ -170,7 +234,7 @@ pub fn attribute_setter(name: &str, setter: &Ident, method: &Path, conversion: &
             // FIXME:         4. Perform ? Set(Q, forwardId, V, false).
             // FIXME:         5. Return undefined.
             //     9. Set idlObject to the IDL interface type value that represents a reference to jsValue.
-            let (implementation, cx) = this_implementation(vm, $id, SecurityCheckType::Setter)?;
+            let (implementation, $context) = this_implementation(vm, $id, SecurityCheckType::Setter)?;
 
             // FIXME:     10. If attribute’s type is an observable array type with type argument T:
             // FIXME:         1. Let newValues be the result of converting V to an IDL value of type sequence<T>.
@@ -192,8 +256,7 @@ pub fn attribute_setter(name: &str, setter: &Ident, method: &Path, conversion: &
             $conversion
 
             // 7. Perform the setter steps of attribute, with idlObject as this and idlValue as the given value.
-            cx.with_brand(|cx| $method(&implementation, cx, idl_value))
-                .map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;
+            $call
 
             // 8. Return undefined
             Ok(Value::UNDEFINED)
