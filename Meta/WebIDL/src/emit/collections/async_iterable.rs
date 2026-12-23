@@ -140,6 +140,7 @@ pub fn define_the_asynchronous_iteration_methods(
     declaration: Option<&AsyncIterator>,
     has_iteration_methods: bool,
     defines_return: bool,
+    target: &Expr,
 ) -> Result<(Source, Source), String> {
     // 1. If definition does not have an asynchronously iterable declaration (of either sort), then return.
     let Some(declaration) = declaration else {
@@ -273,7 +274,7 @@ pub fn define_the_asynchronous_iteration_methods(
             async_iterable::define_async_iterator_properties(
                 vm,
                 realm,
-                prototype,
+                $target,
                 web_native!(async_values_function),
                 0,
             );
@@ -283,7 +284,7 @@ pub fn define_the_asynchronous_iteration_methods(
             async_iterable::define_pair_async_iterator_properties(
                 vm,
                 realm,
-                prototype,
+                $target,
                 web_native!(async_entries_function),
                 web_native!(async_keys_function),
                 web_native!(async_values_function),

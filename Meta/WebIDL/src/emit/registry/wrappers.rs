@@ -6,7 +6,7 @@
 
 use super::{IteratorPrototype, iterator_prototype};
 use crate::emit::collections::legacy::entry_point;
-use crate::emit::interface::collections::{PropertyKey, property_key};
+use crate::emit::interface::collections::{PropertyKey, has_property_getter, property_key};
 use crate::emit::{Arguments, Expr, Ident, Literal, Path, Source, rust};
 use crate::names::{module_name, wrapper_host_class};
 use crate::resolve::{Interface, Model};
@@ -58,22 +58,29 @@ fn wrapper_class(model: &Model<'_>, interface: &Interface<'_>) -> Source {
 
     let chain = model.inheritance_stack(interface);
     let owner = |key| {
-        chain.iter().copied().find(|ancestor| {
-            ancestor.members.iter().any(|usage| {
-                matches!(
-                    usage.member.kind,
-                    MemberKind::Operation {
-                        special: Some(SpecialOperation::Getter),
-                        ..
-                    }
-                ) && property_key(model, usage) == Some(key)
-            })
-        })
+        chain
+            .iter()
+            .copied()
+            .find(|ancestor| has_property_getter(model, ancestor, key))
     };
     let indexed = owner(PropertyKey::Indexed);
     let named = owner(PropertyKey::Named);
 
-    let (hooks, flags) = if named.is_some() {
+    let (hooks, flags) = if interface.extended_attributes.contains("Global") {
+        let flags = if named.is_some() || indexed.is_some() {
+            rust! {r#"
+                PLATFORM_OBJECT_HOST_CLASS_FLAGS
+                    | JS_HOST_CLASS_IS_GLOBAL_OBJECT
+                    | JS_HOST_CLASS_IMMUTABLE_PROTOTYPE
+                    | JS_HOST_CLASS_NOT_CACHEABLE_FOR_PROPERTY_ABSENCE,
+            "#}
+        } else {
+            rust!(
+                "PLATFORM_OBJECT_HOST_CLASS_FLAGS | JS_HOST_CLASS_IS_GLOBAL_OBJECT | JS_HOST_CLASS_IMMUTABLE_PROTOTYPE,"
+            )
+        };
+        ("web_bindings_global_platform_object_hooks", flags)
+    } else if named.is_some() {
         let hooks = if indexed.is_some() {
             "web_bindings_indexed_legacy_platform_object_hooks"
         } else {
@@ -169,6 +176,9 @@ fn legacy_platform_object_info(
     let interface = chain[0];
     let mut flags = Source::default();
     let mut hooks = Source::default();
+    if interface.extended_attributes.contains("Global") {
+        flags.append(&rust!("has_global_interface_extended_attribute: true,"));
+    }
 
     if let Some(indexed) = indexed {
         flags.append(&rust!("supports_indexed_properties: true,"));

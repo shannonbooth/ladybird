@@ -43,6 +43,18 @@ pub(crate) fn property_key(model: &Model<'_>, usage: &MemberUse<'_>) -> Option<P
     }
 }
 
+pub(crate) fn has_property_getter(model: &Model<'_>, interface: &resolve::Interface<'_>, key: PropertyKey) -> bool {
+    interface.members.iter().any(|usage| {
+        matches!(
+            usage.member.kind,
+            MemberKind::Operation {
+                special: Some(SpecialOperation::Getter),
+                ..
+            }
+        ) && property_key(model, usage) == Some(key)
+    })
+}
+
 #[derive(Default)]
 struct Declarations {
     properties: LegacyProperties,
@@ -53,9 +65,14 @@ struct Declarations {
 impl<'a> Bindings<'a> {
     pub(super) fn collections(&self, output: &mut Interface<'a>) -> Result<(), String> {
         let receiver = output.idl;
+        let target = if receiver.extended_attributes.contains("Global") {
+            Expr::new("instance")
+        } else {
+            Expr::new("prototype")
+        };
         let mut declarations = Declarations::default();
         for usage in &receiver.members {
-            self.collection_member(usage, output, &mut declarations)
+            self.collection_member(usage, output, &mut declarations, &target)
                 .map_err(|error| {
                     let source = usage.origin.source;
                     let span = usage.member.span;
@@ -111,13 +128,14 @@ impl<'a> Bindings<'a> {
             }
             output.append_native(&iterator_prototype(receiver.name));
         }
-        let methods = define_the_iteration_methods(indexed_property_getter, iterator);
+        let methods = define_the_iteration_methods(indexed_property_getter, iterator, &target);
         output.collections.iterable.append(&methods);
         let (natives, methods) = define_the_asynchronous_iteration_methods(
             receiver.name,
             async_iterator.as_ref(),
             !output.collections.iterable.is_empty(),
             receiver.extended_attributes.contains("DefinesAsyncIteratorReturn"),
+            &target,
         )?;
         if !natives.is_empty() {
             output.append_native(&natives);
@@ -132,6 +150,7 @@ impl<'a> Bindings<'a> {
         usage: &MemberUse<'a>,
         output: &mut Interface<'a>,
         declarations: &mut Declarations,
+        target: &Expr,
     ) -> Result<(), String> {
         let receiver = output.idl;
         let properties = &mut declarations.properties;
@@ -146,7 +165,7 @@ impl<'a> Bindings<'a> {
                 };
                 output.collections.has_receiver = true;
                 let unforgeable = attributes.contains("LegacyUnforgeable");
-                let (native, registration) = collections::stringifier(&Ident::new(method), unforgeable);
+                let (native, registration) = collections::stringifier(&Ident::new(method), unforgeable, target);
                 output.add_native(&Ident::new("to_string_function"), native)?;
                 let exposure = Exposure::new(&receiver.extended_attributes, attributes)?;
                 let registration = exposure.guard(receiver.name, "toString", registration);
@@ -184,6 +203,7 @@ impl<'a> Bindings<'a> {
                         writable("set"),
                         writable("delete"),
                         writable("clear"),
+                        target,
                     )?
                 } else {
                     collections::setlike(
@@ -192,6 +212,7 @@ impl<'a> Bindings<'a> {
                         writable("add"),
                         writable("delete"),
                         writable("clear"),
+                        target,
                     )?
                 };
                 if !native.is_empty() {

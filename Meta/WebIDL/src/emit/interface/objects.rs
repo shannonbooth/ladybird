@@ -6,6 +6,7 @@
 
 use indexmap::IndexSet;
 
+use super::collections::{PropertyKey, has_property_getter};
 use super::layout::{self, Layout};
 use super::properties::{Exposure, Site, define_the_attributes, define_the_operations};
 use crate::emit::overload::overload_resolution_algorithm;
@@ -228,7 +229,17 @@ pub(super) fn module(mapper: &TypeMapper<'_, '_>, interface: &Interface<'_>) -> 
         "#});
         methods.newline();
     }
-    let prototype = create_an_interface_prototype_object(interface, &parent, count);
+    let global = idl.extended_attributes.contains("Global");
+    let named_properties = global && has_property_getter(mapper.model, idl, PropertyKey::Named);
+    if named_properties {
+        methods.append(&create_a_named_properties_object(interface));
+        methods.newline();
+    }
+    if global {
+        methods.append(&internally_create_a_new_object_implementing_the_interface(interface));
+        methods.newline();
+    }
+    let prototype = create_an_interface_prototype_object(interface, &parent, count, named_properties);
     let object = create_an_interface_object(mapper, interface, &parent, count)?;
     Ok(rust! {r#"
         pub(crate) mod $module {
@@ -314,11 +325,133 @@ fn receiver(interface: &Interface<'_>) -> Source {
     "#}
 }
 
+// https://webidl.spec.whatwg.org/#create-a-named-properties-object
+fn create_a_named_properties_object(interface: &Interface<'_>) -> Source {
+    let class_string = Literal(&format!("{}Properties", interface.idl.name));
+    let proto = if let Some(parent) = &interface.inheritance.parent_id {
+        rust!("let proto = interface::interface_prototype_object(realm, $parent);")
+    } else {
+        rust!("let proto = realm.intrinsics().object_prototype(vm);")
+    };
+    rust! {r#"
+        // https://webidl.spec.whatwg.org/#create-a-named-properties-object
+        pub(crate) fn create_named_properties_object(vm: &Vm, realm: Gc<Realm>) -> Gc<Object> {
+            use crate::bindings::platform_object::NamedPropertiesObjectClass;
+            static CLASS: NamedPropertiesObjectClass = NamedPropertiesObjectClass::new($class_string);
+
+            // 1. Let proto be null.
+            // 2. If interface is declared to inherit from another interface, then set proto to the interface prototype
+            //    object in realm for the inherited interface.
+            // 3. Otherwise, set proto to realm.[[Intrinsics]].[[%Object.prototype%]].
+            $proto
+
+            // 4. Let obj be MakeBasicObject(« [[Prototype]], [[Extensible]] »).
+            // 5. Set obj.[[GetOwnProperty]] as specified in § 3.7.4.1 [[GetOwnProperty]].
+            // 6. Set obj.[[DefineOwnProperty]] as specified in § 3.7.4.2 [[DefineOwnProperty]].
+            // 7. Set obj.[[Delete]] as specified in § 3.7.4.3 [[Delete]].
+            // 8. Set obj.[[SetPrototypeOf]] as specified in § 3.7.4.4 [[SetPrototypeOf]].
+            // 9. Set obj.[[PreventExtensions]] as specified in § 3.7.4.5 [[PreventExtensions]].
+            // 10. Set obj.[[Prototype]] to proto.
+            // 11. Return obj.
+            CLASS.create(vm, realm, proto)
+        }
+    "#}
+}
+
+// https://webidl.spec.whatwg.org/#internally-create-a-new-object-implementing-the-interface
+fn internally_create_a_new_object_implementing_the_interface(interface: &Interface<'_>) -> Source {
+    let operations = define_the_operations(interface, Site::Global);
+    let attributes = define_the_attributes(interface, Site::Global);
+    let Collections {
+        stringifier,
+        iterable,
+        async_iterable,
+        ..
+    } = &interface.collections;
+    rust! {r#"
+        // https://webidl.spec.whatwg.org/#internally-create-a-new-object-implementing-the-interface
+        pub(crate) fn initialize_global_object(
+            vm: &Vm,
+            realm: Gc<Realm>,
+            instance: Gc<Object>,
+            exposed: &[crate::bindings::intrinsics::ExposedInterface],
+        ) {
+            // 1. Assert: interface is exposed in realm.
+            // 2. If newTarget is undefined, then:
+            //     1. Let prototype be the interface prototype object for interface in realm.
+            let prototype = interface::interface_prototype_object(realm, INTERFACE_NAME);
+
+            // 3. Otherwise:
+            //     1. Assert: IsCallable(newTarget) is true.
+            //     2. Let prototype be ? Get(newTarget, "prototype").
+            //     3. If prototype is not an Object, then:
+            //         1. Let targetRealm be ? GetFunctionRealm(newTarget).
+            //         2. Set prototype to the interface prototype object for interface in targetRealm.
+            // NB: Global interfaces have no constructor.
+
+            // 4. Let slots be « [[Prototype]], [[Extensible]], [[Realm]], [[PrimaryInterface]] ».
+            // 5. If interface is DOMException, append [[ErrorData]] to slots.
+            // 6. Let instance be MakeBasicObject(slots).
+            // 7. Set instance.[[Realm]] to realm.
+            // 8. Set instance.[[PrimaryInterface]] to interface.
+            // NB: The runtime passes the new global wrapper to this initializer.
+            // 9. Set instance.[[Prototype]] to prototype.
+            instance.set_prototype(vm, Some(prototype));
+
+            // 10. Let interfaces be the inclusive inherited interfaces of interface.
+            // 11. For every interface ancestor interface in interfaces:
+            //     1. Let unforgeables be the value of the [[Unforgeables]] slot of the interface object of ancestor
+            //        interface in realm.
+            //     2. Let keys be ! unforgeables.[[OwnPropertyKeys]]().
+            //     3. For each element key of keys:
+            //         1. Let descriptor be ! unforgeables.[[GetOwnProperty]](key).
+            //         2. Perform ! DefinePropertyOrThrow(instance, key, descriptor).
+            // NB: The runtime installs unforgeable members when creating the wrapper.
+
+            // 12. If interface is declared with the [Global] extended attribute, then:
+            //     1. Define the regular operations of interface on instance, given realm.
+            $operations
+            $stringifier
+            //     2. Define the regular attributes of interface on instance, given realm.
+            $attributes
+            //     3. Define the iteration methods of interface on instance given realm.
+            $iterable
+            //     4. Define the asynchronous iteration methods of interface on instance given realm.
+            $async_iterable
+            //     5. Define the global property references on instance, given realm.
+            crate::bindings::intrinsics::define_exposed_interfaces(vm, realm, instance, exposed);
+            //     6. Set instance.[[SetPrototypeOf]] as defined in § 3.8.1 [[SetPrototypeOf]].
+            // NB: The global wrapper’s host class makes its prototype immutable.
+
+            // 13. Otherwise, if interfaces contains an interface which supports indexed properties, named properties,
+            //     or both:
+            //     1. Set instance.[[GetOwnProperty]] as defined in § 3.9.1 [[GetOwnProperty]].
+            //     2. Set instance.[[Set]] as defined in § 3.9.2 [[Set]].
+            //     3. Set instance.[[DefineOwnProperty]] as defined in § 3.9.3 [[DefineOwnProperty]].
+            //     4. Set instance.[[Delete]] as defined in § 3.9.4 [[Delete]].
+            //     5. Set instance.[[PreventExtensions]] as defined in § 3.9.5 [[PreventExtensions]].
+            //     6. Set instance.[[OwnPropertyKeys]] as defined in § 3.9.6 [[OwnPropertyKeys]].
+            // 14. Return instance.
+            // NB: The realm retains the global object.
+        }
+    "#}
+}
+
 // https://webidl.spec.whatwg.org/#create-an-interface-prototype-object
-fn create_an_interface_prototype_object(interface: &Interface<'_>, parent: &Expr, constant_count: usize) -> Source {
+fn create_an_interface_prototype_object(
+    interface: &Interface<'_>,
+    parent: &Expr,
+    constant_count: usize,
+    named_properties: bool,
+) -> Source {
     let qualified_name = interface.idl.qualified_name();
     let class_string = Literal(&qualified_name);
-    let set_prototype = if interface.inheritance.error_prototype {
+    let set_prototype = if named_properties {
+        rust! {r#"
+            let proto = crate::bindings::intrinsics::named_properties_object(vm, realm, INTERFACE_NAME);
+            prototype.set_prototype(vm, Some(proto));
+        "#}
+    } else if interface.inheritance.error_prototype {
         rust!("prototype.set_prototype(vm, Some(realm.intrinsics().error_prototype(vm)));")
     } else {
         let arguments = Arguments::new([
@@ -342,14 +475,21 @@ fn create_an_interface_prototype_object(interface: &Interface<'_>, parent: &Expr
             interface::define_unscopables(vm, realm, prototype, &unscopable_names);
         "#};
     }
-    let attributes = define_the_attributes(interface, Site::Prototype);
-    let operations = define_the_operations(interface, Site::Prototype);
+    let (attributes, operations, collections) = if interface.idl.extended_attributes.contains("Global") {
+        (Source::default(), Source::default(), &Collections::default())
+    } else {
+        (
+            define_the_attributes(interface, Site::Prototype),
+            define_the_operations(interface, Site::Prototype),
+            &interface.collections,
+        )
+    };
     let Collections {
         stringifier,
         iterable,
         async_iterable,
         ..
-    } = &interface.collections;
+    } = collections;
     let constants = if constant_count > 0 {
         rust!("interface::define_constants(vm, prototype, &CONSTANTS);")
     } else {
@@ -360,8 +500,8 @@ fn create_an_interface_prototype_object(interface: &Interface<'_>, parent: &Expr
         // https://webidl.spec.whatwg.org/#create-an-interface-prototype-object
         pub(crate) fn initialize_prototype(vm: &Vm, realm: Gc<Realm>, prototype: Gc<Object>) {
             // 1. Let proto be null.
-            // FIXME: 2. If interface is declared with the [Global] extended attribute, and interface supports named
-            //           properties, then set proto to the result of creating a named properties object for interface and realm.
+            // 2. If interface is declared with the [Global] extended attribute, and interface supports named
+            //    properties, then set proto to the result of creating a named properties object for interface and realm.
             // 3. Otherwise, if interface is declared to inherit from another interface, then set proto to the interface
             //    prototype object in realm of that inherited interface.
             // 4. Otherwise, if interface is the DOMException interface, then set proto to

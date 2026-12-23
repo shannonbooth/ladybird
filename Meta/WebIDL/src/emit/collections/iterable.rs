@@ -47,14 +47,18 @@ pub enum IteratorKind {
 }
 
 // https://webidl.spec.whatwg.org/#define-the-iteration-methods
-pub fn define_the_iteration_methods(indexed_property_getter: bool, iterator: Option<IteratorKind>) -> Source {
+pub fn define_the_iteration_methods(
+    indexed_property_getter: bool,
+    iterator: Option<IteratorKind>,
+    target: &Expr,
+) -> Source {
     let mut methods = Source::default();
 
     // 1. If definition has an indexed property getter, then:
     if indexed_property_getter {
         //     1. Perform DefineMethodProperty(target, %Symbol.iterator%, %Array.prototype.values%, false).
         methods.append(&rust!(
-            "interface::define_indexed_properties_iterator(vm, realm, prototype);"
+            "interface::define_indexed_properties_iterator(vm, realm, $target);"
         ));
 
         //     2. If definition has a value iterator, then:
@@ -64,7 +68,7 @@ pub fn define_the_iteration_methods(indexed_property_getter: bool, iterator: Opt
             //         3. Perform ! CreateDataPropertyOrThrow(target, "values", %Array.prototype.values%).
             //         4. Perform ! CreateDataPropertyOrThrow(target, "forEach", %Array.prototype.forEach%).
             methods.append(&rust!(
-                "interface::define_value_iterator_properties(vm, realm, prototype);"
+                "interface::define_value_iterator_properties(vm, realm, $target);"
             ));
         }
     // 2. Otherwise, if definition has a pair iterator, then:
@@ -131,7 +135,7 @@ pub fn define_the_iteration_methods(indexed_property_getter: bool, iterator: Opt
             iterable::define_pair_iterator_properties(
                 vm,
                 realm,
-                prototype,
+                $target,
                 $entries,
                 $keys,
                 $values,
