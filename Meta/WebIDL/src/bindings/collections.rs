@@ -405,7 +405,7 @@ impl<'a> Bindings<'_, 'a> {
 
 fn append_native(output: &mut Interface<'_>, source: &Source) {
     if !output.natives.is_empty() {
-        output.natives.line(0);
+        output.natives.newline();
     }
     output.natives.append(source);
 }

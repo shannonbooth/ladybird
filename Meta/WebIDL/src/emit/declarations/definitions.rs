@@ -17,7 +17,7 @@ pub fn definitions(mapper: &TypeMapper<'_, '_>, usage: &DefinitionUsage) -> Resu
     let mut body = Source::default();
     let mut emit = |source: Source| {
         if !source.is_empty() {
-            body.line(0);
+            body.newline();
             body.append(&source);
         }
     };

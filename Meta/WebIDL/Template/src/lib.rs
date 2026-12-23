@@ -34,7 +34,6 @@ fn expand(literal: &LitStr) -> syn::Result<Tokens> {
         .min()
         .unwrap_or(0);
     let source = Ident::new("source", Span::mixed_site());
-    let line = Ident::new("line", Span::mixed_site());
     let mut output = Tokens::new();
     for text in lines {
         let body = text.trim_start_matches(' ');
@@ -54,7 +53,7 @@ fn expand(literal: &LitStr) -> syn::Result<Tokens> {
         let mut contents = Tokens::new();
         while let Some((before, after)) = rest.split_once('$') {
             if let Some(suffix) = after.strip_prefix('$') {
-                contents.extend(quote! { #line.text(#before); #line.text("$"); });
+                contents.extend(quote! { #source.text(#before); #source.text("$"); });
                 rest = suffix;
                 continue;
             }
@@ -65,19 +64,19 @@ fn expand(literal: &LitStr) -> syn::Result<Tokens> {
             let (name, suffix) = after.split_at(length);
             let variable = syn::parse_str::<Ident>(name)
                 .map_err(|_| syn::Error::new(literal.span(), "expected $name or $$ in Rust template"))?;
-            contents.extend(quote! { #line.text(#before); #line.insert(&#variable); });
+            contents.extend(quote! { #source.text(#before); #source.insert(&#variable); });
             rest = suffix;
         }
-        let start = if body.starts_with('.') && !body.starts_with("..") {
-            quote!(#source.continuation(#indent))
+        if body.is_empty() {
+            output.extend(quote! { #source.newline(); });
         } else {
-            quote!(#source.line(#indent))
-        };
-        output.extend(quote! {
-            let #line = #start;
-            #contents
-            #line.text(#rest);
-        });
+            output.extend(quote! {
+                #source.indent(#indent);
+                #contents
+                #source.text(#rest);
+                #source.newline();
+            });
+        }
     }
     Ok(quote! {{
         let mut #source = crate::emit::Source::default();

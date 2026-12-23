@@ -199,7 +199,7 @@ pub(super) fn exposure_tables(model: &Model<'_>) -> Result<Source, String> {
                 $entries
             ];
         "#});
-        tables.line(0);
+        tables.newline();
         let initializer = Ident::new(format!("initialize_{}_global_object", module_name(global.interface)));
         initialize.append(&rust!("$id => $initializer(vm, realm, global),"));
     }

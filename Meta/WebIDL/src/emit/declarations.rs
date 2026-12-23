@@ -326,7 +326,7 @@ pub(crate) fn native_modules(mapper: &TypeMapper<'_, '_>) -> Result<IndexMap<Str
         let module = modules.entry(file).or_default();
         module.paths.push(path);
         if !module.source.is_empty() {
-            module.source.line(0);
+            module.source.newline();
         }
         module.source.append(&source);
         if !check.is_empty() {

@@ -150,20 +150,14 @@ mod tests {
     }
 
     #[test]
-    fn argument_lists_wrap_at_the_final_indentation() {
-        let name = "a".repeat(57);
-        let other = "b".repeat(56);
-        let args = Arguments::new([Expr::new(&name), Expr::new(&other)]);
-        let call = rust!("f$args?;");
-        assert_eq!(call.as_str(), format!("f({name}, {other})?;\n"));
-        let block = rust! {r#"
-            fn example() {
-                $call
-            }
-        "#};
+    fn rustfmt_handles_long_argument_lists() {
+        let value = "x".repeat(120);
+        let mut arguments = Arguments::new([Expr::new(&value)]);
+        arguments.push_struct(Expr::new("&Options"), [(Ident::new("allow_shared"), Expr::new("true"))]);
+        let call = rust!("f$arguments?;");
         assert_eq!(
-            block.as_str(),
-            format!("fn example() {{\n    f(\n        {name},\n        {other},\n    )?;\n}}\n")
+            call.as_str(),
+            format!("f({value}, &Options {{ allow_shared: true }})?;\n")
         );
     }
 

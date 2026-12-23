@@ -60,7 +60,7 @@ pub(super) fn direct_getters(interface: &Interface<'_>) -> Source {
                 $checks
             };
         "#});
-        result.line(0);
+        result.newline();
     }
 
     let subclasses = if interface.inheritance.descendants.is_empty() {

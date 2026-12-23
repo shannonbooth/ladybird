@@ -136,7 +136,7 @@ pub fn legacy_platform_object_get_own_property(
             Expr::new("Some(value)")
         };
         if !hooks.is_empty() {
-            hooks.line(0);
+            hooks.newline();
         }
         hooks.append(&rust! {r#"
             use ak::{Utf16FlyString, Utf16String};
@@ -269,7 +269,7 @@ pub fn invoke_indexed_setter(module: &Ident, operation: &Setter) -> Source {
         let method = operation.method.clone().unwrap_or_else(|| Ident::new(name));
         let call = property_call(&method, &["index", "idl_value"], operation.ce_reactions);
         if !hooks.is_empty() {
-            hooks.line(0);
+            hooks.newline();
         }
         hooks.append(&rust! {r#"
             /// # Safety
@@ -329,7 +329,7 @@ pub fn invoke_named_setter(module: &Ident, operation: &Setter) -> Source {
         let method = operation.method.clone().unwrap_or_else(|| Ident::new(name));
         let call = property_call(&method, &["name", "idl_value"], operation.ce_reactions);
         if !hooks.is_empty() {
-            hooks.line(0);
+            hooks.newline();
         }
         hooks.append(&rust! {r#"
             /// # Safety
