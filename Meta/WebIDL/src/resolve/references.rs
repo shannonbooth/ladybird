@@ -6,12 +6,14 @@
 
 use super::{Model, Module};
 use crate::input::SourceFile;
+use crate::overloads::{distinguishable, includes_a_dictionary_type, includes_a_nullable_type};
 use crate::parser::legacy_factory_arguments;
 use crate::syntax::{Argument, DeclarationKind, InterfaceKind, MemberKind, Type, TypeKind};
 
 #[derive(Clone, Copy)]
 enum TypePosition {
     RegularAttribute,
+    OtherAttributeOrConstant,
     Typedef,
     Other,
 }
@@ -102,23 +104,19 @@ impl Model<'_> {
 
     // https://webidl.spec.whatwg.org/#idl-observable-array
     fn check_observable_array(&self, ty: &Type, position: TypePosition) -> Result<(), (usize, String)> {
-        let expanded = match &ty.kind {
-            TypeKind::Named(name) => self.typedefs.get(name.as_str()).unwrap_or(ty),
-            _ => ty,
-        };
-        let Some(element) = expanded.observable_array_element() else {
+        let Some(element) = ty.observable_array_element() else {
             return Ok(());
         };
-        if matches!(position, TypePosition::Other) {
+        if !matches!(position, TypePosition::RegularAttribute | TypePosition::Typedef) {
             return Err((
                 ty.span.start,
                 "ObservableArray requires a regular interface attribute".into(),
             ));
         }
-        if ty.nullable || expanded.nullable {
+        if ty.nullable {
             return Err((ty.span.start, "ObservableArray must not be nullable".into()));
         }
-        match self.resolve_type(element).kind {
+        match &element.kind {
             TypeKind::Named(name) if self.dictionaries.contains_key(name.as_str()) => Err((
                 ty.span.start,
                 format!("ObservableArray cannot contain dictionary {name}"),
@@ -132,8 +130,48 @@ impl Model<'_> {
         }
     }
 
+    // https://webidl.spec.whatwg.org/#idl-nullable-type
+    fn check_nullable_type(&self, ty: &Type, resolved: &Type) -> Result<(), (usize, String)> {
+        if resolved.is_named("any")
+            || matches!(&resolved.kind, TypeKind::Parameterized { name, .. } if name == "Promise")
+            || matches!(&ty.kind, TypeKind::Named(name) if self.typedefs.get(name.as_str()).is_some_and(|alias| alias.nullable))
+        {
+            return Err((ty.span.start, "invalid nullable type".into()));
+        }
+        if let TypeKind::Union(members) = &resolved.kind
+            && (members.iter().any(includes_a_nullable_type) || includes_a_dictionary_type(self, resolved))
+        {
+            return Err((ty.span.start, "nullable union cannot include another nullable type or a dictionary".into()));
+        }
+        Ok(())
+    }
+
+    // https://webidl.spec.whatwg.org/#idl-union
+    fn check_union_members(&self, members: &[Type]) -> Result<(), (usize, String)> {
+        for (index, member) in members.iter().enumerate() {
+            if includes_a_nullable_type(member) && includes_a_dictionary_type(self, member) {
+                return Err((member.span.start, "union cannot include a nullable dictionary".into()));
+            }
+            for other in &members[..index] {
+                if !distinguishable(self, member, other) {
+                    return Err((member.span.start, "union members must be distinguishable".into()));
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn check_type(&self, ty: &Type, position: TypePosition) -> Result<(), (usize, String)> {
-        self.check_observable_array(ty, position)?;
+        let resolved = self.resolve_type(ty);
+        self.check_observable_array(&resolved, position)?;
+        if ty.nullable {
+            self.check_nullable_type(ty, &resolved)?;
+        }
+        if matches!(position, TypePosition::RegularAttribute | TypePosition::OtherAttributeOrConstant)
+            && matches!(&resolved.kind, TypeKind::Parameterized { name, .. } if name == "async_sequence")
+        {
+            return Err((ty.span.start, "async_sequence cannot be an attribute or constant type".into()));
+        }
         let parameters = match &ty.kind {
             TypeKind::Named(name) => {
                 if is_builtin(name) {
@@ -157,6 +195,9 @@ impl Model<'_> {
         };
         for parameter in parameters {
             self.check_type(parameter, TypePosition::Other)?;
+        }
+        if let TypeKind::Union(members) = &resolved.kind {
+            self.check_union_members(members)?;
         }
         Ok(())
     }
@@ -222,6 +263,7 @@ impl Model<'_> {
                                         ..
                                     },
                                 ) => TypePosition::RegularAttribute,
+                                (_, MemberKind::Attribute { .. } | MemberKind::Constant { .. }) => TypePosition::OtherAttributeOrConstant,
                                 _ => TypePosition::Other,
                             };
                             member.kind.check_types(|ty| check(ty, position))?;

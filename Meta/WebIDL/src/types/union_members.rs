@@ -195,7 +195,6 @@ mod tests {
                 enum Auto { "auto" };
                 typedef (Auto or double) Size;
                 typedef (Auto or unrestricted double) Number;
-                typedef (double or float) Ambiguous;
             "#
             .to_owned(),
         })
@@ -210,6 +209,5 @@ mod tests {
         };
         assert!(classify("Size").unwrap().requires_identifier());
         assert!(!classify("Number").unwrap().requires_identifier());
-        assert!(classify("Ambiguous").unwrap_err().contains("float"));
     }
 }
