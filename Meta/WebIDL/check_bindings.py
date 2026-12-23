@@ -93,22 +93,51 @@ def conversion_overrides(usage: DefinitionUsage) -> dict[str, str]:
     return sources
 
 
+SHARED_SECTIONS = {
+    "cpp_interface_names",
+    "wrap_for_cpp",
+    "wrapper_in_realm",
+    "serializable_dispatch",
+    "reflected_attributes",
+    "event_handler_attributes",
+    "wrapper_classes",
+    "interface_objects",
+    "definitions",
+}
+
+
+def full_sources(directory: Path, context: GenerationContext) -> dict[str, str]:
+    manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
+    expected = [
+        module.interface.name
+        for module in context.modules
+        if module.interface is not None and rust_types.is_implemented_in_rust(module.interface)
+    ]
+    if manifest.get("modules") != expected:
+        raise ValueError("Full generation must include every Rust interface and namespace in IDL order")
+    index = json.loads((directory / "modules" / "manifest.json").read_text(encoding="utf-8"))
+    if list(index) != expected:
+        raise ValueError("The module index differs from the full output manifest")
+    paths = {name: f"shared/{name}.rs" for name in sorted(SHARED_SECTIONS)}
+    if manifest.get("shared") != paths:
+        raise ValueError("Incomplete or unexpected shared output paths")
+    actual = {file.name for file in (directory / "shared").iterdir()}
+    if actual != {Path(path).name for path in paths.values()}:
+        raise ValueError("Shared directory contents differ from the manifest")
+    return validate_shared_sources(
+        {name: (directory / path).read_text(encoding="utf-8") for name, path in paths.items()}
+    )
+
+
 def shared_sources() -> dict[str, str]:
     command = ["cargo", "run", "--quiet", "--locked", "-p", "webidl", "--", "shared"]
     result = subprocess.run(command, cwd=ROOT, check=True, stdout=subprocess.PIPE)
     sources = json.loads(result.stdout)
-    expected = {
-        "cpp_interface_names",
-        "wrap_for_cpp",
-        "wrapper_in_realm",
-        "serializable_dispatch",
-        "reflected_attributes",
-        "event_handler_attributes",
-        "wrapper_classes",
-        "interface_objects",
-        "definitions",
-    }
-    if not isinstance(sources, dict) or sources.keys() != expected:
+    return validate_shared_sources(sources)
+
+
+def validate_shared_sources(sources: dict[str, str]) -> dict[str, str]:
+    if not isinstance(sources, dict) or sources.keys() != SHARED_SECTIONS:
         raise ValueError("Shared Rust definitions differ from the requested set")
     for name, source in sources.items():
         if not isinstance(source, str) or not source.strip():
@@ -122,11 +151,19 @@ def check_bindings(
     spec: Optional[Path] = None,
     shared: bool = False,
     check_native_types: bool = False,
+    full: bool = False,
 ) -> int:
+    context = load_context(ROOT)
+    if full:
+        if directory is None:
+            raise ValueError("Missing full generation directory")
+        registry = full_sources(directory, context)
+        directory = directory / "modules"
+    else:
+        registry = shared_sources() if shared else {}
     if spec is not None:
         audit_steps.check_bindings(spec.read_text(encoding="utf-8"), directory)
         print("Web IDL step comments match the rendered specification.", flush=True)
-    context = load_context(ROOT)
     overrides = module_overrides(context, directory) if directory is not None else {}
     interface_sets = collect_interface_sets(context.modules)
     if directory is not None:
@@ -135,7 +172,6 @@ def check_bindings(
             check_manifest(manifest, context, interface_sets, overrides)
     usage = DefinitionUsage(context)
     definitions = conversion_overrides(usage) if conversions else {}
-    registry = shared_sources() if shared else {}
     rust_bindings.check_rust_bindings(context, usage, interface_sets.intrinsics, overrides, definitions, registry)
 
     build = ROOT / "Build"
@@ -189,6 +225,17 @@ def check_available_modules(
         return check_bindings(directory, conversions, spec, shared, check_native_types)
 
 
+def check_full_build(directory: Optional[Path], spec: Optional[Path], check_native_types: bool) -> int:
+    if directory is not None:
+        return check_bindings(directory, spec=spec, check_native_types=check_native_types, full=True)
+    build = ROOT / "Build"
+    build.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="webidl-full-", dir=build) as temp:
+        command = ["cargo", "run", "--quiet", "--locked", "-p", "webidl", "--"]
+        subprocess.run([*command, "generate", "--output-dir", temp, "--all"], cwd=ROOT, check=True)
+        return check_bindings(Path(temp), spec=spec, check_native_types=check_native_types, full=True)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path, nargs="?", help="Directory containing generated interface modules")
@@ -196,12 +243,15 @@ def main() -> int:
     parser.add_argument(
         "--available", action="store_true", help="Compile every module marked emittable by webidl coverage"
     )
+    parser.add_argument("--full", action="store_true", help="Require every Rust module and shared definition together")
     parser.add_argument("--shared", action="store_true", help="Compile Rust-generated shared definitions")
     parser.add_argument(
         "--check-native-types", action="store_true", help="Check IDL declarations against the handwritten Rust types"
     )
     parser.add_argument("--spec", type=Path, help="Audit step comments using this rendered Web IDL HTML file")
     arguments = parser.parse_args()
+    if arguments.full and (arguments.available or arguments.conversions or arguments.shared):
+        parser.error("--full already requires all modules and shared definitions")
     if arguments.shared and arguments.conversions:
         parser.error("--shared already includes dictionary and enumeration conversions")
     if arguments.available and arguments.directory:
@@ -209,13 +259,16 @@ def main() -> int:
 
     if not (
         arguments.directory
+        or arguments.full
         or arguments.conversions
         or arguments.available
         or arguments.shared
         or arguments.check_native_types
     ):
-        parser.error("Provide a module directory, --available, --conversions or --shared")
+        parser.error("Provide a module directory, --full, --available, --conversions, --shared or --check-native-types")
     try:
+        if arguments.full:
+            return check_full_build(arguments.directory, arguments.spec, arguments.check_native_types)
         if arguments.available:
             return check_available_modules(
                 arguments.conversions, arguments.spec, arguments.shared, arguments.check_native_types
