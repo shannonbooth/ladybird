@@ -6,7 +6,15 @@
 
 use super::{Model, Module};
 use crate::input::SourceFile;
+use crate::parser::legacy_factory_arguments;
 use crate::syntax::{Argument, DeclarationKind, InterfaceKind, MemberKind, Type, TypeKind};
+
+#[derive(Clone, Copy)]
+enum TypePosition {
+    RegularAttribute,
+    Typedef,
+    Other,
+}
 
 pub(super) fn is_builtin(name: &str) -> bool {
     crate::syntax::TYPED_ARRAY_TYPES.contains(&name)
@@ -92,7 +100,40 @@ impl Model<'_> {
         Ok(())
     }
 
-    fn check_type(&self, ty: &Type) -> Result<(), (usize, String)> {
+    // https://webidl.spec.whatwg.org/#idl-observable-array
+    fn check_observable_array(&self, ty: &Type, position: TypePosition) -> Result<(), (usize, String)> {
+        let expanded = match &ty.kind {
+            TypeKind::Named(name) => self.typedefs.get(name.as_str()).unwrap_or(ty),
+            _ => ty,
+        };
+        let Some(element) = expanded.observable_array_element() else {
+            return Ok(());
+        };
+        if matches!(position, TypePosition::Other) {
+            return Err((
+                ty.span.start,
+                "ObservableArray requires a regular interface attribute".into(),
+            ));
+        }
+        if ty.nullable || expanded.nullable {
+            return Err((ty.span.start, "ObservableArray must not be nullable".into()));
+        }
+        match self.resolve_type(element).kind {
+            TypeKind::Named(name) if self.dictionaries.contains_key(name.as_str()) => Err((
+                ty.span.start,
+                format!("ObservableArray cannot contain dictionary {name}"),
+            )),
+            TypeKind::Parameterized { name, .. }
+                if matches!(name.as_str(), "sequence" | "record" | "ObservableArray") =>
+            {
+                Err((ty.span.start, format!("ObservableArray cannot contain {name}")))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn check_type(&self, ty: &Type, position: TypePosition) -> Result<(), (usize, String)> {
+        self.check_observable_array(ty, position)?;
         let parameters = match &ty.kind {
             TypeKind::Named(name) => {
                 if is_builtin(name) {
@@ -115,25 +156,43 @@ impl Model<'_> {
             TypeKind::Union(parameters) | TypeKind::Parameterized { parameters, .. } => parameters,
         };
         for parameter in parameters {
-            self.check_type(parameter)?;
+            self.check_type(parameter, TypePosition::Other)?;
         }
         Ok(())
     }
 
     pub(super) fn check_references(&self, modules: &[Module]) -> Result<(), String> {
         for module in modules {
-            let check = |ty: &Type| {
-                self.check_type(ty)
+            let check = |ty: &Type, position| {
+                self.check_type(ty, position)
                     .map_err(|(offset, message)| format!("{}: {message}", module.source.location(offset)))
             };
-            let check_arguments =
-                |arguments: &[Argument]| arguments.iter().try_for_each(|argument| check(&argument.ty));
+            let check_arguments = |arguments: &[Argument]| {
+                arguments
+                    .iter()
+                    .try_for_each(|argument| check(&argument.ty, TypePosition::Other))
+            };
             for declaration in &module.declarations {
                 if declaration.partial && declaration.extended_attributes.get("Exposed") == Some("Nobody") {
                     continue;
                 }
                 match &declaration.kind {
-                    DeclarationKind::Interface { members, .. } => {
+                    DeclarationKind::Interface { kind, members, .. } => {
+                        for attribute in &declaration.extended_attributes.0 {
+                            if attribute.name != "LegacyFactoryFunction" {
+                                continue;
+                            }
+                            let start = attribute.span.end - attribute.value.len();
+                            let arguments = legacy_factory_arguments(&attribute.value).map_err(|error| {
+                                format!("{}: {}", module.source.location(start + error.offset), error.message)
+                            })?;
+                            for argument in arguments {
+                                self.check_type(&argument.ty, TypePosition::Other)
+                                    .map_err(|(offset, message)| {
+                                        format!("{}: {message}", module.source.location(start + offset))
+                                    })?;
+                            }
+                        }
                         for member in members {
                             // Placeholders can refer to interfaces that have no declaration yet.
                             if member.extended_attributes.contains("FIXME") {
@@ -154,7 +213,18 @@ impl Model<'_> {
                                 check_arguments(arguments)?;
                                 continue;
                             }
-                            member.kind.check_types(check)?;
+                            let position = match (kind, &member.kind) {
+                                (
+                                    InterfaceKind::Interface | InterfaceKind::Mixin,
+                                    MemberKind::Attribute {
+                                        is_static: false,
+                                        stringifier: false,
+                                        ..
+                                    },
+                                ) => TypePosition::RegularAttribute,
+                                _ => TypePosition::Other,
+                            };
+                            member.kind.check_types(|ty| check(ty, position))?;
                             match &member.kind {
                                 MemberKind::Operation { arguments, .. }
                                 | MemberKind::Constructor { arguments }
@@ -167,14 +237,14 @@ impl Model<'_> {
                     }
                     DeclarationKind::Dictionary { members, .. } => {
                         for member in members {
-                            check(&member.ty)?;
+                            check(&member.ty, TypePosition::Other)?;
                         }
                     }
                     DeclarationKind::Callback { return_type, arguments } => {
-                        check(return_type)?;
+                        check(return_type, TypePosition::Other)?;
                         check_arguments(arguments)?;
                     }
-                    DeclarationKind::Typedef(ty) => check(ty)?,
+                    DeclarationKind::Typedef(ty) => check(ty, TypePosition::Typedef)?,
                     DeclarationKind::Enumeration(_) | DeclarationKind::Includes { .. } => {}
                 }
             }

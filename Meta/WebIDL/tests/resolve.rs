@@ -218,6 +218,79 @@ fn operation_arguments_cannot_hide_a_nullable_dictionary_behind_a_typedef() {
 }
 
 #[test]
+fn observable_arrays_are_regular_interface_attributes() {
+    let modules = [module(
+        "array.idl",
+        "typedef ObservableArray<DOMString?> Names;
+         interface Group { readonly attribute Names names; };
+         partial interface Group { attribute ObservableArray<long> values; };
+         interface mixin Labels { attribute Names labels; };
+         Group includes Labels;",
+    )];
+    Model::resolve(&modules).unwrap();
+
+    for source in [
+        "interface Group { static attribute Names names; };",
+        "namespace Group { readonly attribute Names names; };",
+        "interface Group { Names names(); };",
+        "interface Group { undefined append(Names names); };",
+        "interface Group { constructor(ObservableArray<DOMString> names); };",
+        "[LegacyFactoryFunction=Make(Names names)] interface Group {};",
+        "interface Group { attribute (Names or long) names; };",
+        "interface Group { attribute FrozenArray<Names> names; };",
+        "interface Group { iterable<Names>; };",
+        "dictionary Group { Names names; };",
+        "callback Group = undefined(Names names);",
+        "typedef Promise<Names> Group;",
+    ] {
+        let modules = [
+            module("types.idl", "typedef ObservableArray<DOMString> Names;"),
+            module("group.idl", source),
+        ];
+        let error = Model::resolve(&modules).unwrap_err();
+        assert!(error.starts_with("group.idl:1:"), "{error}");
+        assert!(
+            error.contains("ObservableArray requires a regular interface attribute"),
+            "{source}: {error}"
+        );
+    }
+}
+
+#[test]
+fn observable_arrays_check_the_resolved_element_and_outer_nullability() {
+    for element in [
+        "Options",
+        "Alias",
+        "sequence<long>",
+        "Values",
+        "record<DOMString, boolean>",
+        "ObservableArray<long>",
+        "Numbers",
+    ] {
+        let modules = [module(
+            "array.idl",
+            &format!(
+                "dictionary Options {{}};
+                 typedef Options Alias;
+                 typedef sequence<long> Values;
+                 typedef ObservableArray<double> Numbers;
+                 interface Group {{ attribute ObservableArray<{element}> entries; }};"
+            ),
+        )];
+        let error = Model::resolve(&modules).unwrap_err();
+        assert!(error.contains("ObservableArray cannot contain"), "{element}: {error}");
+    }
+    for ty in ["ObservableArray<long>?", "Numbers?"] {
+        let modules = [module(
+            "array.idl",
+            &format!("typedef ObservableArray<long> Numbers; interface Group {{ attribute {ty} values; }};"),
+        )];
+        let error = Model::resolve(&modules).unwrap_err();
+        assert!(error.contains("ObservableArray must not be nullable"), "{error}");
+    }
+}
+
+#[test]
 fn unknown_types_are_diagnosed_at_their_use_site() {
     for (source, message) in [
         ("typedef sequence<Missing> Items;", "18: unknown type Missing"),
