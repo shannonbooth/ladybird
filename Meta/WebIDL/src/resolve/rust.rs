@@ -12,8 +12,13 @@ use super::{Interface, Model};
 use crate::overloads::{compute_the_effective_overload_set, validate_overloads};
 use crate::syntax::{Argument, DeclarationKind, InterfaceKind, MemberKind, Type, TypeKind};
 
+#[derive(Debug, Default)]
+pub struct RustBinding {
+    pub distinguishing_unions: Vec<Type>,
+}
+
 impl Model<'_> {
-    pub fn rust_binding(&self, interface: &Interface<'_>) -> Result<(), String> {
+    pub fn rust_binding(&self, interface: &Interface<'_>) -> Result<RustBinding, String> {
         self.rust_family(interface)?;
         let mut visited = HashSet::new();
         let mut groups = IndexMap::new();
@@ -49,22 +54,26 @@ impl Model<'_> {
                 groups.entry(key).or_insert_with(Vec::new).push(arguments);
             }
         }
+        let mut binding = RustBinding::default();
         for (key, group) in groups {
             if group.len() <= 1 {
                 continue;
             }
             let s = compute_the_effective_overload_set(&group, 0);
             for size in 0..=s.iter().map(|entry| entry.types.len()).max().unwrap() {
-                validate_overloads(self, &s, size).map_err(|error| {
+                let types = validate_overloads(self, &s, size).map_err(|error| {
                     let name = key.name.unwrap_or(interface.name);
                     format!(
                         "{}: {name} with {size} arguments: {error}",
                         interface.definition.location()
                     )
                 })?;
+                binding
+                    .distinguishing_unions
+                    .extend(types.into_iter().filter(|ty| matches!(ty.kind, TypeKind::Union(_))));
             }
         }
-        Ok(())
+        Ok(binding)
     }
 
     fn rust_family(&self, interface: &Interface<'_>) -> Result<(), String> {

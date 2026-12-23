@@ -45,6 +45,7 @@ impl ConversionDirections {
 
 #[derive(Debug)]
 pub struct UnionUse {
+    pub distinguishes_overloads: bool,
     pub ty: Type,
     pub directions: ConversionDirections,
 }
@@ -73,14 +74,20 @@ impl DefinitionUsage {
             }
         }
         for interface in mapper.model.interfaces.values() {
-            if mapper.model.rust_binding(interface).is_err() {
+            let Ok(binding) = mapper.model.rust_binding(interface) else {
                 continue;
-            }
+            };
             usage.rust_bindings(mapper, interface).map_err(|error| {
                 let origin = interface.definition;
                 let location = origin.source.location(origin.declaration.span.start);
                 format!("{location}: {}: {error}", interface.name)
             })?;
+            for mut ty in binding.distinguishing_unions {
+                ty.nullable = false;
+                if let Some(union) = usage.unions.get_mut(&spelling(&ty)) {
+                    union.distinguishes_overloads = true;
+                }
+            }
         }
         Ok(usage)
     }
@@ -163,6 +170,7 @@ impl DefinitionUsage {
                         self.unions
                             .entry(spelling(&union))
                             .or_insert_with(|| UnionUse {
+                                distinguishes_overloads: false,
                                 ty: union,
                                 directions: ConversionDirections::default(),
                             })

@@ -47,6 +47,34 @@ fn directions_merge_across_inheritance_and_recursive_fields() {
 }
 
 #[test]
+fn only_distinguishing_arguments_share_iterator_lookups() {
+    let modules = [Module::parse(SourceFile {
+        path: "API/Example.idl".to_owned(),
+        text: r#"
+            typedef (sequence<long> or DOMString) Direct;
+            typedef (async_sequence<long> or DOMString) Input;
+            [ImplementedIn=Rust] interface Example {
+                [ImplementedAs=read_first] undefined read(Direct input, boolean flag);
+                [ImplementedAs=read_second] undefined read(Direct input, long count);
+                [ImplementedAs=write_input] undefined write(Input? input);
+                [ImplementedAs=write_flag] undefined write(boolean flag);
+            };
+        "#
+        .to_owned(),
+    })
+    .unwrap()];
+    let model = Model::resolve(&modules).unwrap();
+    let mapper = TypeMapper::new(&model);
+    let usage = DefinitionUsage::collect(&mapper).unwrap();
+    let source = crate::emit::declarations::definitions(&mapper, &usage)
+        .unwrap()
+        .into_string();
+    assert_eq!(source.matches("fn from_js_with_method(").count(), 1);
+    assert!(source.contains("let method = conversions::iterator_method(vm, v)?;"));
+    assert!(source.contains("None => crate::bindings::async_sequence::Method::lookup(vm, v)?"));
+}
+
+#[test]
 fn readonly_observable_arrays_can_still_replace_elements() {
     let usage = collect(&[(
         "API/Example.idl",

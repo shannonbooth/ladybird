@@ -41,7 +41,10 @@ pub fn definitions(mapper: &TypeMapper<'_, '_>, usage: &DefinitionUsage) -> Resu
     }
     for (name, union) in &usage.unions {
         if union.directions.from_js {
-            emit(union_from_js(mapper, &union.ty).map_err(|error| format!("{name}: {error}"))?);
+            emit(
+                union_from_js(mapper, &union.ty, union.distinguishes_overloads)
+                    .map_err(|error| format!("{name}: {error}"))?,
+            );
         }
         if union.directions.to_js {
             emit(union_to_js(mapper, &union.ty).map_err(|error| format!("{name}: {error}"))?);
