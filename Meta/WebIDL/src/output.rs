@@ -6,6 +6,7 @@
 
 use std::fs;
 use std::path::Path;
+use std::process::Command;
 
 use indexmap::IndexMap;
 use serde_json::{Value, json};
@@ -118,6 +119,41 @@ impl Output {
                 "unexpected file {} in output directory",
                 entry.path().display()
             ));
+        }
+        Ok(())
+    }
+
+    pub fn format(&mut self, root: &Path) -> Result<(), String> {
+        let scratch = tempfile::tempdir().map_err(|error| error.to_string())?;
+        self.write(scratch.path())?;
+        let config = root
+            .join("rustfmt.toml")
+            .canonicalize()
+            .map_err(|error| error.to_string())?;
+        let sources = self
+            .files
+            .keys()
+            .filter(|path| path.ends_with(".rs"))
+            .collect::<Vec<_>>();
+        // NB: Bound the command line length when invoking rustfmt on Windows.
+        for paths in sources.chunks(128) {
+            let status = Command::new("rustfmt")
+                .current_dir(scratch.path())
+                .arg("--config-path")
+                .arg(&config)
+                .args(["--config", "skip_children=true"])
+                .args(paths)
+                .status()
+                .map_err(|error| format!("could not run rustfmt: {error}"))?;
+            if !status.success() {
+                return Err(format!("rustfmt failed: {status}"));
+            }
+        }
+        for (file, contents) in &mut self.files {
+            if file.ends_with(".rs") {
+                *contents =
+                    fs::read_to_string(scratch.path().join(file)).map_err(|error| format!("{file}: {error}"))?;
+            }
         }
         Ok(())
     }

@@ -19,7 +19,7 @@ use webidl::usage::DefinitionUsage;
 
 const USAGE: &str =
     "usage: webidl [--root DIR] <check|inventory|usage|types|coverage|shared|registry|assert-native-types>
-       webidl [--root DIR] generate --output-dir DIR (--all | INTERFACE...)
+       webidl [--root DIR] generate [--format] --output-dir DIR (--all | INTERFACE...)
        webidl [--root DIR] declaration NAME";
 
 fn print_json(value: Value) -> Result<(), String> {
@@ -32,17 +32,22 @@ fn run() -> Result<(), String> {
     let mut args = env::args().skip(1);
     let mut root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut positional = Vec::new();
+    let mut format = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--help" => {
                 println!("{USAGE}");
                 return Ok(());
             }
+            "--format" => format = true,
             "--root" => root = PathBuf::from(args.next().ok_or(USAGE)?),
             _ => positional.push(arg),
         }
     }
     let (command, args) = positional.split_first().ok_or(USAGE)?;
+    if format && command != "generate" {
+        return Err("--format requires generate".into());
+    }
     let modules = read_libweb(&root.join("Libraries/LibWeb"))?
         .into_iter()
         .map(Module::parse)
@@ -82,11 +87,14 @@ fn run() -> Result<(), String> {
             print_json(Value::Object(rows))
         }
         ("generate", [flag, directory, names @ ..]) if flag == "--output-dir" && !names.is_empty() => {
-            let output = if names == ["--all"] {
+            let mut output = if names == ["--all"] {
                 Output::all(&bindings, &modules)?
             } else {
                 Output::selected(&bindings, names)?
             };
+            if format {
+                output.format(&root)?;
+            }
             output.write(Path::new(directory))
         }
         ("declaration", [name]) => {
