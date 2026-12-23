@@ -97,7 +97,15 @@ def shared_sources() -> dict[str, str]:
     command = ["cargo", "run", "--quiet", "--locked", "-p", "webidl", "--", "shared"]
     result = subprocess.run(command, cwd=ROOT, check=True, stdout=subprocess.PIPE)
     sources = json.loads(result.stdout)
-    expected = {"cpp_interface_names", "wrap_for_cpp", "wrapper_in_realm", "serializable_dispatch"}
+    expected = {
+        "cpp_interface_names",
+        "wrap_for_cpp",
+        "wrapper_in_realm",
+        "serializable_dispatch",
+        "reflected_attributes",
+        "wrapper_classes",
+        "definitions",
+    }
     if not isinstance(sources, dict) or sources.keys() != expected:
         raise ValueError("Shared Rust definitions differ from the requested set")
     for name, source in sources.items():
@@ -177,6 +185,8 @@ def main() -> int:
     parser.add_argument("--shared", action="store_true", help="Compile Rust-generated shared definitions")
     parser.add_argument("--spec", type=Path, help="Audit step comments using this rendered Web IDL HTML file")
     arguments = parser.parse_args()
+    if arguments.shared and arguments.conversions:
+        parser.error("--shared already includes dictionary and enumeration conversions")
     if arguments.available and arguments.directory:
         parser.error("--available generates its own temporary modules")
 
