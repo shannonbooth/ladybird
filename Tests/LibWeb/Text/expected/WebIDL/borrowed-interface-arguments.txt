@@ -1,0 +1,8 @@
+Base: 2
+Derived after converting options: 7
+Same result object: true
+Derived from another realm: 3
+TypeError
+TypeError
+TypeError
+Preserved File identity: true

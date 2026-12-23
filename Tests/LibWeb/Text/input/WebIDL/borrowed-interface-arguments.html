@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<iframe></iframe>
+<script>
+    test(() => {
+        const base = new DOMMatrixReadOnly([2, 0, 0, 1, 0, 0]);
+        println(`Base: ${new CSSMatrixComponent(base).matrix.m11}`);
+
+        const matrix = new DOMMatrix();
+        const component = new CSSMatrixComponent(matrix, {
+            get is2D() {
+                matrix.m11 = 7;
+                return true;
+            },
+        });
+        println(`Derived after converting options: ${component.matrix.m11}`);
+        println(`Same result object: ${component.matrix === component.matrix}`);
+
+        const other = new frames[0].DOMMatrix([3, 0, 0, 1, 0, 0]);
+        println(`Derived from another realm: ${new CSSMatrixComponent(other).matrix.m11}`);
+
+        for (const invalid of [Object.create(DOMMatrix.prototype), new DOMRect(), null]) {
+            try {
+                new CSSMatrixComponent(invalid);
+            } catch (error) {
+                println(error.name);
+            }
+        }
+
+        const data = new FormData();
+        const file = new File(["text"], "test.txt");
+        data.append("upload", file);
+        println(`Preserved File identity: ${data.get("upload") === file}`);
+    });
+</script>
