@@ -338,6 +338,7 @@ def check_bindings(html: str, directory: Optional[Path]) -> None:
         "dictionary-to-js": source / "emit/declarations/dictionary_to_js.rs",
         "js-to-enumeration": source / "emit/declarations/enumerations.rs",
         "js-to-interface": source / "emit/declarations/polymorphic.rs",
+        "js-to-bigint-or-numeric": source / "emit/declarations/union_from_js.rs",
         "js-to-union": source / "emit/declarations/union_from_js.rs",
         "js-stringifier": source / "emit/collections.rs",
         "define-the-attributes": source / "emit/interface/properties.rs",
