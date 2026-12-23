@@ -196,7 +196,7 @@ def check_bindings(
 
 
 def check_full_build(
-    directory: Optional[Path], spec: Optional[Path], check_native_types: bool, write_bindings: Optional[Path]
+    directory: Optional[Path], spec: Optional[Path], check_native_types: bool, write_bindings: Optional[Path] = None
 ) -> int:
     if directory is not None:
         return check_bindings(
