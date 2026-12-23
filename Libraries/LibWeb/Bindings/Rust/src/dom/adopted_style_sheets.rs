@@ -19,8 +19,7 @@ use core::ptr::NonNull;
 use std::collections::HashSet;
 
 use libjs_rust::api::{
-    Array, Attribute, ErrorKind, ErrorType, Gc, HostArray, JS_HOST_CLASS_ARRAY,
-    JS_HOST_CLASS_MAY_INTERFERE_WITH_INDEXED_PROPERTY_ACCESS, JSHostArrayHooks, JSHostClass, MarkedVec, Object,
+    Array, Attribute, ErrorKind, ErrorType, Gc, HostArray, JSHostArrayHooks, JSHostClass, MarkedVec, Object,
     PropertyAttributes, ThrowCompletionOr, Value, Vm,
 };
 
@@ -32,7 +31,7 @@ use crate::bindings::world::BrandedCallContext;
 use crate::bindings::world::{on_main_thread, with_call_context};
 use crate::css::css_style_sheet::CSSStyleSheet;
 use crate::webidl::observable_array::{
-    ObservableArrayType, append, clear, element_value, observable_array_hooks, set_the_length,
+    ObservableArrayType, append, clear, element_value, observable_array_class, observable_array_hooks, set_the_length,
 };
 use libweb_rust::NativeStyleSheetFlag;
 use libweb_rust::dom::bindings::OnMainThreadByContract;
@@ -45,13 +44,7 @@ struct AdoptedStyleSheets;
 
 static ADOPTED_STYLE_SHEETS_HOOKS: JSHostArrayHooks = observable_array_hooks::<AdoptedStyleSheets>();
 
-static ADOPTED_STYLE_SHEETS_CLASS: JSHostClass = JSHostClass::new(
-    JS_HOST_CLASS_ARRAY,
-    "ObservableArray",
-    None,
-    (&raw const ADOPTED_STYLE_SHEETS_HOOKS).cast(),
-    JS_HOST_CLASS_MAY_INTERFERE_WITH_INDEXED_PROPERTY_ACCESS,
-);
+static ADOPTED_STYLE_SHEETS_CLASS: JSHostClass = observable_array_class(&ADOPTED_STYLE_SHEETS_HOOKS);
 
 /// The document or the shadow root that the array belongs to.
 fn document_or_shadow_root(array: Gc<HostArray>) -> *mut c_void {

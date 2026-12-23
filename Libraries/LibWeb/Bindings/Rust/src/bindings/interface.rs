@@ -64,6 +64,26 @@ pub(crate) trait Wrappable {
     const WRAPPER_HOOKS: Option<&'static JSHostObjectHooks> = None;
     const EXTRA_WRAPPER_FLAGS: u32 = 0;
 
+    fn set_an_indexed_value(
+        _vm: &Vm,
+        _array: Gc<libjs_rust::api::HostArray>,
+        _attribute: &str,
+        _value: Value,
+        _index: u32,
+    ) -> ThrowCompletionOr<()> {
+        Ok(())
+    }
+
+    fn delete_an_indexed_value(
+        _vm: &Vm,
+        _array: Gc<libjs_rust::api::HostArray>,
+        _attribute: &str,
+        _value: Value,
+        _index: u32,
+    ) -> ThrowCompletionOr<()> {
+        Ok(())
+    }
+
     /// The realm of the relevant global object of the object, which the wrapper of the object in the main world is
     /// created in, as Wrappable::relevant_global_impl() decides for a C++ implementation object. Without one, the
     /// wrapper is created in the realm that first asks for it.

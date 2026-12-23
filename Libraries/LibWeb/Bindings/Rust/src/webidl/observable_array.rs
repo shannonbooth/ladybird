@@ -10,23 +10,32 @@
 //! [[Set]] and [[Delete]] follow the defineProperty, set and deleteProperty traps of the handler of an observable array
 //! exotic object. The array itself holds the backing list, and the type of the array provides the algorithms.
 
+use core::any::TypeId;
+use core::ptr::NonNull;
+
 use libjs_rust::api::NAMES;
 use libjs_rust::api::{
-    Attribute, ErrorKind, ErrorType, Gc, HostArray, JSCompletion, JSHostArrayHooks, JSObject, JSPropertyDescriptor,
-    JSPropertyKey, JSSetCacheMetadata, JSValue, Must, PropertyAttributes, PropertyDescriptor, PropertyKey,
-    ThrowCompletionOr, Value, Vm, completion_into_abi, lookup_phase_lent_to_hook, object_from_abi,
-    property_descriptor_for_hook, property_descriptor_lent_to_hook, property_key_lent_to_hook,
-    set_cache_metadata_lent_to_hook,
+    Attribute, ErrorKind, ErrorType, Gc, HostArray, JS_HOST_CLASS_ARRAY,
+    JS_HOST_CLASS_MAY_INTERFERE_WITH_INDEXED_PROPERTY_ACCESS, JSCompletion, JSHostArrayHooks, JSHostClass, JSObject,
+    JSPropertyDescriptor, JSPropertyKey, JSSetCacheMetadata, JSValue, Must, Object, PropertyAttributes,
+    PropertyDescriptor, PropertyKey, Realm, ThrowCompletionOr, Trace, Value, Vm, WeakMap, completion_into_abi,
+    lookup_phase_lent_to_hook, object_from_abi, property_descriptor_for_hook, property_descriptor_lent_to_hook,
+    property_key_lent_to_hook, set_cache_metadata_lent_to_hook,
 };
 
 use crate::bindings::cpp_cell::vm_of_cell;
+use crate::bindings::interface::Wrappable;
+use crate::bindings::realm_data::realm_data;
 
 /// The type of the elements of an observable array, and the algorithms that the array runs as script changes it.
 pub(crate) trait ObservableArrayType {
     type Element;
 
-    /// Convert once for the set algorithm. The array itself stores the original JavaScript value.
     fn convert_to_idl_value(vm: &Vm, array: Gc<HostArray>, value: Value) -> ThrowCompletionOr<Self::Element>;
+
+    fn stored_value(original: Value, _: &Self::Element) -> Value {
+        original
+    }
 
     /// The set an indexed value algorithm, given the value and the index.
     fn set_an_indexed_value(vm: &Vm, array: Gc<HostArray>, value: &Self::Element, index: u32) -> ThrowCompletionOr<()>;
@@ -37,6 +46,87 @@ pub(crate) trait ObservableArrayType {
     /// Runs after the backing list changed, once the algorithms for the change have run.
     /// For an append, pass along the converted element while it is still in hand.
     fn backing_list_changed(array: Gc<HostArray>, appended: Option<Self::Element>);
+}
+
+#[derive(Trace)]
+pub(crate) struct BackingArrays {
+    #[gc(untraced)]
+    attribute: TypeId,
+    arrays: Gc<WeakMap>,
+}
+
+pub(crate) trait ObservableArrayAttribute: Sized + 'static {
+    type Owner: Wrappable;
+    const NAME: &'static str;
+
+    fn convert(vm: &Vm, realm: Gc<Realm>, value: Value) -> ThrowCompletionOr<Value>;
+
+    #[allow(
+        dead_code,
+        reason = "only bindings for ObservableArray attributes use the backing array"
+    )]
+    fn backing_array(vm: &Vm, realm: Gc<Realm>, object: Gc<Object>) -> Gc<HostArray> {
+        let data = realm_data(vm, realm);
+        let attribute = TypeId::of::<Self>();
+        let existing = data
+            .backing_arrays
+            .borrow()
+            .iter()
+            .find(|entry| entry.attribute == attribute)
+            .map(|entry| entry.arrays);
+        let arrays = existing.unwrap_or_else(|| {
+            let arrays = WeakMap::create(vm, realm);
+            data.backing_arrays
+                .borrow_mut(vm)
+                .push(BackingArrays { attribute, arrays });
+            arrays
+        });
+        let key = Value::from_object(object).as_cell();
+        if let Some(array) = arrays.weak_map_get(key) {
+            return array
+                .as_object()
+                .downcast::<HostArray>()
+                .expect("a backing array is a host array");
+        }
+
+        let class = const { &observable_array_class(const { &observable_array_hooks::<Self>() }) };
+        // SAFETY: The class describes a host array and object is a live cell of this VM.
+        let array = unsafe { HostArray::create(vm, realm, class, None, Some(NonNull::from(&*object).cast())) };
+        arrays.weak_map_set(vm, key, Value::from_object(array.upcast::<Object>()));
+        array
+    }
+}
+
+impl<T: ObservableArrayAttribute> ObservableArrayType for T {
+    type Element = Value;
+
+    fn convert_to_idl_value(vm: &Vm, array: Gc<HostArray>, value: Value) -> ThrowCompletionOr<Value> {
+        T::convert(vm, array.realm(), value)
+    }
+
+    fn stored_value(_: Value, value: &Value) -> Value {
+        *value
+    }
+
+    fn set_an_indexed_value(vm: &Vm, array: Gc<HostArray>, value: &Value, index: u32) -> ThrowCompletionOr<()> {
+        T::Owner::set_an_indexed_value(vm, array, T::NAME, *value, index)
+    }
+
+    fn delete_an_indexed_value(vm: &Vm, array: Gc<HostArray>, value: Value, index: u32) -> ThrowCompletionOr<()> {
+        T::Owner::delete_an_indexed_value(vm, array, T::NAME, value, index)
+    }
+
+    fn backing_list_changed(_: Gc<HostArray>, _: Option<Value>) {}
+}
+
+pub(crate) const fn observable_array_class(hooks: &'static JSHostArrayHooks) -> JSHostClass {
+    JSHostClass::new(
+        JS_HOST_CLASS_ARRAY,
+        "ObservableArray",
+        None,
+        (hooks as *const JSHostArrayHooks).cast(),
+        JS_HOST_CLASS_MAY_INTERFERE_WITH_INDEXED_PROPERTY_ACCESS,
+    )
 }
 
 /// The hooks of the host class of the observable arrays of the type.
@@ -60,12 +150,16 @@ pub(crate) fn element_value(array: Gc<HostArray>, index: u32) -> Option<Value> {
 pub(crate) fn append<T: ObservableArrayType>(vm: &Vm, array: Gc<HostArray>, value: Value) -> ThrowCompletionOr<()> {
     let idl_value = T::convert_to_idl_value(vm, array, value)?;
     T::set_an_indexed_value(vm, array, &idl_value, array.indexed_array_like_size())?;
+    append_to_backing_list(array, T::stored_value(value, &idl_value));
+    T::backing_list_changed(array, Some(idl_value));
+    Ok(())
+}
+
+pub(crate) fn append_to_backing_list(array: Gc<HostArray>, value: Value) {
     array.indexed_append(
         value,
         PropertyAttributes::new(Attribute::WRITABLE | Attribute::ENUMERABLE | Attribute::CONFIGURABLE),
     );
-    T::backing_list_changed(array, Some(idl_value));
-    Ok(())
 }
 
 /// Empties the backing list. Each delete an indexed value algorithm runs while its element is still in the array, as
@@ -442,7 +536,7 @@ fn set_the_indexed_value<T: ObservableArrayType>(
     // NB: [[Set]] would run a setter that script put on the prototype for a missing index, and leave the array
     //     without the element. The backing list takes the value directly, so define the element instead.
     let mut descriptor = PropertyDescriptor {
-        value: Some(value),
+        value: Some(T::stored_value(value, &idl_value)),
         ..Default::default()
     };
     if array.internal_get_own_property(vm, &property_key).must().is_none() {
