@@ -29,6 +29,10 @@ impl<'a> Target<'a> {
         }
     }
 
+    pub fn receiver(self) -> Option<Expr> {
+        self.is_instance().then(|| Expr::new("&implementation"))
+    }
+
     pub fn is_instance(self) -> bool {
         !matches!(self, Self::Static(_))
     }
@@ -45,13 +49,12 @@ pub enum Return {
 }
 
 pub fn native_call(
-    target: Target<'_>,
+    receiver: Option<Expr>,
     method: &Path,
     arguments: &[Expr],
     result: Return,
     ce_reactions: bool,
 ) -> (Source, Source) {
-    let receiver = target.is_instance().then(|| Expr::new("&implementation"));
     let promise = matches!(result, Return::CreatesPromise)
         .then(|| Expr::new("crate::bindings::world::StoredPromise::from(promise)"));
     let arguments = Arguments::new(
@@ -162,7 +165,7 @@ mod tests {
     #[test]
     fn native_calls_keep_ordinary_rust_signatures() {
         let (mut call, completion) = native_call(
-            Target::Instance("encode"),
+            Target::Instance("encode").receiver(),
             &Path::new("Implementation::encode"),
             &[Expr::new("input")],
             Return::Convert,
@@ -177,7 +180,7 @@ result.to_js(cx)
 "#
         );
         let (mut call, completion) = native_call(
-            Target::Instance("stopPropagation"),
+            Target::Instance("stopPropagation").receiver(),
             &Path::new("Implementation::stop_propagation"),
             &[],
             Return::Undefined,

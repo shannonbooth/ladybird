@@ -332,7 +332,7 @@ impl<'m, 'a> Bindings<'m, 'a> {
                 name,
                 ty,
                 readonly,
-                inherit: false,
+                inherit,
                 is_static,
                 stringifier: _,
             } => {
@@ -406,12 +406,12 @@ impl<'m, 'a> Bindings<'m, 'a> {
                     return Ok(());
                 }
                 let result = self.result(receiver, usage, ty, imports)?;
-                let path = Path::new(format!("Implementation::{method}"));
-                output.add_native(
-                    functions,
-                    &getter,
-                    attribute_getter(target, &getter, Getter::Method(path, result)),
-                )?;
+                let implementation = if *inherit {
+                    self.inherited_getter(receiver, name, result)?
+                } else {
+                    Getter::Method(Path::new(format!("Implementation::{method}")), result)
+                };
+                output.add_native(functions, &getter, attribute_getter(target, &getter, implementation))?;
                 let setter = if let Some(forward_id) = attributes.get("PutForwards") {
                     let ty = self.model.resolve_type(ty);
                     let TypeKind::Named(target_name) = &ty.kind else {
@@ -509,9 +509,31 @@ impl<'m, 'a> Bindings<'m, 'a> {
             | MemberKind::Iterable { .. }
             | MemberKind::AsyncIterable { .. }
             | MemberKind::Operation { special: Some(_), .. } => {}
-            _ => return Err("unsupported member".into()),
         }
         Ok(())
+    }
+
+    // https://webidl.spec.whatwg.org/#dfn-inherit-getter
+    fn inherited_getter(
+        &self,
+        receiver: &resolve::Interface<'a>,
+        name: &str,
+        result: Return,
+    ) -> Result<Getter, String> {
+        let mut path = "Implementation".to_owned();
+        let mut object = "&*implementation".to_owned();
+        for base in self.model.inheritance_stack(receiver).into_iter().skip(1) {
+            let parent = implementation_path(base.name, &base.definition.source.path);
+            object = format!("<{path} as interface::Inherits<{parent}>>::parent({object})");
+            if let Some(usage) = base.members.iter().find(|usage| {
+                matches!(&usage.member.kind, MemberKind::Attribute {name: id, inherit: false, is_static: false, ..} if id == name)
+            }) {
+                let method = method_name(&usage.extended_attributes, name)?;
+                return Ok(Getter::Inherited(Expr::new(object), Path::new(format!("{parent}::{method}")), result));
+            }
+            path = parent;
+        }
+        Err(format!("no inherited getter for {name}"))
     }
 
     fn operation(
