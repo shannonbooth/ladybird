@@ -17,7 +17,7 @@ use super::animation_timeline::{
 use super::document_timeline::document_of_realm;
 use crate::bindings::WebIdlResult;
 use crate::bindings::conversions::CppInterface;
-use crate::bindings::interface::{Inherits, Ref, Wrappable, allocate, cell_into_abi};
+use crate::bindings::interface::{Ref, Wrappable, allocate, cell_into_abi, inherits};
 use crate::bindings::world::BrandedCallContext;
 use crate::dom::document::web_dom_document_scrolling_element;
 
@@ -63,13 +63,7 @@ unsafe impl Trace for ScrollTimeline {
     }
 }
 
-impl Inherits<AnimationTimeline> for ScrollTimeline {
-    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, timeline) == 0;
-
-    fn parent(&self) -> &AnimationTimeline {
-        &self.timeline
-    }
-}
+inherits!(ScrollTimeline, AnimationTimeline, timeline);
 
 impl Wrappable for ScrollTimeline {
     const TRACED_ON_OWNER_THREAD_ONLY: bool = true;

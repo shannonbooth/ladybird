@@ -16,7 +16,7 @@ use libjs_rust::api::{Trace, Vm};
 
 use crate::bindings::conversions::CppInterface;
 use crate::bindings::event_target::{CppEventTarget, GetTheParent};
-use crate::bindings::interface::{Inherits, Ref, Wrappable, allocate};
+use crate::bindings::interface::{Ref, Wrappable, allocate, inherits};
 use crate::bindings::world::BrandedCallContext;
 use crate::bindings::{Exception, WebIdlResult};
 use crate::html::text_track_cue::TextTrackCue;
@@ -126,13 +126,7 @@ pub(crate) struct VTTCue {
     region: Cell<Option<Ref<VTTRegion>>>,
 }
 
-impl Inherits<TextTrackCue> for VTTCue {
-    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, cue) == 0;
-
-    fn parent(&self) -> &TextTrackCue {
-        &self.cue
-    }
-}
+inherits!(VTTCue, TextTrackCue, cue);
 
 impl Wrappable for VTTCue {
     fn cpp_parent(&self) -> Option<NonNull<c_void>> {

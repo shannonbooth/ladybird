@@ -10,7 +10,7 @@ use ak::Utf16String;
 use libjs_rust::api::Trace;
 
 use crate::bindings::WebIdlResult;
-use crate::bindings::interface::{Inherits, Wrappable};
+use crate::bindings::interface::{Wrappable, inherits};
 use crate::bindings::world::BrandedCallContext;
 use crate::webidl::dom_exception::DOMException;
 
@@ -46,13 +46,7 @@ pub(crate) struct RTCError {
 
 impl Wrappable for RTCError {}
 
-impl Inherits<DOMException> for RTCError {
-    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, dom_exception) == 0;
-
-    fn parent(&self) -> &DOMException {
-        &self.dom_exception
-    }
-}
+inherits!(RTCError, DOMException, dom_exception);
 
 impl RTCError {
     /// https://w3c.github.io/webrtc-pc/#dom-rtcerror-constructor

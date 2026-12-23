@@ -18,7 +18,7 @@ use super::password_credential_operations::{
 use crate::bindings::WebIdlResult;
 use crate::bindings::conversions::{CppInterface, UsvString};
 use crate::bindings::environment_settings_object::relevant_settings_object;
-use crate::bindings::interface::{Inherits, Ref, Wrappable};
+use crate::bindings::interface::{Ref, Wrappable, inherits};
 use crate::bindings::world::BrandedCallContext;
 use crate::html::html_form_element::CppHTMLFormElement;
 
@@ -51,13 +51,7 @@ pub(crate) struct PasswordCredential {
 
 impl Wrappable for PasswordCredential {}
 
-impl Inherits<Credential> for PasswordCredential {
-    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, credential) == 0;
-
-    fn parent(&self) -> &Credential {
-        &self.credential
-    }
-}
+inherits!(PasswordCredential, Credential, credential);
 
 fn current_settings_object_origin(cx: &BrandedCallContext<'_>) -> Origin {
     relevant_settings_object(cx.realm().global_object()).origin()

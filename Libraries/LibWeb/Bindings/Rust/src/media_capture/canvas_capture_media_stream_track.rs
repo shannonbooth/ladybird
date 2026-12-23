@@ -17,7 +17,7 @@ use super::media_stream_track::{AnyMediaStreamTrack, MediaStreamTrack, MediaStre
 use crate::bindings::WebIdlResult;
 use crate::bindings::dom_node::DomNode;
 use crate::bindings::event_target::{CppEventTarget, GetTheParent};
-use crate::bindings::interface::{Inherits, Ref, Wrappable, allocate, cell_into_abi};
+use crate::bindings::interface::{Ref, Wrappable, allocate, cell_into_abi, inherits};
 use crate::bindings::world::BrandedCallContext;
 
 unsafe extern "C" {
@@ -32,13 +32,7 @@ pub(crate) struct CanvasCaptureMediaStreamTrack {
     canvas: DomNode,
 }
 
-impl Inherits<MediaStreamTrack> for CanvasCaptureMediaStreamTrack {
-    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, track) == 0;
-
-    fn parent(&self) -> &MediaStreamTrack {
-        &self.track
-    }
-}
+inherits!(CanvasCaptureMediaStreamTrack, MediaStreamTrack, track);
 
 impl Wrappable for CanvasCaptureMediaStreamTrack {
     fn cpp_parent(&self) -> Option<NonNull<c_void>> {

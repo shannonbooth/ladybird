@@ -47,7 +47,7 @@ use crate::bindings::environment_settings_object::{
 use crate::bindings::event_target::{CppEventTarget, EventListenerListChanged, GetTheParent};
 use crate::bindings::global_object::window_from_global_object;
 use crate::bindings::interface::{
-    Inherits, Ref, Wrappable, allocate, cell_into_abi, realm_is_window, with_temporary_execution_context, wrap,
+    Ref, Wrappable, allocate, cell_into_abi, inherits, realm_is_window, with_temporary_execution_context, wrap,
 };
 use crate::bindings::promise::{TaskSource, queue_a_global_task};
 use crate::bindings::realm_data::{WrapperWorld, wrapper_world_of};
@@ -465,13 +465,7 @@ pub(crate) struct XMLHttpRequest {
     timeout_timer: GcRefCell<Option<CppTimer>>,
 }
 
-impl Inherits<XMLHttpRequestEventTarget> for XMLHttpRequest {
-    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, target) == 0;
-
-    fn parent(&self) -> &XMLHttpRequestEventTarget {
-        &self.target
-    }
-}
+inherits!(XMLHttpRequest, XMLHttpRequestEventTarget, target);
 
 impl Wrappable for XMLHttpRequest {
     fn relevant_realm(&self) -> Option<Gc<Realm>> {

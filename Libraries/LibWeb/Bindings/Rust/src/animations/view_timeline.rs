@@ -19,7 +19,7 @@ use super::animation_timeline::{
 use super::document_timeline::document_of_realm;
 use super::scroll_timeline::{ScrollAxis, ScrollTimeline};
 use crate::bindings::conversions::CppInterface;
-use crate::bindings::interface::{Inherits, Ref, Wrappable, allocate, cell_into_abi};
+use crate::bindings::interface::{Ref, Wrappable, allocate, cell_into_abi, inherits};
 use crate::bindings::world::BrandedCallContext;
 use crate::bindings::{Exception, WebIdlResult};
 use crate::css::css_keyword_value::CSSKeywordValue;
@@ -71,13 +71,7 @@ unsafe impl Trace for ViewTimeline {
     }
 }
 
-impl Inherits<ScrollTimeline> for ViewTimeline {
-    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, scroll_timeline) == 0;
-
-    fn parent(&self) -> &ScrollTimeline {
-        &self.scroll_timeline
-    }
-}
+inherits!(ViewTimeline, ScrollTimeline, scroll_timeline);
 
 impl Wrappable for ViewTimeline {
     const TRACED_ON_OWNER_THREAD_ONLY: bool = true;

@@ -12,7 +12,7 @@ use libjs_rust::api::{Gc, Realm, Trace, Vm};
 use super::file_system_entry::{EntryType, FileSystemEntry};
 use crate::bindings::WebIdlResult;
 use crate::bindings::callback::CallbackFunction;
-use crate::bindings::interface::{Inherits, Ref, Wrappable, allocate};
+use crate::bindings::interface::{Inherits, Ref, Wrappable, allocate, inherits};
 use crate::bindings::promise::{TaskSource, queue_a_task};
 use crate::bindings::world::BrandedCallContext;
 use crate::file_api::blob::{Blob, BlobPropertyBag, EndingType};
@@ -31,13 +31,7 @@ impl Wrappable for FileSystemFileEntry {
     }
 }
 
-impl Inherits<FileSystemEntry> for FileSystemFileEntry {
-    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, entry) == 0;
-
-    fn parent(&self) -> &FileSystemEntry {
-        &self.entry
-    }
-}
+inherits!(FileSystemFileEntry, FileSystemEntry, entry);
 
 impl FileSystemFileEntry {
     pub(crate) fn create(vm: &Vm, realm: Gc<Realm>, file: Ref<File>) -> Ref<Self> {

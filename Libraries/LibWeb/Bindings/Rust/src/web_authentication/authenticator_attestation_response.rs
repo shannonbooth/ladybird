@@ -11,7 +11,7 @@ use libjs_rust::api::{ArrayBuffer, Gc, Trace};
 
 use super::authenticator_response::{AuthenticatorResponse, array_buffer_from_bytes};
 use crate::bindings::WebIdlResult;
-use crate::bindings::interface::{Inherits, Wrappable};
+use crate::bindings::interface::{Wrappable, inherits};
 use crate::bindings::world::BrandedCallContext;
 use crate::webidl::world_bytes::{WorldBytes, WorldBytesRef};
 
@@ -34,13 +34,11 @@ pub(crate) struct AuthenticatorAttestationResponse {
 
 impl Wrappable for AuthenticatorAttestationResponse {}
 
-impl Inherits<AuthenticatorResponse> for AuthenticatorAttestationResponse {
-    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, authenticator_response) == 0;
-
-    fn parent(&self) -> &AuthenticatorResponse {
-        &self.authenticator_response
-    }
-}
+inherits!(
+    AuthenticatorAttestationResponse,
+    AuthenticatorResponse,
+    authenticator_response
+);
 
 impl AuthenticatorAttestationResponse {
     pub(crate) fn new(

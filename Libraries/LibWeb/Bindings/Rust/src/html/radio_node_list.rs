@@ -17,7 +17,7 @@ use libweb_rust::dom::bindings::{
 use libweb_rust::dom::node::NodeCell;
 
 use crate::bindings::WebIdlResult;
-use crate::bindings::interface::{Inherits, Ref, Wrappable, allocate};
+use crate::bindings::interface::{Ref, Wrappable, allocate, inherits};
 use crate::bindings::world::BrandedCallContext;
 use crate::dom::node_list::NodeList;
 
@@ -32,13 +32,7 @@ const _: () = assert!(offset_of!(RadioNodeList, parent) == 0);
 
 impl Wrappable for RadioNodeList {}
 
-impl Inherits<NodeList> for RadioNodeList {
-    const PARENT_IS_AT_START: bool = offset_of!(Self, parent) == 0;
-
-    fn parent(&self) -> &NodeList {
-        &self.parent
-    }
-}
+inherits!(RadioNodeList, NodeList, parent);
 
 impl RadioNodeList {
     /// A RadioNodeList of the elements of `form` that the filter matches and whose ID or name is `name`.

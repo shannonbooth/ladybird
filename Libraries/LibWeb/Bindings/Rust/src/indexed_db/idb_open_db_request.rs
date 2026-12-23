@@ -15,7 +15,7 @@ use core::ptr::NonNull;
 use libjs_rust::api::{Gc, Realm, Trace, Vm};
 
 use crate::bindings::event_target::{CppEventTarget, GetTheParent};
-use crate::bindings::interface::{Inherits, Ref, Wrappable, allocate};
+use crate::bindings::interface::{Ref, Wrappable, allocate, inherits};
 use crate::indexed_db::idb_request::{IDBRequest, IDBRequestSource};
 
 // https://w3c.github.io/IndexedDB/#idbopendbrequest
@@ -25,13 +25,7 @@ pub(crate) struct IDBOpenDBRequest {
     request: IDBRequest,
 }
 
-impl Inherits<IDBRequest> for IDBOpenDBRequest {
-    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, request) == 0;
-
-    fn parent(&self) -> &IDBRequest {
-        &self.request
-    }
-}
+inherits!(IDBOpenDBRequest, IDBRequest, request);
 
 impl Wrappable for IDBOpenDBRequest {
     fn cpp_parent(&self) -> Option<NonNull<c_void>> {

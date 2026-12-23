@@ -11,7 +11,7 @@ use ak::Utf16String;
 use libjs_rust::api::{Trace, Value, Vm};
 
 use crate::bindings::WebIdlResult;
-use crate::bindings::interface::{Inherits, Ref, Wrappable, allocate};
+use crate::bindings::interface::{Ref, Wrappable, allocate, inherits};
 use crate::bindings::world::{self, BrandedCallContext, StoredValue};
 use crate::performance_timeline::performance_entry::{AnyPerformanceEntry, PerformanceEntry};
 
@@ -41,13 +41,7 @@ pub(crate) struct PerformanceMeasure {
 
 impl Wrappable for PerformanceMeasure {}
 
-impl Inherits<PerformanceEntry> for PerformanceMeasure {
-    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, entry) == 0;
-
-    fn parent(&self) -> &PerformanceEntry {
-        &self.entry
-    }
-}
+inherits!(PerformanceMeasure, PerformanceEntry, entry);
 
 impl PerformanceMeasure {
     // https://w3c.github.io/user-timing/#dom-performancemeasure-detail

@@ -16,7 +16,7 @@ use liburl_rust::url::{ExcludeFragment, Url};
 use crate::bindings::conversions::{FrozenArray, UsvString, WorldArrays};
 use crate::bindings::environment_settings_object::settings_object_of_realm;
 use crate::bindings::interface::{
-    Inherits, Ref, Wrappable, allocate, with_temporary_execution_context_and_callbacks, wrap,
+    Ref, Wrappable, allocate, inherits, with_temporary_execution_context_and_callbacks, wrap,
 };
 use crate::bindings::promise::{TaskSource, queue_a_global_task};
 use crate::bindings::world::with_call_context;
@@ -74,13 +74,7 @@ impl Wrappable for WindowClient {
     }
 }
 
-impl Inherits<Client> for WindowClient {
-    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, client) == 0;
-
-    fn parent(&self) -> &Client {
-        &self.client
-    }
-}
+inherits!(WindowClient, Client, client);
 
 impl WindowClient {
     // https://w3c.github.io/ServiceWorker/#create-windowclient-algorithm

@@ -29,7 +29,7 @@ use super::animation_effect::{
 };
 use super::animation_timeline::element_wrapper;
 use crate::bindings::conversions::{CppInterface, iterator_method};
-use crate::bindings::interface::{Inherits, Ref, Wrappable, allocate, cell_into_abi};
+use crate::bindings::interface::{Ref, Wrappable, allocate, cell_into_abi, inherits};
 use crate::bindings::world::with_call_context;
 use crate::bindings::world::{self, BrandedCallContext, StoredValue};
 use crate::bindings::{Exception, WebIdlResult};
@@ -853,13 +853,7 @@ unsafe impl Trace for KeyframeEffect {
     }
 }
 
-impl Inherits<AnimationEffect> for KeyframeEffect {
-    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, effect) == 0;
-
-    fn parent(&self) -> &AnimationEffect {
-        &self.effect
-    }
-}
+inherits!(KeyframeEffect, AnimationEffect, effect);
 
 impl Wrappable for KeyframeEffect {
     const TRACED_ON_OWNER_THREAD_ONLY: bool = true;

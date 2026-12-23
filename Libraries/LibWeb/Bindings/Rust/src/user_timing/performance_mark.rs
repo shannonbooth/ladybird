@@ -14,7 +14,7 @@ use libjs_rust::api::{Gc, Object, Realm, Trace, Value, utf16_formatted};
 
 use crate::bindings::environment_settings_object::relevant_settings_object;
 use crate::bindings::global_object::window_from_global_object;
-use crate::bindings::interface::{Inherits, Ref, Wrappable, allocate};
+use crate::bindings::interface::{Ref, Wrappable, allocate, inherits};
 use crate::bindings::world::with_call_context;
 use crate::bindings::world::{self, BrandedCallContext, StoredValue};
 use crate::bindings::{Exception, WebIdlResult};
@@ -43,13 +43,7 @@ pub(crate) struct PerformanceMark {
 
 impl Wrappable for PerformanceMark {}
 
-impl Inherits<PerformanceEntry> for PerformanceMark {
-    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, entry) == 0;
-
-    fn parent(&self) -> &PerformanceEntry {
-        &self.entry
-    }
-}
+inherits!(PerformanceMark, PerformanceEntry, entry);
 
 impl PerformanceMark {
     pub(crate) fn construct(

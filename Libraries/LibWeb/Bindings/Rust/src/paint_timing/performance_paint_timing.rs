@@ -10,7 +10,7 @@ use ak::Utf16String;
 use libjs_rust::api::{Trace, Vm};
 
 use crate::bindings::WebIdlResult;
-use crate::bindings::interface::{Inherits, Ref, Wrappable, allocate};
+use crate::bindings::interface::{Ref, Wrappable, allocate, inherits};
 use crate::bindings::world::BrandedCallContext;
 use crate::paint_timing::paint_timing_mixin::{PaintTimingInfo, PaintTimingMixin, default_paint_timestamp};
 use crate::performance_timeline::performance_entry::{AnyPerformanceEntry, PerformanceEntry};
@@ -26,13 +26,7 @@ pub(crate) struct PerformancePaintTiming {
 
 impl Wrappable for PerformancePaintTiming {}
 
-impl Inherits<PerformanceEntry> for PerformancePaintTiming {
-    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, entry) == 0;
-
-    fn parent(&self) -> &PerformanceEntry {
-        &self.entry
-    }
-}
+inherits!(PerformancePaintTiming, PerformanceEntry, entry);
 
 impl PerformancePaintTiming {
     // https://w3c.github.io/paint-timing/#report-paint-timing

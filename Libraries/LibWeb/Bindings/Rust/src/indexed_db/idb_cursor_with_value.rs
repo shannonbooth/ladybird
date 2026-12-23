@@ -10,7 +10,7 @@
 use libjs_rust::api::Trace;
 
 use crate::bindings::WebIdlResult;
-use crate::bindings::interface::{Inherits, Wrappable};
+use crate::bindings::interface::{Wrappable, inherits};
 use crate::bindings::world::{self, BrandedCallContext, StoredValue};
 use crate::indexed_db::idb_cursor::IDBCursor;
 
@@ -21,13 +21,7 @@ pub(crate) struct IDBCursorWithValue {
     cursor: IDBCursor,
 }
 
-impl Inherits<IDBCursor> for IDBCursorWithValue {
-    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, cursor) == 0;
-
-    fn parent(&self) -> &IDBCursor {
-        &self.cursor
-    }
-}
+inherits!(IDBCursorWithValue, IDBCursor, cursor);
 
 impl Wrappable for IDBCursorWithValue {}
 

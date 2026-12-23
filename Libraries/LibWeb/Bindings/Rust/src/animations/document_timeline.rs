@@ -15,7 +15,7 @@ use libweb_rust::web_animations::{TimelineDescription, TimelineRecordRef};
 use super::animation_timeline::{AnimationTimeline, did_create_timeline, finalize_timeline};
 use crate::bindings::WebIdlResult;
 use crate::bindings::global_object::realm_window_associated_document;
-use crate::bindings::interface::{Inherits, Ref, Wrappable, allocate, cell_into_abi};
+use crate::bindings::interface::{Ref, Wrappable, allocate, cell_into_abi, inherits};
 use crate::bindings::world::BrandedCallContext;
 
 /// The dictionary DocumentTimelineOptions of Animations/DocumentTimeline.idl.
@@ -41,13 +41,7 @@ unsafe impl Trace for DocumentTimeline {
     }
 }
 
-impl Inherits<AnimationTimeline> for DocumentTimeline {
-    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, timeline) == 0;
-
-    fn parent(&self) -> &AnimationTimeline {
-        &self.timeline
-    }
-}
+inherits!(DocumentTimeline, AnimationTimeline, timeline);
 
 impl Wrappable for DocumentTimeline {
     const TRACED_ON_OWNER_THREAD_ONLY: bool = true;

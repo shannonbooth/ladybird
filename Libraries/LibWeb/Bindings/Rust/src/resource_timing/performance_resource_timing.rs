@@ -16,7 +16,7 @@ use crate::bindings::WebIdlResult;
 use crate::bindings::conversions::{ByteString, FrozenArray};
 use crate::bindings::cpp_cell::{LentCppCell, cpp_class};
 use crate::bindings::environment_settings_object::{CppEnvironmentSettingsObject, relevant_settings_object};
-use crate::bindings::interface::{Inherits, Wrappable, allocate};
+use crate::bindings::interface::{Wrappable, allocate, inherits};
 use crate::bindings::lent_string::LentUtf16FlyString;
 use crate::bindings::world::BrandedCallContext;
 use crate::fetch::infrastructure::fetch_timing_info::CppFetchTimingInfo;
@@ -96,13 +96,7 @@ pub(crate) struct PerformanceResourceTiming {
 
 impl Wrappable for PerformanceResourceTiming {}
 
-impl Inherits<PerformanceEntry> for PerformanceResourceTiming {
-    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, entry) == 0;
-
-    fn parent(&self) -> &PerformanceEntry {
-        &self.entry
-    }
-}
+inherits!(PerformanceResourceTiming, PerformanceEntry, entry);
 
 // https://w3c.github.io/resource-timing/#dfn-convert-fetch-timestamp
 pub(crate) fn convert_fetch_timestamp(time_stamp: f64, time_origin: f64) -> f64 {

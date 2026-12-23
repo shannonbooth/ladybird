@@ -11,7 +11,7 @@ use ak::Utf16String;
 use libjs_rust::api::{Gc, Object, Realm, Trace, Vm};
 
 use super::dom_exception::DOMException;
-use crate::bindings::interface::{Inherits, Wrappable, allocate, wrap};
+use crate::bindings::interface::{Wrappable, allocate, inherits, wrap};
 use crate::bindings::structured_data::{Serializable, SerializationReader, SerializationWriter};
 use crate::bindings::world::{BrandedCallContext, with_call_context};
 use crate::bindings::{Exception, WebIdlResult};
@@ -37,13 +37,7 @@ pub(crate) struct QuotaExceededError {
 
 impl Wrappable for QuotaExceededError {}
 
-impl Inherits<DOMException> for QuotaExceededError {
-    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, dom_exception) == 0;
-
-    fn parent(&self) -> &DOMException {
-        &self.dom_exception
-    }
-}
+inherits!(QuotaExceededError, DOMException, dom_exception);
 
 impl QuotaExceededError {
     pub(crate) fn new(message: Utf16String) -> Self {
