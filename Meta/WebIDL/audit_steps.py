@@ -273,7 +273,6 @@ def check_comments(
     anchor: str,
     steps: list[str],
     specialized: bool = False,
-    inlined: Optional[set[str]] = None,
 ) -> bool:
     valid = True
     for index, path in enumerate(paths):
@@ -290,8 +289,6 @@ def check_comments(
                     print(f"{path}:{line}: #{anchor} has no step {error.args[0]}", file=sys.stderr)
                     valid = False
                     continue
-                if inlined:
-                    comments = [step for step in comments if step in steps or normalize(step) not in inlined]
             if comments == expected:
                 continue
             diff = difflib.unified_diff(expected, comments, f"#{anchor}", f"{path}:{line}", lineterm="")
@@ -302,37 +299,40 @@ def check_comments(
 
 def check_bindings(html: str, directory: Optional[Path]) -> None:
     source = Path(__file__).resolve().parent / "src"
-    algorithms = {
-        "create-an-inheritance-stack": "resolve.rs",
-        "dfn-exposure-set": "emit/registry/exposures.rs",
-        "qualified-name": "resolve.rs",
-        "collect-attribute-values": "emit/interface/json.rs",
-        "collect-attribute-values-of-an-inheritance-stack": "emit/interface/json.rs",
-        "default-tojson-steps": "emit/interface/json.rs",
-        "compute-the-effective-overload-set": "overloads.rs",
-        "dfn-distinguishable": "overloads.rs",
-        "dfn-overload-resolution-algorithm": "emit/overload.rs",
-        "js-to-dictionary": "emit/declarations/dictionaries.rs",
-        "dictionary-to-js": "emit/declarations/dictionary_to_js.rs",
-        "js-to-enumeration": "emit/declarations/enumerations.rs",
-        "js-to-interface": "emit/declarations/polymorphic.rs",
-        "js-to-union": "emit/declarations/union_from_js.rs",
-        "js-stringifier": "emit/collections.rs",
-        "define-the-attributes": "emit/interface/properties.rs",
-        "define-the-operations": "emit/interface/properties.rs",
-        "define-the-iteration-methods": "emit/collections/iterable.rs",
-        "define-the-asynchronous-iteration-methods": "emit/collections/async_iterable.rs",
-        "converting-arguments-for-an-asynchronous-iterator-method": "emit/collections/async_iterable.rs",
-        "LegacyPlatformObjectGetOwnProperty": "emit/collections/legacy.rs",
-        "invoke-indexed-setter": "emit/collections/legacy.rs",
-        "invoke-named-setter": "emit/collections/legacy.rs",
-        "legacy-platform-object-delete": "emit/collections/legacy.rs",
-        "dfn-attribute-getter": "emit/member.rs",
-        "dfn-attribute-setter": "emit/member.rs",
-        "dfn-create-operation-function": "emit/member.rs",
-        "create-an-interface-prototype-object": "emit/interface/objects.rs",
-        "create-an-interface-object": "emit/interface/objects.rs",
-        "create-a-namespace-object": "emit/interface/objects.rs",
+    runtime = source.parents[2] / "Libraries/LibWeb/Bindings/Rust/src/bindings/conversions.rs"
+    algorithms: dict[str, Path] = {
+        "js-to-nullable": runtime,
+        "nullable-to-js": runtime,
+        "create-an-inheritance-stack": source / "resolve.rs",
+        "dfn-exposure-set": source / "emit/registry/exposures.rs",
+        "qualified-name": source / "resolve.rs",
+        "collect-attribute-values": source / "emit/interface/json.rs",
+        "collect-attribute-values-of-an-inheritance-stack": source / "emit/interface/json.rs",
+        "default-tojson-steps": source / "emit/interface/json.rs",
+        "compute-the-effective-overload-set": source / "overloads.rs",
+        "dfn-distinguishable": source / "overloads.rs",
+        "dfn-overload-resolution-algorithm": source / "emit/overload.rs",
+        "js-to-dictionary": source / "emit/declarations/dictionaries.rs",
+        "dictionary-to-js": source / "emit/declarations/dictionary_to_js.rs",
+        "js-to-enumeration": source / "emit/declarations/enumerations.rs",
+        "js-to-interface": source / "emit/declarations/polymorphic.rs",
+        "js-to-union": source / "emit/declarations/union_from_js.rs",
+        "js-stringifier": source / "emit/collections.rs",
+        "define-the-attributes": source / "emit/interface/properties.rs",
+        "define-the-operations": source / "emit/interface/properties.rs",
+        "define-the-iteration-methods": source / "emit/collections/iterable.rs",
+        "define-the-asynchronous-iteration-methods": source / "emit/collections/async_iterable.rs",
+        "converting-arguments-for-an-asynchronous-iterator-method": source / "emit/collections/async_iterable.rs",
+        "LegacyPlatformObjectGetOwnProperty": source / "emit/collections/legacy.rs",
+        "invoke-indexed-setter": source / "emit/collections/legacy.rs",
+        "invoke-named-setter": source / "emit/collections/legacy.rs",
+        "legacy-platform-object-delete": source / "emit/collections/legacy.rs",
+        "dfn-attribute-getter": source / "emit/member.rs",
+        "dfn-attribute-setter": source / "emit/member.rs",
+        "dfn-create-operation-function": source / "emit/member.rs",
+        "create-an-interface-prototype-object": source / "emit/interface/objects.rs",
+        "create-an-interface-object": source / "emit/interface/objects.rs",
+        "create-a-namespace-object": source / "emit/interface/objects.rs",
     }
     modules: dict[str, list[Path]] = {anchor: [] for anchor in algorithms}
     if directory is not None:
@@ -348,11 +348,10 @@ def check_bindings(html: str, directory: Optional[Path]) -> None:
             for anchor in anchors & algorithms.keys():
                 modules[anchor].append(path)
 
-    nullable = {normalize(step) for name in ("js-to-nullable", "nullable-to-js") for step in extract_steps(html, name)}
     for anchor, filename in algorithms.items():
         steps = extract_steps(html, anchor)
-        paths = [source / filename, *modules[anchor]]
-        if not check_comments(paths, anchor, steps, specialized=bool(modules[anchor]), inlined=nullable):
+        paths = [filename, *modules[anchor]]
+        if not check_comments(paths, anchor, steps, specialized=bool(modules[anchor])):
             raise ValueError(f"Web IDL step comments differ for #{anchor}")
 
 
@@ -366,23 +365,13 @@ def main() -> int:
         action="store_true",
         help="Check the first file as a complete implementation and the rest as generated specializations",
     )
-    parser.add_argument(
-        "--inlined",
-        action="append",
-        default=[],
-        metavar="ANCHOR",
-        help="Recognize verbatim steps of a nested algorithm in a specialization",
-    )
     args = parser.parse_args()
-    if args.inlined and not args.specialized:
-        parser.error("--inlined requires --specialized")
     anchor = args.anchor.removeprefix("#")
     try:
         html = args.html.read_text(encoding="utf-8")
         steps = extract_steps(html, anchor)
-        inlined = {normalize(step) for name in args.inlined for step in extract_steps(html, name.removeprefix("#"))}
         if args.check:
-            return 0 if check_comments(args.check, anchor, steps, args.specialized, inlined) else 1
+            return 0 if check_comments(args.check, anchor, steps, args.specialized) else 1
         print(*steps, sep="\n")
         return 0
     except (OSError, ValueError) as error:
