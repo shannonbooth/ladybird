@@ -40,18 +40,22 @@ impl fmt::Display for ParseError {
 impl std::error::Error for ParseError {}
 
 pub fn parse(source: &str) -> Result<Vec<Declaration>, ParseError> {
-    let mut lexer = Lexer::new(source);
-    let mut parser = Parser {
-        source,
-        token: lexer.next()?,
-        lexer,
-        previous_end: 0,
-    };
+    let mut parser = Parser::new(source)?;
     let mut declarations = Vec::new();
     while parser.token.kind != Kind::End {
         declarations.push(parser.declaration()?);
     }
     Ok(declarations)
+}
+
+pub fn legacy_factory_arguments(source: &str) -> Result<Vec<Argument>, ParseError> {
+    let mut parser = Parser::new(source)?;
+    parser.identifier()?;
+    let arguments = parser.arguments()?;
+    if parser.token.kind != Kind::End {
+        return Err(parser.error("unexpected text after legacy factory arguments"));
+    }
+    Ok(arguments)
 }
 
 struct Parser<'a> {
@@ -62,6 +66,16 @@ struct Parser<'a> {
 }
 
 impl<'a> Parser<'a> {
+    fn new(source: &'a str) -> Result<Self, ParseError> {
+        let mut lexer = Lexer::new(source);
+        Ok(Self {
+            source,
+            token: lexer.next()?,
+            lexer,
+            previous_end: 0,
+        })
+    }
+
     fn error(&self, message: impl Into<String>) -> ParseError {
         ParseError::new(self.token.start, message)
     }

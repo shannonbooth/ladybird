@@ -173,3 +173,11 @@ fn reports_invalid_token_offsets() {
         assert_eq!(error.offset, offset, "{test}: {error}");
     }
 }
+
+#[test]
+fn legacy_factory_arguments_use_the_operation_grammar() {
+    let arguments = legacy_factory_arguments("Make(optional sequence<DOMString> names = [])").unwrap();
+    assert_eq!(arguments[0].name, "names");
+    assert_eq!(arguments[0].default_value.as_deref(), Some("[]"));
+    assert!(legacy_factory_arguments("Make() suffix").is_err());
+}
