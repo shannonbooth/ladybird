@@ -5,6 +5,7 @@
  */
 
 use super::*;
+use crate::emit::argument::property_setter_value;
 use crate::emit::collections;
 use crate::emit::collections::async_iterable::{
     AsyncIterator, convert_arguments_for_an_asynchronous_iterator_method, define_the_asynchronous_iteration_methods,
@@ -323,10 +324,9 @@ impl<'a> Bindings<'_, 'a> {
                     }
                     imports.argument(&self.mapper, &value.ty)?;
                     output.collections.converts_value = true;
-                    let conversion = setter_value(
-                        self.model,
+                    let conversion = property_setter_value(
                         &self.mapper,
-                        &value.ty,
+                        &self.model.resolve_type(&value.ty),
                         &value.extended_attributes,
                         &value.name,
                     )?;
@@ -552,6 +552,24 @@ mod tests {
         assert!(!module.contains("set_value_of_existing_indexed_property"));
         assert_eq!(module.matches("Implementation::replace(").count(), 2);
         assert_eq!(module.matches("with_custom_element_reactions(||").count(), 2);
+    }
+
+    #[test]
+    fn property_setters_throw_for_unknown_enumeration_values() {
+        let modules = [Module::parse(SourceFile {
+            path: "DOM/A.idl".to_owned(),
+            text: r#"enum Mode { "idle", "active" };
+                [ImplementedIn=Rust] interface A {
+                    getter Mode (DOMString key);
+                    setter undefined (DOMString key, Mode value);
+                };"#
+            .to_owned(),
+        })
+        .unwrap()];
+        let model = Model::resolve(&modules).unwrap();
+        let module = interface(&Bindings::new(&model).interface("A").unwrap()).into_string();
+        assert_eq!(module.matches("conversions::FromJs>::from_js(vm, v)?").count(), 2);
+        assert!(!module.contains("conversions::Enumeration>::from_string"));
     }
 
     #[test]
