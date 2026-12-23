@@ -6,8 +6,12 @@
 
 use super::layout::{self, Layout};
 use super::properties::{Exposure, Site, define_the_attributes, define_the_operations};
+use crate::emit::overload::overload_resolution_algorithm;
 use crate::emit::{Arguments, Expr, Ident, Literal, Path, Source, Type, rust};
 use crate::inheritance::Inheritance;
+use crate::overloads::compute_the_effective_overload_set;
+use crate::syntax::Argument;
+use crate::types::TypeMapper;
 
 pub struct Interface<'a> {
     pub module: Ident,
@@ -22,7 +26,7 @@ pub struct Interface<'a> {
     pub collections: Collections,
     pub natives: Source,
     pub properties: Vec<Property<'a>>,
-    pub constructor: Option<Constructor>,
+    pub constructors: Vec<Constructor<'a>>,
 }
 
 #[derive(Default)]
@@ -38,18 +42,11 @@ pub struct Namespace {
     pub with_initializer: bool,
 }
 
-pub enum Constructor {
-    Single {
-        brands: Source,
-        method: Ident,
-        length: usize,
-        conversions: Source,
-        arguments: Vec<Expr>,
-    },
-    Overloaded {
-        length: usize,
-        dispatch: Source,
-    },
+pub struct Constructor<'a> {
+    pub parameters: &'a [Argument],
+    pub method: Path,
+    pub arguments: Vec<Expr>,
+    pub brands: Source,
 }
 
 pub enum Property<'a> {
@@ -73,7 +70,7 @@ pub enum Property<'a> {
     },
 }
 
-pub(super) fn interface(interface: &Interface<'_>) -> Source {
+pub(super) fn interface(mapper: &TypeMapper<'_, '_>, interface: &Interface<'_>) -> Result<Source, String> {
     let module = &interface.module;
     let name = Literal(interface.name);
     let id = usize::from(interface.id);
@@ -123,7 +120,7 @@ pub(super) fn interface(interface: &Interface<'_>) -> Source {
 
     if let Some(namespace) = &interface.namespace {
         let initialize = create_a_namespace_object(interface, namespace, count);
-        return rust! {r#"
+        return Ok(rust! {r#"
             pub(crate) mod $module {
                 $imports
                 use crate::bindings::interface;
@@ -134,7 +131,7 @@ pub(super) fn interface(interface: &Interface<'_>) -> Source {
 
                 $initialize
             }
-        "#};
+        "#});
     }
 
     let has_receiver = interface.collections.has_receiver
@@ -225,8 +222,8 @@ pub(super) fn interface(interface: &Interface<'_>) -> Source {
         methods.newline();
     }
     let prototype = create_an_interface_prototype_object(interface, &parent, count);
-    let object = create_an_interface_object(interface, &parent, count);
-    rust! {r#"
+    let object = create_an_interface_object(mapper, interface, &parent, count)?;
+    Ok(rust! {r#"
         pub(crate) mod $module {
             $imports
             use libjs_rust::api::{EmbedderClass, JSHostClass};
@@ -254,7 +251,7 @@ pub(super) fn interface(interface: &Interface<'_>) -> Source {
 
             $object
         }
-    "#}
+    "#})
 }
 
 fn receiver(interface: &Interface<'_>) -> Source {
@@ -417,9 +414,16 @@ fn create_an_interface_prototype_object(interface: &Interface<'_>, parent: &Expr
 }
 
 // https://webidl.spec.whatwg.org/#create-an-interface-object
-fn create_an_interface_object(interface: &Interface<'_>, parent: &Expr, constant_count: usize) -> Source {
+fn create_an_interface_object(
+    mapper: &TypeMapper<'_, '_>,
+    interface: &Interface<'_>,
+    parent: &Expr,
+    constant_count: usize,
+) -> Result<Source, String> {
     // 1. Let steps be I’s overridden constructor steps if they exist, or the following steps otherwise:
-    let steps = if let Some(constructor) = &interface.constructor {
+    let constructors = &interface.constructors;
+    let parameters: Vec<_> = constructors.iter().map(|constructor| constructor.parameters).collect();
+    let steps = if !constructors.is_empty() {
         let prepare = rust! {r#"
             //     1. If I was not declared with a constructor operation, then throw a TypeError.
             //     2. If NewTarget is undefined, then throw a TypeError.
@@ -434,48 +438,30 @@ fn create_an_interface_object(interface: &Interface<'_>, parent: &Expr, constant
             //        argument count n, and let S be the result.
             //     7. Let <constructor, values> be the result of passing S and args to the overload resolution algorithm.
         "#};
-        let construction = match constructor {
-            Constructor::Single {
-                brands,
-                method,
-                arguments,
-                conversions,
-                ..
-            } => {
-                let arguments = Arguments::new([Expr::new("cx")].into_iter().chain(arguments.iter().cloned()));
-                let invoke = if brands.is_empty() {
-                    rust! {r#"
-                        let implementation = cx
-                            .with_brand(|cx| Implementation::$method$arguments)
-                            .map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;
-                    "#}
-                } else {
-                    rust! {r#"
-                        let implementation = cx
-                            .with_brand(|cx| {
-                                $brands
-                                Implementation::$method$arguments
-                            })
-                            .map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;
-                    "#}
-                };
-                rust! {r#"
-                    $conversions
+        let mut calls = Vec::new();
+        for constructor in constructors {
+            let method = &constructor.method;
+            let arguments = Arguments::new(
+                [Expr::new("cx")]
+                    .into_iter()
+                    .chain(constructor.arguments.iter().cloned()),
+            );
+            let brands = &constructor.brands;
+            calls.push(rust! {r#"
+                //     8. Let object be the result of internally creating a new object implementing I, with realm and NewTarget.
+                let prototype = interface::prototype_from_new_target(vm, new_target, INTERFACE_NAME)?;
+                let cx = crate::bindings::CallContext::new(vm, realm);
 
-                    //     8. Let object be the result of internally creating a new object implementing I, with realm and NewTarget.
-                    let prototype = interface::prototype_from_new_target(vm, new_target, INTERFACE_NAME)?;
-                    let cx = crate::bindings::CallContext::new(vm, realm);
-
-                    //     9. Perform the constructor steps of constructor with object as this and values as the argument values.
-                    $invoke
-                "#}
-            }
-            Constructor::Overloaded { dispatch, .. } => rust! {r#"
-                let (prototype, implementation) = {
-                    $dispatch
-                }?;
-            "#},
-        };
+                //     9. Perform the constructor steps of constructor with object as this and values as the argument values.
+                cx.with_brand(|cx| {
+                    $brands
+                    $method$arguments
+                })
+                .map(|implementation| (prototype, implementation))
+                .map_err(|exception| exception.throw_in_current_realm(cx.vm()))
+            "#});
+        }
+        let dispatch = overload_resolution_algorithm(mapper.model, mapper, &parameters, interface.name, &calls)?;
         let initialize_event = if interface.layout.event.is_some() {
             rust! {r#"
                 let implementation: interface::Ref<Implementation> =
@@ -493,7 +479,9 @@ fn create_an_interface_object(interface: &Interface<'_>, parent: &Expr, constant
             // https://webidl.spec.whatwg.org/#create-an-interface-object
             fn construct(vm: &Vm, new_target: Gc<Object>) -> ThrowCompletionOr<Value> {
                 $prepare
-                $construction
+                let (prototype, implementation) = {
+                    $dispatch
+                }?;
                 $initialize_event
 
                 //     10. Let O be object, converted to a JavaScript value.
@@ -530,14 +518,13 @@ fn create_an_interface_object(interface: &Interface<'_>, parent: &Expr, constant
     let mut length = 0_usize;
 
     // 5. If I was declared with a constructor operation, then
-    if let Some(constructor) = &interface.constructor {
+    if !constructors.is_empty() {
         //     1. Compute the effective overload set for constructors with identifier id on interface I and with argument
         //        count 0, and let S be the result.
+        let s = compute_the_effective_overload_set(&parameters, 0);
+
         //     2. Set length to the length of the shortest type list of the entries in S.
-        // NB: The binding model computes the length from the effective overload set.
-        length = match constructor {
-            Constructor::Single { length, .. } | Constructor::Overloaded { length, .. } => *length,
-        };
+        length = s.iter().map(|entry| entry.types.len()).min().unwrap();
     }
 
     let arguments = Arguments::new([
@@ -557,7 +544,7 @@ fn create_an_interface_object(interface: &Interface<'_>, parent: &Expr, constant
         Source::default()
     };
 
-    rust! {r#"
+    Ok(rust! {r#"
         $steps
         // https://webidl.spec.whatwg.org/#create-an-interface-object
         pub(crate) fn initialize_constructor(vm: &Vm, realm: Gc<Realm>, constructor: Gc<Object>) {
@@ -587,7 +574,7 @@ fn create_an_interface_object(interface: &Interface<'_>, parent: &Expr, constant
             // 16. Return F.
             // NB: The runtime retains the initialized function in realm.
         }
-    "#}
+    "#})
 }
 
 // https://webidl.spec.whatwg.org/#create-a-namespace-object

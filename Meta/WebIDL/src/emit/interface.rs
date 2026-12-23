@@ -13,11 +13,10 @@ mod properties;
 
 use indexmap::IndexSet;
 
-use crate::emit::argument::{argument, branded_arguments, setter_value};
+use crate::emit::argument::{branded_arguments, setter_value};
 use crate::emit::member::{Getter, Operation, Setter, attribute_getter, attribute_setter, create_operation_function};
-use crate::emit::{Arguments, Expr, Ident, Path, Return, Source, Target, rust};
+use crate::emit::{Expr, Ident, Path, Return, Source, Target, rust};
 use crate::names::{implementation_path, local_name, module_name, rust_identifier, wrapper_host_class};
-use crate::overloads::compute_the_effective_overload_set;
 use crate::resolve::{self, MemberUse, Model};
 use crate::syntax::{Argument, ExtendedAttributes, InterfaceKind, MemberKind, Type, TypeKind};
 use crate::types::TypeMapper;
@@ -62,24 +61,6 @@ fn method_name(attributes: &ExtendedAttributes, name: &str) -> Result<String, St
 fn stem(name: &str) -> &str {
     let name = name.strip_prefix("r#").unwrap_or(name);
     name.strip_suffix('_').unwrap_or(name)
-}
-
-fn arity_check(name: &str, required: usize) -> Source {
-    let (error, details) = match required {
-        0 => return Source::default(),
-        1 => ("BadArgCountOne", format!("&[&{name:?}]")),
-        _ => ("BadArgCountMany", format!("&[&{name:?}, &{required}]")),
-    };
-    let arguments = Arguments::new([
-        Expr::new("ErrorKind::TypeError"),
-        Expr::new(format!("ErrorType::{error}")),
-        Expr::new(details),
-    ]);
-    rust! {r#"
-        if vm.argument_count() < $required {
-            return vm.throw_completion$arguments;
-        }
-    "#}
 }
 
 pub struct Bindings<'m, 'a> {
@@ -127,21 +108,15 @@ impl<'m, 'a> Bindings<'m, 'a> {
         Ok(Return::Convert)
     }
 
-    fn arguments(&self, name: &str, parameters: &[Argument]) -> Result<(Source, Vec<Expr>, usize), String> {
-        let s = compute_the_effective_overload_set(&[parameters], 0);
-        let length = s.iter().map(|entry| entry.types.len()).min().unwrap();
-        let mut conversions = arity_check(name, length);
-        let mut arguments = Vec::new();
+    fn arguments(&self, parameters: &[Argument]) -> Result<Vec<Expr>, String> {
         let mut locals = IndexSet::new();
-        for (index, parameter) in parameters.iter().enumerate() {
+        for parameter in parameters {
             let local = local_name(&parameter.name);
             if !locals.insert(local.clone()) {
                 return Err(format!("duplicate argument local {local}"));
             }
-            conversions.append(&argument(self.model, &self.mapper, parameter, index)?);
-            arguments.push(Expr::new(local));
         }
-        Ok((conversions, arguments, length))
+        Ok(locals.into_iter().map(Expr::new).collect())
     }
 
     pub fn interface(&self, name: &str) -> Result<Source, String> {
@@ -199,7 +174,7 @@ impl<'m, 'a> Bindings<'m, 'a> {
             collections: Default::default(),
             natives: Source::default(),
             properties: Vec::new(),
-            constructor: None,
+            constructors: Vec::new(),
         };
         let mut functions = IndexSet::new();
         for usage in &receiver.members {
@@ -234,7 +209,7 @@ impl<'m, 'a> Bindings<'m, 'a> {
                 }
             "#});
         }
-        Ok(objects::interface(&output))
+        objects::interface(&self.mapper, &output)
     }
 
     fn member(
@@ -259,17 +234,11 @@ impl<'m, 'a> Bindings<'m, 'a> {
             }
             MemberKind::Constructor { arguments } => {
                 check_attributes(attributes, &[])?;
-                if output.constructor.is_some() {
-                    return Err("overloaded constructor".into());
-                }
-                let brands = branded_arguments(self.model, arguments)?;
-                let (conversions, arguments, length) = self.arguments(receiver.name, arguments)?;
-                output.constructor = Some(Constructor::Single {
-                    brands,
-                    method: Ident::new("construct"),
-                    conversions,
-                    arguments,
-                    length,
+                output.constructors.push(Constructor {
+                    parameters: arguments,
+                    brands: branded_arguments(self.model, arguments)?,
+                    method: Path::new("Implementation::construct"),
+                    arguments: self.arguments(arguments)?,
                 });
             }
             MemberKind::Attribute {
@@ -484,7 +453,6 @@ impl<'m, 'a> Bindings<'m, 'a> {
                     Target::Instance(name),
                     &function,
                     &[arguments],
-                    Source::default(),
                     vec![Operation::DefaultToJson],
                     false,
                 )?;
@@ -580,7 +548,7 @@ impl<'m, 'a> Bindings<'m, 'a> {
         let prefix = if *is_static { "static_" } else { "" };
         let function = Ident::new(format!("{prefix}{}_function", stem(&rust_identifier(name))));
         let result = self.result(receiver, usage, return_type)?;
-        let (conversions, values, _) = self.arguments(name, arguments)?;
+        let values = self.arguments(arguments)?;
         let brands = branded_arguments(self.model, arguments)?;
         let promise = matches!(&self.model.resolve_type(return_type).kind, TypeKind::Parameterized {name,..} if name == "Promise");
         let ce_reactions = attributes.contains("CEReactions");
@@ -594,15 +562,8 @@ impl<'m, 'a> Bindings<'m, 'a> {
             result,
             ce_reactions,
         };
-        let (native, length) = create_operation_function(
-            &self.mapper,
-            target,
-            &function,
-            &[arguments],
-            conversions,
-            vec![operation],
-            promise,
-        )?;
+        let (native, length) =
+            create_operation_function(&self.mapper, target, &function, &[arguments], vec![operation], promise)?;
         output.add_native(functions, &function, native)?;
         output.properties.push(Property::Operation {
             is_static: *is_static,

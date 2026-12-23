@@ -5,7 +5,6 @@
  */
 
 use super::*;
-use crate::emit::overload::overload_resolution_algorithm;
 use crate::overloads::same_type;
 
 struct Overload<'a> {
@@ -186,7 +185,6 @@ impl<'a> Bindings<'_, 'a> {
             });
         }
 
-        let mut calls = Vec::new();
         let mut operations = Vec::new();
         for (member, overload) in group.iter().zip(&overloads) {
             let arguments = native_arguments(self.model, &overloads, overload, target.is_instance() && !constructor)?;
@@ -202,42 +200,23 @@ impl<'a> Bindings<'_, 'a> {
                     ce_reactions: false,
                 });
             } else {
-                let arguments = Arguments::new([Expr::new("cx")].into_iter().chain(arguments));
-                calls.push(rust! {r#"
-                    //     8. Let object be the result of internally creating a new object implementing I, with realm and NewTarget.
-                    let prototype = interface::prototype_from_new_target(vm, new_target, INTERFACE_NAME)?;
-                    let cx = crate::bindings::CallContext::new(vm, realm);
-
-                    //     9. Perform the constructor steps of constructor with object as this and values as the argument values.
-                    cx.with_brand(|cx| {
-                        $brands
-                        $method$arguments
-                    })
-                        .map(|implementation| (prototype, implementation))
-                        .map_err(|exception| exception.throw_in_current_realm(cx.vm()))
-                "#});
+                output.constructors.push(Constructor {
+                    parameters: overload.parameters,
+                    method,
+                    arguments,
+                    brands,
+                });
             }
         }
-        let f: Vec<_> = overloads.iter().map(|overload| overload.parameters).collect();
         if constructor {
-            let dispatch = overload_resolution_algorithm(self.model, &self.mapper, &f, name, &calls)?;
-            let s = compute_the_effective_overload_set(&f, 0);
-            let length = s.iter().map(|entry| entry.types.len()).min().unwrap();
-            output.constructor = Some(Constructor::Overloaded { length, dispatch });
             return Ok(true);
         }
 
+        let f: Vec<_> = overloads.iter().map(|overload| overload.parameters).collect();
         let prefix = if is_static { "static_" } else { "" };
         let function = Ident::new(format!("{prefix}{}_function", stem(&rust_identifier(name))));
-        let (native, length) = create_operation_function(
-            &self.mapper,
-            target,
-            &function,
-            &f,
-            Source::default(),
-            operations,
-            promise.unwrap(),
-        )?;
+        let (native, length) =
+            create_operation_function(&self.mapper, target, &function, &f, operations, promise.unwrap())?;
         output.add_native(functions, &function, native)?;
         output.properties.push(Property::Operation {
             is_static,
