@@ -5,9 +5,9 @@
  */
 
 use super::{Arguments, Expr, Ident, Source, rust};
-use crate::names::{enumeration_variant, local_name};
+use crate::names::{enumeration_variant, local_name, module_name};
 use crate::resolve::Model;
-use crate::syntax::{Argument, DeclarationKind, ExtendedAttributes, Type, TypeKind};
+use crate::syntax::{Argument, DeclarationKind, ExtendedAttributes, MemberKind, Type, TypeKind};
 use crate::types::{RustType, TypeMapper, UseSite};
 
 pub(super) struct Conversion {
@@ -82,6 +82,34 @@ pub(super) fn conversion(
             "libjs_rust::api::ThrowCompletionOr::<libjs_rust::api::Value>::Ok".to_owned()
         }
         "object" => "conversions::to_object".to_owned(),
+        "Promise" => "conversions::to_promise".to_owned(),
+        "sequence" | "FrozenArray" | "record" => {
+            let TypeKind::Parameterized { parameters, .. } = &ty.kind else {
+                return Err(format!("expected parameters for {name}"));
+            };
+            args.push(Expr::new(if mapper.holds_cells(ty) {
+                "libjs_rust::api::MarkedVec::new(vm)"
+            } else {
+                "Vec::new()"
+            }));
+            for (index, parameter) in parameters.iter().enumerate() {
+                let local = if name == "record" && index == 0 { "key" } else { "value" };
+                args.push(converter(
+                    mapper,
+                    parameter,
+                    identifier,
+                    local,
+                    mapper.brands(ty),
+                    false,
+                )?);
+            }
+            if name == "record" {
+                "conversions::record_from_js"
+            } else {
+                "conversions::sequence_from_js"
+            }
+            .to_owned()
+        }
         "ArrayBuffer" | "SharedArrayBuffer" | "BufferSource" | "ArrayBufferView" | "Int8Array" | "Int16Array"
         | "Int32Array" | "Uint8Array" | "Uint16Array" | "Uint32Array" | "Uint8ClampedArray" | "BigInt64Array"
         | "BigUint64Array" | "Float16Array" | "Float32Array" | "Float64Array" => {
@@ -113,11 +141,13 @@ pub(super) fn conversion(
                         "buffer annotations must be on the union members of {identifier}"
                     ));
                 }
-                if name == "union"
-                    && mapper
-                        .union_members(ty)
-                        .iter()
-                        .any(|member| member.is_named("double") || member.is_named("float"))
+                let members = if name == "union" {
+                    mapper.union_members(ty)
+                } else {
+                    Vec::new()
+                };
+                if members.iter().any(|member| member.is_named("double") || member.is_named("float"))
+                    && members.iter().any(|member| matches!(&member.kind, TypeKind::Named(name) if mapper.model.definitions.get(name.as_str()).is_some_and(|definition| matches!(definition.declaration.kind, DeclarationKind::Enumeration(_)))))
                 {
                     args.push(Expr::new(format!("{identifier:?}")));
                     format!("{path}::from_js_with_identifier")
@@ -126,6 +156,70 @@ pub(super) fn conversion(
                 } else {
                     format!("<{path} as conversions::FromJs>::from_js")
                 }
+            }
+            RustType::Builtin(callback @ ("CallbackFunction" | "PromiseCallbackFunction" | "CallbackInterface")) => {
+                format!("crate::bindings::callback::{callback}::from_js")
+            }
+            RustType::TypedCallback { interface, .. } => {
+                let (callback, return_type) = if interface {
+                    let (operation, return_type) = mapper.model.interfaces[name]
+                        .members
+                        .iter()
+                        .find_map(|usage| {
+                            if let MemberKind::Operation {
+                                name: Some(name),
+                                return_type,
+                                ..
+                            } = &usage.member.kind
+                            {
+                                Some((name, return_type))
+                            } else {
+                                None
+                            }
+                        })
+                        .ok_or_else(|| format!("{name} has no named callback operation"))?;
+                    args.push(Expr::new(format!("{operation:?}")));
+                    ("TypedCallbackInterface", return_type)
+                } else {
+                    let DeclarationKind::Callback { return_type, .. } =
+                        &mapper.model.definitions[name].declaration.kind
+                    else {
+                        return Err(format!("{name} is not a callback"));
+                    };
+                    ("TypedCallbackFunction", return_type)
+                };
+                args.push(converter(
+                    mapper,
+                    &mapper.model.resolve_type(return_type),
+                    identifier,
+                    "value",
+                    false,
+                    true,
+                )?);
+                format!("crate::bindings::callback::{callback}::from_js")
+            }
+            RustType::CppInterface if name == "WindowProxy" => "conversions::to_window_proxy".to_owned(),
+            RustType::CppInterface if name == "union" => {
+                let mut names = Vec::new();
+                for member in mapper.union_members(ty) {
+                    let TypeKind::Named(name) = member.kind else {
+                        return Err(format!("unsupported interface union for {identifier}"));
+                    };
+                    names.push(format!(
+                        "super::cpp_interface_names::{}",
+                        module_name(&name).to_ascii_uppercase()
+                    ));
+                }
+                args.push(Expr::new(format!("&[{}]", names.join(", "))));
+                "conversions::to_cpp_interface_in_union".to_owned()
+            }
+            RustType::CppInterface => {
+                args.push(Expr::new(format!(
+                    "super::cpp_interface_names::{}",
+                    module_name(name).to_ascii_uppercase()
+                )));
+                args.push(Expr::new(format!("{name:?}")));
+                "conversions::to_cpp_interface".to_owned()
             }
             RustType::Exact(path) => format!("crate::bindings::interface::to_interface::<{path}>"),
             RustType::Polymorphic(path) => format!("<{path} as conversions::FromJs>::from_js"),
@@ -138,7 +232,53 @@ pub(super) fn conversion(
     })
 }
 
-pub fn default_value(model: &Model<'_>, mapper: &TypeMapper<'_, '_>, ty: &Type, literal: &str) -> Result<Expr, String> {
+fn converter(
+    mapper: &TypeMapper<'_, '_>,
+    ty: &Type,
+    identifier: &str,
+    name: &str,
+    stored: bool,
+    callback: bool,
+) -> Result<Expr, String> {
+    if matches!(ty.kind, TypeKind::Parameterized { .. }) && mapper.holds_cells(ty) && !stored {
+        return Err(format!("nested collection of cells in {identifier}"));
+    }
+    let Conversion { function, arguments } = conversion(
+        mapper,
+        ty,
+        &ExtendedAttributes::default(),
+        identifier,
+        &Ident::new(name),
+    )?;
+    let mut expression = format!("{function}{}", arguments.inline());
+    if stored && ty.is_named("any") {
+        expression.push_str(".map(crate::bindings::world::StoredValue::from)");
+    } else if stored && ty.is_named("object") {
+        expression.push_str(
+            ".map(|object| crate::bindings::world::StoredValue::from(libjs_rust::api::Value::from_object(object)))",
+        );
+    } else if stored && matches!(&ty.kind, TypeKind::Parameterized {name,..} if name == "Promise") {
+        expression.push_str(".map(crate::bindings::world::StoredPromise::from)");
+    }
+    if ty.nullable {
+        expression = format!("if {name}.is_nullish() {{ Ok(None) }} else {{ {expression}.map(Some) }}");
+    }
+    let vm = if !callback {
+        ""
+    } else if ty.is_named("boolean") {
+        "_vm, "
+    } else {
+        "vm, "
+    };
+    Ok(Expr::new(format!("|{vm}{name}| {expression}")))
+}
+
+pub(crate) fn default_value(
+    model: &Model<'_>,
+    mapper: &TypeMapper<'_, '_>,
+    ty: &Type,
+    literal: &str,
+) -> Result<Expr, String> {
     let ty = &model.resolve_type(ty);
     if ty.nullable {
         if literal == "null" {
@@ -353,7 +493,6 @@ mod tests {
     use super::*;
     use crate::input::SourceFile;
     use crate::resolve::Module;
-    use crate::syntax::MemberKind;
 
     fn emit(declarations: &str, list: &str) -> Result<String, String> {
         let modules = [Module::parse(SourceFile {
@@ -453,6 +592,34 @@ mod tests {
             setter.as_str(),
             "let idl_value = conversions::to_dom_string_treating_null_as_empty(vm, v)?;\n"
         );
+    }
+
+    #[test]
+    fn sequence_and_record_values_are_converted_in_order() {
+        let source = emit(
+            "",
+            "sequence<long> values, record<DOMString, boolean> options, sequence<object> objects",
+        )
+        .unwrap();
+        assert!(source.contains("|value| conversions::to_long(vm, value)"));
+        assert!(source.contains("|key| conversions::to_dom_string(vm, key)"));
+        assert!(source.contains("|value| conversions::to_boolean(value)"));
+        assert!(source.contains("libjs_rust::api::MarkedVec::new(vm)"));
+        assert!(source.contains("StoredValue::from(libjs_rust::api::Value::from_object(object))"));
+    }
+
+    #[test]
+    fn callbacks_convert_the_result_in_the_callback_vm() {
+        let source = emit(
+            "callback Formatter = DOMString(); callback interface Filter { boolean test(); };",
+            "Formatter formatter, Filter filter",
+        )
+        .unwrap();
+        assert!(source.contains("TypedCallbackFunction::from_js("));
+        assert!(source.contains("|vm, value| conversions::to_dom_string(vm, value)"));
+        assert!(source.contains("TypedCallbackInterface::from_js("));
+        assert!(source.contains(r#""test""#));
+        assert!(source.contains("|_vm, value| conversions::to_boolean(value)"));
     }
 
     #[test]
