@@ -57,7 +57,11 @@ fn run() -> Result<(), String> {
     bindings.mapper.validate_result_policies()?;
     match (command.as_str(), args) {
         ("check", []) => {
-            let rust = model.interfaces.values().filter(|i| i.implemented_in_rust()).count();
+            let mut rust = 0;
+            for interface in model.interfaces.values().filter(|i| i.implemented_in_rust()) {
+                bindings.interface(interface.name)?;
+                rust += 1;
+            }
             println!(
                 "{} inputs, {} interfaces and namespaces, {rust} implemented in Rust",
                 modules.len(),
