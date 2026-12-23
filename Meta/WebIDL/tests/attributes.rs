@@ -35,13 +35,20 @@ fn legacy_lenient_setter_checks_this_and_ignores_the_assignment() {
     let module = emit("[LegacyLenientSetter] readonly attribute DOMString label;").unwrap();
     assert!(module.contains("web_native!(label_setter)"));
     let setter = module.split_once("fn label_setter(").unwrap().1;
-    let check = setter
-        .find(r#"this_implementation(vm, "label", SecurityCheckType::Setter)?"#)
-        .unwrap();
+    let check = setter.find("SecurityCheckType::Setter").unwrap();
     assert!(check < setter.find("Ok(Value::UNDEFINED)").unwrap());
     assert!(!setter.contains("to_dom_string("));
     assert!(!setter.contains("create_data_property_or_throw"));
     assert!(!setter.contains("Implementation::set_label"));
+}
+
+#[test]
+fn lenient_array_setters_need_no_native_receiver() {
+    let source = emit("[LegacyLenientSetter] readonly attribute ObservableArray<long> items;").unwrap();
+    assert!(source.contains("fn items_setter("));
+    assert!(source.contains("SecurityCheckType::Setter"));
+    assert!(!source.contains("this_implementation("));
+    assert!(!source.contains("sequence_from_js("));
 }
 
 #[test]
