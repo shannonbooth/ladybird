@@ -7,12 +7,13 @@
 mod lexer;
 #[cfg(test)]
 mod tests;
+mod types;
 
 use std::fmt;
 
 use crate::syntax::{
     Argument, Declaration, DeclarationKind, DictionaryMember, ExtendedAttribute, ExtendedAttributes, InterfaceKind,
-    Member, MemberKind, Span, SpecialOperation, Type, TypeKind,
+    Member, MemberKind, Span, SpecialOperation, TypeKind,
 };
 use lexer::{Kind, Lexer, Token};
 
@@ -160,7 +161,7 @@ impl<'a> Parser<'a> {
             }
             "typedef" => {
                 self.advance()?;
-                let ty = self.ty()?;
+                let ty = self.type_with_extended_attributes()?;
                 (self.identifier()?, DeclarationKind::Typedef(ty))
             }
             "enum" => {
@@ -251,7 +252,7 @@ impl<'a> Parser<'a> {
         let readonly = !inherit && self.consume("readonly")?;
         if self.token.text == "attribute" || inherit || stringifier || (is_static && readonly) {
             self.expect("attribute")?;
-            let ty = self.ty()?;
+            let ty = self.type_with_extended_attributes()?;
             let name = self.identifier()?;
             return Ok(MemberKind::Attribute {
                 name,
@@ -265,9 +266,9 @@ impl<'a> Parser<'a> {
 
         if !is_static && self.consume("maplike")? {
             self.expect("<")?;
-            let key_type = self.ty()?;
+            let key_type = self.type_with_extended_attributes()?;
             self.expect(",")?;
-            let value_type = self.ty()?;
+            let value_type = self.type_with_extended_attributes()?;
             self.expect(">")?;
             return Ok(MemberKind::Maplike {
                 key_type,
@@ -277,7 +278,7 @@ impl<'a> Parser<'a> {
         }
         if !is_static && self.consume("setlike")? {
             self.expect("<")?;
-            let value_type = self.ty()?;
+            let value_type = self.type_with_extended_attributes()?;
             self.expect(">")?;
             return Ok(MemberKind::Setlike { value_type, readonly });
         }
@@ -288,9 +289,9 @@ impl<'a> Parser<'a> {
             let asynchronous = self.consume("async")?;
             self.expect("iterable")?;
             self.expect("<")?;
-            let first = self.ty()?;
+            let first = self.type_with_extended_attributes()?;
             let (key_type, value_type) = if self.consume(",")? {
-                (Some(first), self.ty()?)
+                (Some(first), self.type_with_extended_attributes()?)
             } else {
                 (None, first)
             };
@@ -443,64 +444,6 @@ impl<'a> Parser<'a> {
             self.constant_value()?
         };
         Ok(Some(value))
-    }
-
-    fn ty(&mut self) -> Result<Type, ParseError> {
-        let start = self.token.start;
-        let extended_attributes = self.extended_attributes()?;
-        let kind = if self.consume("(")? {
-            let mut types = vec![self.ty()?];
-            self.expect("or")?;
-            loop {
-                types.push(self.ty()?);
-                if !self.consume("or")? {
-                    break;
-                }
-            }
-            self.expect(")")?;
-            TypeKind::Union(types)
-        } else if self.consume("unsigned")? {
-            let name = if self.consume("short")? {
-                "unsigned short"
-            } else {
-                self.expect("long")?;
-                if self.consume("long")? {
-                    "unsigned long long"
-                } else {
-                    "unsigned long"
-                }
-            };
-            TypeKind::Named(name.to_owned())
-        } else if self.consume("unrestricted")? {
-            let name = if self.consume("float")? {
-                "unrestricted float"
-            } else {
-                self.expect("double")?;
-                "unrestricted double"
-            };
-            TypeKind::Named(name.to_owned())
-        } else {
-            let name = self.identifier()?;
-            if name == "long" && self.consume("long")? {
-                TypeKind::Named("long long".to_owned())
-            } else if self.consume("<")? {
-                let mut parameters = vec![self.ty()?];
-                while self.consume(",")? {
-                    parameters.push(self.ty()?);
-                }
-                self.expect(">")?;
-                TypeKind::Parameterized { name, parameters }
-            } else {
-                TypeKind::Named(name)
-            }
-        };
-        let nullable = self.consume("?")?;
-        Ok(Type {
-            span: self.span_from(start),
-            extended_attributes,
-            nullable,
-            kind,
-        })
     }
 
     fn extended_attributes(&mut self) -> Result<ExtendedAttributes, ParseError> {

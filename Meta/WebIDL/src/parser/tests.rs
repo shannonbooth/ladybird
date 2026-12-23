@@ -153,6 +153,59 @@ fn interface_members_keep_their_declaration_kind() {
 }
 
 #[test]
+fn type_productions_limit_nullability_and_union_members() {
+    for ty in [
+        "any?",
+        "Promise<long>?",
+        "Promise<[Clamp] long>",
+        "sequence<any?>",
+        "(any or DOMString)",
+        "(long or Promise<DOMString>)",
+        "([Clamp] (short or DOMString) or boolean)",
+    ] {
+        assert!(parse(&format!("typedef {ty} Alias;")).is_err(), "{ty}");
+    }
+    for ty in [
+        "any",
+        "Promise<any>",
+        "Promise<DOMString?>",
+        "sequence<any>?",
+        "((short or DOMString) or boolean)?",
+    ] {
+        parse(&format!("typedef {ty} Alias;")).unwrap();
+    }
+}
+
+#[test]
+fn generic_types_enforce_their_own_parameter_grammar() {
+    for ty in [
+        "sequence",
+        "Promise<>",
+        "Promise<long, long>",
+        "FrozenArray<DOMString, boolean>",
+        "record<DOMString>",
+        "record<DOMString?, long>",
+        "record<long, DOMString>",
+        "record<DOMString, long, boolean>",
+        "Foo<long>",
+    ] {
+        assert!(parse(&format!("typedef {ty} Alias;")).is_err(), "{ty}");
+    }
+    for key in ["ByteString", "DOMString", "USVString"] {
+        let source = format!("typedef record<{key}, [Clamp] unsigned long>? Alias;");
+        let declarations = parse(&source).unwrap();
+        let DeclarationKind::Typedef(ty) = &declarations[0].kind else {
+            panic!()
+        };
+        assert!(ty.nullable);
+        let TypeKind::Parameterized { parameters, .. } = &ty.kind else {
+            panic!()
+        };
+        assert!(parameters[1].extended_attributes.contains("Clamp"));
+    }
+}
+
+#[test]
 fn reports_invalid_token_offsets() {
     for test in [
         "[^Unsure] interface A {};",
@@ -164,6 +217,10 @@ fn reports_invalid_token_offsets() {
         "interface A { ^/* unterminated",
         "interface A { getter DOMString (^short index); };",
         "typedef (DOMString ^) A;",
+        "interface X { iterable<record<DOMString^>>; };",
+        "interface X { attribute Foo^<long> x; };",
+        "interface X { undefined f(any^? arg); };",
+        "interface X { Promise<long>^? f(); };",
         "interface A { undefined f(any... items^, any another); };",
         "interface A { undefined f(long a,^); };",
         "interface A { constructor(optional long a = 1, /* comment */ ^); };",
