@@ -15,9 +15,7 @@ use core::ops::Deref;
 use core::ptr::NonNull;
 
 use ak::{Utf16FlyString, Utf16String};
-use libjs_rust::api::{
-    Array, Gc, MarkedVec, Object, Realm, ThrowCompletionOr, Trace, Value, Vm, host_data_of, is_host_instance_of,
-};
+use libjs_rust::api::{Array, Gc, MarkedVec, Object, Realm, ThrowCompletionOr, Trace, Value, Vm};
 use libweb_rust::dom::bindings::{self as dom_bindings, EventCell, EventTargetCell, OnMainThreadByContract};
 use libweb_rust::dom::direct_getters::Field;
 use libweb_rust::dom::event::{EVENT_CORE_OFFSET, EventCore, EventKind};
@@ -29,7 +27,7 @@ use crate::bindings::dom_node::{DomNode, wrap_wrappable};
 use crate::bindings::event_target::current_high_resolution_time;
 use crate::bindings::event_target::current_high_resolution_time_of_node_document;
 use crate::bindings::interface::{
-    Inherits, InlineParent, Interface, InterfaceWrapper, Ref, Wrappable, Wrapped, allocate, cell_into_abi,
+    Inherits, InlineParent, Interface, InterfaceWrapper, Receiver, Ref, Wrappable, Wrapped, allocate, cell_into_abi,
 };
 use crate::bindings::world::BrandedCallContext;
 use libweb_rust::dom::bindings::EventRef;
@@ -461,23 +459,20 @@ impl Event {
     }
 }
 
-/// # Safety
-///
-/// `wrapper` must be a wrapper of an object of `T` or of an interface that inherits from it.
-#[inline(always)]
-pub(crate) unsafe fn event_of_wrapper<T: EventInterface>(wrapper: Gc<Object>) -> Ref<T> {
-    let event = host_data_of(&wrapper).expect("a wrapper holds the cell of its object");
-    // SAFETY: The wrapper keeps the event alive, whose implementation starts with that of `T`.
-    unsafe { Gc::from_non_null(event.cast()) }
-}
-
 #[derive(Clone, Copy, Trace)]
-pub(crate) struct AnyEvent(Ref<Event>);
+pub(crate) struct AnyEvent(Receiver<Event>);
 
 impl<T: EventInterface> From<Ref<T>> for AnyEvent {
     fn from(event: Ref<T>) -> Self {
         // SAFETY: The cell is live, and its implementation starts with its Event.
-        Self(unsafe { Gc::from_non_null(event.as_non_null().cast()) })
+        Self(unsafe { Receiver::from_cell(Gc::from_non_null(event.as_non_null().cast())) })
+    }
+}
+
+impl<T: EventInterface> From<Receiver<T>> for AnyEvent {
+    fn from(event: Receiver<T>) -> Self {
+        // SAFETY: Every event receiver starts with its Event.
+        Self(unsafe { Receiver::from_cell(event.cell()) })
     }
 }
 
@@ -493,14 +488,12 @@ impl AnyEvent {
     pub(crate) fn of_cell(event: &EventCell) -> Self {
         // SAFETY: The reference keeps the cell alive, and the implementation in the cell of an event starts with its
         //         Event.
-        Self(unsafe { Gc::from_non_null(NonNull::from(event).cast()) })
+        Self(unsafe { Receiver::from_cell(Gc::from_non_null(NonNull::from(event).cast())) })
     }
 
     #[inline(always)]
     pub(crate) fn of_wrapper(wrapper: Gc<Object>) -> Self {
-        debug_assert!(is_host_instance_of(&wrapper, Event::wrapper_class()));
-        // SAFETY: The caller passes a wrapper of an event.
-        Self(unsafe { event_of_wrapper(wrapper) })
+        Self(Receiver::from_wrapper(wrapper).expect("an event wrapper"))
     }
 
     #[inline(always)]
@@ -508,14 +501,13 @@ impl AnyEvent {
         if !value.is_object() {
             return None;
         }
-        let object = value.as_object();
-        is_host_instance_of(&object, Event::wrapper_class()).then(|| Self::of_wrapper(object))
+        Receiver::from_wrapper(value.as_object()).map(Self)
     }
 
     /// The event as an object of the interface `T`, if it is one of exactly that interface.
     pub(crate) fn downcast<T: EventInterface>(self) -> Option<Ref<T>> {
         // SAFETY: The event is the live cell of an object of an interface implemented in Rust.
-        unsafe { T::CELL_CLASS.downcast(self.0.as_non_null().cast()) }
+        unsafe { T::CELL_CLASS.downcast(self.0.cell().as_non_null().cast()) }
     }
 
     /// The event as an object of the interface `T`, which its own interface may inherit from.
@@ -525,7 +517,7 @@ impl AnyEvent {
     /// The implementation of the event must be a `T`, or start with one.
     pub(crate) unsafe fn cast<T: EventInterface>(self) -> Ref<T> {
         // SAFETY: The cell is live, and the caller passes an event that is a `T`.
-        unsafe { Gc::from_non_null(self.0.as_non_null().cast()) }
+        unsafe { Gc::from_non_null(self.0.cell().as_non_null().cast()) }
     }
 
     pub(crate) fn wrap(self, cx: &BrandedCallContext<'_>) -> Gc<Object> {
@@ -535,7 +527,7 @@ impl AnyEvent {
 
     pub(crate) fn cell(&self) -> &EventCell {
         // SAFETY: The event is live.
-        unsafe { self.0.as_non_null().cast().as_ref() }
+        unsafe { self.0.cell().as_non_null().cast().as_ref() }
     }
 
     /// The event as the dispatch in libweb_rust holds it.
@@ -544,7 +536,7 @@ impl AnyEvent {
     }
 
     pub(crate) fn as_ptr(&self) -> *mut c_void {
-        cell_into_abi(self.0)
+        self.0.cell().as_ptr().cast()
     }
 }
 

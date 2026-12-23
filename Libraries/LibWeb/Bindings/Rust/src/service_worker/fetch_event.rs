@@ -16,7 +16,7 @@ use crate::bindings::cpp_cell::{LentCppCell, cpp_class};
 use crate::bindings::environment_settings_object::settings_object_argument;
 use crate::bindings::event_target::CppEventTarget;
 use crate::bindings::interface::{
-    Ref, Wrappable, Wrapped, allocate, cell_from_abi, cell_into_abi, implementation_if_wrapper, upcast,
+    Receiver, Ref, Wrappable, Wrapped, allocate, cell_from_abi, cell_into_abi, implementation_if_wrapper,
     with_temporary_execution_context, with_temporary_execution_context_and_callbacks,
 };
 use crate::bindings::promise::promise_from_abi;
@@ -221,7 +221,7 @@ impl FetchEvent {
 
         // 4. Add lifetime promise r to event.
         // NOTE: event.respondWith(r) extends the lifetime of the event by default as if event.waitUntil(r) is called.
-        add_lifetime_promise(vm, upcast(*this), r)?;
+        add_lifetime_promise(vm, Receiver::from_child(*this), r)?;
 
         // 5. Set event's stop propagation flag and stop immediate propagation flag.
         event.core().set_stop_propagation();
@@ -464,8 +464,11 @@ fn dispatch_fetch_event(
     with_temporary_execution_context(realm, || {
         // 17.4.14. Invoke Update Service Worker Extended Events Set with activeWorker and e.
         // NB: on_ended cancels the event's navigation preload once the event has ended.
-        let extended_event_id =
-            update_service_worker_extended_events_set_with_end_steps(vm, upcast(event), Some((ctx, on_ended)));
+        let extended_event_id = update_service_worker_extended_events_set_with_end_steps(
+            vm,
+            Receiver::from_child(event),
+            Some((ctx, on_ended)),
+        );
 
         // 17.4.15. If e's respond-with entered flag is set, set respondWithEntered to true.
         // 17.4.19. If e's canceled flag is set, set eventCanceled to true.

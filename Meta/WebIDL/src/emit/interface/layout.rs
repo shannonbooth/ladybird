@@ -291,7 +291,7 @@ mod tests {
 
         let event = emit("Event");
         assert!(event.contains("let _ = require_event::<Implementation>;"));
-        assert!(event.contains("crate::dom::event::event_of_wrapper(object)"));
+        assert!(event.contains("Receiver::this_implementation(vm, identifier, check_type)"));
         assert!(event.contains("let field = Implementation::EVENT_TARGET_GETTER;"));
         assert!(event.contains("matches!(field.kind, Pointer | CompressedPointer)"));
         assert!(event.contains("<PointerEvent as Inherits<MouseEvent>>::PARENT_IS_AT_START"));

@@ -366,7 +366,6 @@ def fingerprint(body: str) -> dict[str, str]:
                     "let(object,realm)=this_object(vm,Implementation::wrapper_class(),Implementation::NAME,identifier,check_type)?;"
                     "Ok((receiver_of(object),CallContext::new(vm,realm)))"
                 )
-            source = re.sub(r"letevent=(unsafe\{[^}]+\});Ok\(\(event,", r"Ok((\1,", source)
             result[name] = source
     return result
 

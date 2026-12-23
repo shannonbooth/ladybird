@@ -2633,16 +2633,12 @@ def write_this_implementation(out: TextIO, context: GenerationContext, interface
     if is_event_interface(interface, context):
         out.write(
             """
-    /// The object that an attribute or an operation runs on, and the context it runs in.
     fn this_implementation<'vm>(
         vm: &'vm Vm,
         identifier: &str,
         check_type: SecurityCheckType,
-    ) -> ThrowCompletionOr<(Ref<Implementation>, CallContext<'vm>)> {
-        let (object, realm) = this_object(vm, Implementation::wrapper_class(), Implementation::NAME, identifier, check_type)?;
-        // SAFETY: The object is a wrapper of an object of the interface or of one that inherits from it.
-        let event = unsafe { crate::dom::event::event_of_wrapper(object) };
-        Ok((event, CallContext::new(vm, realm)))
+    ) -> ThrowCompletionOr<(crate::bindings::interface::Receiver<Implementation>, CallContext<'vm>)> {
+        crate::bindings::interface::Receiver::<Implementation>::this_implementation(vm, identifier, check_type)
     }
 """
         )

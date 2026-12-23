@@ -11,12 +11,12 @@ use core::cell::RefCell;
 use core::ffi::c_void;
 
 use ak::Utf16String;
-use libjs_rust::api::{CellRoot, EmbedderCell, Gc, Realm, Vm};
+use libjs_rust::api::{Gc, Realm, Vm};
 
 use crate::bindings::cpp_cell::{LentCppCell, cpp_class};
 use crate::bindings::environment_settings_object::settings_object_argument;
 use crate::bindings::event_target::CppEventTarget;
-use crate::bindings::interface::{Ref, Wrapped, upcast, with_temporary_execution_context_and_callbacks};
+use crate::bindings::interface::{Receiver, RootedReceiver, with_temporary_execution_context_and_callbacks};
 use crate::bindings::promise::get_promise_for_wait_for_all;
 use crate::bindings::world::{self, StoredPromise};
 use crate::dom::event::{EventInit, EventInterface};
@@ -34,8 +34,8 @@ type OnLifecycleEventFinished = unsafe extern "C" fn(*mut c_void, bool);
 
 struct LifecycleEventInFlight {
     kind: LifecycleEvent,
-    event: Ref<ExtendableEvent>,
-    _root: CellRoot<EmbedderCell<Wrapped<ExtendableEvent>>>,
+    event: Receiver<ExtendableEvent>,
+    _root: RootedReceiver<ExtendableEvent>,
     ctx: *mut c_void,
     on_finished: OnLifecycleEventFinished,
 }
@@ -57,16 +57,16 @@ fn finish(failed: bool) {
     unsafe { (in_flight.on_finished)(in_flight.ctx, failed) };
 }
 
-fn kind_of(event: Ref<ExtendableEvent>) -> Option<LifecycleEvent> {
+fn kind_of(event: Receiver<ExtendableEvent>) -> Option<LifecycleEvent> {
     LIFECYCLE_EVENT_IN_FLIGHT.with_borrow(|in_flight| {
         in_flight
             .as_ref()
-            .filter(|in_flight| in_flight.event == event)
+            .filter(|in_flight| in_flight.event.cell() == event.cell())
             .map(|in_flight| in_flight.kind)
     })
 }
 
-fn event_is_not_active(vm: &Vm, event: Ref<ExtendableEvent>) {
+fn event_is_not_active(vm: &Vm, event: Receiver<ExtendableEvent>) {
     match kind_of(event) {
         Some(LifecycleEvent::Install) => {
             // https://w3c.github.io/ServiceWorker/#installation-algorithm
@@ -124,19 +124,19 @@ fn dispatch(
         },
     };
 
-    let event: Ref<ExtendableEvent> = match kind {
+    let event: Receiver<ExtendableEvent> = match kind {
         // https://w3c.github.io/ServiceWorker/#installation-algorithm
         // 11.3.1.1. Let e be the result of creating an event with InstallEvent.
         // 11.3.1.2. Initialize e's type attribute to install.
         LifecycleEvent::Install => {
             let event = InstallEvent::create(vm, realm, &Utf16String::from_ascii(b"install"), &event_init);
-            upcast(event)
+            Receiver::from_child(event)
         }
         // https://w3c.github.io/ServiceWorker/#activation-algorithm
         // 10.1.1.1. Let e be the result of creating an event with ExtendableEvent.
         // 10.1.1.2. Initialize e's type attribute to activate.
         LifecycleEvent::Activate => {
-            ExtendableEvent::create(vm, realm, &Utf16String::from_ascii(b"activate"), &event_init)
+            ExtendableEvent::create(vm, realm, &Utf16String::from_ascii(b"activate"), &event_init).into()
         }
     };
     event.event().core().set_is_trusted(true);
@@ -145,7 +145,7 @@ fn dispatch(
         *in_flight = Some(LifecycleEventInFlight {
             kind,
             event,
-            _root: CellRoot::new(event),
+            _root: RootedReceiver::new(event),
             ctx,
             on_finished,
         });

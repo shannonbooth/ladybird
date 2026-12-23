@@ -11,7 +11,7 @@ use core::cell::Cell;
 use ak::Utf16String;
 use libjs_rust::api::{Gc, GcRefCell, MarkedVec, Realm, Trace, Vm};
 
-use crate::bindings::interface::{Ref, Wrappable, allocate};
+use crate::bindings::interface::{Receiver, Ref, Wrappable, allocate};
 use crate::bindings::promise::{WebIdlPromise, queue_a_microtask};
 use crate::bindings::world::{self, BrandedCallContext, StoredPromise};
 use crate::bindings::{Exception, WebIdlResult};
@@ -23,7 +23,7 @@ pub(crate) struct ExtendableEventInit {
     pub(crate) parent: EventInit,
 }
 
-pub(crate) type InactiveSteps = fn(&Vm, Ref<ExtendableEvent>);
+pub(crate) type InactiveSteps = fn(&Vm, Receiver<ExtendableEvent>);
 
 // https://w3c.github.io/ServiceWorker/#extendableevent-interface
 #[derive(Trace)]
@@ -106,7 +106,7 @@ impl ExtendableEvent {
         promises
     }
 
-    pub(crate) fn wait_until_not_active(this: Ref<Self>, vm: &Vm, steps: InactiveSteps) {
+    pub(crate) fn wait_until_not_active(this: Receiver<Self>, vm: &Vm, steps: InactiveSteps) {
         if !this.is_active() {
             steps(vm, this);
             return;
@@ -114,12 +114,12 @@ impl ExtendableEvent {
         this.on_inactive.set(Some(steps));
     }
 
-    pub(crate) fn time_out(this: Ref<Self>, vm: &Vm) {
+    pub(crate) fn time_out(this: Receiver<Self>, vm: &Vm) {
         this.timed_out_flag.set(true);
         Self::run_steps_if_inactive(this, vm);
     }
 
-    fn run_steps_if_inactive(this: Ref<Self>, vm: &Vm) {
+    fn run_steps_if_inactive(this: Receiver<Self>, vm: &Vm) {
         if this.is_active() {
             return;
         }
@@ -129,14 +129,22 @@ impl ExtendableEvent {
     }
 
     // https://w3c.github.io/ServiceWorker/#dom-extendableevent-waituntil
-    pub(crate) fn wait_until(this: &Ref<Self>, cx: &mut BrandedCallContext<'_>, f: StoredPromise) -> WebIdlResult<()> {
+    pub(crate) fn wait_until(
+        this: &Receiver<Self>,
+        cx: &mut BrandedCallContext<'_>,
+        f: StoredPromise,
+    ) -> WebIdlResult<()> {
         // The waitUntil(f) method steps are to add lifetime promise f to this.
         add_lifetime_promise(cx.vm(), *this, f)
     }
 }
 
 // https://w3c.github.io/ServiceWorker/#extendableevent-add-lifetime-promise
-pub(crate) fn add_lifetime_promise(vm: &Vm, event: Ref<ExtendableEvent>, promise: StoredPromise) -> WebIdlResult<()> {
+pub(crate) fn add_lifetime_promise(
+    vm: &Vm,
+    event: Receiver<ExtendableEvent>,
+    promise: StoredPromise,
+) -> WebIdlResult<()> {
     // 1. If event's isTrusted attribute is false, throw an "InvalidStateError" DOMException.
     if !event.event.core().is_trusted() {
         return Err(Exception::Dom(
@@ -166,7 +174,7 @@ pub(crate) fn add_lifetime_promise(vm: &Vm, event: Ref<ExtendableEvent>, promise
     // 5. Upon fulfillment or rejection of promise, queue a microtask to run these substeps:
     fn on_settled<'p>(
         cx: &BrandedCallContext<'p>,
-        event: Ref<ExtendableEvent>,
+        event: Receiver<ExtendableEvent>,
         _: world::Value<'p>,
     ) -> WebIdlResult<world::Value<'p>> {
         queue_a_microtask(cx.vm(), cx.realm(), event, |vm, event| {

@@ -224,7 +224,38 @@ impl<T: Interface> Clone for Receiver<T> {
     }
 }
 
+pub(crate) struct RootedReceiver<T: Interface> {
+    root: libjs_rust::api::CellRoot<CellHeader>,
+    implementation: core::marker::PhantomData<T>,
+}
+
+impl<T: Interface> RootedReceiver<T> {
+    pub(crate) fn new(receiver: Receiver<T>) -> Self {
+        Self {
+            root: libjs_rust::api::CellRoot::new(receiver.cell),
+            implementation: core::marker::PhantomData,
+        }
+    }
+
+    pub(crate) fn receiver(&self) -> Receiver<T> {
+        // SAFETY: The root keeps the original receiver's cell live.
+        unsafe { Receiver::from_cell(self.root.cell()) }
+    }
+}
+
+impl<T: Interface> From<Ref<T>> for Receiver<T> {
+    fn from(object: Ref<T>) -> Self {
+        // SAFETY: The cell contains T itself.
+        unsafe { Self::from_cell(cell_header_of(object)) }
+    }
+}
+
 impl<T: Interface> Receiver<T> {
+    pub(crate) fn from_child<U: Interface + InlineParent<T>>(object: Ref<U>) -> Self {
+        // SAFETY: InlineParent proves the field and the cell offsets.
+        unsafe { Self::from_cell(cell_header_of(object)) }
+    }
+
     /// # Safety
     /// The cell must contain a T at its normal implementation offset.
     pub(crate) unsafe fn from_cell(cell: Gc<CellHeader>) -> Self {
