@@ -300,8 +300,10 @@ impl<'a> Bindings<'_, 'a> {
                 }) {
                     return Err("a setter or deleter requires a matching property getter".into());
                 }
-                if !self.model.resolve_type(return_type).is_named("undefined") {
-                    return Err("only undefined property setter and deleter returns are supported".into());
+                let result = self.model.resolve_type(return_type);
+                let returns_boolean = *special == SpecialOperation::Deleter && result.is_named("boolean");
+                if result.nullable || !(result.is_named("undefined") || returns_boolean) {
+                    return Err("expected an undefined property setter or an undefined or boolean deleter".into());
                 }
                 let method = if let Some(name) = name {
                     check_attributes(attributes, &["ImplementedAs", "CEReactions"])?;
@@ -348,7 +350,11 @@ impl<'a> Bindings<'_, 'a> {
                     }
                     if properties
                         .deleter
-                        .replace(legacy::Deleter { method, ce_reactions })
+                        .replace(legacy::Deleter {
+                            method,
+                            ce_reactions,
+                            returns_boolean,
+                        })
                         .is_some()
                     {
                         return Err("duplicate property deleter".into());
@@ -554,6 +560,22 @@ mod tests {
             let members = format!("getter long (DOMString key); setter undefined (DOMString key, {value});");
             assert!(emit(&members).unwrap_err().contains("non-optional value"));
         }
+    }
+
+    #[test]
+    fn boolean_deleters_relay_failure_to_the_wrapper() {
+        for operation in ["removeItem", ""] {
+            let module = emit(&format!(
+                "getter DOMString? getItem(DOMString key); deleter boolean {operation}(DOMString key);"
+            ))
+            .unwrap();
+            let hook = module.split_once("fn web_rust_a_delete_value(").unwrap().1;
+            assert!(hook.contains(".map(libjs_rust::api::Value::from_bool)"));
+            assert_eq!(module.contains("fn remove_item_function("), !operation.is_empty());
+        }
+        let module =
+            emit("getter DOMString? getItem(DOMString key); deleter undefined removeItem(DOMString key);").unwrap();
+        assert!(module.contains(".map(|()| libjs_rust::api::Value::UNDEFINED)"));
     }
 
     #[test]
