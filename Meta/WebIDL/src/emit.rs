@@ -91,9 +91,7 @@ pub fn native_call(
     } else {
         rust!("let $binding = $method$arguments")
     };
-    invocation.chain(&rust!(
-        ".map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;"
-    ));
+    invocation.chain(&rust!(".or_throw(cx.vm())?;"));
     call.append(&invocation);
     (call, completion)
 }
@@ -167,7 +165,7 @@ mod tests {
         assert_eq!(
             call.as_str(),
             r#"let result: ak::Utf16String = Implementation::encode(&implementation, cx, input)
-    .map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;
+    .or_throw(cx.vm())?;
 result.to_js(cx)
 "#
         );
@@ -182,7 +180,7 @@ result.to_js(cx)
         assert_eq!(
             call.as_str(),
             r#"let () = Implementation::stop_propagation(&implementation, cx)
-    .map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;
+    .or_throw(cx.vm())?;
 Ok(Value::UNDEFINED)
 "#
         );

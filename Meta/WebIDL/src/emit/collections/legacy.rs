@@ -266,7 +266,7 @@ pub fn invoke_indexed_setter(module: &Ident, operation: &Setter, receiver: &Expr
                     let cx = crate::bindings::CallContext::new(vm, realm);
                     $conversion
                     $call
-                    result.map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;
+                    result.or_throw(cx.vm())?;
                     Ok(Value::UNDEFINED)
                 };
                 libjs_rust::api::RawNativeFunctionResult::from_completion(steps())
@@ -328,7 +328,7 @@ pub fn invoke_named_setter(module: &Ident, operation: &Setter, receiver: &Expr) 
                 let steps = || -> ThrowCompletionOr<Value> {
                     $conversion
                     $call
-                    result.map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;
+                    result.or_throw(cx.vm())?;
                     Ok(Value::UNDEFINED)
                 };
                 libjs_rust::api::RawNativeFunctionResult::from_completion(steps())
@@ -390,7 +390,7 @@ pub fn legacy_platform_object_delete(module: &Ident, operation: &Deleter, receiv
             $call
             let result = result
                 .map($outcome)
-                .map_err(|exception| exception.throw_in_current_realm(cx.vm()));
+                .or_throw(cx.vm());
             libjs_rust::api::RawNativeFunctionResult::from_completion(result)
         }
     "#};

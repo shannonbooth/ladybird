@@ -607,9 +607,7 @@ pub fn attribute_setter(target: Target<'_>, setter: &Ident, implementation: Sett
                             })
                         "#};
                     }
-                    invoke.chain(&rust!(
-                        ".map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;"
-                    ));
+                    invoke.chain(&rust!(".or_throw(cx.vm())?;"));
                     (conversion, invoke)
                 }
                 Setter::EventHandler(None) => {
@@ -672,7 +670,7 @@ pub fn css_property_accessors() -> Source {
             let (implementation, cx) = this_implementation(vm, property.property_name(), SecurityCheckType::Getter)?;
             cx.with_brand(|cx| {
                 let result = Implementation::property_value(&implementation, cx, property)
-                    .map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;
+                    .or_throw(cx.vm())?;
                 result.to_js(cx)
             })
         }
@@ -687,7 +685,7 @@ pub fn css_property_accessors() -> Source {
             crate::bindings::with_custom_element_reactions(|| {
                 cx.with_brand(|cx| Implementation::set_property_value(&implementation, cx, property, idl_value))
             })
-            .map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;
+            .or_throw(cx.vm())?;
             Ok(Value::UNDEFINED)
         }
     "#}

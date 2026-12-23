@@ -168,6 +168,17 @@ fn thrown(completion: ThrowCompletionOr<()>) -> Throw {
 
 pub(crate) type WebIdlResult<T> = Result<T, Exception>;
 
+pub(crate) trait WebIdlResultExt<T> {
+    fn or_throw(self, vm: &Vm) -> ThrowCompletionOr<T>;
+}
+
+impl<T> WebIdlResultExt<T> for WebIdlResult<T> {
+    #[inline]
+    fn or_throw(self, vm: &Vm) -> ThrowCompletionOr<T> {
+        self.map_err(|exception| exception.throw_in_current_realm(vm))
+    }
+}
+
 /// The value of a WebIDL result that cannot be an exception, as `!` asserts of an abstract operation.
 pub(crate) trait MustNotThrow<T> {
     fn must(self) -> T;

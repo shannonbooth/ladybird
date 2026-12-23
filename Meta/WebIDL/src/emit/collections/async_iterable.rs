@@ -186,7 +186,7 @@ pub fn define_the_asynchronous_iteration_methods(
                 //            idlArgs, if any such steps exist.
                 let state = cx
                     .with_brand(|cx| Implementation::asynchronous_iterator_initialization_steps$arguments)
-                    .map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;
+                    .or_throw(cx.vm())?;
 
                 //         8. Return iterator.
                 Ok(cx.with_brand(|cx| {
@@ -222,7 +222,7 @@ pub fn define_the_asynchronous_iteration_methods(
                 //            idlArgs, if any such steps exist.
                 let state = cx
                     .with_brand(|cx| Implementation::asynchronous_iterator_initialization_steps$arguments)
-                    .map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;
+                    .or_throw(cx.vm())?;
 
                 //         8. Return iterator.
                 Ok(cx.with_brand(|cx| {
@@ -256,7 +256,7 @@ pub fn define_the_asynchronous_iteration_methods(
             //            idlArgs, if any such steps exist.
             let state = cx
                 .with_brand(|cx| Implementation::asynchronous_iterator_initialization_steps$arguments)
-                .map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;
+                .or_throw(cx.vm())?;
 
             //         8. Return iterator.
             Ok(cx.with_brand(|cx| {
