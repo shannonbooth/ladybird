@@ -105,6 +105,7 @@ pub(super) fn module(mapper: &TypeMapper<'_, '_>, interface: &Interface<'_>) -> 
         use crate::bindings::{
             CallContext, WebIdlResultExt,
             conversions::{self, ToJs},
+            properties::{Condition, Property},
             world_boundary::web_native,
         };
     "#};
@@ -871,7 +872,7 @@ mod tests {
         assert!(module.contains("web_native!(key_getter), web_native!(key_setter)"));
         assert!(module.contains("web_native!(value_getter), None"));
         assert!(module.contains("web_native!(run_function), 1"));
-        assert!(module.rfind("define_attribute").unwrap() < module.find("define_operation").unwrap());
+        assert!(module.rfind("Property::attribute").unwrap() < module.find("Property::operation").unwrap());
         assert!(module.contains("web_constructor!(construct);"));
         assert!(module.contains("Implementation::construct(cx)"));
     }
@@ -893,12 +894,8 @@ mod tests {
         let conversion = code.find("let idl_value =").unwrap();
         let call = code.find("Implementation::create(cx, idl_value)").unwrap();
         assert!(realm < conversion && conversion < call);
-        let attribute = module
-            .find(r#"define_attribute(vm, realm, constructor, "enabled""#)
-            .unwrap();
-        let operation = module
-            .find(r#"define_operation(vm, realm, constructor, "create""#)
-            .unwrap();
+        let attribute = module.find(r#"Property::attribute("enabled""#).unwrap();
+        let operation = module.find(r#"Property::operation("create""#).unwrap();
         assert!(attribute < operation);
         assert!(!module.contains("this_implementation"));
         assert!(!module.contains("SecurityCheckType::"));
@@ -909,7 +906,7 @@ mod tests {
         let module =
             emit("[ImplementedIn=Rust, WithInitializer] namespace Example { DOMString escape(DOMString s); };");
         assert!(module.contains("pub(crate) fn initialize_namespace("));
-        let operation = module.find(r#"define_operation(vm, realm, object, "escape""#).unwrap();
+        let operation = module.find(r#"Property::operation("escape""#).unwrap();
         let initializer = module.find("Implementation::initialize(cx, object)").unwrap();
         assert!(operation < initializer);
         assert!(!module.contains("initialize_constructor"));

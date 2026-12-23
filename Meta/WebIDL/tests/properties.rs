@@ -71,12 +71,8 @@ fn placeholders_keep_their_property_slots_and_need_no_native_types() {
     let first = source
         .find(r#"define_unimplemented_property(vm, prototype, "first")"#)
         .unwrap();
-    let second = source
-        .find(r#"define_attribute(vm, realm, prototype, "second""#)
-        .unwrap();
-    let supported = source
-        .find(r#"define_operation(vm, realm, prototype, "supported""#)
-        .unwrap();
+    let second = source.find(r#"Property::attribute("second""#).unwrap();
+    let supported = source.find(r#"Property::operation("supported""#).unwrap();
     let later = source
         .find(r#"define_unimplemented_property(vm, prototype, "later")"#)
         .unwrap();
@@ -146,4 +142,27 @@ fn reflected_attributes_preserve_unscopables_and_reject_unsupported_guards() {
         let error = Bindings::new(&model).interface("Element").err().unwrap();
         assert!(error.contains("unsupported ["), "{error}");
     }
+}
+
+#[test]
+fn guarded_entries_stay_in_declaration_order_in_constant_tables() {
+    let source = emit(
+        "Example",
+        "[ImplementedIn=Rust, Exposed=*] interface Example {
+        undefined first();
+        [Exposed=Window, SecureContext, Experimental] undefined middle();
+        undefined last();
+    };",
+    );
+    let table = source
+        .split_once("Property::define(vm, realm, prototype, const")
+        .unwrap()
+        .1;
+    let first = table.find(r#"Property::operation("first""#).unwrap();
+    let middle = table.find(r#"Property::operation("middle""#).unwrap();
+    let conditions = table
+        .find(r#".when(&[Condition::SecureContext, Condition::Window, Condition::Experimental("Example.middle")])"#)
+        .unwrap();
+    let last = table.find(r#"Property::operation("last""#).unwrap();
+    assert!(first < middle && middle < conditions && conditions < last);
 }
