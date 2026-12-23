@@ -549,11 +549,13 @@ mod tests {
     }
 
     #[test]
-    fn async_pair_iterator_preserves_the_entries_security_identifier() {
+    fn async_pair_iterator_checks_the_symbol_identifier() {
         let module = emit("async iterable<DOMString, DOMString>;").unwrap();
         assert!(module.contains("impl DefaultAsyncIteratorClasses for Implementation"));
         assert!(module.contains("super::wrapper_classes::A_ASYNC_ITERATOR_HOST_CLASS"));
-        assert!(module.contains(r#"this_implementation(vm, "entries", SecurityCheckType::Method)"#));
+        assert!(module.contains(r#"this_implementation(vm, "%Symbol.asyncIterator%", SecurityCheckType::Method)"#));
+        assert!(module.contains(r#"this_implementation(vm, "keys", SecurityCheckType::Method)"#));
+        assert!(module.contains(r#"this_implementation(vm, "values", SecurityCheckType::Method)"#));
         assert!(module.contains("define_pair_async_iterator_properties("));
         assert!(module.contains("AsyncIterationKind::KeyValue"));
         assert!(module.contains("AsyncIterationKind::Key)"));

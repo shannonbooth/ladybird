@@ -1152,16 +1152,18 @@ def write_rust_async_iterator(out: TextIO, context: GenerationContext, interface
     kinds = {"entries": ("key+value", "KeyValue"), "keys": ("key", "Key"), "values": ("value", "Value")}
     for name in async_iterator.function_names:
         kind, rust_kind = kinds[name]
+        identifier = "%Symbol.asyncIterator%" if name == "entries" else name
         out.write(
             f"""
-    /// The "{name}" method of the interface prototype object, https://webidl.spec.whatwg.org/#es-asynchronous-iterable
+    // https://webidl.spec.whatwg.org/#define-the-asynchronous-iteration-methods
     fn async_{name}_function(vm: &Vm) -> ThrowCompletionOr<Value> {{
         // 1. Let jsValue be ? ToObject(this value).
-        // 2. If jsValue is a platform object, then perform a security check, passing jsValue, "{name}", and "method".
+        // 2. If jsValue is a platform object, then perform a security check, passing jsValue, "{identifier}", and "method".
         // 3. If jsValue does not implement definition, then throw a TypeError.
-        let (implementation, cx) = this_implementation(vm, "{name}", SecurityCheckType::Method)?;
+        // 4. Let idlObject be the IDL interface type value that represents a reference to jsValue.
+        let (idl_object, cx) = this_implementation(vm, "{identifier}", SecurityCheckType::Method)?;
 
-        // 4. Let idlArgs be the result of converting arguments for an asynchronous iterator method given arguments.
+        // 5. Let idlArgs be the result of converting arguments for an asynchronous iterator method given args.
 """
         )
         write_parameter_conversions(
@@ -1170,14 +1172,14 @@ def write_rust_async_iterator(out: TextIO, context: GenerationContext, interface
         arguments = "".join(f", {rust_local_name(parameter.name)}" for parameter in async_iterator.parameters)
         out.write(
             f"""
-        // 5. Let iterator be a newly created default asynchronous iterator object for definition with jsValue as its
+        // 6. Let iterator be a newly created default asynchronous iterator object for definition with idlObject as its
         //    target, "{kind}" as its kind, and is finished set to false.
-        // 6. Run the asynchronous iterator initialization steps for definition with jsValue, iterator, and idlArgs, if
+        // 7. Run the asynchronous iterator initialization steps for definition with idlObject, iterator, and idlArgs, if
         //    any such steps exist.
-        let state = cx.with_brand(|cx| Implementation::{async_iterator.method}(&implementation, cx{arguments}))
+        let state = cx.with_brand(|cx| Implementation::{async_iterator.method}(&idl_object, cx{arguments}))
             .map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;
 
-        // 7. Return iterator.
+        // 8. Return iterator.
         Ok(cx.with_brand(|cx| create_default_async_iterator::<Implementation>(cx, state, AsyncIterationKind::{rust_kind})))
     }}
 """
