@@ -128,11 +128,13 @@ pub fn dictionary_from_js(mapper: &TypeMapper<'_, '_>, name: &str) -> Result<Sou
         } else if member.required {
             rust! {r#"
                 // 6. Otherwise, if jsMemberValue is undefined and member is required, then throw a TypeError.
-                None => return vm.throw_completion(
-                    ErrorKind::TypeError,
-                    ErrorType::MissingRequiredProperty,
-                    &[&$key],
-                ),
+                None => {
+                    return vm.throw_completion(
+                        ErrorKind::TypeError,
+                        ErrorType::MissingRequiredProperty,
+                        &[&$key],
+                    );
+                }
             "#}
         } else {
             rust!("None => None,")
