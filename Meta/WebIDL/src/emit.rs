@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+pub mod interface;
 mod source;
 
 pub use source::{Arguments, Expr, Ident, Literal, Path, Source, Type};

@@ -1,0 +1,378 @@
+/*
+ * Copyright (c) 2026-present, the Ladybird developers.
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+use super::{Arguments, Expr, Ident, Literal, Path, Source, rust};
+
+pub struct Interface<'a> {
+    pub module: Ident,
+    pub name: &'a str,
+    pub implementation: Path,
+    pub id: u16,
+    pub wrapper: Ident,
+    pub parent_id: Option<Path>,
+    pub imports: Source,
+    pub natives: Source,
+    pub properties: Vec<Property<'a>>,
+    pub constructor: Option<Ident>,
+}
+
+pub enum Property<'a> {
+    Attribute {
+        name: &'a str,
+        getter: Ident,
+        setter: Option<Ident>,
+    },
+    Operation {
+        name: &'a str,
+        function: Ident,
+        length: usize,
+    },
+}
+
+pub fn interface(interface: &Interface<'_>) -> Source {
+    let module = &interface.module;
+    let name = Literal(interface.name);
+    let id = usize::from(interface.id);
+    let wrapper = &interface.wrapper;
+    let implementation = &interface.implementation;
+    let imports = &interface.imports;
+    let natives = &interface.natives;
+
+    let parent = match &interface.parent_id {
+        Some(id) => Expr::new(format!("Some({id})")),
+        None => Expr::new("None"),
+    };
+
+    let result_types = if interface.properties.is_empty() && interface.constructor.is_none() {
+        Source::default()
+    } else {
+        rust!("use libjs_rust::api::{ThrowCompletionOr, Value};")
+    };
+    let prototype = create_an_interface_prototype_object(interface, &parent);
+    let (receiver_imports, methods) = if interface.properties.is_empty() {
+        (Source::default(), prototype)
+    } else {
+        let imports = rust! {r#"
+            use crate::bindings::CallContext;
+            use crate::bindings::interface::{Ref, SecurityCheckType, implementation_of, this_object};
+            use crate::bindings::world_boundary::web_native;
+        "#};
+        let receiver = rust! {r#"
+            fn this_implementation<'vm>(
+                vm: &'vm Vm,
+                identifier: &str,
+                check_type: SecurityCheckType,
+            ) -> ThrowCompletionOr<(Ref<Implementation>, CallContext<'vm>)> {
+                let (object, realm) = this_object(
+                    vm,
+                    Implementation::wrapper_class(),
+                    Implementation::NAME,
+                    identifier,
+                    check_type,
+                )?;
+                Ok((implementation_of(object), CallContext::new(vm, realm)))
+            }
+
+            $natives
+
+            $prototype
+        "#};
+        (imports, receiver)
+    };
+
+    let object = create_an_interface_object(interface, &parent);
+    rust! {r#"
+        pub(crate) mod $module {
+            use libjs_rust::api::{EmbedderClass, Gc, JSHostClass, Object, Realm, Vm};
+            $result_types
+
+            use crate::bindings::interface::{self, Interface, Wrapped, cell_class};
+            $receiver_imports
+            $imports
+            use $implementation as Implementation;
+
+            pub(crate) const INTERFACE_NAME: u16 = $id;
+            static CELL_CLASS: EmbedderClass<Wrapped<Implementation>> = cell_class($name);
+
+            impl Interface for Implementation {
+                const CELL_CLASS: &'static EmbedderClass<Wrapped<Self>> = &CELL_CLASS;
+                const INTERFACE_NAME: u16 = INTERFACE_NAME;
+                const NAME: &'static str = $name;
+
+                fn wrapper_class() -> &'static JSHostClass {
+                    &super::wrapper_classes::$wrapper
+                }
+            }
+
+            $methods
+
+            $object
+        }
+    "#}
+}
+
+// https://webidl.spec.whatwg.org/#create-an-interface-prototype-object
+fn create_an_interface_prototype_object(interface: &Interface<'_>, parent: &Expr) -> Source {
+    let name = Literal(interface.name);
+    let mut attributes = Source::default();
+    let mut operations = Source::default();
+    for property in &interface.properties {
+        match property {
+            Property::Attribute { name, getter, setter } => {
+                let setter = match setter {
+                    Some(setter) => Expr::new(format!("web_native!({setter})")),
+                    None => Expr::new("None"),
+                };
+                let arguments = Arguments::new([
+                    Expr::new("vm"),
+                    Expr::new("realm"),
+                    Expr::new("prototype"),
+                    Expr::new(format!("{name:?}")),
+                    Expr::new(format!("web_native!({getter})")),
+                    setter,
+                ]);
+                attributes.append(&rust!("interface::define_attribute$arguments;"));
+            }
+            Property::Operation { name, function, length } => {
+                let arguments = Arguments::new([
+                    Expr::new("vm"),
+                    Expr::new("realm"),
+                    Expr::new("prototype"),
+                    Expr::new(format!("{name:?}")),
+                    Expr::new(format!("web_native!({function})")),
+                    Expr::new(length.to_string()),
+                ]);
+                operations.append(&rust!("interface::define_operation$arguments;"));
+            }
+        }
+    }
+
+    rust! {r#"
+        // https://webidl.spec.whatwg.org/#create-an-interface-prototype-object
+        pub(crate) fn initialize_prototype(vm: &Vm, realm: Gc<Realm>, prototype: Gc<Object>) {
+            // 1. Let proto be null.
+            // FIXME: 2. If interface is declared with the [Global] extended attribute, and interface supports named
+            //           properties, then set proto to the result of creating a named properties object for interface and realm.
+            // 3. Otherwise, if interface is declared to inherit from another interface, then set proto to the interface
+            //    prototype object in realm of that inherited interface.
+            // FIXME: 4. Otherwise, if interface is the DOMException interface, then set proto to
+            //           realm.[[Intrinsics]].[[%Error.prototype%]].
+            // 5. Otherwise, set proto to realm.[[Intrinsics]].[[%Object.prototype%]].
+            // 6. Assert: proto is an Object.
+            interface::set_interface_prototype_object_prototype(vm, realm, prototype, $parent);
+
+            // 7. Let interfaceProtoObj be null.
+            // FIXME: 8. If realm’s is global prototype chain mutable is true, then:
+            // FIXME:     1. Set interfaceProtoObj to OrdinaryObjectCreate(proto).
+            // FIXME: 9. Otherwise, if interface is declared with the [Global] extended attribute, or interface is in the
+            //           set of inherited interfaces of an interface that is declared with the [Global] extended
+            //           attribute, then:
+            // FIXME:     1. Set interfaceProtoObj to MakeBasicObject(« [[Prototype]], [[Extensible]] »).
+            // FIXME:     2. Set interfaceProtoObj.[[Prototype]] to proto.
+            // FIXME:     3. Set the internal methods of interfaceProtoObj which are specific to immutable prototype exotic
+            //               objects to the definitions specified in ECMA-262 Immutable prototype exotic objects.
+            // 10. Otherwise, set interfaceProtoObj to OrdinaryObjectCreate(proto).
+            // NB: The runtime has already allocated the prototype object.
+
+            // FIXME: 11. If interface has any member declared with the [Unscopable] extended attribute, then:
+            // FIXME:     1. Let unscopableObject be OrdinaryObjectCreate(null).
+            // FIXME:     2. For each exposed member member of interface that is declared with the [Unscopable]
+            //               extended attribute:
+            // FIXME:         1. Let id be member’s identifier.
+            // FIXME:         2. Perform ! CreateDataPropertyOrThrow(unscopableObject, id, true).
+            // FIXME:     3. Let desc be the PropertyDescriptor{[[Value]]: unscopableObject, [[Writable]]: false,
+            //               [[Enumerable]]: false, [[Configurable]]: true}.
+            // FIXME:     4. Perform ! DefinePropertyOrThrow(interfaceProtoObj, %Symbol.unscopables%, desc).
+
+            // 12. If interface is not declared with the [Global] extended attribute, then:
+            //     1. Define the regular attributes of interface on interfaceProtoObj given realm.
+            $attributes
+            //     2. Define the regular operations of interface on interfaceProtoObj given realm.
+            $operations
+            // FIXME:     3. Define the iteration methods of interface on interfaceProtoObj given realm.
+            // FIXME:     4. Define the asynchronous iteration methods of interface on interfaceProtoObj given realm.
+
+            // FIXME: 13. Define the constants of interface on interfaceProtoObj given realm.
+            interface::define_to_string_tag(vm, prototype, $name);
+
+            // 14. If the [LegacyNoInterfaceObject] extended attribute was not specified on interface, then:
+            //     1. Let constructor be the interface object of interface in realm.
+            //     2. Let desc be the PropertyDescriptor{[[Writable]]: true, [[Enumerable]]: false, [[Configurable]]: true,
+            //        [[Value]]: constructor}.
+            //     3. Perform ! DefinePropertyOrThrow(interfaceProtoObj, "constructor", desc).
+            // 15. Return interfaceProtoObj.
+            // NB: The runtime installs the constructor after initializing both objects.
+        }
+    "#}
+}
+
+// https://webidl.spec.whatwg.org/#create-an-interface-object
+fn create_an_interface_object(interface: &Interface<'_>, parent: &Expr) -> Source {
+    // 1. Let steps be I’s overridden constructor steps if they exist, or the following steps otherwise:
+    let steps = if let Some(method) = &interface.constructor {
+        rust! {r#"
+            // https://webidl.spec.whatwg.org/#create-an-interface-object
+            fn construct(vm: &Vm, new_target: Gc<Object>) -> ThrowCompletionOr<Value> {
+                // 1. If I was not declared with a constructor operation, then throw a TypeError.
+                // 2. If NewTarget is undefined, then throw a TypeError.
+                // NB: The shared [[Call]] and [[Construct]] hooks check these conditions before entering this function.
+
+                // 3. Let args be the passed arguments.
+                // 4. Let n be the size of args.
+                // 5. Let id be the identifier of interface I.
+                // 6. Compute the effective overload set for constructors with identifier id on interface I and with
+                //    argument count n, and let S be the result.
+                // 7. Let <constructor, values> be the result of passing S and args to the overload resolution algorithm.
+                // NB: The only constructor takes no arguments.
+
+                // 8. Let object be the result of internally creating a new object implementing I, with realm and NewTarget.
+                let realm = vm.current_realm().expect("a construction runs in a realm");
+                let prototype = interface::prototype_from_new_target(vm, new_target, INTERFACE_NAME)?;
+                let cx = crate::bindings::CallContext::new(vm, realm);
+
+                // 9. Perform the constructor steps of constructor with object as this and values as the argument values.
+                let implementation = cx
+                    .with_brand(|cx| Implementation::$method(cx))
+                    .map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;
+
+                // 10. Let O be object, converted to a JavaScript value.
+                let object = interface::construct_wrapper::<Implementation>(vm, realm, prototype, implementation);
+                let o = Value::from_object(object);
+
+                // 11. Assert: O is an object that implements I.
+                // 12. Assert: O.[[Realm]] is realm.
+                // NB: construct_wrapper creates the wrapper of Implementation in realm.
+
+                // 13. Return O.
+                Ok(o)
+            }
+
+            pub(crate) unsafe extern "C" fn interface_object_construct_steps(
+                _constructor: *mut core::ffi::c_void,
+                new_target: *mut core::ffi::c_void,
+            ) -> libjs_rust::api::RawNativeFunctionResult {
+                // SAFETY: The runtime passes the new target of the construction.
+                let (vm, new_target) = unsafe { interface::construct_arguments(new_target) };
+                libjs_rust::api::RawNativeFunctionResult::from_completion(construct(vm, new_target))
+            }
+        "#}
+    } else {
+        Source::default()
+    };
+
+    // 4. Let length be 0.
+    let length = 0_usize;
+
+    // 5. If I was declared with a constructor operation, then
+    //     1. Compute the effective overload set for constructors with identifier id on interface I and with argument count
+    //        0, and let S be the result.
+    //     2. Set length to the length of the shortest type list of the entries in S.
+    // NB: A single zero-argument constructor also has length zero.
+    let arguments = Arguments::new([
+        Expr::new("vm"),
+        Expr::new("realm"),
+        Expr::new("constructor"),
+        Expr::new(format!("{:?}", interface.name)),
+        Expr::new(length.to_string()),
+        Expr::new("INTERFACE_NAME"),
+        parent.clone(),
+    ]);
+    rust! {r#"
+        $steps
+        // https://webidl.spec.whatwg.org/#create-an-interface-object
+        pub(crate) fn initialize_constructor(vm: &Vm, realm: Gc<Realm>, constructor: Gc<Object>) {
+            // 2. Let constructorProto be realm.[[Intrinsics]].[[%Function.prototype%]].
+            // 3. If I inherits from some other interface P, then set constructorProto to the interface object of P in realm.
+            // 6. Let F be CreateBuiltinFunction(steps, length, id, « [[Unforgeables]] », realm, constructorProto).
+            // NB: The runtime supplies the function and the interface prototype object.
+
+            // FIXME: 7. Let unforgeables be OrdinaryObjectCreate(null).
+            // FIXME: 8. Define the unforgeable regular operations of I on unforgeables, given realm.
+            // FIXME: 9. Define the unforgeable regular attributes of I on unforgeables, given realm.
+            // FIXME: 10. Set F.[[Unforgeables]] to unforgeables.
+            // Note: this object is never exposed to user code. It exists only to ensure all instances of an interface
+            // with an unforgeable member use the same JavaScript function objects for attribute getters, attribute
+            // setters and operation functions.
+
+            // 11. Let proto be the result of creating an interface prototype object of interface I in realm.
+            // 12. Perform ! DefinePropertyOrThrow(F, "prototype", PropertyDescriptor{[[Value]]: proto,
+            //     [[Writable]]: false, [[Enumerable]]: false, [[Configurable]]: false}).
+            interface::define_interface_object_properties$arguments;
+
+            // FIXME: 13. Define the constants of interface I on F given realm.
+            // FIXME: 14. Define the static attributes of interface I on F given realm.
+            // FIXME: 15. Define the static operations of interface I on F given realm.
+            // 16. Return F.
+            // NB: The runtime retains the initialized function in realm.
+        }
+    "#}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn example() -> Interface<'static> {
+        Interface {
+            module: Ident::new("example"),
+            name: "Example",
+            implementation: Path::new("crate::example::Example"),
+            id: 17,
+            wrapper: Ident::new("EXAMPLE"),
+            parent_id: None,
+            imports: Source::default(),
+            natives: Source::default(),
+            properties: Vec::new(),
+            constructor: None,
+        }
+    }
+
+    #[test]
+    fn empty_interface_has_no_constructor_steps_or_receiver() {
+        let module = interface(&example()).into_string();
+        assert!(module.contains("use crate::example::Example as Implementation;"));
+        assert!(module.contains("pub(crate) const INTERFACE_NAME: u16 = 17;"));
+        assert!(module.contains("&super::wrapper_classes::EXAMPLE"));
+        assert!(module.contains("interface::set_interface_prototype_object_prototype(vm, realm, prototype, None);"));
+        assert!(!module.contains("interface_object_construct_steps"));
+        assert!(!module.contains("this_implementation"));
+        assert!(!module.contains("web_native"));
+    }
+
+    #[test]
+    fn attributes_are_installed_before_operations() {
+        let mut input = example();
+        input.constructor = Some(Ident::new("construct"));
+        input.parent_id = Some(Path::new("super::parent::INTERFACE_NAME"));
+        input.natives = rust!("fn example_native() {}");
+        input.properties = vec![
+            Property::Operation {
+                name: "run",
+                function: Ident::new("run"),
+                length: 1,
+            },
+            Property::Attribute {
+                name: "key",
+                getter: Ident::new("key_getter"),
+                setter: Some(Ident::new("key_setter")),
+            },
+            Property::Attribute {
+                name: "value",
+                getter: Ident::new("value_getter"),
+                setter: None,
+            },
+        ];
+        let module = interface(&input).into_string();
+        assert!(module.contains("fn example_native() {}"));
+        assert!(module.contains("Some(super::parent::INTERFACE_NAME)"));
+        assert!(module.contains("web_native!(key_getter), web_native!(key_setter)"));
+        assert!(module.contains("web_native!(value_getter), None"));
+        assert!(module.contains("web_native!(run), 1"));
+        assert!(module.rfind("define_attribute").unwrap() < module.find("define_operation").unwrap());
+        assert!(module.contains("fn interface_object_construct_steps("));
+        assert!(module.contains("Implementation::construct(cx)"));
+    }
+}
