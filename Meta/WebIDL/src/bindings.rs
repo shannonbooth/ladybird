@@ -564,7 +564,7 @@ impl<'m, 'a> Bindings<'m, 'a> {
                     length,
                 });
             }
-            MemberKind::Operation { special: None, .. } => {
+            MemberKind::Operation { name: Some(_), .. } => {
                 self.operation(receiver, usage, output, imports, functions)?;
             }
             MemberKind::Stringifier
@@ -572,7 +572,7 @@ impl<'m, 'a> Bindings<'m, 'a> {
             | MemberKind::Setlike { .. }
             | MemberKind::Iterable { .. }
             | MemberKind::AsyncIterable { .. }
-            | MemberKind::Operation { special: Some(_), .. } => {}
+            | MemberKind::Operation { name: None, .. } => {}
         }
         Ok(())
     }

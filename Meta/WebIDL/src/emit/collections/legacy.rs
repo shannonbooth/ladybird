@@ -42,18 +42,6 @@ pub(crate) fn entry_point(module: &Ident, hook: &str) -> Ident {
     Ident::new(format!("web_rust_{module}_{hook}"))
 }
 
-pub fn indexed_operation(name: &str, function: &Ident, length: usize) -> Source {
-    let arguments = Arguments::new([
-        Expr::new("vm"),
-        Expr::new("realm"),
-        Expr::new("prototype"),
-        Expr::new(format!("{name:?}")),
-        Expr::new(format!("web_native!({function})")),
-        Expr::new(length.to_string()),
-    ]);
-    rust!("interface::define_operation$arguments;")
-}
-
 // https://webidl.spec.whatwg.org/#LegacyPlatformObjectGetOwnProperty
 pub fn legacy_platform_object_get_own_property(
     module: &Ident,
