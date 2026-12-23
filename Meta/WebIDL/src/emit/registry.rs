@@ -108,7 +108,7 @@ mod tests {
         );
         assert!(classes.contains("static HEADERS_ITERATOR_HOST_CLASS:"));
         assert!(classes.contains("static FILE_SYSTEM_DIRECTORY_HANDLE_ASYNC_ITERATOR_HOST_CLASS:"));
-        assert!(!classes.contains("static READABLE_STREAM_ASYNC_ITERATOR_HOST_CLASS:"));
+        assert!(classes.contains("static READABLE_STREAM_ASYNC_ITERATOR_HOST_CLASS:"));
         assert!(!classes.contains("static WINDOW_WRAPPER_HOST_CLASS:"));
         assert!(classes.contains("web_bindings_dom_exception_wrapper_hooks"));
         assert!(!classes.contains("static HTML_FORM_CONTROLS_COLLECTION_WRAPPER_HOST_CLASS:"));

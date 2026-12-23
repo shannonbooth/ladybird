@@ -140,11 +140,7 @@ fn interface_definition(
     } else {
         Expr::new("None")
     };
-    let unforgeable = if interface
-        .members
-        .iter()
-        .any(|usage| usage.extended_attributes.contains("LegacyUnforgeable"))
-    {
+    let unforgeable = if interface.declares_unforgeable_members() {
         Expr::new(format!("Some(super::{module}::define_unforgeable_members)"))
     } else {
         Expr::new("None")

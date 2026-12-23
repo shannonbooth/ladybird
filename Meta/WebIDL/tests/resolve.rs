@@ -396,6 +396,11 @@ fn rust_bindings_require_a_complete_native_api() {
         [ImplementedIn=Rust] interface Base {};
         interface ExternalChild : Base {};
         [ImplementedIn=Rust] interface Child : External {};
+        [ImplementedIn=Rust] interface Grandchild : Child {};
+        interface Owner { [LegacyUnforgeable] readonly attribute long id; };
+        [ImplementedIn=Rust] interface Parent : Owner {};
+        [ImplementedIn=Rust] interface InheritsId : Parent {};
+        [ImplementedIn=Rust] interface Factory { Child create(); };
         [ImplementedIn=Rust] interface Item {};
         typedef Item Alias;
         dictionary Tree { sequence<Tree> children; Alias item; };
@@ -408,12 +413,15 @@ fn rust_bindings_require_a_complete_native_api() {
     ",
     )];
     let model = Model::resolve(&modules).unwrap();
+    model.rust_binding(&model.interfaces["Grandchild"]).unwrap();
+    model.rust_binding(&model.interfaces["Factory"]).unwrap();
     model.rust_binding(&model.interfaces["Complete"]).unwrap();
     model.rust_binding(&model.interfaces["Placeholder"]).unwrap();
     for (name, reason) in [
         ("External", "External is not implemented in Rust"),
         ("Base", "ExternalChild is not implemented in Rust"),
         ("Child", "External is not implemented in Rust"),
+        ("InheritsId", "Owner is not implemented in Rust"),
         ("Incomplete", "Options.values: External is not implemented in Rust"),
         ("Consumer", "ExternalChild is not implemented in Rust"),
     ] {
