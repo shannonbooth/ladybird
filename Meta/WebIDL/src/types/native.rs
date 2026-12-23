@@ -19,6 +19,7 @@ pub enum RustType {
     Builtin(&'static str),
     Definition { path: String, borrows_vm: bool },
     Exact(String),
+    Receiver(String),
     Polymorphic(String),
     Optional(Box<Self>),
     Sequence { element: Box<Self>, rooted: bool },
@@ -86,6 +87,7 @@ impl RustType {
             Self::Definition { path, borrows_vm: true } => format!("{path}<{lifetime}>"),
             Self::Definition { path, .. } | Self::Polymorphic(path) => path.clone(),
             Self::Exact(target) => format!("{}<{target}>", path("crate::bindings::interface", "Ref")),
+            Self::Receiver(target) => format!("crate::bindings::interface::Receiver<{target}>"),
             Self::Optional(inner) => format!("Option<{}>", inner.render(lifetime, qualified)),
             Self::Sequence { element, rooted } => {
                 let element = element.render(lifetime, qualified);
