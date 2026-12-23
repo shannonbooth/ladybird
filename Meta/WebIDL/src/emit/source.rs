@@ -36,9 +36,16 @@ impl Source {
         self.rendered.take();
         self.lines.push(Line {
             indent,
+            continuation: false,
             parts: Vec::new(),
         });
         self.lines.last_mut().unwrap()
+    }
+
+    pub(crate) fn continuation(&mut self, indent: usize) -> &mut Line {
+        let line = self.line(indent);
+        line.continuation = true;
+        line
     }
 
     pub(crate) fn block(&mut self, indent: usize, block: &impl Block) {
@@ -81,6 +88,7 @@ impl<T: Inline> Block for T {
 #[derive(Clone, Debug)]
 pub(crate) struct Line {
     indent: usize,
+    continuation: bool,
     parts: Vec<Part>,
 }
 
@@ -110,14 +118,19 @@ impl Line {
 // NB: Nesting a block in another template changes the space available for its argument lists.
 fn render(lines: &[Line]) -> String {
     let mut output = String::new();
+    let mut chain_indent = None;
     for line in lines {
+        if !line.continuation {
+            chain_indent = None;
+        }
         if line.parts.is_empty() {
             output.push('\n');
             continue;
         }
-        let indent = " ".repeat(line.indent);
+        let column = chain_indent.unwrap_or(line.indent);
+        let indent = " ".repeat(column);
         output.push_str(&indent);
-        let width = line.parts.iter().fold(line.indent, |width, part| {
+        let width = line.parts.iter().fold(column, |width, part| {
             width
                 + match part {
                     Part::Text(text) => text.chars().count(),
@@ -127,7 +140,14 @@ fn render(lines: &[Line]) -> String {
         for part in &line.parts {
             match part {
                 Part::Text(text) => output.push_str(text),
-                Part::Arguments(args) => args.write_to(&mut output, &indent, width > MAX_WIDTH),
+                Part::Arguments(args) => {
+                    let wrap = width > MAX_WIDTH && !args.0.is_empty();
+                    args.write_to(&mut output, &indent, wrap);
+                    if wrap {
+                        // NB: After a multiline call the rest of the chain aligns with its closing parenthesis.
+                        chain_indent = Some(column);
+                    }
+                }
             }
         }
         output.push('\n');
@@ -291,6 +311,47 @@ impl Inline for Arguments {
 mod tests {
     use super::*;
     use crate::emit::rust;
+
+    #[test]
+    fn chains_align_with_wrapped_calls_but_not_unrelated_lines() {
+        let value = "x".repeat(108);
+        let args = Arguments::new([Expr::new(&value)]);
+        let call = rust! {r#"
+            invoke$args
+                .first()
+                .second()?;
+        "#};
+        assert_eq!(
+            call.as_str(),
+            format!("invoke({value})\n    .first()\n    .second()?;\n")
+        );
+        let nested = rust! {r#"
+            fn example() {
+                if condition {
+                    $call
+                    let next = object
+                        .method();
+                }
+            }
+        "#};
+        assert_eq!(
+            nested.as_str(),
+            format!(
+                r#"fn example() {{
+    if condition {{
+        invoke(
+            {value},
+        )
+        .first()
+        .second()?;
+        let next = object
+            .method();
+    }}
+}}
+"#
+            )
+        );
+    }
 
     #[test]
     fn struct_arguments_wrap_in_calls_and_can_be_inlined_in_expressions() {

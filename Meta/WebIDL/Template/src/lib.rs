@@ -68,8 +68,13 @@ fn expand(literal: &LitStr) -> syn::Result<Tokens> {
             contents.extend(quote! { #line.text(#before); #line.insert(&#variable); });
             rest = suffix;
         }
+        let start = if body.starts_with('.') && !body.starts_with("..") {
+            quote!(#source.continuation(#indent))
+        } else {
+            quote!(#source.line(#indent))
+        };
         output.extend(quote! {
-            let #line = #source.line(#indent);
+            let #line = #start;
             #contents
             #line.text(#rest);
         });
