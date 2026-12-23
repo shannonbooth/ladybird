@@ -5,6 +5,7 @@
  */
 
 mod collections;
+mod json;
 pub(crate) mod layout;
 mod overload;
 
@@ -465,6 +466,27 @@ impl<'m, 'a> Bindings<'m, 'a> {
                     name,
                     getter,
                     setter,
+                });
+            }
+            MemberKind::Operation {
+                name: Some(name),
+                is_static: false,
+                special: None,
+                arguments,
+                return_type,
+            } if attributes.contains("Default") => {
+                check_attributes(attributes, &["Default"])?;
+                if name != "toJSON" || !arguments.is_empty() || !return_type.is_named("object") {
+                    return Err("invalid [Default] operation".into());
+                }
+                let function = Ident::new("to_json_function");
+                output.add_native(functions, &function, self.default_to_json(receiver, &function)?)?;
+                output.properties.push(Property::Operation {
+                    is_static: false,
+                    exposure: Exposure::default(),
+                    name,
+                    function,
+                    length: 0,
                 });
             }
             MemberKind::Operation { special: None, .. } => {
