@@ -4515,6 +4515,7 @@ version = "0.1.0"
 dependencies = [
  "indexmap",
  "serde_json",
+ "tempfile",
  "webidl_template",
 ]
 

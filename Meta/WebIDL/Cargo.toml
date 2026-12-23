@@ -7,6 +7,7 @@ publish = false
 [dependencies]
 indexmap = "2"
 serde_json = { version = "1", features = ["preserve_order"] }
+tempfile = { version = "3", default-features = false }
 webidl_template = { path = "Template" }
 
 [lints]
