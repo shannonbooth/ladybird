@@ -57,6 +57,9 @@ pub enum Property<'a> {
         getter: Ident,
         setter: Option<Ident>,
     },
+    ReflectedAttribute {
+        number: Path,
+    },
     Operation {
         is_static: bool,
         returns_values_of_other_worlds: bool,
