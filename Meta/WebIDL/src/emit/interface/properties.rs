@@ -138,7 +138,7 @@ pub(super) fn define_the_attributes(interface: &Interface<'_>, site: Site) -> So
             }
             continue;
         }
-        if let Property::ReflectedAttribute { number } = property {
+        if let Property::ReflectedAttribute { number, .. } = property {
             if site == Site::Prototype {
                 attributes.append(&rust! {r#"
                     crate::bindings::reflection::define_reflected_attribute(vm, realm, prototype, $number);

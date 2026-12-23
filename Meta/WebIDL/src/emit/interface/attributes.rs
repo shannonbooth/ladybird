@@ -28,7 +28,11 @@ impl<'a> Bindings<'a> {
         };
         if attributes.contains("Reflect") {
             let number = reflect::reflected_attribute_number(self.model, receiver, usage)?;
-            output.properties.push(Property::ReflectedAttribute { number });
+            output.properties.push(Property::ReflectedAttribute {
+                name,
+                layout: layout::property_layout(self.model, receiver, usage)?,
+                number,
+            });
             return Ok(());
         }
         check_attributes(

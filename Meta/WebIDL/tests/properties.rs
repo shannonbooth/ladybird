@@ -126,3 +126,24 @@ fn observable_arrays_keep_per_attribute_backing_lists_and_convert_before_replaci
     let block = secure.split_once('}').unwrap().0;
     assert!(block.contains("ExtraObservableArray::backing_array(vm, realm, prototype)"));
 }
+
+#[test]
+fn reflected_attributes_preserve_unscopables_and_reject_unsupported_guards() {
+    let module = emit(
+        "Element",
+        "[ImplementedIn=Rust, Exposed=Window] interface Element { [CEReactions, Unscopable, Reflect] attribute DOMString slot; };",
+    );
+    assert!(module.contains(r#"unscopable_names.push("slot")"#));
+    for guard in ["SecureContext", "Experimental", "Exposed=Window"] {
+        let modules = [Module::parse(SourceFile {
+            path: "DOM/Element.idl".into(),
+            text: format!(
+                "[ImplementedIn=Rust, Exposed=*] interface Element {{ [Reflect, {guard}] attribute DOMString slot; }};"
+            ),
+        })
+        .unwrap()];
+        let model = Model::resolve(&modules).unwrap();
+        let error = Bindings::new(&model).interface("Element").err().unwrap();
+        assert!(error.contains("unsupported ["), "{error}");
+    }
+}
