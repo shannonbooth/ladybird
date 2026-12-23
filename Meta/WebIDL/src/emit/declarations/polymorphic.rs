@@ -21,43 +21,52 @@ pub fn polymorphic_from_js(mapper: &TypeMapper<'_, '_>, name: &str) -> Result<So
     let file = &interface.definition.source.path;
     let base = Path::new(implementation_path(name, file));
     let any = Path::new(definition_path(&format!("Any{name}"), file));
-    let conversion = if model
-        .inheritance_stack(interface)
-        .iter()
-        .any(|parent| parent.name == "Event")
-    {
-        rust!("return Ok(Self::of_wrapper(v.as_object()));")
-    } else {
+    let has_wrapper_conversion = matches!(name, "AbstractRange" | "DOMException")
+        || model
+            .inheritance_stack(interface)
+            .iter()
+            .any(|parent| parent.name == "Event");
+    let mut output = Source::default();
+    if !has_wrapper_conversion {
         let mut cases = Source::default();
         for candidate in std::iter::once(interface).chain(descendants.iter().map(|name| &model.interfaces[name])) {
+            if matches!(candidate.name, "PerformanceEntry" | "FileSystemEntry") {
+                continue;
+            }
             let ty = Path::new(implementation_path(candidate.name, &candidate.definition.source.path));
             let variant = Ident::new(candidate.name);
             cases.append(&rust! {r#"
-                if let Some(object) = implementation_if::<$ty>(v.as_object()) {
-                    return Ok(Self::$variant(object));
+                if core::ptr::eq(class, <$ty as Interface>::wrapper_class()) {
+                    return Self::$variant(implementation_of(wrapper));
                 }
             "#});
         }
-        rust! {r#"
-            $cases
-            unreachable!("expected a wrapper of the interface or one of its descendants")
-        "#}
-    };
+        output.append(&rust! {r#"
+            impl $any {
+                fn of_wrapper(wrapper: libjs_rust::api::Gc<libjs_rust::api::Object>) -> Self {
+                    let class = libjs_rust::api::host_class_of(&wrapper).expect("a wrapper has a host class");
+                    $cases
+                    unreachable!("expected a wrapper of the interface or one of its descendants")
+                }
+            }
+        "#});
+    }
     let name = Literal(name);
-    Ok(rust! {r#"
+    output.append(&rust! {r#"
         impl conversions::FromJs for $any {
             // https://webidl.spec.whatwg.org/#js-to-interface
             fn from_js(vm: &Vm, v: Value) -> ThrowCompletionOr<Self> {
                 // 1. If V implements I, then return the IDL interface type value that represents a reference to that platform object.
                 if v.is_object() && is_host_instance_of(&v.as_object(), <$base as Interface>::wrapper_class()) {
-                    $conversion
+                    return Ok(Self::of_wrapper(v.as_object()));
                 }
 
                 // 2. Throw a TypeError.
                 vm.throw_completion(ErrorKind::TypeError, ErrorType::NotAnObjectOfType, &[&$name])
             }
         }
-    "#})
+    "#});
+    Ok(output)
 }
 
 #[cfg(test)]
@@ -81,9 +90,11 @@ mod tests {
         let model = Model::resolve(&modules).unwrap();
         let mapper = TypeMapper::new(&model);
         let source = polymorphic_from_js(&mapper, "Base").unwrap().into_string();
-        assert!(source.find("is_host_instance_of").unwrap() < source.find("implementation_if").unwrap());
+        assert_eq!(source.matches("host_class_of(").count(), 1);
+        assert_eq!(source.matches("is_host_instance_of(").count(), 1);
+        assert!(source.contains("return Ok(Self::of_wrapper(v.as_object()));"));
         for name in ["Base", "Child", "Leaf"] {
-            assert!(source.contains(&format!("return Ok(Self::{name}(object));")));
+            assert!(source.contains(&format!("return Self::{name}(implementation_of(wrapper));")));
         }
         assert!(polymorphic_from_js(&mapper, "Leaf").is_err());
     }

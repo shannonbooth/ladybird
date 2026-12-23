@@ -71,7 +71,7 @@ pub fn definitions(mapper: &TypeMapper<'_, '_>, usage: &DefinitionUsage) -> Resu
             use crate::bindings::conversions::{
                 self, ArrayBufferView, BufferSource, BufferSourceRules, BufferSourceTypes, FromJs, ToJs,
             };
-            use crate::bindings::interface::{Interface, implementation_if, implementation_of};
+            use crate::bindings::interface::{Interface, implementation_of};
             use crate::bindings::new_global_object::{run_in_a_new_global_object, serialize_to_json_in_a_new_global_object};
             use crate::bindings::world::BrandedCallContext;
             $body
