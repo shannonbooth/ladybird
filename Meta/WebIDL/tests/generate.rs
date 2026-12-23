@@ -134,3 +134,41 @@ fn reaction_scope_surrounds_the_setter_after_argument_conversion() {
     assert!(conversion < reactions && reactions < call);
     fs::remove_dir_all(directory).unwrap();
 }
+
+#[test]
+fn full_generation_publishes_all_groups_only_after_validation() {
+    let directory = std::env::temp_dir().join(format!("webidl-all-{}", std::process::id()));
+    let output = generate(&directory, &["--all"]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let manifest: Value = serde_json::from_slice(&fs::read(directory.join("manifest.json")).unwrap()).unwrap();
+    let modules = directory.join("modules");
+    let names = manifest["modules"].as_array().unwrap();
+    let index: Value = serde_json::from_slice(&fs::read(modules.join("manifest.json")).unwrap()).unwrap();
+    assert_eq!(names.len(), index.as_object().unwrap().len());
+    for name in names {
+        let file = index[name.as_str().unwrap()]["file"].as_str().unwrap();
+        assert!(modules.join(file).is_file());
+    }
+    let libweb = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Libraries/LibWeb");
+    for input in manifest["inputs"].as_array().unwrap() {
+        assert!(libweb.join(input.as_str().unwrap()).is_file());
+    }
+    for path in manifest["shared"].as_object().unwrap().values() {
+        assert!(directory.join(path.as_str().unwrap()).is_file());
+    }
+    let encoder = modules.join("TextEncoder.rs");
+    let stamp = fs::metadata(&encoder).unwrap().modified().unwrap();
+    let removed = modules.join("TextDecoder.rs");
+    fs::remove_file(&removed).unwrap();
+    assert!(generate(&directory, &["--all"]).status.success());
+    assert!(removed.is_file());
+    assert_eq!(fs::metadata(&encoder).unwrap().modified().unwrap(), stamp);
+
+    fs::write(&encoder, "previous output").unwrap();
+    fs::write(directory.join("shared/Extra.rs"), "unexpected").unwrap();
+    let result = generate(&directory, &["--all"]);
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("Extra.rs"));
+    assert_eq!(fs::read_to_string(&encoder).unwrap(), "previous output");
+    fs::remove_dir_all(directory).unwrap();
+}

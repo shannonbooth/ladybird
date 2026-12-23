@@ -11,6 +11,7 @@ pub mod input;
 pub mod integer;
 pub mod inventory;
 pub mod names;
+pub mod output;
 pub mod overloads;
 pub mod parser;
 pub mod resolve;
