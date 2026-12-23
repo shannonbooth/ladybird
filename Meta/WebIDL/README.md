@@ -42,15 +42,10 @@ target/debug/webidl types > Build/webidl-types.json
 target/debug/webidl usage > Build/webidl-usage.json
 ```
 
-At the current checkout, 330 of 514 Rust-marked modules qualify. The first
+At the current checkout, 331 of 514 Rust-marked modules qualify. The first
 blocker for 171 modules is a non-Rust dependency. For example, `AbortSignal`
 needs `EventTarget`, and `IntersectionObserver` needs `Element` through
 `IntersectionObserverInit.root`. Another 12 require the `WindowProxy` bridge.
-The last deferred module is `URLPattern`. Its two
-[URLPattern constructors](https://urlpattern.spec.whatwg.org/#urlpattern)
-disagree on the optionality of the first argument before the
-[distinguishing argument](https://webidl.spec.whatwg.org/#dfn-distinguishing-argument-index).
-The generator leaves that interface on Python too.
 
 ## Generate and check the full selection
 
@@ -143,10 +138,11 @@ Keep [overload resolution](src/emit/overload.rs) separate from the
 steps. Each overload arm includes the complete sequence of steps for its
 call, including the conditional default method steps on ordinary operations.
 
-`--spec` checks the [listed algorithms](audit_steps.py), including the runtime
-nullable conversions, and each linked specialization. Indent nested steps by
-four spaces per level after `// ` or `// FIXME: `. The checker ignores wrapping
-within a step and verifies its nesting, order and text.
+`--spec` checks the [listed algorithms](audit_steps.py) and each linked
+specialization. The runtime checks include nullable, bigint, frozen array
+and async sequence conversions, plus async iterator operations. Indent nested
+steps by four spaces per level after `// ` or `// FIXME: `. The checker ignores
+wrapping within a step and verifies its nesting, order and text.
 
 Check unnumbered prose, tables and runtime behavior separately. No Rust
 receiver currently declares `[Global]` or an `ObservableArray` attribute.
@@ -154,10 +150,26 @@ The [global](tests/global.rs) and [property](tests/properties.rs) fixtures
 exercise those branches. The live `adoptedStyleSheets` bindings still use
 their own storage to keep the document and its other wrapper worlds in sync.
 
-Remaining Web IDL gaps include async sequence overloads and some union
-conversions involving nullable members, callback interfaces, frozen arrays
-and bigint. A two-member union with `undefined` uses `MaybeUndefined`.
-Larger unions with an `undefined` member still need a conversion.
+## Iterable and union conversions
+
+[Overload resolution](src/emit/overload.rs) can read an iterator method to
+choose a signature. A getter can run script even if it returns `undefined`.
+Only [unions](src/emit/declarations/union_from_js.rs) at a distinguishing
+argument index need an entry point that accepts a previous lookup. Pass
+`Some(None)` for a missing method and `None` if no lookup took place.
+
+An [async sequence](../../Libraries/LibWeb/Bindings/Rust/src/bindings/async_sequence.rs)
+keeps the original object, the method and its kind. Opening it calls the
+method and wraps a synchronous iterator if needed. The generated element
+conversion runs on each next value, so a collection can keep its GC roots
+local to that iteration. A frozen array input instead converts all elements
+immediately and keeps the resulting frozen JavaScript array.
+
+A union with both `undefined` and a nullable member has distinct `Undefined`
+and `Null` variants. For a union of one non-nullable named type and
+`undefined`, `MaybeUndefined` preserves the native `Option` representation.
+A numeric type paired with `bigint` uses `ToNumeric` once before converting
+the resulting primitive.
 
 ## Tests
 
