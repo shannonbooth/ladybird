@@ -108,17 +108,6 @@ impl<'m, 'a> Bindings<'m, 'a> {
         Ok(Return::Convert)
     }
 
-    fn arguments(&self, parameters: &[Argument]) -> Result<Vec<Expr>, String> {
-        let mut locals = IndexSet::new();
-        for parameter in parameters {
-            let local = local_name(&parameter.name);
-            if !locals.insert(local.clone()) {
-                return Err(format!("duplicate argument local {local}"));
-            }
-        }
-        Ok(locals.into_iter().map(Expr::new).collect())
-    }
-
     pub fn interface(&self, name: &str) -> Result<Source, String> {
         let receiver = self
             .model
@@ -220,9 +209,6 @@ impl<'m, 'a> Bindings<'m, 'a> {
         functions: &mut IndexSet<String>,
     ) -> Result<(), String> {
         let attributes = &usage.extended_attributes;
-        if self.overloaded_member(receiver, usage, output, functions)? {
-            return Ok(());
-        }
         match &usage.member.kind {
             MemberKind::Constant { name, ty, value } => {
                 check_attributes(attributes, &[])?;
@@ -231,15 +217,6 @@ impl<'m, 'a> Bindings<'m, 'a> {
                 };
                 let value = crate::integer::integer_value(&ty, value)?;
                 output.properties.push(Property::Constant { name, value });
-            }
-            MemberKind::Constructor { arguments } => {
-                check_attributes(attributes, &[])?;
-                output.constructors.push(Constructor {
-                    parameters: arguments,
-                    brands: branded_arguments(self.model, arguments)?,
-                    method: Path::new("Implementation::construct"),
-                    arguments: self.arguments(arguments)?,
-                });
             }
             MemberKind::Attribute {
                 name,
@@ -434,43 +411,7 @@ impl<'m, 'a> Bindings<'m, 'a> {
                     setter,
                 });
             }
-            MemberKind::Operation {
-                name: Some(name),
-                is_static: false,
-                special: None,
-                arguments,
-                return_type,
-            } if attributes.contains("Default") => {
-                check_attributes(attributes, &["Default", "Unscopable"])?;
-                let return_type = self.model.resolve_type(return_type);
-                if name != "toJSON" || !arguments.is_empty() || return_type.nullable || !return_type.is_named("object")
-                {
-                    return Err("invalid [Default] operation".into());
-                }
-                let function = Ident::new("to_json_function");
-                let (native, length) = create_operation_function(
-                    &self.mapper,
-                    Target::Instance(name),
-                    &function,
-                    &[arguments],
-                    vec![Operation::DefaultToJson],
-                    false,
-                )?;
-                output.add_native(functions, &function, native)?;
-                output.add_native(
-                    functions,
-                    &Ident::new("default_to_json"),
-                    self.default_to_json(receiver)?,
-                )?;
-                output.properties.push(Property::Operation {
-                    is_static: false,
-                    exposure: Exposure::default(),
-                    name,
-                    function,
-                    length,
-                });
-            }
-            MemberKind::Operation { name: Some(_), .. } => {
+            MemberKind::Constructor { .. } | MemberKind::Operation { name: Some(_), .. } => {
                 self.operation(receiver, usage, output, functions)?;
             }
             MemberKind::Stringifier
@@ -504,75 +445,6 @@ impl<'m, 'a> Bindings<'m, 'a> {
             path = parent;
         }
         Err(format!("no inherited getter for {name}"))
-    }
-
-    fn operation(
-        &self,
-        receiver: &resolve::Interface<'a>,
-        usage: &MemberUse<'a>,
-        output: &mut Interface<'a>,
-        functions: &mut IndexSet<String>,
-    ) -> Result<(), String> {
-        let attributes = &usage.extended_attributes;
-        let MemberKind::Operation {
-            name: Some(name),
-            return_type,
-            arguments,
-            is_static,
-            ..
-        } = &usage.member.kind
-        else {
-            return Err("expected named operation".into());
-        };
-        check_attributes(
-            attributes,
-            &[
-                "ImplementedAs",
-                "SameObject",
-                "CreatesPromise",
-                "Unscopable",
-                "LegacyUnforgeable",
-                "CEReactions",
-                "NewObject",
-                "ReturnsJSValue",
-                "NeedsCallerRealm",
-                "SecureContext",
-                "Experimental",
-                "Exposed",
-                "NavigatorCompatibilityMode",
-            ],
-        )?;
-        let target = member_target(receiver, attributes, name, *is_static);
-        let method = method_name(attributes, name)?;
-        let path = Path::new(format!("Implementation::{method}"));
-        let prefix = if *is_static { "static_" } else { "" };
-        let function = Ident::new(format!("{prefix}{}_function", stem(&rust_identifier(name))));
-        let result = self.result(receiver, usage, return_type)?;
-        let values = self.arguments(arguments)?;
-        let brands = branded_arguments(self.model, arguments)?;
-        let promise = matches!(&self.model.resolve_type(return_type).kind, TypeKind::Parameterized {name,..} if name == "Promise");
-        let ce_reactions = attributes.contains("CEReactions");
-        if promise && ce_reactions {
-            return Err("promise-returning operation with [CEReactions]".into());
-        }
-        let operation = Operation::Method {
-            method: path,
-            arguments: values,
-            brands,
-            result,
-            ce_reactions,
-        };
-        let (native, length) =
-            create_operation_function(&self.mapper, target, &function, &[arguments], vec![operation], promise)?;
-        output.add_native(functions, &function, native)?;
-        output.properties.push(Property::Operation {
-            is_static: *is_static,
-            exposure: Exposure::new(&receiver.extended_attributes, attributes)?,
-            name,
-            function,
-            length,
-        });
-        Ok(())
     }
 }
 

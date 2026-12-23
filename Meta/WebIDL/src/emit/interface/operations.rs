@@ -91,29 +91,33 @@ fn native_arguments(
 }
 
 impl<'a> Bindings<'_, 'a> {
-    pub(super) fn overloaded_member(
+    pub(super) fn operation(
         &self,
         receiver: &resolve::Interface<'a>,
         usage: &MemberUse<'a>,
         output: &mut Interface<'a>,
         functions: &mut IndexSet<String>,
-    ) -> Result<bool, String> {
-        let Some((key, _)) = usage.member.kind.overload() else {
-            return Ok(false);
+    ) -> Result<(), String> {
+        let (name, is_static, constructor) = match &usage.member.kind {
+            MemberKind::Constructor { .. } => (receiver.name, false, true),
+            MemberKind::Operation {
+                name: Some(name),
+                is_static,
+                ..
+            } => (name.as_str(), *is_static, false),
+            _ => unreachable!(),
         };
-        let constructor = key.name.is_none();
-        let name = key.name.unwrap_or(receiver.name);
-        let is_static = key.is_static;
-        let group: Vec<_> = receiver
-            .members
-            .iter()
-            .filter(|item| item.member.kind.overload().is_some_and(|(other, _)| other == key))
-            .collect();
-        if group.len() <= 1 {
-            return Ok(false);
-        }
+        let group = if let Some((key, _)) = usage.member.kind.overload() {
+            receiver
+                .members
+                .iter()
+                .filter(|item| item.member.kind.overload().is_some_and(|(other, _)| other == key))
+                .collect::<Vec<_>>()
+        } else {
+            vec![usage]
+        };
         if !std::ptr::eq(usage, group[0]) {
-            return Ok(true);
+            return Ok(());
         }
 
         let target = member_target(receiver, &usage.extended_attributes, name, is_static);
@@ -121,30 +125,39 @@ impl<'a> Bindings<'_, 'a> {
         let mut promise = None;
         for member in &group {
             let attributes = &member.extended_attributes;
-            check_attributes(
-                attributes,
-                &[
-                    "ImplementedAs",
-                    "CreatesPromise",
-                    "SameObject",
-                    "NewObject",
-                    "ReturnsJSValue",
-                    "Unscopable",
-                    "NeedsCallerRealm",
-                    "SecureContext",
-                    "Experimental",
-                    "Exposed",
-                    "NavigatorCompatibilityMode",
-                ],
-            )?;
             let creates_promise = attributes.contains("CreatesPromise");
-            if creates_promise && constructor {
-                return Err("[CreatesPromise] requires a promise-returning operation".into());
+            if constructor {
+                if creates_promise {
+                    return Err("[CreatesPromise] requires a promise-returning operation".into());
+                }
+                check_attributes(attributes, &["ImplementedAs"])?;
+            } else if attributes.contains("Default") {
+                check_attributes(attributes, &["Default", "Unscopable"])?;
+            } else {
+                check_attributes(
+                    attributes,
+                    &[
+                        "ImplementedAs",
+                        "SameObject",
+                        "CreatesPromise",
+                        "Unscopable",
+                        "LegacyUnforgeable",
+                        "CEReactions",
+                        "NewObject",
+                        "ReturnsJSValue",
+                        "NeedsCallerRealm",
+                        "SecureContext",
+                        "Experimental",
+                        "Exposed",
+                        "NavigatorCompatibilityMode",
+                    ],
+                )?;
             }
-            if !attributes.contains("ImplementedAs") {
+            if group.len() > 1 && !attributes.contains("ImplementedAs") {
                 return Err(format!("overload of {name} has no [ImplementedAs]"));
             }
             for attribute in [
+                "LegacyUnforgeable",
                 "NeedsCallerRealm",
                 "Exposed",
                 "SecureContext",
@@ -157,9 +170,26 @@ impl<'a> Bindings<'_, 'a> {
             }
             let (parameters, return_type) = match &member.member.kind {
                 MemberKind::Operation {
-                    arguments, return_type, ..
+                    arguments,
+                    return_type,
+                    special,
+                    ..
                 } => {
-                    let is_promise = matches!(&self.model.resolve_type(return_type).kind, TypeKind::Parameterized {name,..} if name == "Promise");
+                    let ty = self.model.resolve_type(return_type);
+                    if attributes.contains("Default")
+                        && (name != "toJSON"
+                            || is_static
+                            || special.is_some()
+                            || !arguments.is_empty()
+                            || ty.nullable
+                            || !ty.is_named("object"))
+                    {
+                        return Err("invalid [Default] operation".into());
+                    }
+                    let is_promise = matches!(&ty.kind, TypeKind::Parameterized {name,..} if name == "Promise");
+                    if is_promise && attributes.contains("CEReactions") {
+                        return Err("promise-returning operation with [CEReactions]".into());
+                    }
                     if promise
                         .replace(is_promise)
                         .is_some_and(|previous| previous != is_promise)
@@ -174,11 +204,11 @@ impl<'a> Bindings<'_, 'a> {
             let mut locals = IndexSet::new();
             for parameter in parameters {
                 if !locals.insert(local_name(&parameter.name)) {
-                    return Err(format!("duplicate argument {} of overloaded {name}", parameter.name));
+                    return Err(format!("duplicate argument {} of {name}", parameter.name));
                 }
             }
             overloads.push(Overload {
-                method: method_name(attributes, name)?,
+                method: method_name(attributes, if constructor { "construct" } else { name })?,
                 parameters,
                 return_type,
                 creates_promise,
@@ -187,6 +217,10 @@ impl<'a> Bindings<'_, 'a> {
 
         let mut operations = Vec::new();
         for (member, overload) in group.iter().zip(&overloads) {
+            if member.extended_attributes.contains("Default") {
+                operations.push(Operation::DefaultToJson);
+                continue;
+            }
             let arguments = native_arguments(self.model, &overloads, overload, target.is_instance() && !constructor)?;
             let method = Path::new(format!("Implementation::{}", overload.method));
             let brands = branded_arguments(self.model, overload.parameters)?;
@@ -197,7 +231,7 @@ impl<'a> Bindings<'_, 'a> {
                     arguments,
                     brands,
                     result,
-                    ce_reactions: false,
+                    ce_reactions: member.extended_attributes.contains("CEReactions"),
                 });
             } else {
                 output.constructors.push(Constructor {
@@ -209,7 +243,7 @@ impl<'a> Bindings<'_, 'a> {
             }
         }
         if constructor {
-            return Ok(true);
+            return Ok(());
         }
 
         let f: Vec<_> = overloads.iter().map(|overload| overload.parameters).collect();
@@ -218,6 +252,13 @@ impl<'a> Bindings<'_, 'a> {
         let (native, length) =
             create_operation_function(&self.mapper, target, &function, &f, operations, promise.unwrap())?;
         output.add_native(functions, &function, native)?;
+        if usage.extended_attributes.contains("Default") {
+            output.add_native(
+                functions,
+                &Ident::new("default_to_json"),
+                self.default_to_json(receiver)?,
+            )?;
+        }
         output.properties.push(Property::Operation {
             is_static,
             exposure: Exposure::new(&receiver.extended_attributes, &usage.extended_attributes)?,
@@ -225,7 +266,7 @@ impl<'a> Bindings<'_, 'a> {
             function,
             length,
         });
-        Ok(true)
+        Ok(())
     }
 }
 
