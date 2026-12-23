@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+mod references;
+
 use indexmap::{IndexMap, IndexSet};
 
 use crate::input::SourceFile;
@@ -255,6 +257,7 @@ impl<'a> Model<'a> {
         }
         model.descendants = descendants;
         model.resolve_typedefs()?;
+        model.check_references(modules)?;
         Ok(model)
     }
 
