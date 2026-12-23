@@ -114,6 +114,13 @@ impl Parser<'_> {
         Ok(TypeKind::Parameterized { name, parameters })
     }
 
+    // https://webidl.spec.whatwg.org/#prod-ConstType
+    pub(super) fn const_type(&mut self) -> Result<Type, ParseError> {
+        let start = self.token.start;
+        let name = self.primitive_type_or_identifier()?;
+        Ok(self.type_from(start, TypeKind::Named(name), false))
+    }
+
     fn primitive_type_or_identifier(&mut self) -> Result<String, ParseError> {
         if self.consume("unrestricted")? {
             if self.consume("float")? {

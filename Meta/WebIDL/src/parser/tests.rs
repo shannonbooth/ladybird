@@ -5,6 +5,7 @@
  */
 
 use super::*;
+use crate::syntax::{MemberKind, SpecialOperation, TypeKind};
 
 #[test]
 fn declaration_and_member_spans_are_byte_ranges() {
@@ -232,6 +233,54 @@ fn keywords_are_allowed_only_in_their_name_productions() {
     ] {
         assert!(parse(source).is_err(), "{source}");
     }
+}
+
+#[test]
+fn each_declaration_allows_only_its_member_productions() {
+    for source in [
+        "partial interface A { constructor(); };",
+        "interface mixin M { constructor(); };",
+        "interface mixin M { static undefined f(); };",
+        "interface mixin M { getter DOMString (unsigned long index); };",
+        "namespace N { attribute long value; };",
+        "partial namespace N { stringifier; };",
+        "namespace N { static long f(); };",
+        "callback interface C { readonly attribute long value; };",
+        "callback interface C { iterable<long>; };",
+    ] {
+        assert!(parse(source).is_err(), "{source}");
+    }
+    parse(
+        "partial interface A { static long f(); };
+         interface mixin M { stringifier; attribute long value; };
+         namespace N { readonly attribute long value; };
+         callback interface C { const long VALUE = 1; undefined f(); };
+         interface Async { async_iterable<long>(optional boolean reverse = false); };",
+    )
+    .unwrap();
+}
+
+#[test]
+fn constants_and_default_values_have_different_grammars() {
+    for constant in [
+        "long? X = 1",
+        "any X = 1",
+        "DOMString X = 1",
+        "long X = null",
+        "long X = undefined",
+    ] {
+        assert!(
+            parse(&format!("interface A {{ const {constant}; }};")).is_err(),
+            "{constant}"
+        );
+    }
+    parse(
+        "interface A {
+            const unrestricted double MINUS_INFINITY = -Infinity;
+            undefined f(optional any value = undefined, optional long? count = null);
+        };",
+    )
+    .unwrap();
 }
 
 #[test]

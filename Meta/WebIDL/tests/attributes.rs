@@ -94,21 +94,15 @@ fn replaceable_precedes_the_lenient_receiver_return() {
 
 #[test]
 fn namespace_attributes_have_no_setter() {
-    for qualifier in ["readonly", ""] {
-        let modules = [Module::parse(SourceFile {
-            path: "Example/Control.idl".to_owned(),
-            text: format!("[ImplementedIn=Rust] namespace Control {{ {qualifier} attribute long size; }};"),
-        })
-        .unwrap()];
-        let model = Model::resolve(&modules).unwrap();
-        let bindings = Bindings::new(&model);
-        let plan = bindings.interface("Control");
-        if qualifier.is_empty() {
-            assert!(plan.is_err());
-        } else {
-            let module = interface(&plan.unwrap()).into_string();
-            assert!(module.contains("size_getter"));
-            assert!(!module.contains("size_setter"));
-        }
-    }
+    let modules = [Module::parse(SourceFile {
+        path: "Example/Control.idl".to_owned(),
+        text: "[ImplementedIn=Rust] namespace Control { readonly attribute long size; };".to_owned(),
+    })
+    .unwrap()];
+    let model = Model::resolve(&modules).unwrap();
+    let bindings = Bindings::new(&model);
+    let plan = bindings.interface("Control").unwrap();
+    let module = interface(&plan).into_string();
+    assert!(module.contains("size_getter"));
+    assert!(!module.contains("size_setter"));
 }
