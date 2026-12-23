@@ -98,7 +98,14 @@ def write_rust_bindings(
     )
     values = rust_bindings.interface_name_values(interface_sets.intrinsics)
     write_rust_interface_objects(out, context, interface_sets, values, registry.get("interface_objects"))
-    write_rust_wrapper_classes(out, context, interface_sets, values, registry.get("wrapper_classes"))
+    wrappers = None
+    if module_overrides and "wrapper_classes" in registry:
+        wrappers = StringIO()
+        wrappers.write(registry["wrapper_classes"])
+        for interface in interface_sets.intrinsics:
+            if rust_types.is_implemented_in_rust(interface) and interface.name not in module_overrides:
+                rust_bindings.write_rust_wrapper_host_class(wrappers, context, interface)
+    write_rust_wrapper_classes(out, context, interface_sets, values, wrappers.getvalue() if wrappers else None)
 
 
 def write_forward_header(out: TextIO, modules: List[Module], usage: DefinitionUsage) -> None:
