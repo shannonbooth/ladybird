@@ -377,35 +377,46 @@ impl<'a> Parser<'a> {
         })
     }
 
+    // https://webidl.spec.whatwg.org/#prod-ArgumentList
     fn arguments(&mut self) -> Result<Vec<Argument>, ParseError> {
         self.expect("(")?;
+        if self.consume(")")? {
+            return Ok(Vec::new());
+        }
         let mut arguments = Vec::new();
-        while self.token.text != ")" {
-            let start = self.token.start;
-            let mut extended_attributes = self.extended_attributes()?;
-            let optional = self.consume("optional")?;
-            if optional {
-                self.append_extended_attributes(&mut extended_attributes)?;
-            }
-            let ty = self.ty()?;
-            let variadic = !optional && self.consume("...")?;
-            let name = self.identifier()?;
-            let default_value = if optional { self.default_value()? } else { None };
-            arguments.push(Argument {
-                span: self.span_from(start),
-                name,
-                ty,
-                optional,
-                variadic,
-                default_value,
-                extended_attributes,
-            });
+        loop {
+            let argument = self.argument()?;
+            let variadic = argument.variadic;
+            arguments.push(argument);
             if variadic || !self.consume(",")? {
                 break;
             }
         }
         self.expect(")")?;
         Ok(arguments)
+    }
+
+    // https://webidl.spec.whatwg.org/#prod-Argument
+    fn argument(&mut self) -> Result<Argument, ParseError> {
+        let start = self.token.start;
+        let mut extended_attributes = self.extended_attributes()?;
+        let optional = self.consume("optional")?;
+        if optional {
+            self.append_extended_attributes(&mut extended_attributes)?;
+        }
+        let ty = self.ty()?;
+        let variadic = !optional && self.consume("...")?;
+        let name = self.identifier()?;
+        let default_value = if optional { self.default_value()? } else { None };
+        Ok(Argument {
+            span: self.span_from(start),
+            name,
+            ty,
+            optional,
+            variadic,
+            default_value,
+            extended_attributes,
+        })
     }
 
     fn constant_value(&mut self) -> Result<String, ParseError> {

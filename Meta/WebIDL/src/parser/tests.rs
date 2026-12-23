@@ -56,7 +56,7 @@ fn preserves_nested_type_attributes_and_defaults() {
         callback Handler = Promise<undefined> (
             optional [Clamp] unsigned short number = 0,
             optional DOMString separators = "// ;,)]",
-            optional Example options = {},
+            optional Example options = {}
         );
     "#;
     let declarations = parse(source).unwrap();
@@ -165,6 +165,10 @@ fn reports_invalid_token_offsets() {
         "interface A { getter DOMString (^short index); };",
         "typedef (DOMString ^) A;",
         "interface A { undefined f(any... items^, any another); };",
+        "interface A { undefined f(long a,^); };",
+        "interface A { constructor(optional long a = 1, /* comment */ ^); };",
+        "callback F = undefined(long a,^, long b);",
+        "[LegacyFactoryFunction=Make(long a,^)] interface A {};",
         "interface A { setlike<DOMString^, long>; };",
         "interface A { constructor(); }^",
     ] {
@@ -180,4 +184,5 @@ fn legacy_factory_arguments_use_the_operation_grammar() {
     assert_eq!(arguments[0].name, "names");
     assert_eq!(arguments[0].default_value.as_deref(), Some("[]"));
     assert!(legacy_factory_arguments("Make() suffix").is_err());
+    assert!(legacy_factory_arguments("Make(long a,)").is_err());
 }
