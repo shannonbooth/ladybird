@@ -158,6 +158,30 @@ fn static_attributes_contribute_their_result_conversions() {
 }
 
 #[test]
+fn shared_union_converters_cannot_silently_drop_member_annotations() {
+    for (plain, annotated) in [
+        ("long", "[EnforceRange] long"),
+        ("DOMString", "[LegacyNullToEmptyString] DOMString"),
+        ("ArrayBuffer", "[AllowShared] ArrayBuffer"),
+        ("sequence<ArrayBuffer>", "sequence<[AllowResizable] ArrayBuffer>"),
+    ] {
+        let modules = [Module::parse(SourceFile {
+            path: "API/Example.idl".to_owned(),
+            text: format!(
+                "[ImplementedIn=Rust] interface Example {{
+                undefined read((boolean or {plain}) value);
+                undefined write((boolean or {annotated}) value);
+            }};"
+            ),
+        })
+        .unwrap()];
+        let model = Model::resolve(&modules).unwrap();
+        let error = DefinitionUsage::collect(&TypeMapper::new(&model)).unwrap_err();
+        assert!(error.contains("conflicting member annotations"), "{error}");
+    }
+}
+
+#[test]
 fn runtime_and_optional_unions_need_no_new_enum() {
     let usage = collect(&[(
         "API/Sink.idl",
