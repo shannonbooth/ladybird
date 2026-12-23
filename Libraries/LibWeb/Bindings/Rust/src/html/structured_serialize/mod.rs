@@ -693,6 +693,7 @@ impl<'memory> Serializer<'_, '_, 'memory> {
 
         // 3. Let deep be false.
         let mut deep = false;
+        let mut serializable_interface = None;
 
         // 4. Let sameAgentCluster be false.
         // NB: Only a SharedArrayBuffer restricts its record to the same agent cluster, which its branch handles.
@@ -897,6 +898,7 @@ impl<'memory> Serializer<'_, '_, 'memory> {
 
                 // 2. Let typeString be the identifier of the primary interface of value.
                 // 3. Set serialized to { [[Type]]: typeString }.
+                serializable_interface = Some(interface_name);
                 encode_serializable_object_header(serialized, interface_name)?;
 
                 // FIXME: 4. If value's primary interface is decorated with [SameAgentCluster], then set sameAgentCluster to true.
@@ -986,7 +988,7 @@ impl<'memory> Serializer<'_, '_, 'memory> {
                 }
             }
             // 3. Otherwise, if value is a platform object that is a serializable object, then perform the serialization steps for value's primary interface, given value, serialized, and forStorage.
-            else if let Some(interface_name) = serializable_interface_name(object) {
+            else if let Some(interface_name) = serializable_interface {
                 let realm = self.realm.expect("an object is serialized in a realm");
                 with_call_context(vm, realm, |cx| {
                     serializable::serialization_steps(

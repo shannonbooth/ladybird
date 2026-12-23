@@ -44,19 +44,20 @@ def write_rust_serializable_dispatch(out: TextIO, interfaces: List[Interface], v
     out.write(
         """
 pub(crate) mod serializable_objects {
-    use libjs_rust::api::{Gc, Object, Value};
+    use libjs_rust::api::{Gc, Object, Value, host_class_of};
     use crate::bindings::WebIdlResult;
-    use crate::bindings::interface::is_exact_wrapper;
+    use crate::bindings::interface::Interface;
     use crate::bindings::structured_data::{self, SerializationReader, SerializationWriter};
     use crate::bindings::world::BrandedCallContext;
     use crate::html::structured_serialize::serializable::SerializableRegistryEntry;
 
     pub(crate) fn serializable_interface_name(object: Gc<Object>) -> Option<u16> {
+        let class = host_class_of(&object)?;
 """
     )
     for interface in serializable:
         out.write(
-            f"""        if is_exact_wrapper::<{rust_interface_path(interface)}>(object) {{
+            f"""        if core::ptr::eq(class, <{rust_interface_path(interface)} as Interface>::wrapper_class()) {{
             return Some({values[interface.name]});
         }}
 """
