@@ -100,6 +100,7 @@ impl Exposure {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Site {
     Prototype,
+    Global,
     Unforgeable,
     Constructor,
     Namespace,
@@ -109,6 +110,7 @@ impl Site {
     fn target(self) -> Expr {
         match self {
             Self::Prototype | Self::Unforgeable => Expr::new("prototype"),
+            Self::Global => Expr::new("instance"),
             Self::Constructor => Expr::new("constructor"),
             Self::Namespace => Expr::new("object"),
         }
@@ -182,7 +184,7 @@ pub(super) fn define_the_attributes(interface: &Interface<'_>, site: Site) -> So
             args.extend([Expr::new(format!("|| ({getter}, &*{})", direct.descriptor)), setter]);
             let arguments = Arguments::new(args);
             rust!("interface::define_direct_getter_attribute$arguments;")
-        } else if site == Site::Prototype && interface.layout.cached_accessors.contains(*name) {
+        } else if matches!(site, Site::Prototype | Site::Global) && interface.layout.cached_accessors.contains(*name) {
             args.push(getter);
             let arguments = Arguments::new(args);
             rust!("interface::define_cached_attribute$arguments;")
