@@ -82,6 +82,15 @@ class AuditTests(unittest.TestCase):
         """
         self.assertEqual(audit_steps.extract_steps(html, "step"), ["1. If one of: x y then return.", "Note: A note."])
 
+    def test_note_paragraph_after_nested_steps(self) -> None:
+        html = """
+        <ol id="step"><li><p>If true:</p><ol><li>Return.</li></ol>
+        <p class="note" role="note">Recall that x is true.</p></li></ol>
+        """
+        self.assertEqual(
+            audit_steps.extract_steps(html, "step"), ["1. If true:", "    1. Return.", "Note: Recall that x is true."]
+        )
+
     def test_exception_continuation_between_lists(self) -> None:
         html = """
         <ol id="step"><li><p>Let steps be:</p><ol><li>Try.</li></ol>

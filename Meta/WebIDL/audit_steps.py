@@ -140,7 +140,7 @@ def numbered_steps(ordered_list: Element, depth: int = 0) -> Iterator[str]:
         for child in children:
             if child.tag == "ol":
                 yield from numbered_steps(child, depth + 1)
-            elif child.tag == "p":
+            elif child.tag == "p" and "note" not in child.get("class", "").split():
                 yield indent + normalize("".join(child.itertext()))
             else:
                 note = normalize("".join(child.itertext()))
