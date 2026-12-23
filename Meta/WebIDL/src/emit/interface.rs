@@ -394,17 +394,18 @@ fn create_an_interface_prototype_object(interface: &Interface<'_>, parent: &Expr
             $set_prototype
 
             // 7. Let interfaceProtoObj be null.
-            // FIXME: 8. If realm’s is global prototype chain mutable is true, then:
-            // FIXME:     1. Set interfaceProtoObj to OrdinaryObjectCreate(proto).
-            // FIXME: 9. Otherwise, if interface is declared with the [Global] extended attribute, or interface is in the
-            //           set of inherited interfaces of an interface that is declared with the [Global] extended
-            //           attribute, then:
-            // FIXME:     1. Set interfaceProtoObj to MakeBasicObject(« [[Prototype]], [[Extensible]] »).
-            // FIXME:     2. Set interfaceProtoObj.[[Prototype]] to proto.
-            // FIXME:     3. Set the internal methods of interfaceProtoObj which are specific to immutable prototype exotic
-            //               objects to the definitions specified in ECMA-262 Immutable prototype exotic objects.
+            // 8. If realm’s is global prototype chain mutable is true, then:
+            //     1. Set interfaceProtoObj to OrdinaryObjectCreate(proto).
+            // NB: LibWeb realms use the default value of false.
+            // 9. Otherwise, if interface is declared with the [Global] extended attribute, or interface is in the
+            //    set of inherited interfaces of an interface that is declared with the [Global] extended
+            //    attribute, then:
+            //     1. Set interfaceProtoObj to MakeBasicObject(« [[Prototype]], [[Extensible]] »).
+            //     2. Set interfaceProtoObj.[[Prototype]] to proto.
+            //     3. Set the internal methods of interfaceProtoObj which are specific to immutable prototype exotic
+            //        objects to the definitions specified in ECMA-262 Immutable prototype exotic objects.
             // 10. Otherwise, set interfaceProtoObj to OrdinaryObjectCreate(proto).
-            // NB: The runtime has already allocated the prototype object.
+            // NB: The runtime allocates the prototype with the immutability flag from its host class.
 
             // FIXME: 11. If interface has any member declared with the [Unscopable] extended attribute, then:
             // FIXME:     1. Let unscopableObject be OrdinaryObjectCreate(null).
