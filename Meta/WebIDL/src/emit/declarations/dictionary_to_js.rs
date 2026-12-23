@@ -49,8 +49,17 @@ pub fn dictionary_to_js(mapper: &TypeMapper<'_, '_>, name: &str, from_js: bool) 
             let local = Ident::new(local_name(&member.name));
             let field = Expr::new(format!("{prefix}.{}", rust_identifier(&member.name)));
             let value = if borrowed {
-                let sequence = matches!(&ty.kind, TypeKind::Parameterized { name, parameters }
-                    if (name == "sequence" || (name == "FrozenArray" && !from_js)) && mapper.holds_cells(&parameters[0]));
+                let sequence = match &ty.kind {
+                    TypeKind::Parameterized { name, parameters } if name == "record" => {
+                        mapper.holds_cells(&parameters[1])
+                    }
+                    TypeKind::Parameterized { name, parameters }
+                        if name == "sequence" || (name == "FrozenArray" && !from_js) =>
+                    {
+                        mapper.holds_cells(&parameters[0])
+                    }
+                    _ => false,
+                };
                 if sequence && ty.nullable {
                     return Err(format!(
                         "{name}.{}: cannot copy a nullable sequence of cells",

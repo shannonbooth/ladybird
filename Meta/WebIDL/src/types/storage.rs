@@ -23,7 +23,7 @@ pub(super) fn stored_collection(ty: &Type) -> bool {
         ("sequence" | "FrozenArray", [element]) => {
             matches!(&element.kind, TypeKind::Named(name) if matches!(name.as_str(), "any" | "object"))
         }
-        ("record", [_, value]) => is_promise(value),
+        ("record", [_, value]) => is_script_value(value),
         _ => false,
     }
 }

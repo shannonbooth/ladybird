@@ -90,6 +90,21 @@ mod tests {
     }
 
     #[test]
+    fn records_keep_their_cells_rooted_during_conversion() {
+        let modules = [Module::parse(SourceFile {
+            path: "Example/Fixture.idl".to_owned(),
+            text: "typedef (record<DOMString, object> or DOMString) Choice;".to_owned(),
+        })
+        .unwrap()];
+        let model = Model::resolve(&modules).unwrap();
+        let DeclarationKind::Typedef(ty) = &model.definitions["Choice"].declaration.kind else {
+            panic!()
+        };
+        let source = union_to_js(&TypeMapper::new(&model), ty).unwrap().into_string();
+        assert!(source.contains("conversions::record_to_js(cx, value.values().iter().cloned(),"));
+    }
+
+    #[test]
     fn converts_each_specific_type_including_nested_unions() {
         let modules = [Module::parse(SourceFile {
             path: "Example/Fixture.idl".to_owned(),
