@@ -12,3 +12,4 @@ pub mod overloads;
 pub mod parser;
 pub mod resolve;
 pub mod syntax;
+pub mod types;
