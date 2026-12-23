@@ -492,6 +492,15 @@ add_custom_command(
 add_custom_target(generate_preparsed_ua_stylesheets DEPENDS "${PREPARSED_UA_STYLESHEETS_RS}")
 add_dependencies(ladybird_codegen_accumulator generate_preparsed_ua_stylesheets)
 
+if (LIBWEB_TEST_RUST_BINDINGS)
+    if (NOT BUILD_TESTING OR NOT IS_ABSOLUTE "${LIBWEB_TEST_RUST_BINDINGS}" OR NOT EXISTS "${LIBWEB_TEST_RUST_BINDINGS}")
+        message(FATAL_ERROR "LIBWEB_TEST_RUST_BINDINGS requires a testing build and an absolute path to the comparison bindings")
+    endif()
+    set(rust_bindings_source "${LIBWEB_TEST_RUST_BINDINGS}")
+else()
+    set(rust_bindings_source "${CMAKE_CURRENT_BINARY_DIR}/Bindings/RustBindings.rs")
+endif()
+
 # The bindings archive includes the LibJS runtime once, with LibJS's features.
 import_rust_crate(
     MANIFEST_PATH Bindings/Rust/Cargo.toml
@@ -503,10 +512,10 @@ import_rust_crate(
     KEEP_SYMBOLS ladybird_gfx_register_rust_crate_copy
     # The bindings of the interfaces implemented in Rust, which generating the bindings writes and the crate includes.
     ENVIRONMENT
-        "LIBWEB_RUST_BINDINGS=${CMAKE_CURRENT_BINARY_DIR}/Bindings/RustBindings.rs"
+        "LIBWEB_RUST_BINDINGS=${rust_bindings_source}"
         "LIBWEB_PREPARSED_UA_STYLESHEETS=${PREPARSED_UA_STYLESHEETS_RS}"
     # The build has to make the tables before it builds the crate, whichever target asks for the crate first.
-    GENERATED_SOURCES "${PREPARSED_UA_STYLESHEETS_RS}"
+    GENERATED_SOURCES "${PREPARSED_UA_STYLESHEETS_RS}" "${rust_bindings_source}"
 )
 # Rust/ffi_headers runs the build script of libweb_rust to generate these headers.
 generate_rust_ffi_headers(
