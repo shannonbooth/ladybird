@@ -232,7 +232,7 @@ pub(super) fn conversion(
     })
 }
 
-fn converter(
+pub(super) fn converter(
     mapper: &TypeMapper<'_, '_>,
     ty: &Type,
     identifier: &str,
