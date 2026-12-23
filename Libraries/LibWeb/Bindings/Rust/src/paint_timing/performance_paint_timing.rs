@@ -17,6 +17,7 @@ use crate::performance_timeline::performance_entry::{AnyPerformanceEntry, Perfor
 
 /// https://w3c.github.io/paint-timing/#sec-PerformancePaintTiming
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct PerformancePaintTiming {
     entry: PerformanceEntry,
     #[gc(untraced)]
@@ -26,6 +27,8 @@ pub(crate) struct PerformancePaintTiming {
 impl Wrappable for PerformancePaintTiming {}
 
 impl Inherits<PerformanceEntry> for PerformancePaintTiming {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, entry) == 0;
+
     fn parent(&self) -> &PerformanceEntry {
         &self.entry
     }

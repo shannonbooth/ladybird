@@ -34,6 +34,7 @@ pub(crate) struct PerformanceMarkOptions {
 
 /// https://w3c.github.io/user-timing/#dom-performancemark
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct PerformanceMark {
     entry: PerformanceEntry,
     /// https://w3c.github.io/user-timing/#dom-performancemark-detail
@@ -43,6 +44,8 @@ pub(crate) struct PerformanceMark {
 impl Wrappable for PerformanceMark {}
 
 impl Inherits<PerformanceEntry> for PerformanceMark {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, entry) == 0;
+
     fn parent(&self) -> &PerformanceEntry {
         &self.entry
     }

@@ -30,6 +30,7 @@ use crate::resize_observer::resize_observation::element_node_cell;
 
 /// https://w3c.github.io/largest-contentful-paint/#sec-largest-contentful-paint-interface
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct LargestContentfulPaint {
     entry: PerformanceEntry,
     #[gc(untraced)]
@@ -50,6 +51,8 @@ pub(crate) struct LargestContentfulPaint {
 impl Wrappable for LargestContentfulPaint {}
 
 impl Inherits<PerformanceEntry> for LargestContentfulPaint {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, entry) == 0;
+
     fn parent(&self) -> &PerformanceEntry {
         &self.entry
     }

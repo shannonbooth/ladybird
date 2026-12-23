@@ -79,6 +79,7 @@ impl ResponseBodyInfoAbi {
 
 /// https://w3c.github.io/resource-timing/#dom-performanceresourcetiming
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct PerformanceResourceTiming {
     entry: PerformanceEntry,
     initiator_type: Utf16String,
@@ -96,6 +97,8 @@ pub(crate) struct PerformanceResourceTiming {
 impl Wrappable for PerformanceResourceTiming {}
 
 impl Inherits<PerformanceEntry> for PerformanceResourceTiming {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, entry) == 0;
+
     fn parent(&self) -> &PerformanceEntry {
         &self.entry
     }

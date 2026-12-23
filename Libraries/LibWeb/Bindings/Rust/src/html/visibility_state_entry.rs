@@ -17,6 +17,7 @@ use crate::performance_timeline::performance_entry::{AnyPerformanceEntry, Perfor
 
 /// https://html.spec.whatwg.org/multipage/interaction.html#visibilitystateentry
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct VisibilityStateEntry {
     entry: PerformanceEntry,
 }
@@ -24,6 +25,8 @@ pub(crate) struct VisibilityStateEntry {
 impl Wrappable for VisibilityStateEntry {}
 
 impl Inherits<PerformanceEntry> for VisibilityStateEntry {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, entry) == 0;
+
     fn parent(&self) -> &PerformanceEntry {
         &self.entry
     }

@@ -45,6 +45,7 @@ impl NavigationTimingType {
 
 /// https://w3c.github.io/navigation-timing/#dom-performancenavigationtiming
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct PerformanceNavigationTiming {
     resource_timing: PerformanceResourceTiming,
     document: CppDocument,
@@ -56,6 +57,8 @@ pub(crate) struct PerformanceNavigationTiming {
 impl Wrappable for PerformanceNavigationTiming {}
 
 impl Inherits<PerformanceResourceTiming> for PerformanceNavigationTiming {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, resource_timing) == 0;
+
     fn parent(&self) -> &PerformanceResourceTiming {
         &self.resource_timing
     }

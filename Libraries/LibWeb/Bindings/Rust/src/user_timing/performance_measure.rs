@@ -32,6 +32,7 @@ pub(crate) enum DOMStringOrDouble {
 
 /// https://w3c.github.io/user-timing/#performancemeasure
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct PerformanceMeasure {
     entry: PerformanceEntry,
     /// https://w3c.github.io/user-timing/#dom-performancemeasure-detail
@@ -41,6 +42,8 @@ pub(crate) struct PerformanceMeasure {
 impl Wrappable for PerformanceMeasure {}
 
 impl Inherits<PerformanceEntry> for PerformanceMeasure {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, entry) == 0;
+
     fn parent(&self) -> &PerformanceEntry {
         &self.entry
     }

@@ -25,6 +25,7 @@ use crate::performance_timeline::performance_observer::PerformanceObserverInit;
 
 /// https://w3c.github.io/event-timing/#sec-performance-event-timing
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct PerformanceEventTiming {
     // NB: An entry is "event", unless it is the copy of an entry that is queued as the first input.
     entry: PerformanceEntry,
@@ -75,6 +76,8 @@ static NEXT_DISPATCH_ORDER: AtomicU64 = AtomicU64::new(0);
 impl Wrappable for PerformanceEventTiming {}
 
 impl Inherits<PerformanceEntry> for PerformanceEventTiming {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, entry) == 0;
+
     fn parent(&self) -> &PerformanceEntry {
         &self.entry
     }
