@@ -117,7 +117,7 @@ fn bigint_and_async_sequences_are_gc_values() {
 fn frozen_array_inputs_preserve_identity_and_existing_setters_take_elements() {
     let modules = [module(
         "dictionary Settings { FrozenArray<object> items; };
-        interface Metadata { [ReturnsJSValue] attribute FrozenArray<object> artwork; };",
+        interface Metadata { attribute FrozenArray<object> artwork; };",
     )];
     let model = Model::resolve(&modules).unwrap();
     let mapper = TypeMapper::new(&model);
@@ -128,11 +128,7 @@ fn frozen_array_inputs_preserve_identity_and_existing_setters_take_elements() {
     }
     assert!(!mapper.dictionary_borrows_vm("Settings"));
     assert!(mapper.holds_cells(ty));
-    let attributes = &model.interfaces["Metadata"].members[0].extended_attributes;
-    assert_eq!(
-        mapper.setter(ty, attributes).unwrap().to_string(),
-        "MarkedVec<'_, StoredValue>"
-    );
+    assert_eq!(mapper.setter(ty).unwrap().to_string(), "MarkedVec<'_, StoredValue>");
     assert_eq!(
         mapper.definition_member(ty, false).unwrap().to_string(),
         "Vec<StoredValue>"
@@ -177,10 +173,7 @@ fn non_rust_interfaces_have_no_native_type() {
     let model = Model::resolve(&modules).unwrap();
     let mapper = TypeMapper::new(&model);
     let ty = &model.dictionaries["Options"].members[0].1.ty;
-    assert_eq!(
-        mapper.setter(ty, &ExtendedAttributes::default()).unwrap_err(),
-        "External is not implemented in Rust"
-    );
+    assert_eq!(mapper.setter(ty).unwrap_err(), "External is not implemented in Rust");
 }
 
 #[test]

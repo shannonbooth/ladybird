@@ -535,8 +535,7 @@ pub fn setter_value(
 ) -> Result<Source, String> {
     let mut ty = model.resolve_type(ty);
     // NB: The implementation owns the cached frozen array and accepts its elements.
-    if attributes.contains("ReturnsJSValue")
-        && ty.is_frozen_array_of_objects()
+    if ty.is_frozen_array_of_objects()
         && let TypeKind::Parameterized { name, .. } = &mut ty.kind
     {
         *name = "sequence".to_owned();
@@ -970,7 +969,7 @@ mod tests {
     fn cached_frozen_array_setters_pass_rooted_elements() {
         let modules = [Module::parse(SourceFile {
             path: "Example/Metadata.idl".to_owned(),
-            text: "interface Metadata { [ReturnsJSValue] attribute FrozenArray<object> artwork; };".to_owned(),
+            text: "interface Metadata { attribute FrozenArray<object> artwork; };".to_owned(),
         })
         .unwrap()];
         let model = Model::resolve(&modules).unwrap();

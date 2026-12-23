@@ -18,6 +18,14 @@ fn emit(members: &str) -> Result<String, String> {
 }
 
 #[test]
+fn frozen_array_attributes_return_the_array_held_by_the_implementation() {
+    let source = emit("[SameObject] readonly attribute FrozenArray<long> items;").unwrap();
+    assert!(source.contains("let result: crate::bindings::conversions::FrozenArray"));
+    assert!(source.contains("result.to_js(cx)"));
+    assert!(!source.contains("frozen_array_to_js("));
+}
+
+#[test]
 fn replaceable_setter_creates_an_own_property_with_the_unconverted_value() {
     let module = emit("[Replaceable] readonly attribute long size;").unwrap();
     assert!(module.contains("web_native!(size_setter)"));

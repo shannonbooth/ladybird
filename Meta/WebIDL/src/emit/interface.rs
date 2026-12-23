@@ -103,6 +103,8 @@ impl<'a> Bindings<'a> {
             }
         } else if ty.is_named("any") || ty.is_named("object") {
             rust!("Ok(cx.return_value(result))")
+        } else if ty.is_frozen_array() && matches!(usage.member.kind, MemberKind::Attribute { .. }) {
+            rust!("result.to_js(cx)")
         } else {
             crate::emit::declarations::to_js(&self.mapper, &ty, &Expr::new("result"))?
         };

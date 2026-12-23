@@ -15,7 +15,7 @@ mod unions;
 
 use crate::names::definition_path;
 use crate::resolve::Model;
-use crate::syntax::{Argument, DeclarationKind, ExtendedAttributes, InterfaceKind, MemberKind, Type, TypeKind};
+use crate::syntax::{Argument, DeclarationKind, InterfaceKind, MemberKind, Type, TypeKind};
 use native::plain_data;
 pub use native::{RustType, UseSite};
 use storage::{is_promise, is_script_value, stored_collection};
@@ -120,10 +120,10 @@ impl TypeMapper<'_, '_> {
         Ok(native)
     }
 
-    pub fn setter(&self, ty: &Type, attributes: &ExtendedAttributes) -> Result<RustType, String> {
+    pub fn setter(&self, ty: &Type) -> Result<RustType, String> {
         let ty = self.model.resolve_type(ty);
         // MediaMetadata.artwork takes the array's elements.
-        if attributes.contains("ReturnsJSValue") && ty.is_frozen_array_of_objects() {
+        if ty.is_frozen_array_of_objects() {
             return self.map(&ty, UseSite::Result);
         }
         self.map(&ty, UseSite::Argument)
