@@ -129,7 +129,9 @@ mod tests {
         assert!(!classes.contains("static HTML_FORM_CONTROLS_COLLECTION_WRAPPER_HOST_CLASS:"));
 
         let serializable = registry["serializable_dispatch"].as_str().unwrap();
-        assert!(serializable.contains("is_exact_wrapper::<crate::web_rtc::rtc_certificate::RTCCertificate>"));
+        assert!(
+            serializable.contains("<crate::web_rtc::rtc_certificate::RTCCertificate as Interface>::wrapper_class()")
+        );
         assert!(serializable.contains("identifier: b\"Blob\""));
         assert!(!serializable.contains("identifier: b\"RTCCertificate\""));
         assert!(!serializable.contains("identifier: b\"Memory\""));
