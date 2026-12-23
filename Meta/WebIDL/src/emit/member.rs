@@ -32,6 +32,7 @@ pub enum Setter {
         method: Path,
         conversion: Source,
         brand: Source,
+        ce_reactions: bool,
     },
     EventHandler(Option<Path>),
 }
@@ -342,12 +343,25 @@ pub fn attribute_setter(target: Target<'_>, setter: &Ident, implementation: Sett
                 method,
                 conversion,
                 brand,
+                ce_reactions,
             } => {
-                let call = rust! {r#"
+                let invoke = rust! {r#"
                     cx.with_brand(|cx| {
                         $brand
                         $method(&implementation, cx, idl_value)
                     })
+                "#};
+                let invoke = if ce_reactions {
+                    rust! {r#"
+                        crate::bindings::with_custom_element_reactions(|| {
+                            $invoke
+                        })
+                    "#}
+                } else {
+                    invoke
+                };
+                let call = rust! {r#"
+                    $invoke
                     .map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;
                 "#};
                 (Expr::new("cx"), conversion, call)
