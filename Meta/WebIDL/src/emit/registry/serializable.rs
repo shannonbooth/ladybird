@@ -53,7 +53,7 @@ pub(super) fn serializable_dispatch(model: &Model<'_>) -> Result<Source, String>
                 .ok_or_else(|| format!("Missing ID for {}", interface.name))?,
         );
         wrappers.append(&rust! {r#"
-            if is_exact_wrapper::<$path>(object) {
+            if core::ptr::eq(class, <$path as Interface>::wrapper_class()) {
                 return Some($id);
             }
         "#});
@@ -91,13 +91,14 @@ pub(super) fn serializable_dispatch(model: &Model<'_>) -> Result<Source, String>
     Ok(rust! {r#"
         pub(crate) mod serializable_objects {
             use crate::bindings::WebIdlResult;
-            use crate::bindings::interface::is_exact_wrapper;
+            use crate::bindings::interface::Interface;
             use crate::bindings::structured_data::{self, SerializationReader, SerializationWriter};
             use crate::bindings::world::BrandedCallContext;
             use crate::html::structured_serialize::serializable::SerializableRegistryEntry;
-            use libjs_rust::api::{Gc, Object, Value};
+            use libjs_rust::api::{Gc, Object, Value, host_class_of};
 
             pub(crate) fn serializable_interface_name(object: Gc<Object>) -> Option<u16> {
+                let class = host_class_of(&object)?;
                 $wrappers
                 None
             }
