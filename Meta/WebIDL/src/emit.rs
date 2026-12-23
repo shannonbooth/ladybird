@@ -33,6 +33,8 @@ impl<'a> Target<'a> {
 }
 
 pub enum Return {
+    Promise,
+    CreatesPromise,
     Branded,
     Custom(Source),
     Convert,
@@ -42,14 +44,25 @@ pub enum Return {
 
 pub fn native_call(target: Target<'_>, method: &Path, arguments: &[Expr], result: Return) -> (Source, Source) {
     let receiver = target.is_instance().then(|| Expr::new("&implementation"));
+    let promise = matches!(result, Return::CreatesPromise)
+        .then(|| Expr::new("crate::bindings::world::StoredPromise::from(promise)"));
     let arguments = Arguments::new(
         receiver
             .into_iter()
             .chain([Expr::new("cx")])
+            .chain(promise)
             .chain(arguments.iter().cloned()),
     );
     let completion = match result {
-        Return::Branded => rust!("Ok(cx.return_value(result))"),
+        Return::CreatesPromise => {
+            let call = rust! {r#"
+                let promise = crate::bindings::promise::create_promise(cx.vm(), cx.realm());
+                $method$arguments
+                    .map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;
+            "#};
+            return (call, rust!("promise.to_js(cx)"));
+        }
+        Return::Promise | Return::Branded => rust!("Ok(cx.return_value(result))"),
         Return::Custom(conversion) => conversion,
         Return::Convert => rust!("result.to_js(cx)"),
         Return::Value => rust!("Ok(result)"),

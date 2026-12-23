@@ -22,6 +22,7 @@ pub enum Setter {
 pub fn attribute_getter(target: Target<'_>, getter: &Ident, implementation: Getter) -> Source {
     let name = target.name();
     let id = Literal(name);
+    let promise = matches!(implementation, Getter::Method(_, Return::Promise));
     let event_handler = matches!(implementation, Getter::EventHandler);
     let (context, call, conversion) = match implementation {
         Getter::Method(method, result) => {
@@ -58,8 +59,23 @@ pub fn attribute_getter(target: Target<'_>, getter: &Ident, implementation: Gett
             // FIXME:         4. If attribute’s type is an observable array type, then return jsValue’s backing
             //                   observable array exotic object for attribute.
             //         5. Set idlObject to the IDL interface type value that represents a reference to jsValue.
-            let (implementation, $context) = this_implementation(vm, $id, SecurityCheckType::Getter)?;
         "#});
+        if promise {
+            receiver.append(&rust! {r#"
+                let (implementation, cx) = match this_implementation(vm, $id, SecurityCheckType::Getter) {
+                    Ok(receiver) => receiver,
+                    Err(throw) => {
+                        let realm = vm.current_realm().expect("a native function runs in a realm");
+                        let rejected = crate::bindings::promise::create_rejected_promise(vm, realm, throw.value());
+                        return Ok(Value::from_object(rejected.promise()));
+                    }
+                };
+            "#});
+        } else {
+            receiver.append(&rust! {r#"
+                let (implementation, $context) = this_implementation(vm, $id, SecurityCheckType::Getter)?;
+            "#});
+        }
     } else {
         receiver.append(&rust! {r#"
             let cx = CallContext::new(vm, vm.current_realm().expect("a native function runs in a realm"));
@@ -89,8 +105,7 @@ pub fn attribute_getter(target: Target<'_>, getter: &Ident, implementation: Gett
 
             $body
             // And then, if an exception E was thrown:
-            // FIXME:     1. If attribute’s type is a promise type, then return ! Call(%Promise.reject%,
-            //               %Promise%, «E»).
+            //     1. If attribute’s type is a promise type, then return ! Call(%Promise.reject%, %Promise%, «E»).
             //     2. Otherwise, end these steps and allow the exception to propagate.
         }
     "#};
