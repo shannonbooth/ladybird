@@ -5,7 +5,7 @@
  */
 
 use super::{Arguments, Expr, Ident, Source, rust};
-use crate::names::{enumeration_variant, local_name, module_name};
+use crate::names::{enumeration_variant, local_name};
 use crate::resolve::Model;
 use crate::syntax::{Argument, DeclarationKind, ExtendedAttributes, MemberKind, Type, TypeKind};
 use crate::types::{RustType, TypeMapper, UseSite};
@@ -198,29 +198,6 @@ pub(super) fn conversion(
                     true,
                 )?);
                 format!("crate::bindings::callback::{callback}::from_js")
-            }
-            RustType::CppInterface if name == "WindowProxy" => "conversions::to_window_proxy".to_owned(),
-            RustType::CppInterface if name == "union" => {
-                let mut names = Vec::new();
-                for member in mapper.union_members(ty) {
-                    let TypeKind::Named(name) = member.kind else {
-                        return Err(format!("unsupported interface union for {identifier}"));
-                    };
-                    names.push(format!(
-                        "super::cpp_interface_names::{}",
-                        module_name(&name).to_ascii_uppercase()
-                    ));
-                }
-                args.push(Expr::new(format!("&[{}]", names.join(", "))));
-                "conversions::to_cpp_interface_in_union".to_owned()
-            }
-            RustType::CppInterface => {
-                args.push(Expr::new(format!(
-                    "super::cpp_interface_names::{}",
-                    module_name(name).to_ascii_uppercase()
-                )));
-                args.push(Expr::new(format!("{name:?}")));
-                "conversions::to_cpp_interface".to_owned()
             }
             RustType::Exact(path) => format!("crate::bindings::interface::to_interface::<{path}>"),
             RustType::Polymorphic(path) => format!("<{path} as conversions::FromJs>::from_js"),

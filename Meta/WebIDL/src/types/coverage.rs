@@ -39,15 +39,12 @@ impl TypeMapper<'_, '_> {
 
     fn member_coverage(&self, interface: &Interface<'_>, usage: &MemberUse<'_>) -> Result<Value, String> {
         let attributes = &usage.extended_attributes;
-        if attributes.contains("FIXME") {
-            return Ok(json!({"kind": "FIXME"}));
-        }
         let source = usage.origin.source;
         let arguments = |arguments: &[Argument]| {
             arguments
                 .iter()
                 .map(|arg| {
-                    let ty = self.parameter_for(interface, arg).map_err(|error| {
+                    let ty = self.parameter(arg).map_err(|error| {
                         let location = source.location(arg.span.start);
                         format!("{location}: {} argument {}: {error}", interface.name, arg.name)
                     })?;
@@ -115,12 +112,14 @@ mod tests {
     use crate::resolve::{Model, Module};
 
     #[test]
-    fn report_keeps_each_overload_and_marks_placeholders() {
+    fn report_keeps_each_overload_and_skips_incomplete_interfaces() {
         let modules = [Module::parse(SourceFile {
             path: "Example/Fixture.idl".to_owned(),
             text: "[ImplementedIn=Rust] interface Test {
                 undefined run(long arg);
                 undefined run(DOMString arg);
+            };
+            [ImplementedIn=Rust] interface Incomplete {
                 [FIXME] Unknown later();
             };"
             .to_owned(),
@@ -131,7 +130,6 @@ mod tests {
         let members = &coverage["Test"]["members"];
         assert_eq!(members[0]["arguments"][0]["type"], "i32");
         assert_eq!(members[1]["arguments"][0]["type"], "Utf16String");
-        assert_eq!(members[2]["kind"], "FIXME");
-        assert_eq!(members[2]["idl"], "[FIXME] Unknown later();");
+        assert!(coverage.get("Incomplete").is_none());
     }
 }

@@ -20,8 +20,6 @@ pub enum RustType {
     Definition { path: String, borrows_vm: bool },
     Exact(String),
     Polymorphic(String),
-    CppInterface,
-    DomNode { class: String },
     Optional(Box<Self>),
     Sequence { element: Box<Self>, rooted: bool },
     Pair(Box<Self>, Box<Self>),
@@ -77,8 +75,6 @@ impl RustType {
             Self::Definition { path, borrows_vm: true } => format!("{path}<{lifetime}>"),
             Self::Definition { path, .. } | Self::Polymorphic(path) => path.clone(),
             Self::Exact(target) => format!("{}<{target}>", path("crate::bindings::interface", "Ref")),
-            Self::CppInterface => path("crate::bindings::conversions", "CppInterface"),
-            Self::DomNode { .. } => path("crate::bindings::dom_node", "DomNode"),
             Self::Optional(inner) => format!("Option<{}>", inner.render(lifetime, qualified)),
             Self::Sequence { element, rooted } => {
                 let element = element.render(lifetime, qualified);

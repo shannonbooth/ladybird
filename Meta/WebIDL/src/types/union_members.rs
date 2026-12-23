@@ -96,14 +96,13 @@ impl TypeMapper<'_, '_> {
                 _ if members.enumeration.is_none() && matches!(declaration, Some(DeclarationKind::Enumeration(_))) => {
                     members.enumeration = Some(ty);
                 }
-                _ if name == "WindowProxy"
-                    || matches!(
-                        declaration,
-                        Some(DeclarationKind::Interface {
-                            kind: InterfaceKind::Interface,
-                            ..
-                        })
-                    ) =>
+                _ if matches!(
+                    declaration,
+                    Some(DeclarationKind::Interface {
+                        kind: InterfaceKind::Interface,
+                        ..
+                    })
+                ) =>
                 {
                     members.interfaces.push(name.to_owned());
                 }

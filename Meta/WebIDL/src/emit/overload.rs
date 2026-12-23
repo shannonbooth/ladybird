@@ -6,7 +6,7 @@
 
 use super::argument::{argument, converter, default_value};
 use super::{Arguments, Expr, Ident, Literal, Source, rust};
-use crate::names::{definition_path, local_name, module_name};
+use crate::names::{definition_path, local_name};
 use crate::overloads::{
     Category, Optionality, category, compute_the_effective_overload_set, distinguishing_argument_index,
     includes_a_dictionary_type, includes_a_nullable_type,
@@ -173,17 +173,10 @@ pub fn overload_resolution_algorithm(
                 } else if let Some(InterfaceLike(name)) = category
                     && let Some(interface) = model.interfaces.get(name)
                 {
-                    let implements = if interface.implemented_in_rust() {
-                        let path = definition_path(name, &interface.definition.source.path);
-                        Expr::new(format!(
-                            "libjs_rust::api::is_host_instance_of(&v.as_object(), <{path} as crate::bindings::interface::Interface>::wrapper_class())"
-                        ))
-                    } else {
-                        let constant = module_name(name).to_ascii_uppercase();
-                        Expr::new(format!(
-                            "conversions::implements_cpp_interface(v.as_object(), super::cpp_interface_names::{constant})"
-                        ))
-                    };
+                    let path = definition_path(name, &interface.definition.source.path);
+                    let implements = Expr::new(format!(
+                        "libjs_rust::api::is_host_instance_of(&v.as_object(), <{path} as crate::bindings::interface::Interface>::wrapper_class())"
+                    ));
                     tests.append(&rust! {r#"
                         if v.is_object() && $implements {
                             break 'resolve $callable;

@@ -24,11 +24,7 @@ pub struct Descendant {
 
 fn interface_id(interface: &Interface<'_>) -> Path {
     let module = module_name(interface.name);
-    if interface.implemented_in_rust() {
-        Path::new(format!("super::{module}::INTERFACE_NAME"))
-    } else {
-        Path::new(format!("super::cpp_interface_names::{}", module.to_ascii_uppercase()))
-    }
+    Path::new(format!("super::{module}::INTERFACE_NAME"))
 }
 
 fn implementation(interface: &Interface<'_>) -> Path {
@@ -38,9 +34,6 @@ fn implementation(interface: &Interface<'_>) -> Path {
 pub fn inheritance(model: &Model<'_>, interface: &Interface<'_>) -> Result<Inheritance, String> {
     let mut unforgeable_members = None;
     for ancestor in model.inheritance_stack(interface) {
-        if !ancestor.implemented_in_rust() && ancestor.name != "EventTarget" {
-            return Err(format!("unsupported C++ parent {}", ancestor.name));
-        }
         if ancestor
             .members
             .iter()
@@ -61,9 +54,6 @@ pub fn inheritance(model: &Model<'_>, interface: &Interface<'_>) -> Result<Inher
     if let Some(names) = model.descendants.get(interface.name) {
         for &name in names {
             let child = &model.interfaces[name];
-            if !child.implemented_in_rust() {
-                return Err(format!("C++ descendant {name}"));
-            }
             let intermediate_parents = model
                 .inheritance_stack(child)
                 .into_iter()
@@ -104,20 +94,17 @@ mod tests {
     #[test]
     fn resolves_transitive_receivers_and_inherited_registrations() {
         let modules = [
-            module("EventTarget", "interface EventTarget {};"),
+            module("Root", "[ImplementedIn=Rust] interface Root {};"),
             module(
                 "Base",
-                "[ImplementedIn=Rust] interface Base : EventTarget { [LegacyUnforgeable] readonly attribute long id; };",
+                "[ImplementedIn=Rust] interface Base : Root { [LegacyUnforgeable] readonly attribute long id; };",
             ),
             module("Derived", "[ImplementedIn=Rust] interface Derived : Base {};"),
             module("Leaf", "[ImplementedIn=Rust] interface Leaf : Derived {};"),
         ];
         let model = Model::resolve(&modules).unwrap();
         let base = inheritance(&model, &model.interfaces["Base"]).unwrap();
-        assert_eq!(
-            base.parent_id.unwrap().as_str(),
-            "super::cpp_interface_names::EVENT_TARGET"
-        );
+        assert_eq!(base.parent_id.unwrap().as_str(), "super::root::INTERFACE_NAME");
         assert_eq!(base.descendants.len(), 2);
         assert!(base.descendants[0].intermediate_parents.is_empty());
         assert_eq!(base.descendants[1].name.as_str(), "Leaf");

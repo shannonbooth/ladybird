@@ -96,19 +96,30 @@ pub(super) fn direct_getters(interface: &Interface<'_>) -> Source {
 mod tests {
     use crate::bindings::Bindings;
     use crate::emit::interface::interface;
-    use crate::input::{SourceFile, read_libweb};
+    use crate::input::SourceFile;
     use crate::resolve::{Model, Module};
-    use std::path::Path;
 
     #[test]
     fn event_layout_and_getter_descriptors_match_the_wrapper_hooks() {
-        let libweb = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Libraries/LibWeb");
-        let modules = read_libweb(&libweb)
-            .unwrap()
-            .into_iter()
-            .map(Module::parse)
-            .collect::<Result<Vec<_>, _>>()
-            .unwrap();
+        let modules = [Module::parse(SourceFile {
+            path: "DOM/Event.idl".into(),
+            text: "
+                [ImplementedIn=Rust] interface EventTarget {};
+                [ImplementedIn=Rust] interface Event {
+                    [DirectGetter=event_target] readonly attribute EventTarget? target;
+                    [LegacyUnforgeable, DirectGetter] readonly attribute boolean isTrusted;
+                };
+                [ImplementedIn=Rust] interface MouseEvent : Event {};
+                [ImplementedIn=Rust] interface PointerEvent : MouseEvent {};
+                [ImplementedIn=Rust] interface KeyboardEvent : Event { constructor(); };
+                [ImplementedIn=Rust] interface TransformStream {
+                    [CachedAccessor] readonly attribute EventTarget readable;
+                    [CachedAccessor] readonly attribute EventTarget writable;
+                };
+            "
+            .into(),
+        })
+        .unwrap()];
         let model = Model::resolve(&modules).unwrap();
         let bindings = Bindings::new(&model);
         let emit = |name| interface(&bindings.interface(name).unwrap()).into_string();

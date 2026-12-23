@@ -386,7 +386,7 @@ impl<'a> Bindings<'_, 'a> {
                     if !locals.insert(local_name(&parameter.name)) {
                         return Err(format!("duplicate argument local {}", parameter.name));
                     }
-                    self.mapper.parameter_for(receiver, parameter)?;
+                    self.mapper.parameter(parameter)?;
                     imports.argument(&self.mapper, &parameter.ty)?;
                 }
                 let (conversions, idl_args) =
