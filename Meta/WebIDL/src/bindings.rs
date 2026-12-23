@@ -271,6 +271,24 @@ impl<'m, 'a> Bindings<'m, 'a> {
                 })?;
         }
         self.collections(receiver, &mut output, &mut imports, &mut functions)?;
+        if output.layout.location {
+            if !functions.contains("href_setter") || !functions.contains("replace_function") {
+                return Err("Location lacks a cross-origin property callback".into());
+            }
+            output.natives.line(0);
+            output.natives.append(&rust! {r#"
+                pub(crate) fn cross_origin_function(
+                    identifier: &str,
+                    kind: SecurityCheckType,
+                ) -> libjs_rust::api::RawNativeFunctionPointer {
+                    match (identifier, kind) {
+                        ("href", SecurityCheckType::Setter) => web_native!(href_setter),
+                        ("replace", SecurityCheckType::Method) => web_native!(replace_function),
+                        _ => unreachable!("{identifier} is no cross-origin property of a Location"),
+                    }
+                }
+            "#});
+        }
         output.imports = imports.emit();
         Ok(output)
     }
