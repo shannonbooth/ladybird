@@ -56,6 +56,27 @@ Run `target/debug/webidl check` for current totals. The coverage report
 gives the first reason for each deferral. For example, `IntersectionObserver`
 needs `Element` through `IntersectionObserverInit.root`.
 
+## Handwritten Rust APIs
+
+The generator derives each native result type from IDL and writes it at
+the call site. A mismatch fails when compiling the bindings. For a
+`FrozenArray` getter, return a `conversions::FrozenArray`. When the same
+list is exposed across reads, store it in `conversions::WorldArrays` and
+clear the cache when the list is replaced. This keeps identity stable
+within a wrapper world, including calls through the prototype getter.
+
+Implement `is_supported_property_name` alongside `supported_property_names`
+for a named getter. The first checks one name, the second enumerates names
+in property order. Both must agree even when a supported name is hidden by
+an ordinary property.
+
+For an embedded parent, use `#[repr(C)]` and prove the parent's offset in
+`Inherits::PARENT_IS_AT_START`. The generator checks every descendant and
+the implementation offset in its GC cell before using a shared receiver.
+The receiver only dereferences to the parent so code cannot wrap a child
+as a new parent object. `FileSystemWritableFileStream` stores its
+`WritableStream` separately, so that family still dispatches by class.
+
 ## Generate and check the full selection
 
 ```sh
@@ -92,6 +113,11 @@ implementations remain handwritten. The
 [anonymous union module](../../Libraries/LibWeb/Bindings/Rust/src/bindings/anonymous_unions.rs)
 re-exports native enums so that a union has the same Rust path wherever it
 appears. The original paths still work for Python and handwritten code.
+
+The Rust generator emits consecutive ordinary properties in constant
+tables. It evaluates exposure against the interface's possible globals at
+generation time and keeps any remaining conditions on the entries.
+Special properties split the tables to preserve installation order.
 
 The [property comparison](compare_properties.py) checks installation order,
 names, lengths, exposure guards, receivers, direct getter layouts and native
