@@ -10,6 +10,7 @@ pub use properties::Exposure;
 use properties::{Registrations, Site, registrations};
 
 use super::{Arguments, Expr, Ident, Literal, Path, Source, Type, rust};
+use crate::bindings::layout::Layout;
 use crate::inheritance::Inheritance;
 
 pub struct Interface<'a> {
@@ -20,10 +21,22 @@ pub struct Interface<'a> {
     pub id: u16,
     pub wrapper: Ident,
     pub inheritance: Inheritance,
+    pub layout: Layout,
+    pub collections: Collections,
     pub imports: Source,
     pub natives: Source,
     pub properties: Vec<Property<'a>>,
     pub constructor: Option<Constructor>,
+}
+
+#[derive(Default)]
+pub struct Collections {
+    pub stringifier: Source,
+    pub indexed: Source,
+    pub iterable: Source,
+    pub async_iterable: Source,
+    pub unforgeable: Source,
+    pub has_receiver: bool,
 }
 
 pub struct Namespace {
@@ -133,16 +146,18 @@ pub fn interface(interface: &Interface<'_>) -> Source {
         "#};
     }
 
-    let has_natives = interface
-        .properties
-        .iter()
-        .any(|property| matches!(property, Property::Attribute { .. } | Property::Operation { .. }));
-    let has_receiver = interface.properties.iter().any(|property| {
-        matches!(
-            property,
-            Property::Attribute { is_static: false, .. } | Property::Operation { is_static: false, .. }
-        )
-    });
+    let has_natives = interface.collections.has_receiver
+        || interface
+            .properties
+            .iter()
+            .any(|property| matches!(property, Property::Attribute { .. } | Property::Operation { .. }));
+    let has_receiver = interface.collections.has_receiver
+        || interface.properties.iter().any(|property| {
+            matches!(
+                property,
+                Property::Attribute { is_static: false, .. } | Property::Operation { is_static: false, .. }
+            )
+        });
     let result_types = if !has_natives && interface.constructor.is_none() {
         Source::default()
     } else {
@@ -302,6 +317,13 @@ fn create_an_interface_prototype_object(interface: &Interface<'_>, parent: &Expr
         rust!("interface::set_interface_prototype_object_prototype(vm, realm, prototype, $parent);")
     };
     let Registrations { attributes, operations } = registrations(interface, Site::Prototype);
+    let Collections {
+        stringifier,
+        indexed,
+        iterable,
+        async_iterable,
+        ..
+    } = &interface.collections;
     let constants = if constant_count > 0 {
         rust!("interface::define_constants(vm, prototype, &CONSTANTS);")
     } else {
@@ -350,8 +372,12 @@ fn create_an_interface_prototype_object(interface: &Interface<'_>, parent: &Expr
             $attributes
             //     2. Define the regular operations of interface on interfaceProtoObj given realm.
             $operations
-            // FIXME:     3. Define the iteration methods of interface on interfaceProtoObj given realm.
-            // FIXME:     4. Define the asynchronous iteration methods of interface on interfaceProtoObj given realm.
+            $stringifier
+            $indexed
+            //     3. Define the iteration methods of interface on interfaceProtoObj given realm.
+            $iterable
+            //     4. Define the asynchronous iteration methods of interface on interfaceProtoObj given realm.
+            $async_iterable
 
             // 13. Define the constants of interface on interfaceProtoObj given realm.
             $constants
@@ -593,6 +619,8 @@ mod tests {
             id: 17,
             wrapper: Ident::new("EXAMPLE"),
             inheritance: Inheritance::default(),
+            layout: Layout::default(),
+            collections: Collections::default(),
             imports: Source::default(),
             natives: Source::default(),
             properties: Vec::new(),

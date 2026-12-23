@@ -50,7 +50,7 @@ impl Exposure {
         })
     }
 
-    fn guard(&self, interface: &str, member: &str, definition: Source) -> Source {
+    pub(crate) fn guard(&self, interface: &str, member: &str, definition: Source) -> Source {
         let mut conditions = Vec::new();
         if self.secure_context {
             conditions.push(Expr::new("interface::realm_is_secure_context(realm)"));

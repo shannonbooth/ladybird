@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+pub(crate) mod layout;
 mod overload;
 
 use indexmap::IndexSet;
@@ -249,6 +250,8 @@ impl<'m, 'a> Bindings<'m, 'a> {
             implementation: Path::new(implementation_path(name, &receiver.definition.source.path)),
             inheritance: crate::inheritance::inheritance(self.model, receiver)
                 .map_err(|error| format!("{location}: {name}: {error}"))?,
+            layout: layout::layout(self.model, receiver)?,
+            collections: Default::default(),
             imports: Source::default(),
             natives: Source::default(),
             properties: Vec::new(),
@@ -350,6 +353,10 @@ impl<'m, 'a> Bindings<'m, 'a> {
                         "Exposed",
                         "NavigatorCompatibilityMode",
                         "AttributeCallbackName",
+                        "LegacyUnforgeable",
+                        "DirectGetter",
+                        "CachedAccessor",
+                        "CachedAttribute",
                         "PutForwards",
                         "Clamp",
                         "EnforceRange",
@@ -461,6 +468,7 @@ impl<'m, 'a> Bindings<'m, 'a> {
                         "ImplementedAs",
                         "SameObject",
                         "CreatesPromise",
+                        "LegacyUnforgeable",
                         "CEReactions",
                         "NewObject",
                         "ReturnsJSValue",
