@@ -1164,8 +1164,7 @@ pub unsafe extern "C" fn rust_html_hyperlink_lend_url(
     }
 }
 
-/// Runs the steps for a change to the href attribute of `element`, an SVG a or MathML a element, whose C++ classes have
-/// attribute change steps of their own.
+/// Runs the steps for a change to the href attribute of `element`, an SVG a element.
 ///
 /// # Safety
 ///
