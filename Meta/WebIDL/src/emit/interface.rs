@@ -10,6 +10,7 @@ mod layout;
 mod objects;
 mod operations;
 mod properties;
+mod reflect;
 
 use indexmap::IndexSet;
 
@@ -215,6 +216,11 @@ impl<'a> Bindings<'a> {
                 is_static,
                 stringifier: _,
             } => {
+                if attributes.contains("Reflect") {
+                    let number = reflect::reflected_attribute_number(self.model, receiver, usage)?;
+                    output.properties.push(Property::ReflectedAttribute { number });
+                    return Ok(());
+                }
                 check_attributes(
                     attributes,
                     &[
