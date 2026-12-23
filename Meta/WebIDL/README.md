@@ -28,10 +28,20 @@ an IDL location and a reason.
 
 The [resolver](src/resolve.rs) reads the entire IDL graph to preserve source
 order, mixins, inheritance, exposure and interface IDs. The
-[selection check](src/resolve/rust.rs) requires the receiver, its ancestors
-and descendants, and interface types used by the API to have Rust
-implementations. It follows typedefs, dictionary inheritance, callbacks,
-unions and generic arguments. Like Python, it registers a regular attribute
+[selection check](src/resolve/rust.rs) requires Rust implementations of
+the receiver, its direct parent, any ancestor that installs unforgeable
+members, and all descendants used in receiver dispatch.
+
+For arguments and results, the generator checks the Rust types needed for
+conversion, including descendants. It follows typedefs, dictionary
+inheritance, callbacks, unions and generic arguments. For example,
+`ReadableStream` can accept an `AbortSignal` through `StreamPipeOptions`
+even though generating `AbortSignal` itself requires its parent
+`EventTarget`. The getters for `Event.target` and `Event.currentTarget`
+return JavaScript values directly via `[ReturnsJSValue]`. Arguments and
+setters still need native conversions.
+
+Like Python, the generator registers a regular attribute
 or operation marked `[FIXME]` as an unimplemented property. Such a property
 requires no native method. For an overload group with implemented methods,
 only those methods participate in overload resolution.
@@ -42,10 +52,9 @@ target/debug/webidl types > Build/webidl-types.json
 target/debug/webidl usage > Build/webidl-usage.json
 ```
 
-At the current checkout, 331 of 514 Rust-marked modules qualify. The first
-blocker for 171 modules is a non-Rust dependency. For example, `AbortSignal`
-needs `EventTarget`, and `IntersectionObserver` needs `Element` through
-`IntersectionObserverInit.root`. Another 12 require the `WindowProxy` bridge.
+Run `target/debug/webidl check` for current totals. The coverage report
+gives the first reason for each deferral. For example, `IntersectionObserver`
+needs `Element` through `IntersectionObserverInit.root`.
 
 ## Generate and check the full selection
 
