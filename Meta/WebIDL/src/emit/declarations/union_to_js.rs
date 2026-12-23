@@ -61,6 +61,6 @@ mod tests {
         let source = union_to_js(&TypeMapper::new(&model), ty).unwrap().into_string();
         assert_eq!(source.matches("(value) =>").count(), 3);
         assert!(source.contains("Self::Long(value)"));
-        assert!(source.contains("conversions::sequence_to_js(cx, value"));
+        assert!(source.contains("value.to_js(cx)"));
     }
 }
