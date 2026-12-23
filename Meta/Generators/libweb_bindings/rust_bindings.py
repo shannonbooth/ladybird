@@ -49,6 +49,7 @@ from Generators.libweb_bindings.rust_members import RustPairIterator
 from Generators.libweb_bindings.rust_members import RustReflectedAttribute
 from Generators.libweb_bindings.rust_members import RustStringifier
 from Generators.libweb_bindings.rust_members import experimental_member_name
+from Generators.libweb_bindings.rust_members import member_exposure_condition
 from Generators.libweb_bindings.rust_members import rust_members
 from Generators.libweb_bindings.rust_names import rust_identifier
 from Generators.libweb_bindings.rust_names import rust_local_name
@@ -1759,6 +1760,23 @@ def write_rust_interface(
         {prototype_definition}
 """
     )
+    unscopable = {
+        member.name: member.extended_attributes
+        for member in [*interface.regular_attributes, *interface.regular_operations]
+        if "Unscopable" in member.extended_attributes and "FIXME" not in member.extended_attributes
+    }
+    if unscopable:
+        out.write("        let mut unscopable_names = Vec::new();\n")
+        for name, attributes in unscopable.items():
+            out.write(
+                member_exposure_definition(
+                    f'unscopable_names.push("{name}");',
+                    secure_context_only="SecureContext" in attributes,
+                    exposure_condition=member_exposure_condition(attributes),
+                    experimental_name=experimental_member_name(interface, name, attributes),
+                )
+            )
+        out.write("        crate::bindings::interface::define_unscopables(vm, realm, prototype, &unscopable_names);\n")
     # NB: The properties are defined in the order of the C++ bindings: the attributes, the operations, the operations
     #     that are not implemented, then the constants.
     for attribute in members.attributes_in_order:
