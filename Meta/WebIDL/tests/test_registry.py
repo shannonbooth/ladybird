@@ -33,7 +33,6 @@ class RegistryTests(unittest.TestCase):
             "serializable_dispatch",
             "definitions",
             "reflected_attributes",
-            "event_handler_attributes",
         )
         registry = {name: f"// replacement {name}\n" for name in keys}
         registry["definitions"] = "pub(crate) mod definitions { /* replacement definitions */ }\n"

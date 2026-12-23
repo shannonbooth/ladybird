@@ -3445,10 +3445,7 @@ def write_rust_bindings(
         out.write(registry["reflected_attributes"])
     else:
         write_rust_reflected_attributes(out, context)
-    if "event_handler_attributes" in registry:
-        out.write(registry["event_handler_attributes"])
-    else:
-        write_rust_event_handler_attributes(out, context)
+    write_rust_event_handler_attributes(out, context)
 
 
 def write_rust_members_of_cpp_interface(out: TextIO, context: GenerationContext, interface: Interface) -> None:
