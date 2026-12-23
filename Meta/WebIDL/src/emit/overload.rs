@@ -119,7 +119,7 @@ pub fn overload_resolution_algorithm(
             //            default value.
             //         2. Otherwise, append to values the special value “missing”.
             //     5. Otherwise, append to values the result of converting V to IDL type type.
-            values.append(&argument(model, mapper, parameter, i)?);
+            values.append(&argument(model, mapper, parameter, i, None)?);
 
             //     6. Set i to i + 1.
             i += 1;
@@ -478,7 +478,7 @@ pub fn overload_resolution_algorithm(
                 //            default value.
                 //         2. Otherwise, append to values the special value “missing”.
                 //     5. Otherwise, append to values the result of converting V to IDL type type.
-                converted.append(&argument(model, mapper, parameter, i)?);
+                converted.append(&argument(model, mapper, parameter, i, None)?);
 
                 //     6. Set i to i + 1.
                 i += 1;
@@ -501,7 +501,7 @@ pub fn overload_resolution_algorithm(
                 } else if !parameter.variadic {
                     converted.append(&rust!("let $local = None;"));
                 } else {
-                    converted.append(&argument(model, mapper, parameter, i)?);
+                    converted.append(&argument(model, mapper, parameter, i, None)?);
                 }
                 //     3. Set i to i + 1.
                 i += 1;

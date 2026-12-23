@@ -588,6 +588,7 @@ pub fn argument(
     mapper: &TypeMapper<'_, '_>,
     argument: &Argument,
     index: usize,
+    selected: Option<Expr>,
 ) -> Result<Source, String> {
     for attribute in &argument.extended_attributes.0 {
         if !matches!(
@@ -602,33 +603,38 @@ pub fn argument(
     }
     let ty = model.resolve_type(&argument.ty);
     let local = Ident::new(local_name(&argument.name));
-    let value =
-        if ty.is_named("any") && ty.extended_attributes.0.is_empty() && argument.extended_attributes.0.is_empty() {
-            Expr::new(if argument.variadic {
-                "crate::bindings::world::StoredValue::from(v)"
-            } else {
-                "v"
-            })
+    let value = if let Some(value) = &selected
+        && !argument.variadic
+    {
+        value.clone()
+    } else if ty.is_named("any") && ty.extended_attributes.0.is_empty() && argument.extended_attributes.0.is_empty() {
+        Expr::new(if argument.variadic {
+            "crate::bindings::world::StoredValue::from(v)"
         } else {
-            let conversion = converted_value(
-                mapper,
-                &ty,
-                &argument.extended_attributes,
-                &argument.name,
-                "v",
-                argument.variadic,
-            )?;
-            Expr::new(format!("{conversion}?"))
-        };
+            "v"
+        })
+    } else {
+        let conversion = converted_value(
+            mapper,
+            &ty,
+            &argument.extended_attributes,
+            &argument.name,
+            "v",
+            argument.variadic,
+        )?;
+        Expr::new(format!("{conversion}?"))
+    };
     if argument.variadic {
-        if ty.nullable {
-            return Err(format!("unsupported nullable variadic argument {}", argument.name));
-        }
-        let storage = if mapper.holds_cells(&ty) {
+        let mut storage = if mapper.holds_cells(&ty) {
             rust!("let $local = libjs_rust::api::MarkedVec::new(vm);")
         } else {
             rust!("let mut $local = Vec::with_capacity(vm.argument_count().saturating_sub($index));")
         };
+        let mut index = index;
+        if let Some(first) = selected {
+            storage.append(&rust!("$local.push($first);"));
+            index += 1;
+        }
         return Ok(rust! {r#"
             $storage
             for i in $index..vm.argument_count() {
@@ -638,7 +644,10 @@ pub fn argument(
         "#});
     }
 
-    let mut source = rust!("let v = vm.argument($index);");
+    let mut source = Source::default();
+    if selected.is_none() {
+        source.append(&rust!("let v = vm.argument($index);"));
+    }
     if !argument.optional {
         source.append(&rust!("let $local = $value;"));
         return Ok(source);
@@ -677,7 +686,7 @@ mod tests {
         };
         let mut source = Source::default();
         for (index, parameter) in arguments.iter().enumerate() {
-            source.append(&argument(&model, &mapper, parameter, index)?);
+            source.append(&argument(&model, &mapper, parameter, index, None)?);
         }
         Ok(source.into_string())
     }
@@ -842,6 +851,16 @@ mod tests {
             .unwrap_err();
             assert!(error.contains("requires a non-nullable DOMString"), "{error}");
         }
+    }
+
+    #[test]
+    fn variadic_arguments_keep_nulls_in_position() {
+        let output = emit("", "long?... values").unwrap();
+        assert!(output.contains("for i in 0..vm.argument_count()"));
+        assert!(
+            output
+                .contains("idl_values.push(conversions::nullable_from_js(v, false, || conversions::to_long(vm, v))?)")
+        );
     }
 
     #[test]
