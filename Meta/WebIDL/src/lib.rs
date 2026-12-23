@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#![forbid(unsafe_code)]
+
 pub mod emit;
 pub mod inheritance;
 pub mod input;
