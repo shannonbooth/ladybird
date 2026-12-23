@@ -15,7 +15,7 @@ use indexmap::IndexSet;
 use crate::emit::argument::{argument, branded_arguments, setter_value};
 use crate::emit::interface::{Constructor, Exposure, Interface, Namespace, Property};
 use crate::emit::member::{
-    Getter, Setter, attribute_getter, attribute_setter, create_operation_function, operation_call,
+    Getter, Operation, Setter, attribute_getter, attribute_setter, create_operation_function, operation_call,
 };
 use crate::emit::{Arguments, Expr, Ident, Path, Return, Source, Target, rust};
 use crate::names::{implementation_path, local_name, module_name, rust_identifier, wrapper_host_class};
@@ -542,17 +542,31 @@ impl<'m, 'a> Bindings<'m, 'a> {
                 return_type,
             } if attributes.contains("Default") => {
                 check_attributes(attributes, &["Default"])?;
-                if name != "toJSON" || !arguments.is_empty() || !return_type.is_named("object") {
+                let return_type = self.model.resolve_type(return_type);
+                if name != "toJSON" || !arguments.is_empty() || return_type.nullable || !return_type.is_named("object")
+                {
                     return Err("invalid [Default] operation".into());
                 }
                 let function = Ident::new("to_json_function");
-                output.add_native(functions, &function, self.default_to_json(receiver, &function)?)?;
+                let (native, length) = create_operation_function(
+                    Target::Instance(name),
+                    &function,
+                    &[arguments],
+                    Operation::DefaultToJson,
+                    false,
+                );
+                output.add_native(functions, &function, native)?;
+                output.add_native(
+                    functions,
+                    &Ident::new("default_to_json"),
+                    self.default_to_json(receiver)?,
+                )?;
                 output.properties.push(Property::Operation {
                     is_static: false,
                     exposure: Exposure::default(),
                     name,
                     function,
-                    length: 0,
+                    length,
                 });
             }
             MemberKind::Operation { special: None, .. } => {
@@ -641,7 +655,8 @@ impl<'m, 'a> Bindings<'m, 'a> {
             return Err("promise-returning operation with [CEReactions]".into());
         }
         body.append(&operation_call(target, &path, &values, &brands, result, ce_reactions));
-        let (native, length) = create_operation_function(target, &function, &[arguments], body, promise);
+        let (native, length) =
+            create_operation_function(target, &function, &[arguments], Operation::Method(body), promise);
         output.add_native(functions, &function, native)?;
         output.properties.push(Property::Operation {
             is_static: *is_static,

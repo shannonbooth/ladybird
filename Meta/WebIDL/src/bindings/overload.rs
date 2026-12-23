@@ -233,7 +233,8 @@ impl<'a> Bindings<'_, 'a> {
 
         let prefix = if is_static { "static_" } else { "" };
         let function = Ident::new(format!("{prefix}{}_function", stem(&rust_identifier(name))));
-        let (native, length) = create_operation_function(target, &function, &f, dispatch, promise.unwrap());
+        let (native, length) =
+            create_operation_function(target, &function, &f, Operation::Method(dispatch), promise.unwrap());
         if !functions.insert(function.to_string()) {
             return Err(format!("duplicate function {function}"));
         }
