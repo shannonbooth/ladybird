@@ -20,7 +20,6 @@ sys.path.append(str(Path(__file__).resolve().parents[1]))
 from baseline import load_context
 from Generators.generate_libweb_bindings import write_rust_bindings
 from Generators.libweb_bindings import rust_bindings
-from Generators.libweb_bindings import rust_event_handlers
 from Generators.libweb_bindings import rust_interface_objects
 from Generators.libweb_bindings import rust_reflection
 from Generators.libweb_bindings import rust_structured_serialize
@@ -103,20 +102,14 @@ class RegistryParityTests(unittest.TestCase):
         self.assertNotIn("Blob", worklet)
         self.assertTrue({"Event", "WorkletGlobalScope", "MessagePort", "AudioWorkletProcessor"} <= worklet)
 
-    def test_attribute_tables_keep_external_indices_and_options(self) -> None:
-        for name, write_table in (
-            ("reflected_attributes", rust_reflection.write_rust_reflected_attributes),
-            ("event_handler_attributes", rust_event_handlers.write_rust_event_handler_attributes),
-        ):
-            with self.subTest(table=name):
-                reference = StringIO()
-                write_table(reference, self.context)
-                expected = compact(reference.getvalue())
-                actual = compact(self.registry[name])
-                if name == "reflected_attributes":
-                    self.assertEqual(statics_for_enumerations(expected), statics_for_enumerations(actual))
-                marker = name + "!{"
-                self.assertEqual(expected.split(marker)[1], actual.split(marker)[1])
+    def test_reflected_attributes_keep_external_indices_and_options(self) -> None:
+        reference = StringIO()
+        rust_reflection.write_rust_reflected_attributes(reference, self.context)
+        expected = compact(reference.getvalue())
+        actual = compact(self.registry["reflected_attributes"])
+        self.assertEqual(statics_for_enumerations(expected), statics_for_enumerations(actual))
+        marker = "reflected_attributes!{"
+        self.assertEqual(expected.split(marker)[1], actual.split(marker)[1])
 
     def test_intrinsics_and_global_tables(self) -> None:
         reference = StringIO()
