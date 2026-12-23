@@ -262,23 +262,16 @@ impl TypeMapper<'_, '_> {
                 path: definition_path(name, path),
                 borrows_vm: self.model.dictionaries.contains_key(name) && self.dictionary_borrows_vm(name),
             }),
-            DeclarationKind::Callback { return_type, .. } => self.callback(Some(return_type), false, result),
+            DeclarationKind::Callback { return_type, .. }
+                if !result && is_promise(&self.model.resolve_type(return_type)) =>
+            {
+                Ok(RustType::Builtin("PromiseCallbackFunction"))
+            }
+            DeclarationKind::Callback { .. } => self.callback(name, false, result),
             DeclarationKind::Interface {
                 kind: InterfaceKind::CallbackInterface,
                 ..
-            } => {
-                let mut operations =
-                    self.model.interfaces[name]
-                        .members
-                        .iter()
-                        .filter_map(|member| match &member.member.kind {
-                            MemberKind::Operation { return_type, .. } => Some(return_type),
-                            _ => None,
-                        });
-                let first = operations.next();
-                let return_type = if operations.next().is_none() { first } else { None };
-                self.callback(return_type, true, result)
-            }
+            } => self.callback(name, true, result),
             DeclarationKind::Interface {
                 kind: InterfaceKind::Interface,
                 ..
@@ -312,7 +305,47 @@ impl TypeMapper<'_, '_> {
         }
     }
 
-    fn callback(&self, return_type: Option<&Type>, interface: bool, result: bool) -> Result<RustType, String> {
+    pub(crate) fn typed_callback_signature(&self, name: &str) -> Option<(Option<&str>, Type)> {
+        let (operation, result) = match &self.model.definitions.get(name)?.declaration.kind {
+            DeclarationKind::Callback { return_type, .. } => (None, return_type),
+            DeclarationKind::Interface {
+                kind: InterfaceKind::CallbackInterface,
+                ..
+            } => {
+                let mut operations = self.model.interfaces[name].members.iter().filter_map(|member| {
+                    let MemberKind::Operation { name, return_type, .. } = &member.member.kind else {
+                        return None;
+                    };
+                    Some((name.as_deref(), return_type))
+                });
+                let (name, result) = operations.next()?;
+                if operations.next().is_some() {
+                    return None;
+                }
+                (Some(name?), result)
+            }
+            _ => return None,
+        };
+        let result = self.model.resolve_type(result);
+        // The result leaves the callback realm, so it cannot borrow the VM used to convert it.
+        let supported = match &result.kind {
+            TypeKind::Named(name) if plain_data(name).is_some() => name != "undefined",
+            TypeKind::Named(name) => match self.model.definitions.get(name.as_str())?.declaration.kind {
+                DeclarationKind::Enumeration(_) => true,
+                DeclarationKind::Dictionary { .. } => !self.dictionary_borrows_vm(name),
+                DeclarationKind::Interface {
+                    kind: InterfaceKind::Interface,
+                    ..
+                } => self.model.interfaces[name.as_str()].implemented_in_rust(),
+                _ => false,
+            },
+            TypeKind::Parameterized { name, .. } => name == "sequence" && !self.holds_cells(&result),
+            TypeKind::Union(_) => false,
+        };
+        supported.then_some((operation, result))
+    }
+
+    fn callback(&self, name: &str, interface: bool, result: bool) -> Result<RustType, String> {
         if result {
             return Ok(RustType::Builtin(if interface {
                 "Gc<Object>"
@@ -320,21 +353,14 @@ impl TypeMapper<'_, '_> {
                 "Gc<FunctionObject>"
             }));
         }
-        let return_type = return_type.map(|ty| self.model.resolve_type(ty));
-        if let Some(ty) = &return_type
-            && let TypeKind::Named(name) = &ty.kind
-            && name != "undefined"
-            && plain_data(name).is_some()
-        {
+        if let Some((_, ty)) = self.typed_callback_signature(name) {
             return Ok(RustType::TypedCallback {
-                result: Box::new(self.map(ty, UseSite::Conversion)?),
+                result: Box::new(self.map(&ty, UseSite::Conversion)?),
                 interface,
             });
         }
         Ok(RustType::Builtin(if interface {
             "CallbackInterface"
-        } else if return_type.as_ref().is_some_and(is_promise) {
-            "PromiseCallbackFunction"
         } else {
             "CallbackFunction"
         }))

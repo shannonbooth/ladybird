@@ -14,5 +14,28 @@
         const options = TrustedTypePolicy.prototype.createParserOptions.call(policy, {});
         println(`argument in policy realm: ${Object.getPrototypeOf(argument) === frame.Object.prototype}`);
         println(`options in policy realm: ${Object.getPrototypeOf(options) === frame.TrustedHTMLParserOptions.prototype}`);
+
+        const invalid = trustedTypes.createPolicy("invalid", {
+            createParserOptions: frame.Function("return 1"),
+        });
+        try {
+            invalid.createParserOptions({});
+        } catch (error) {
+            println(`conversion error in callback realm: ${error instanceof frame.TypeError}`);
+        }
+
+        const exception = new Error();
+        const throwing = trustedTypes.createPolicy("throwing", {
+            createParserOptions: () => ({
+                get runScripts() {
+                    throw exception;
+                },
+            }),
+        });
+        try {
+            throwing.createParserOptions({});
+        } catch (error) {
+            println(`conversion rethrows the original exception: ${error === exception}`);
+        }
     });
 </script>
