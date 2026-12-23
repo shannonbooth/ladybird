@@ -82,6 +82,16 @@ class AuditTests(unittest.TestCase):
         """
         self.assertEqual(audit_steps.extract_steps(html, "step"), ["1. If one of: x y then return.", "Note: A note."])
 
+    def test_exception_continuation_between_lists(self) -> None:
+        html = """
+        <ol id="step"><li><p>Let steps be:</p><ol><li>Try.</li></ol>
+        <p>And then, if an exception <var>E</var> was thrown:</p><ol><li>Throw.</li></ol></li></ol>
+        """
+        self.assertEqual(
+            audit_steps.extract_steps(html, "step"),
+            ["1. Let steps be:", "    1. Try.", "And then, if an exception E was thrown:", "    1. Throw."],
+        )
+
     def test_missing_algorithm(self) -> None:
         with self.assertRaises(ValueError):
             audit_steps.extract_steps(HTML, "missing")
@@ -93,7 +103,7 @@ class AuditTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "fixture.rs"
             path.write_text(SOURCE, encoding="utf-8")
-            self.assertTrue(audit_steps.check_comments(path, "operation", steps))
+            self.assertTrue(audit_steps.check_comments([path], "operation", steps))
             for change in (
                 SOURCE.replace("−", "-"),
                 SOURCE.replace("5.", "4."),
@@ -104,8 +114,28 @@ class AuditTests(unittest.TestCase):
             ):
                 path.write_text(change, encoding="utf-8")
                 with redirect_stderr(io.StringIO()) as errors:
-                    self.assertFalse(audit_steps.check_comments(path, "operation", steps))
+                    self.assertFalse(audit_steps.check_comments([path], "operation", steps))
                     self.assertIn(str(path), errors.getvalue())
+
+    def test_specialized_steps_require_an_ordered_subset_and_complete_source(self) -> None:
+        steps = audit_steps.extract_steps(HTML, "operation")
+        with TemporaryDirectory() as directory:
+            source = Path(directory) / "host.rs"
+            source.write_text(SOURCE, encoding="utf-8")
+            fixture = Path(directory) / "generated.rs"
+            body = """// https://webidl.spec.whatwg.org/#operation
+fn generated() {
+    // FIXME:     a. Return “a&b”.
+    // 3. Return x.
+}
+"""
+            fixture.write_text(body, encoding="utf-8")
+            self.assertTrue(audit_steps.check_comments([source, fixture], "operation", steps, specialized=True))
+            with redirect_stderr(io.StringIO()):
+                self.assertFalse(audit_steps.check_comments([fixture], "operation", steps, specialized=True))
+                self.assertFalse(audit_steps.check_comments([source, fixture], "operation", steps))
+                fixture.write_text(body.replace("3. Return x.", "2. While i ≥ 0:"), encoding="utf-8")
+                self.assertFalse(audit_steps.check_comments([source, fixture], "operation", steps, specialized=True))
 
 
 if __name__ == "__main__":

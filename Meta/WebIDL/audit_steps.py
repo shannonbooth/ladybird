@@ -65,7 +65,7 @@ class Algorithm(HTMLParser):
         classes = set(attributes.get("class", "").split())
         if (
             self.ignored
-            or classes.intersection({"self-link", "dfn-panel", "example", "issue", "mdn-anno", "wpt-tests-block"})
+            or classes.intersection({"self-link", "dfn-panel", "example", "issue", "XXX", "mdn-anno", "wpt-tests-block"})
             or "hidden" in attributes
             or attributes.get("aria-hidden") == "true"
             or tag in {"script", "style", "aside", "button"}
@@ -112,7 +112,11 @@ def numbered_steps(ordered_list: Element, depth: int = 0) -> Iterator[str]:
         text = item.text or ""
         children = []
         for index, child in enumerate(item):
-            if child.tag == "ol" or "note" in child.get("class", "").split():
+            if (
+                child.tag == "ol"
+                or "note" in child.get("class", "").split()
+                or (child.tag == "p" and index > 0 and item[index - 1].tag == "ol")
+            ):
                 children.append(child)
             elif child.tag in ("dl", "table") or (
                 child.tag == "p" and index > 0 and index + 1 < len(item) and item[index + 1].tag in ("dl", "table")
@@ -132,6 +136,8 @@ def numbered_steps(ordered_list: Element, depth: int = 0) -> Iterator[str]:
         for child in children:
             if child.tag == "ol":
                 yield from numbered_steps(child, depth + 1)
+            elif child.tag == "p":
+                yield indent + normalize("".join(child.itertext()))
             else:
                 note = normalize("".join(child.itertext()))
                 yield indent + (note if note.startswith("Note:") else "Note: " + note)
@@ -161,26 +167,37 @@ def comment_blocks(source: str, anchor: str) -> Iterator[tuple[int, list[str]]]:
             comment = line.lstrip()
             if not comment.startswith("//"):
                 continue
-            text = comment[2:].strip().removeprefix("FIXME: ")
-            if re.match(r"(?:(?:[0-9]+|[a-zA-Z])\.|Note:)\s", text):
+            text = comment[2:].strip().removeprefix("FIXME: ").lstrip()
+            if re.match(r"(?:(?:[0-9]+|[a-zA-Z])\.|Note:|And then,)\s", text):
                 comments.append(text)
             elif comments and comment.startswith("//  "):
                 comments[-1] += " " + text
         yield line_number, [normalize(comment) for comment in comments]
 
 
-def check_comments(path: Path, anchor: str, steps: list[str]) -> bool:
-    blocks = list(comment_blocks(path.read_text(encoding="utf-8"), anchor))
-    if not blocks:
-        print(f"{path}: missing spec link for #{anchor}", file=sys.stderr)
-        return False
-
+def check_comments(paths: list[Path], anchor: str, steps: list[str], specialized: bool = False) -> bool:
     expected = [normalize(step) for step in steps]
-    for line, comments in blocks:
-        if comments != expected:
+    complete = False
+    valid = True
+    for path in paths:
+        blocks = list(comment_blocks(path.read_text(encoding="utf-8"), anchor))
+        if not blocks:
+            print(f"{path}: missing spec link for #{anchor}", file=sys.stderr)
+            valid = False
+        for line, comments in blocks:
+            if comments == expected:
+                complete = True
+                continue
+            remaining = iter(expected)
+            if specialized and comments and all(comment in remaining for comment in comments):
+                continue
             diff = difflib.unified_diff(expected, comments, f"#{anchor}", f"{path}:{line}", lineterm="")
             print(*diff, sep="\n", file=sys.stderr)
-    return all(comments == expected for _, comments in blocks)
+            valid = False
+    if specialized and not complete:
+        print(f"No complete implementation of #{anchor} found", file=sys.stderr)
+        return False
+    return valid
 
 
 def main() -> int:
@@ -188,13 +205,15 @@ def main() -> int:
     parser.add_argument("html", type=Path, help="Local copy of the rendered specification")
     parser.add_argument("anchor", help="Algorithm anchor, e.g. compute-the-effective-overload-set")
     parser.add_argument("--check", type=Path, nargs="+", help="Rust source files or generated fixtures")
+    parser.add_argument(
+        "--specialized", action="store_true", help="Allow ordered subsets alongside a complete implementation"
+    )
     args = parser.parse_args()
     anchor = args.anchor.removeprefix("#")
     try:
         steps = extract_steps(args.html.read_text(encoding="utf-8"), anchor)
         if args.check:
-            results = [check_comments(path, anchor, steps) for path in args.check]
-            return 0 if all(results) else 1
+            return 0 if check_comments(args.check, anchor, steps, args.specialized) else 1
         print(*steps, sep="\n")
         return 0
     except (OSError, ValueError) as error:
