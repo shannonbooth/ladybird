@@ -90,6 +90,7 @@ impl<'a> Unions<'a> {
 
     fn type_name(&self, ty: &Type, include_nullable: bool) -> Result<String, String> {
         let mut name = match &ty.kind {
+            TypeKind::Named(name) if name == "bigint" => "BigInt".to_owned(),
             TypeKind::Named(name) => name
                 .split_ascii_whitespace()
                 .map(|word| {
@@ -102,6 +103,9 @@ impl<'a> Unions<'a> {
                     format!("{}{}Record", self.type_name(key, true)?, self.type_name(value, true)?)
                 }
                 ("sequence", [element]) => format!("{}Sequence", self.type_name(element, true)?),
+                ("async_sequence", [element]) => format!("{}AsyncSequence", self.type_name(element, true)?),
+                ("FrozenArray", [element]) => format!("{}FrozenArray", self.type_name(element, true)?),
+                ("Promise", [element]) => format!("{}Promise", self.type_name(element, true)?),
                 _ => return Err(format!("cannot name a union containing {name}")),
             },
             TypeKind::Union(members) => match self.aliases(ty) {
@@ -126,6 +130,8 @@ impl<'a> Unions<'a> {
         if let TypeKind::Parameterized { name, .. } = &ty.kind {
             match name.as_str() {
                 "sequence" => return Ok("Sequence".to_owned()),
+                "async_sequence" => return Ok("AsyncSequence".to_owned()),
+                "FrozenArray" => return Ok("FrozenArray".to_owned()),
                 "record" => return Ok("Record".to_owned()),
                 _ => {}
             }
@@ -133,13 +139,15 @@ impl<'a> Unions<'a> {
         self.type_name(ty, true)
     }
 
-    pub fn members<'t>(&self, ty: &'t Type) -> Vec<&'t Type> {
+    pub fn members(&self, ty: &Type) -> Vec<Type> {
         let mut members = Vec::new();
         if let TypeKind::Union(types) = &ty.kind {
             for member in types {
                 if matches!(member.kind, TypeKind::Union(_)) && self.runtime_type(member).is_none() {
                     members.extend(self.members(member));
                 } else {
+                    let mut member = member.clone();
+                    member.nullable = false;
                     members.push(member);
                 }
             }
