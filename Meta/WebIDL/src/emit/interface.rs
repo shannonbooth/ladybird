@@ -357,7 +357,13 @@ fn create_an_interface_prototype_object(interface: &Interface<'_>, parent: &Expr
     let set_prototype = if interface.inheritance.error_prototype {
         rust!("prototype.set_prototype(vm, Some(realm.intrinsics().error_prototype(vm)));")
     } else {
-        rust!("interface::set_interface_prototype_object_prototype(vm, realm, prototype, $parent);")
+        let arguments = Arguments::new([
+            Expr::new("vm"),
+            Expr::new("realm"),
+            Expr::new("prototype"),
+            parent.clone(),
+        ]);
+        rust!("interface::set_interface_prototype_object_prototype$arguments;")
     };
     let Registrations { attributes, operations } = registrations(interface, Site::Prototype);
     let Collections {

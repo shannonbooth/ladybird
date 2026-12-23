@@ -6,7 +6,7 @@
 
 use super::Interface;
 use crate::bindings::layout::Event;
-use crate::emit::{Expr, Literal, Source, rust};
+use crate::emit::{Arguments, Expr, Source, rust};
 
 pub(super) fn event_interface(event: &Event) -> Source {
     let assertions = if let Some(parent) = &event.parent {
@@ -71,16 +71,18 @@ pub(super) fn direct_getters(interface: &Interface<'_>) -> Source {
     for (name, getter) in &interface.layout.direct_getters {
         let descriptor = &getter.descriptor;
         let field = &getter.field;
-        let kinds = Expr::new(getter.kinds);
         let message = format!("Invalid [DirectGetter] field for {}.{name}", interface.name);
-        let message = Literal(&message);
+        let assertion = Arguments::new([
+            Expr::new(format!("matches!(field.kind, {})", getter.kinds)),
+            Expr::new(format!("{message:?}")),
+        ]);
         result.append(&rust! {r#"
             static $descriptor: std::sync::LazyLock<libjs_rust::api::DirectGetter> =
                 std::sync::LazyLock::new(|| {
                     let field = const {
                         use libweb_rust::dom::direct_getters::FieldKind::*;
                         let field = Implementation::$field;
-                        assert!(matches!(field.kind, $kinds), $message);
+                        assert!$assertion;
                         field
                     };
                     interface::rust_direct_getter::<Implementation>(field, $subclasses)
