@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script>
+    test(() => {
+        const point = new DOMPoint(1, 2, 3, 4);
+        const first = point.toJSON();
+        println(JSON.stringify(first));
+        println(`Ordinary object: ${Object.getPrototypeOf(first) === Object.prototype}`);
+
+        point.x = 5;
+        Object.defineProperty(point, "x", {
+            get() {
+                throw new Error("The IDL getter should bypass this property");
+            },
+        });
+        const second = point.toJSON();
+        println(`Fresh snapshot: ${first !== second && first.x === 1}`);
+        println(JSON.stringify(second));
+
+        try {
+            DOMPointReadOnly.prototype.toJSON.call({});
+        } catch (error) {
+            println(`Invalid receiver: ${error.name}`);
+        }
+    });
+</script>
