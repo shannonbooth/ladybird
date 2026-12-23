@@ -76,7 +76,7 @@ impl TypeMapper<'_, '_> {
 
     fn member_result(&self, owner: &str, name: &str, usage: &MemberUse<'_>, ty: &Type) -> Result<RustType, String> {
         let attributes = &usage.extended_attributes;
-        let native = self.map(ty, UseSite::Result)?;
+        let native = self.member_type(Some(owner), ty, UseSite::Result)?;
         let operation = matches!(usage.member.kind, MemberKind::Operation { .. });
         if !operation
             && let Some(&(_, _, policy)) = GETTER_RESULTS
