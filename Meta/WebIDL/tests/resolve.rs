@@ -487,3 +487,37 @@ fn legacy_callback_conversion_requires_a_supported_handler() {
     let error = model.rust_binding(&model.interfaces["X"]).unwrap_err();
     assert!(error.contains("[LegacyTreatNonObjectAsNull] callback Fn"), "{error}");
 }
+
+#[test]
+fn exposure_is_intersected_per_host_after_including_mixins() {
+    let modules = [module(
+        "test.idl",
+        "
+        [Global=Window, Exposed=Window] interface Window {};
+        [Global=(Worker,DedicatedWorker), Exposed=DedicatedWorker] interface Dedicated {};
+        [Global=(Worker,SharedWorker), Exposed=SharedWorker] interface Shared {};
+        interface mixin M {
+            [Exposed=Window] attribute long windowOnly;
+            [Exposed=(Window,Worker), SecureContext] attribute long both;
+            [Exposed=DedicatedWorker] undefined dedicatedOnly();
+        };
+        [ImplementedIn=Rust, Exposed=Worker] interface A {};
+        [ImplementedIn=Rust, Exposed=Window] interface B {};
+        A includes M;
+        B includes M;
+    ",
+    )];
+    let model = Model::resolve(&modules).unwrap();
+    let worker = &model.interfaces["A"].members;
+    assert_eq!(worker.len(), 2);
+    assert!(!worker[0].extended_attributes.contains("Exposed"));
+    assert!(worker[0].extended_attributes.contains("SecureContext"));
+    assert_eq!(worker[1].extended_attributes.get("Exposed"), Some("DedicatedWorker"));
+    let window = &model.interfaces["B"].members;
+    assert_eq!(window.len(), 2);
+    assert!(
+        !window
+            .iter()
+            .any(|member| member.extended_attributes.contains("Exposed"))
+    );
+}

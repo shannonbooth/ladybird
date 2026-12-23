@@ -126,6 +126,46 @@ class GenerationContext:
             for type_, interface in interfaces.items()
         }
 
+        self.simplify_member_exposure()
+
+    def simplify_member_exposure(self) -> None:
+        def names(value: str) -> set[str]:
+            return {name.strip() for name in value.strip("()").split(",")}
+
+        globals_by_name = {
+            interface.name: names(interface.extended_attributes["Global"])
+            for interface in self.interfaces.values()
+            if "Global" in interface.extended_attributes
+        }
+        known = set().union(*globals_by_name.values())
+
+        def exposure(value: str) -> Optional[set[str]]:
+            if value == "*":
+                return set(globals_by_name)
+            exposed = names(value)
+            if not exposed <= known:
+                return None
+            return {name for name, aliases in globals_by_name.items() if aliases & exposed}
+
+        def simplify(members, owner):
+            for member in members:
+                attrs = member.extended_attributes
+                if "Exposed" in attrs and (exposed := exposure(attrs["Exposed"])) is not None:
+                    if owner.isdisjoint(exposed):
+                        continue
+                    if owner <= exposed:
+                        member = replace(member, extended_attributes={k: v for k, v in attrs.items() if k != "Exposed"})
+                yield member
+
+        for interface in self.interfaces.values():
+            if interface.extended_attributes.get("ImplementedIn") != "Rust":
+                continue
+            if owner := exposure(interface.extended_attributes.get("Exposed", "*")):
+                interface.regular_attributes = list(simplify(interface.regular_attributes, owner))
+                interface.static_attributes = list(simplify(interface.static_attributes, owner))
+                interface.regular_operations = list(simplify(interface.regular_operations, owner))
+                interface.static_operations = list(simplify(interface.static_operations, owner))
+
     def resolve_modules(self) -> None:
         self.modules = [self.resolve_module(module) for module in self.modules]
 
