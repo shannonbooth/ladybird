@@ -5,6 +5,7 @@
  */
 
 use super::{Model, Module};
+use crate::input::SourceFile;
 use crate::syntax::{Argument, DeclarationKind, InterfaceKind, MemberKind, Type, TypeKind};
 
 pub(super) fn is_builtin(name: &str) -> bool {
@@ -40,6 +41,57 @@ pub(super) fn is_builtin(name: &str) -> bool {
 }
 
 impl Model<'_> {
+    fn includes_dictionary_without_required_members(&self, ty: &Type) -> bool {
+        match &ty.kind {
+            TypeKind::Named(name) => {
+                let Some(mut dictionary) = self.dictionaries.get(name.as_str()) else {
+                    return false;
+                };
+                loop {
+                    if dictionary.members.iter().any(|(_, member)| member.required) {
+                        return false;
+                    }
+                    let Some(parent) = dictionary.parent else {
+                        return true;
+                    };
+                    dictionary = &self.dictionaries[parent];
+                }
+            }
+            TypeKind::Union(members) => members
+                .iter()
+                .any(|member| self.includes_dictionary_without_required_members(member)),
+            TypeKind::Parameterized { .. } => false,
+        }
+    }
+
+    // https://webidl.spec.whatwg.org/#idl-operations
+    fn check_operation_arguments(&self, source: &SourceFile, arguments: &[Argument]) -> Result<(), String> {
+        for (index, argument) in arguments.iter().enumerate() {
+            let ty = self.resolve_type(&argument.ty);
+            if ty.nullable && matches!(&ty.kind, TypeKind::Named(name) if self.dictionaries.contains_key(name.as_str()))
+            {
+                return Err(format!(
+                    "{}: dictionary argument {} must not be nullable",
+                    source.location(argument.ty.span.start),
+                    argument.name,
+                ));
+            }
+            if argument.default_value.is_none()
+                && arguments[index + 1..]
+                    .iter()
+                    .all(|later| later.optional || later.variadic)
+                && self.includes_dictionary_without_required_members(&ty)
+            {
+                return Err(format!(
+                    "{}: dictionary argument {} must be optional and have a default value",
+                    source.location(argument.span.start),
+                    argument.name,
+                ));
+            }
+        }
+        Ok(())
+    }
+
     fn check_type(&self, ty: &Type) -> Result<(), (usize, String)> {
         let parameters = match &ty.kind {
             TypeKind::Named(name) => {
@@ -103,6 +155,14 @@ impl Model<'_> {
                                 continue;
                             }
                             member.kind.check_types(check)?;
+                            match &member.kind {
+                                MemberKind::Operation { arguments, .. }
+                                | MemberKind::Constructor { arguments }
+                                | MemberKind::AsyncIterable { arguments, .. } => {
+                                    self.check_operation_arguments(&module.source, arguments)?;
+                                }
+                                _ => {}
+                            }
                         }
                     }
                     DeclarationKind::Dictionary { members, .. } => {
