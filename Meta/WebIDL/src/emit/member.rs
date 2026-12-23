@@ -26,6 +26,7 @@ pub enum Getter {
 }
 
 pub enum Setter {
+    PutForwards(String),
     Method(Path, Source),
     EventHandler(Option<Path>),
 }
@@ -262,36 +263,6 @@ pub fn create_operation_function(
 pub fn attribute_setter(target: Target<'_>, setter: &Ident, implementation: Setter) -> Source {
     let name = target.name();
     let id = Literal(name);
-    let (context, conversion, call) = match implementation {
-        Setter::Method(method, conversion) => {
-            let call = rust! {r#"
-                cx.with_brand(|cx| $method(&implementation, cx, idl_value))
-                    .map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;
-            "#};
-            (Expr::new("cx"), conversion, call)
-        }
-        Setter::EventHandler(None) => {
-            let event_type = Literal(name.strip_prefix("on").unwrap());
-            let call = rust! {r#"
-                let object: &Implementation = &implementation;
-                crate::bindings::event_target::set_event_handler_attribute(vm, object, $event_type, v);
-            "#};
-            (Expr::new("_"), Source::default(), call)
-        }
-        Setter::EventHandler(Some(method)) => {
-            let call = rust! {r#"
-                cx.with_brand(|cx| {
-                    // SAFETY: v is the first argument of this native function.
-                    let value = unsafe { cx.argument_unchecked(v) };
-                    $method(&implementation, cx, value);
-                });
-            "#};
-            (Expr::new("cx"), Source::default(), call)
-        }
-    };
-
-    let (context, caller_realm) = receiver_context(target, context);
-
     // FIXME: 1. If target is a namespace:
     // FIXME:     1. Assert: attribute is read only.
     // FIXME:     2. Return undefined.
@@ -299,36 +270,91 @@ pub fn attribute_setter(target: Target<'_>, setter: &Ident, implementation: Sett
     //    extended attribute, return undefined; there is no attribute setter function.
     // 3. Assert: attribute’s type is not a promise type.
     // 4. Let steps be the following series of steps:
-    let steps = rust! {r#"
-        // https://webidl.spec.whatwg.org/#dfn-attribute-setter
-        fn $setter(vm: &Vm) -> ThrowCompletionOr<Value> {
-            // 1. Let V be undefined.
-            // 2. If any arguments were passed, then set V to the value of the first argument passed.
-            let v = vm.argument(0);
+    let mut body = rust! {r#"
+        // 1. Let V be undefined.
+        // 2. If any arguments were passed, then set V to the value of the first argument passed.
+        let v = vm.argument(0);
 
-            // 3. Let id be attribute’s identifier.
-            // 4. Let idlObject be null.
-            // 5. If attribute is a regular attribute:
-            //     1. Let jsValue be the this value, if it is not null or undefined, or realm’s global object
-            //        otherwise. (This will subsequently cause a TypeError in a few steps, if the global object
-            //        does not implement target and [LegacyLenientThis] is not specified.)
-            //     2. If jsValue is a platform object, then perform a security check, passing jsValue, id, and
-            //        "setter".
-            //     3. Let validThis be true if jsValue implements target, or false otherwise.
-            //     4. If validThis is false and attribute was not specified with the [LegacyLenientThis] extended
-            //        attribute, then throw a TypeError.
-            // FIXME:     5. If attribute is declared with the [Replaceable] extended attribute, then:
-            // FIXME:         1. Perform ? CreateDataPropertyOrThrow(jsValue, id, V).
-            // FIXME:         2. Return undefined.
-            // FIXME:     6. If validThis is false, then return undefined.
-            // FIXME:     7. If attribute is declared with a [LegacyLenientSetter] extended attribute, then return
-            //               undefined.
-            // FIXME:     8. If attribute is declared with a [PutForwards] extended attribute, then:
-            // FIXME:         1. Let Q be ? Get(jsValue, id).
-            // FIXME:         2. If Q is not an Object, then throw a TypeError.
-            // FIXME:         3. Let forwardId be the identifier argument of the [PutForwards] extended attribute.
-            // FIXME:         4. Perform ? Set(Q, forwardId, V, false).
-            // FIXME:         5. Return undefined.
+        // 3. Let id be attribute’s identifier.
+        // 4. Let idlObject be null.
+        // 5. If attribute is a regular attribute:
+        //     1. Let jsValue be the this value, if it is not null or undefined, or realm’s global object
+        //        otherwise. (This will subsequently cause a TypeError in a few steps, if the global object
+        //        does not implement target and [LegacyLenientThis] is not specified.)
+        //     2. If jsValue is a platform object, then perform a security check, passing jsValue, id, and
+        //        "setter".
+        //     3. Let validThis be true if jsValue implements target, or false otherwise.
+        //     4. If validThis is false and attribute was not specified with the [LegacyLenientThis] extended
+        //        attribute, then throw a TypeError.
+        // FIXME:     5. If attribute is declared with the [Replaceable] extended attribute, then:
+        // FIXME:         1. Perform ? CreateDataPropertyOrThrow(jsValue, id, V).
+        // FIXME:         2. Return undefined.
+        // FIXME:     6. If validThis is false, then return undefined.
+        // FIXME:     7. If attribute is declared with a [LegacyLenientSetter] extended attribute, then return
+        //               undefined.
+    "#};
+    //     8. If attribute is declared with a [PutForwards] extended attribute, then:
+    if let Setter::PutForwards(forward_id) = &implementation {
+        let forward_id = Literal(forward_id);
+        body.append(&rust! {r#"
+            let (js_value, _) = this_object(
+                vm,
+                Implementation::wrapper_class(),
+                Implementation::NAME,
+                $id,
+                SecurityCheckType::Setter,
+            )?;
+
+            // 1. Let Q be ? Get(jsValue, id).
+            let q = js_value.get(vm, const { &libjs_rust::api::PropertyKey::from_constant_string($id) })?;
+
+            // 2. If Q is not an Object, then throw a TypeError.
+            if !q.is_object() {
+                return vm.throw_completion(ErrorKind::TypeError, ErrorType::NotAnObject, &[&$id]);
+            }
+
+            // 3. Let forwardId be the identifier argument of the [PutForwards] extended attribute.
+            let forward_id = const { &libjs_rust::api::PropertyKey::from_constant_string($forward_id) };
+
+            // 4. Perform ? Set(Q, forwardId, V, false).
+            q.as_object().set(vm, forward_id, v, libjs_rust::api::ShouldThrowExceptions::No)?;
+
+            // 5. Return undefined.
+            Ok(Value::UNDEFINED)
+        "#});
+    } else {
+        let (context, conversion, call) = match implementation {
+            Setter::PutForwards(_) => unreachable!(),
+            Setter::Method(method, conversion) => {
+                let call = rust! {r#"
+                cx.with_brand(|cx| $method(&implementation, cx, idl_value))
+                    .map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;
+            "#};
+                (Expr::new("cx"), conversion, call)
+            }
+            Setter::EventHandler(None) => {
+                let event_type = Literal(name.strip_prefix("on").unwrap());
+                let call = rust! {r#"
+                let object: &Implementation = &implementation;
+                crate::bindings::event_target::set_event_handler_attribute(vm, object, $event_type, v);
+            "#};
+                (Expr::new("_"), Source::default(), call)
+            }
+            Setter::EventHandler(Some(method)) => {
+                let call = rust! {r#"
+                cx.with_brand(|cx| {
+                    // SAFETY: v is the first argument of this native function.
+                    let value = unsafe { cx.argument_unchecked(v) };
+                    $method(&implementation, cx, value);
+                });
+            "#};
+                (Expr::new("cx"), Source::default(), call)
+            }
+        };
+
+        let (context, caller_realm) = receiver_context(target, context);
+
+        body.append(&rust! {r#"
             //     9. Set idlObject to the IDL interface type value that represents a reference to jsValue.
             let (implementation, $context) = this_implementation(vm, $id, SecurityCheckType::Setter)?;
             $caller_realm
@@ -357,6 +383,12 @@ pub fn attribute_setter(target: Target<'_>, setter: &Ident, implementation: Sett
 
             // 8. Return undefined
             Ok(Value::UNDEFINED)
+        "#});
+    }
+    let steps = rust! {r#"
+        // https://webidl.spec.whatwg.org/#dfn-attribute-setter
+        fn $setter(vm: &Vm) -> ThrowCompletionOr<Value> {
+            $body
         }
     "#};
 
