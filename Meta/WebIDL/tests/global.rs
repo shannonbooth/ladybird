@@ -20,6 +20,28 @@ fn fixture(idl: &str) -> Module {
 }
 
 #[test]
+fn global_on_a_partial_interface_belongs_to_the_interface_defining_the_named_getter() {
+    let modules = [fixture(
+        r#"[ImplementedIn=Rust, Exposed=Example] interface Realm {};
+           [Global=Example] partial interface Realm { getter DOMString (DOMString key); };"#,
+    )];
+    let model = Model::resolve(&modules).unwrap();
+    assert_eq!(
+        model.interfaces["Realm"].extended_attributes.get("Global"),
+        Some("Example")
+    );
+    let module = Bindings::new(&model).interface("Realm").unwrap().into_string();
+    assert!(module.contains("fn create_named_properties_object("));
+
+    let modules = [fixture(
+        r#"interface Realm { getter DOMString (DOMString key); };
+           [Global=Example] partial interface Realm {};"#,
+    )];
+    let error = Model::resolve(&modules).unwrap_err();
+    assert!(error.contains("[Global] requires a named getter on the same partial interface"));
+}
+
+#[test]
 fn global_members_belong_to_the_instance_and_the_named_getter_to_its_prototype_chain() {
     let modules = [fixture(
         r#"[ImplementedIn=Rust] interface Base {};
