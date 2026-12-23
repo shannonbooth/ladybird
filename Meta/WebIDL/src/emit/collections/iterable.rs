@@ -133,9 +133,9 @@ pub fn define_the_iteration_methods(indexed_property_getter: bool, iterator: Opt
                 realm,
                 prototype,
                 $entries,
-                $for_each,
                 $keys,
                 $values,
+                $for_each,
             );
         "#});
     }
