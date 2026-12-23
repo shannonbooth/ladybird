@@ -80,6 +80,7 @@ pub(super) fn conversion(
             "libjs_rust::api::ThrowCompletionOr::<libjs_rust::api::Value>::Ok".to_owned()
         }
         "object" => "conversions::to_object".to_owned(),
+        "bigint" => "<libjs_rust::api::Gc<libjs_rust::api::BigInt> as conversions::FromJs>::from_js".to_owned(),
         "Promise" => "conversions::to_promise".to_owned(),
         "async_sequence" => {
             let TypeKind::Parameterized { parameters, .. } = &ty.kind else {
@@ -226,6 +227,7 @@ fn uses_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type) -> bool {
             ty.is_named("DOMString")
                 || ty.is_named("USVString")
                 || ty.is_named("ByteString")
+                || ty.is_named("bigint")
                 || mapper.model.definitions.get(name.as_str()).is_some_and(|definition| {
                     matches!(definition.declaration.kind, DeclarationKind::Enumeration(_))
                         || mapper.model.dictionaries.contains_key(name.as_str()) && !mapper.dictionary_borrows_vm(name)
@@ -812,6 +814,16 @@ mod tests {
             .unwrap_err();
             assert!(error.contains("requires a non-nullable DOMString"), "{error}");
         }
+    }
+
+    #[test]
+    fn bigint_preserves_its_native_type_in_nested_conversions() {
+        let output = emit("", "bigint count, bigint? size, (bigint or undefined) limit").unwrap();
+        assert!(
+            output.contains("<libjs_rust::api::Gc<libjs_rust::api::BigInt> as conversions::FromJs>::from_js(vm, v)?")
+        );
+        assert!(output.contains("let idl_size = conversions::FromJs::from_js(vm, v)?;"));
+        assert!(output.contains("map(|conversions::MaybeUndefined(value)| value)"));
     }
 
     #[test]

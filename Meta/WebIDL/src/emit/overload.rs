@@ -575,6 +575,16 @@ mod tests {
     }
 
     #[test]
+    fn bigint_matches_before_string_and_is_the_last_primitive_fallback() {
+        let output = emit("interface A { undefined f(DOMString value); undefined f(bigint count); };").unwrap();
+        assert!(output.contains("if v.is_bigint() { break 'resolve 1; }"));
+        assert!(output.contains("as conversions::FromJs>::from_js(vm, v)?"));
+        let output = emit("interface A { undefined f(object value); undefined f(bigint count); };").unwrap();
+        let resolution = output.split_once("if v.is_bigint() { break 'resolve 1; }").unwrap().1;
+        assert!(resolution.trim_start().starts_with('1'));
+    }
+
+    #[test]
     fn converts_the_common_prefix_once_before_lookup() {
         let output = emit(
             "dictionary Options { required long id; };
