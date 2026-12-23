@@ -105,6 +105,15 @@ pub struct Model<'a> {
     typedefs: IndexMap<&'a str, Type>,
 }
 
+pub(crate) fn identifiers(value: &str) -> impl Iterator<Item = &str> {
+    value
+        .strip_prefix('(')
+        .and_then(|list| list.strip_suffix(')'))
+        .unwrap_or(value)
+        .split(',')
+        .map(str::trim)
+}
+
 fn with_defaults(attributes: &ExtendedAttributes, defaults: &ExtendedAttributes) -> ExtendedAttributes {
     let mut result = attributes.clone();
     result.0.extend(
@@ -289,6 +298,7 @@ impl<'a> Model<'a> {
         model.resolve_typedefs()?;
         model.check_references(modules)?;
         model.check_global_interfaces()?;
+        model.simplify_member_exposure();
         Ok(model)
     }
 
@@ -335,6 +345,48 @@ impl<'a> Model<'a> {
             }
         }
         Ok(())
+    }
+
+    fn simplify_member_exposure(&mut self) {
+        let globals: Vec<_> = self
+            .interfaces
+            .values()
+            .filter_map(|interface| interface.extended_attributes.get("Global").map(str::to_owned))
+            .collect();
+        let exposure = |value: &str| {
+            let names: Vec<_> = identifiers(value).collect();
+            if names
+                .iter()
+                .any(|&name| name != "*" && !globals.iter().any(|global| identifiers(global).any(|n| n == name)))
+            {
+                return None;
+            }
+            Some(
+                globals
+                    .iter()
+                    .filter(|global| value == "*" || identifiers(global).any(|n| names.contains(&n)))
+                    .collect::<Vec<_>>(),
+            )
+        };
+
+        for interface in self.interfaces.values_mut().filter(|i| i.implemented_in_rust()) {
+            let Some(owner) = interface.extended_attributes.get("Exposed").and_then(exposure) else {
+                continue;
+            };
+            if owner.is_empty() {
+                continue;
+            }
+            interface.members.retain_mut(|usage| {
+                let attributes = &mut usage.extended_attributes;
+                let Some(member) = attributes.get("Exposed").and_then(exposure) else {
+                    return true;
+                };
+                if owner.iter().all(|global| member.contains(global)) {
+                    attributes.0.retain(|attribute| attribute.name != "Exposed");
+                }
+                owner.iter().any(|global| member.contains(global))
+            });
+        }
     }
 
     fn check_collection_names(&self, interface: &Interface<'_>) -> Result<(), String> {

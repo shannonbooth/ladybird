@@ -89,28 +89,8 @@ impl WorkerNavigator {
         Ok(navigator_mixins::product())
     }
 
-    pub(crate) fn product_sub(&self, _: &BrandedCallContext<'_>) -> WebIdlResult<Utf16String> {
-        Ok(navigator_mixins::product_sub())
-    }
-
     pub(crate) fn user_agent(&self, cx: &BrandedCallContext<'_>) -> WebIdlResult<Utf16String> {
         Ok(navigator_mixins::user_agent(&Self::settings(cx)))
-    }
-
-    pub(crate) fn vendor(&self, _: &BrandedCallContext<'_>) -> WebIdlResult<Utf16String> {
-        Ok(navigator_mixins::vendor())
-    }
-
-    pub(crate) fn vendor_sub(&self, _: &BrandedCallContext<'_>) -> WebIdlResult<Utf16String> {
-        Ok(navigator_mixins::vendor_sub())
-    }
-
-    pub(crate) fn oscpu(&self, cx: &BrandedCallContext<'_>) -> WebIdlResult<Utf16String> {
-        Ok(navigator_mixins::oscpu(&Self::settings(cx)))
-    }
-
-    pub(crate) fn build_id(&self, _: &BrandedCallContext<'_>) -> WebIdlResult<Utf16String> {
-        Ok(navigator_mixins::build_id())
     }
 
     pub(crate) fn language(&self, _: &BrandedCallContext<'_>) -> WebIdlResult<Utf16String> {
@@ -139,10 +119,6 @@ impl WorkerNavigator {
 
     pub(crate) fn device_memory(&self, _: &BrandedCallContext<'_>) -> WebIdlResult<f64> {
         Ok(navigator_mixins::device_memory())
-    }
-
-    pub(crate) fn taint_enabled(&self, _: &BrandedCallContext<'_>) -> WebIdlResult<bool> {
-        Ok(navigator_mixins::taint_enabled())
     }
 }
 

@@ -7,7 +7,7 @@
 use super::interface_id;
 use crate::emit::{Expr, Ident, Literal, Source, rust};
 use crate::names::module_name;
-use crate::resolve::{Interface, Model};
+use crate::resolve::{Interface, Model, identifiers};
 use crate::syntax::InterfaceKind;
 
 const GLOBAL_INTERFACE_ORDER: &[&str] = &[
@@ -39,15 +39,6 @@ impl Global<'_> {
         "#});
         self.count += 1;
     }
-}
-
-fn identifiers(value: &str) -> impl Iterator<Item = &str> {
-    value
-        .strip_prefix('(')
-        .and_then(|list| list.strip_suffix(')'))
-        .unwrap_or(value)
-        .split(',')
-        .map(str::trim)
 }
 
 // https://webidl.spec.whatwg.org/#dfn-exposure-set
