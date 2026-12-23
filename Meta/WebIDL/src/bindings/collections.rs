@@ -303,11 +303,8 @@ impl<'a> Bindings<'_, 'a> {
                 if !self.model.resolve_type(return_type).is_named("undefined") {
                     return Err("only undefined property setter and deleter returns are supported".into());
                 }
-                if key == PropertyKey::Indexed && name.is_some() {
-                    return Err("an indexed setter with an identifier is unsupported".into());
-                }
                 let method = if let Some(name) = name {
-                    check_attributes(attributes, &["ImplementedAs"])?;
+                    check_attributes(attributes, &["ImplementedAs", "CEReactions"])?;
                     self.operation(receiver, usage, output, imports, functions)?;
                     Some(Ident::new(method_name(attributes, name)?))
                 } else {
@@ -319,6 +316,9 @@ impl<'a> Bindings<'_, 'a> {
                     let [_, value] = arguments.as_slice() else {
                         return Err("a setter takes two arguments".into());
                     };
+                    if value.optional || value.variadic {
+                        return Err("a setter requires a single non-optional value".into());
+                    }
                     imports.argument(&self.mapper, &value.ty)?;
                     output.collections.converts_value = true;
                     let conversion = setter_value(
@@ -530,6 +530,30 @@ mod tests {
                 .unwrap_err()
                 .contains("matching property getter")
         );
+    }
+
+    #[test]
+    fn indexed_setters_with_identifiers_share_the_declared_method() {
+        let module = emit(
+            "readonly attribute unsigned long length;
+             getter DOMString (unsigned long index);
+             [CEReactions, ImplementedAs=replace] setter undefined setItem(unsigned long index, DOMString value);",
+        )
+        .unwrap();
+        assert!(module.contains("fn set_item_function("));
+        assert!(module.contains("fn web_rust_a_set_value_of_indexed_property("));
+        assert!(!module.contains("set_value_of_new_indexed_property"));
+        assert!(!module.contains("set_value_of_existing_indexed_property"));
+        assert_eq!(module.matches("Implementation::replace(").count(), 2);
+        assert_eq!(module.matches("with_custom_element_reactions(||").count(), 2);
+    }
+
+    #[test]
+    fn property_setters_reject_optional_and_variadic_values() {
+        for value in ["optional long value", "long... values"] {
+            let members = format!("getter long (DOMString key); setter undefined (DOMString key, {value});");
+            assert!(emit(&members).unwrap_err().contains("non-optional value"));
+        }
     }
 
     #[test]
