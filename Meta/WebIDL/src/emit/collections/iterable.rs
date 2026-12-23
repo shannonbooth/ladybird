@@ -16,6 +16,8 @@ pub fn iterator_prototype(name: &str) -> Source {
     rust! {r#"
         use crate::bindings::iterable::{self, DefaultIterator, DefaultIteratorClasses};
 
+        use libjs_rust::api::{EmbedderClass, JSHostClass};
+
         static ITERATOR_CELL_CLASS: EmbedderClass<DefaultIterator<Implementation>> = EmbedderClass::new($tag);
 
         impl DefaultIteratorClasses for Implementation {

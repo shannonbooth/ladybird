@@ -248,7 +248,7 @@ class PropertyTests(unittest.TestCase):
             "    static LENGTH_DIRECT_GETTER: libjs_rust::api::DirectGetter = {\n"
             f"        {field.removesuffix(' field')}\n"
             "        interface::rust_direct_getter_for_class::<Implementation>(\n"
-            "            &super::wrapper_classes::SAMPLE_WRAPPER_HOST_CLASS, field, false,\n"
+            "            super::wrapper_classes::SAMPLE_WRAPPER_HOST_CLASS.host_class(), field, false,\n"
             "        )\n"
             "    };\n"
             "    pub(super) fn length_getter",

@@ -113,7 +113,7 @@ mod tests {
 
         let classes = registry["wrapper_classes"].as_str().unwrap();
         assert_eq!(
-            classes.matches("_WRAPPER_HOST_CLASS: JSHostClass").count(),
+            classes.matches("_WRAPPER_HOST_CLASS: WrapperClass<").count(),
             model
                 .interfaces
                 .values()

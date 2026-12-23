@@ -163,7 +163,7 @@ def descriptor(source: str, implementation: str, subclasses: str) -> str:
     if "rust_direct_getter_for_class" in source:
         wrapper = title_case_to_snake_case(implementation.split("::")[-1]).upper() + "_WRAPPER_HOST_CLASS"
         if not re.search(
-            rf"rust_direct_getter_for_class::<Implementation>\(\s*&super::wrapper_classes::{wrapper},\s*field,",
+            rf"rust_direct_getter_for_class::<Implementation>\(\s*super::wrapper_classes::{wrapper}\.host_class\(\),\s*field,",
             source,
         ):
             raise ValueError(f"unrecognized direct getter class for {implementation}")

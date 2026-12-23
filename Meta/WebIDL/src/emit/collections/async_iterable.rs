@@ -107,6 +107,8 @@ fn async_iterator_prototype(name: &str, pair: bool, defines_return: bool) -> Sou
             self, AsyncIterationKind, DefaultAsyncIterator, DefaultAsyncIteratorClasses, create_default_async_iterator,
         };
 
+        use libjs_rust::api::{EmbedderClass, JSHostClass};
+
         static ASYNC_ITERATOR_CELL_CLASS: EmbedderClass<DefaultAsyncIterator<Implementation>> =
             EmbedderClass::new($tag);
 

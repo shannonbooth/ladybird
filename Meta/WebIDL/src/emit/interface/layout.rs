@@ -218,7 +218,7 @@ pub(super) fn direct_getters(interface: &Interface<'_>) -> Source {
                 let field = Implementation::$field;
                 assert!$assertion;
                 interface::rust_direct_getter_for_class::<Implementation>(
-                    &super::wrapper_classes::$wrapper,
+                    super::wrapper_classes::$wrapper.host_class(),
                     field,
                     $subclasses,
                 )
@@ -271,7 +271,7 @@ mod tests {
         assert!(event.contains("fn define_unforgeable_members("));
         assert!(event.contains("Some(&IS_TRUSTED_DIRECT_GETTER)"));
         assert!(event.contains("static IS_TRUSTED_DIRECT_GETTER: libjs_rust::api::DirectGetter = {"));
-        assert!(event.contains("&super::wrapper_classes::EVENT_WRAPPER_HOST_CLASS,"));
+        assert!(event.contains("super::wrapper_classes::EVENT_WRAPPER_HOST_CLASS.host_class(),"));
         assert!(!event.contains("LazyLock"));
         let prototype = event.split_once("fn initialize_prototype(").unwrap().1;
         assert!(!prototype.contains("isTrusted"));

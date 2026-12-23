@@ -179,7 +179,7 @@ class RegistryParityTests(unittest.TestCase):
         )
         wrappers = output.getvalue().split("pub(crate) mod wrapper_classes {", 1)[1]
         classes = statics(wrappers)
-        entries = re.findall(r"\(&([A-Z0-9_]+),(\d+)\)", classes.pop("WRAPPER_CLASSES"))
+        entries = re.findall(r"\(([A-Z0-9_]+)\.host_class\(\),(\d+)\)", classes.pop("WRAPPER_CLASSES"))
         self.assertEqual(statics(reference.getvalue()), classes)
 
         # Check both directions across the generator boundary, including every deferred class.
