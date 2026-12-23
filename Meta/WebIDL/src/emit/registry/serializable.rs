@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+use super::interface_id;
 use crate::emit::{Expr, Literal, Path, Source, rust};
 use crate::names::implementation_path;
 use crate::resolve::Model;
@@ -70,16 +71,9 @@ pub(super) fn serializable_dispatch(model: &Model<'_>) -> Result<Source, String>
         "#});
     }
 
-    let interface_id = |name: &str| {
-        model
-            .interfaces
-            .get(name)
-            .and_then(|interface| interface.id)
-            .ok_or_else(|| format!("Unknown structured serialization interface {name}"))
-    };
     let mut storage = Source::default();
     for name in STORAGE_IDENTIFIERS {
-        let id = usize::from(interface_id(name)?);
+        let id = interface_id(model, name)?;
         let identifier = Literal(name);
         storage.append(&rust! {r#"
             SerializableRegistryEntry {
@@ -90,7 +84,7 @@ pub(super) fn serializable_dispatch(model: &Model<'_>) -> Result<Source, String>
     }
     let mut ipc_only = Vec::new();
     for name in IPC_ONLY_INTERFACES {
-        ipc_only.push(interface_id(name)?.to_string());
+        ipc_only.push(interface_id(model, name)?.to_string());
     }
     let ipc_only = Expr::new(ipc_only.join(" | "));
 
