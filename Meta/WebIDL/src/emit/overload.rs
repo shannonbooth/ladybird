@@ -51,6 +51,19 @@ fn object_conversion(mapper: &TypeMapper<'_, '_>, parameter: &Argument) -> Resul
             args.push(Expr::new(format!("libjs_rust::api::TypedArrayKind::{name}")));
             "typed_array_if"
         }
+        RustType::Builtin("BufferSource") => {
+            let members = member_types(&ty);
+            let includes = |name| members.iter().any(|member| member.is_named(name));
+            if members.len() != crate::syntax::TYPED_ARRAY_TYPES.len() + 2
+                || !includes("ArrayBuffer")
+                || !includes("DataView")
+                || !crate::syntax::TYPED_ARRAY_TYPES.iter().all(|name| includes(name))
+                || includes_a_nullable_type(&ty)
+            {
+                return Ok(None);
+            }
+            "buffer_source_for_overload"
+        }
         _ => return Ok(None),
     };
     let arguments = buffer_arguments(args, &ty, &parameter.extended_attributes);
@@ -862,6 +875,33 @@ mod tests {
         assert!(!output.contains("to_typed_array("));
         assert!(!output.contains("v.is_number()"));
         assert!(output.contains("let idl_width = conversions::to_unsigned_long(vm, v)?;"));
+    }
+
+    #[test]
+    fn a_complete_buffer_source_binds_the_checked_union() {
+        let types = crate::syntax::TYPED_ARRAY_TYPES.join(" or ");
+        let output = emit(&format!(
+            "typedef (DataView or {types}) ArrayBufferView;
+             typedef (ArrayBufferView or ArrayBuffer) BufferSource;
+             [ImplementedIn=Rust] interface Module {{}};
+             interface A {{ undefined f(BufferSource bytes); undefined f(Module moduleObject); }};"
+        ))
+        .unwrap();
+        assert_eq!(output.matches("buffer_source_for_overload(").count(), 1);
+        assert!(output.contains("let idl_bytes = selected;"));
+        assert!(output.contains("let idl_module_object = selected;"));
+        assert!(!output.contains("to_buffer_source("));
+        assert!(!output.contains("TypedArrayKind::"));
+        assert!(!output.contains("is::<libjs_rust::api::ArrayBuffer>()"));
+        assert!(output.contains("ErrorType::OverloadResolutionFailed"));
+
+        let partial = emit(
+            "typedef (DataView or ArrayBuffer) BufferSource;
+             interface A { undefined f(BufferSource bytes); undefined f(long value); };",
+        )
+        .unwrap();
+        assert!(!partial.contains("buffer_source_for_overload("));
+        assert!(partial.contains("to_buffer_source("));
     }
 
     #[test]

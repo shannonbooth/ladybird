@@ -945,16 +945,28 @@ impl ArrayBufferView {
     }
 }
 
-/// A JS value converted to a BufferSource, with the steps of the conversion to a union type that apply to the buffer
-/// source types, https://webidl.spec.whatwg.org/#js-union
-pub(crate) fn to_buffer_source(vm: &Vm, value: Value, rules: &BufferSourceRules) -> ThrowCompletionOr<BufferSource> {
+pub(crate) fn buffer_source_for_overload(
+    vm: &Vm,
+    object: Gc<Object>,
+    rules: &BufferSourceRules,
+) -> ThrowCompletionOr<Option<BufferSource>> {
     let types = BufferSourceTypes {
         array_buffer_type: Some(rules),
         shared_array_buffer_type: rules.allow_shared.then_some(rules),
         array_buffer_view_type: Some(rules),
     };
+    let source = buffer_source_if(vm, object, types)?;
+    // NB: A disallowed shared buffer still selects this overload and must fail its union conversion.
+    if source.is_none() && object.is::<ArrayBuffer>() {
+        return throw_no_union_types_matched(vm);
+    }
+    Ok(source)
+}
+
+// https://webidl.spec.whatwg.org/#js-union
+pub(crate) fn to_buffer_source(vm: &Vm, value: Value, rules: &BufferSourceRules) -> ThrowCompletionOr<BufferSource> {
     if value.is_object()
-        && let Some(buffer_source) = buffer_source_if(vm, value.as_object(), types)?
+        && let Some(buffer_source) = buffer_source_for_overload(vm, value.as_object(), rules)?
     {
         return Ok(buffer_source);
     }
@@ -963,8 +975,7 @@ pub(crate) fn to_buffer_source(vm: &Vm, value: Value, rules: &BufferSourceRules)
     throw_no_union_types_matched(vm)
 }
 
-/// An object converted to a BufferSource if it is one, with the steps of the conversion to a union type that apply
-/// to the buffer source types, https://webidl.spec.whatwg.org/#js-union
+// https://webidl.spec.whatwg.org/#js-union
 pub(crate) fn buffer_source_if(
     vm: &Vm,
     object: Gc<Object>,
@@ -972,7 +983,8 @@ pub(crate) fn buffer_source_if(
 ) -> ThrowCompletionOr<Option<BufferSource>> {
     // 6. If V is an Object, V has an [[ArrayBufferData]] internal slot, and IsSharedArrayBuffer(V) is false, then:
     //     1. If types includes ArrayBuffer, then return the result of converting V to ArrayBuffer.
-    if let Some(buffer) = object.downcast::<ArrayBuffer>()
+    let array_buffer = object.downcast::<ArrayBuffer>();
+    if let Some(buffer) = array_buffer
         && !buffer.is_shared_array_buffer()
         && let Some(rules) = types.array_buffer_type
     {
@@ -982,7 +994,7 @@ pub(crate) fn buffer_source_if(
 
     // 7. If V is an Object, V, has an [[ArrayBufferData]] internal slot, and IsSharedArrayBuffer(V) is true, then:
     //     1. If types includes SharedArrayBuffer, then return the result of converting V to SharedArrayBuffer.
-    if let Some(buffer) = object.downcast::<ArrayBuffer>()
+    if let Some(buffer) = array_buffer
         && buffer.is_shared_array_buffer()
         && let Some(rules) = types.shared_array_buffer_type
     {
@@ -1000,7 +1012,7 @@ pub(crate) fn buffer_source_if(
     }
 
     // 9. If V is an Object and V has a [[TypedArrayName]] internal slot, then:
-    //     1. If types includes a typed array type whose name is the value of V's [[TypedArrayName]] internal slot,
+    //     1. If types includes a typed array type whose name is the value of V’s [[TypedArrayName]] internal slot,
     //        then return the result of converting V to that type.
     if let Some(typed_array) = object.downcast::<TypedArrayBase>()
         && let Some(rules) = types.array_buffer_view_type
