@@ -406,7 +406,9 @@ impl<'m, 'a> Bindings<'m, 'a> {
                         "DirectGetter",
                         "CachedAccessor",
                         "CachedAttribute",
+                        "LegacyLenientSetter",
                         "PutForwards",
+                        "Replaceable",
                         "Clamp",
                         "EnforceRange",
                         "LegacyNullToEmptyString",
@@ -466,7 +468,29 @@ impl<'m, 'a> Bindings<'m, 'a> {
                     Getter::Method(Path::new(format!("Implementation::{method}")), result)
                 };
                 output.add_native(functions, &getter, attribute_getter(target, &getter, implementation))?;
-                let setter = if let Some(forward_id) = attributes.get("PutForwards") {
+                let setter = if attributes.contains("Replaceable") || attributes.contains("LegacyLenientSetter") {
+                    if !*readonly || !target.is_instance() {
+                        return Err(
+                            "[Replaceable] and [LegacyLenientSetter] require a read only regular attribute".into(),
+                        );
+                    }
+                    if attributes.contains("PutForwards")
+                        || (attributes.contains("Replaceable") && attributes.contains("LegacyLenientSetter"))
+                    {
+                        return Err("conflicting read only attribute setters".into());
+                    }
+                    let (attribute, implementation) = if attributes.contains("Replaceable") {
+                        ("Replaceable", Setter::Replaceable)
+                    } else {
+                        ("LegacyLenientSetter", Setter::LegacyLenientSetter)
+                    };
+                    if attributes.get(attribute) != Some("") {
+                        return Err(format!("[{attribute}] takes no arguments"));
+                    }
+                    let setter = Ident::new(format!("{callback}_setter"));
+                    output.add_native(functions, &setter, attribute_setter(target, &setter, implementation))?;
+                    Some(setter)
+                } else if let Some(forward_id) = attributes.get("PutForwards") {
                     let ty = self.model.resolve_type(ty);
                     let TypeKind::Named(target_name) = &ty.kind else {
                         return Err("expected interface type for [PutForwards]".into());
