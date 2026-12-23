@@ -9,6 +9,7 @@ use std::path::Path;
 use webidl::emit::Bindings;
 use webidl::emit::registry::registry;
 use webidl::input::{SourceFile, read_libweb};
+use webidl::parser;
 use webidl::resolve::{Model, Module};
 
 fn fixture(idl: &str) -> Module {
@@ -17,6 +18,56 @@ fn fixture(idl: &str) -> Module {
         text: idl.to_owned(),
     })
     .unwrap()
+}
+
+#[test]
+fn global_requires_an_identifier_or_identifier_list() {
+    for attribute in [
+        "Global",
+        "Global=*",
+        "Global=42",
+        "Global=(Name, 42)",
+        "Global=\"Name\"",
+    ] {
+        assert!(parser::parse(&format!("[{attribute}] interface Realm {{}};")).is_err());
+    }
+}
+
+#[test]
+fn global_rejects_constructors_and_incompatible_property_hooks() {
+    for (member, reason) in [
+        ("constructor();", "a constructor"),
+        ("getter long (unsigned long key);", "an indexed property getter"),
+        ("setter undefined (unsigned long key, long value);", "a property setter"),
+        ("setter undefined (DOMString key, long value);", "a property setter"),
+    ] {
+        let modules = [fixture(&format!("[Global=Realm] interface Realm {{ {member} }};"))];
+        let error = Model::resolve(&modules).unwrap_err();
+        assert!(
+            error.contains(&format!("[Global] interface Realm cannot define {reason}")),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn global_limits_inheritance() {
+    let modules = [fixture(
+        "[Global=Realm] interface Realm {}; interface Derived : Realm {};",
+    )];
+    let error = Model::resolve(&modules).unwrap_err();
+    assert!(error.contains("Derived cannot inherit from [Global] interface Realm"));
+
+    for declarations in [
+        "[Global=Realm, LegacyOverrideBuiltIns] interface Realm { getter long (DOMString key); };",
+        "[LegacyOverrideBuiltIns] interface Base { getter long (DOMString key); };
+         interface Middle : Base {};
+         [Global=Realm] interface Realm : Middle {};",
+    ] {
+        let modules = [fixture(declarations)];
+        let error = Model::resolve(&modules).unwrap_err();
+        assert!(error.contains("[Global] on Realm conflicts with [LegacyOverrideBuiltIns]"));
+    }
 }
 
 #[test]

@@ -279,7 +279,53 @@ impl<'a> Model<'a> {
         model.descendants = descendants;
         model.resolve_typedefs()?;
         model.check_references(modules)?;
+        model.check_global_interfaces()?;
         Ok(model)
+    }
+
+    // https://webidl.spec.whatwg.org/#Global
+    fn check_global_interfaces(&self) -> Result<(), String> {
+        for interface in self.interfaces.values() {
+            if !interface.extended_attributes.contains("Global") {
+                continue;
+            }
+            let name = interface.name;
+            if let Some(&child) = self.descendants.get(name).and_then(|children| children.first()) {
+                return Err(format!(
+                    "{}: {child} cannot inherit from [Global] interface {name}",
+                    self.definitions[child].location()
+                ));
+            }
+            for base in self.inheritance_stack(interface) {
+                if base.extended_attributes.contains("LegacyOverrideBuiltIns") {
+                    return Err(format!(
+                        "{}: [Global] on {name} conflicts with [LegacyOverrideBuiltIns] on {}",
+                        interface.definition.location(),
+                        base.name
+                    ));
+                }
+            }
+            for usage in &interface.members {
+                let member = match &usage.member.kind {
+                    MemberKind::Constructor { .. } => "a constructor",
+                    MemberKind::Operation {
+                        special: Some(SpecialOperation::Setter),
+                        ..
+                    } => "a property setter",
+                    MemberKind::Operation {
+                        special: Some(SpecialOperation::Getter),
+                        arguments,
+                        ..
+                    } if arguments[0].ty.is_named("unsigned long") => "an indexed property getter",
+                    _ => continue,
+                };
+                return Err(format!(
+                    "{}: [Global] interface {name} cannot define {member}",
+                    usage.origin.source.location(usage.member.span.start)
+                ));
+            }
+        }
+        Ok(())
     }
 
     fn check_inheritance(&self) -> Result<(), String> {
