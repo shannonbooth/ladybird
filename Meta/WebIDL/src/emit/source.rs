@@ -16,6 +16,10 @@ pub struct Source {
 }
 
 impl Source {
+    pub fn is_empty(&self) -> bool {
+        self.lines.is_empty()
+    }
+
     pub fn as_str(&self) -> &str {
         self.rendered.get_or_init(|| render(&self.lines))
     }
