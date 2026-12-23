@@ -19,7 +19,7 @@ use crate::names::{implementation_path, local_name, module_name, rust_identifier
 use crate::overloads::compute_the_effective_overload_set;
 use crate::resolve::{self, MemberUse, Model};
 use crate::syntax::{Argument, ExtendedAttributes, InterfaceKind, MemberKind, Type, TypeKind};
-use crate::types::{RustType, TypeMapper, UseSite};
+use crate::types::TypeMapper;
 
 fn member_target<'a>(
     receiver: &resolve::Interface<'_>,
@@ -84,47 +84,6 @@ pub struct Bindings<'m, 'a> {
     pub mapper: TypeMapper<'m, 'a>,
 }
 
-#[derive(Default)]
-struct Imports {
-    conversions: bool,
-    to_js: bool,
-    errors: bool,
-}
-
-impl Imports {
-    fn argument(&mut self, mapper: &TypeMapper<'_, '_>, ty: &Type) -> Result<(), String> {
-        let ty = mapper.model.resolve_type(ty);
-        let mut native = mapper.rust_type(&ty, UseSite::Conversion)?;
-        if ty.nullable
-            && let RustType::Optional(inner) = native
-        {
-            native = *inner;
-        }
-        self.conversions |= !ty.is_named("any")
-            && !matches!(
-                native,
-                RustType::Builtin("CallbackFunction" | "PromiseCallbackFunction" | "CallbackInterface")
-                    | RustType::Exact(_)
-                    | RustType::Definition { borrows_vm: true, .. }
-            );
-        Ok(())
-    }
-
-    fn emit(&self) -> Source {
-        let mut imports = Source::default();
-        match (self.conversions, self.to_js) {
-            (true, true) => imports.append(&rust!("use crate::bindings::conversions::{self, ToJs};")),
-            (true, false) => imports.append(&rust!("use crate::bindings::conversions;")),
-            (false, true) => imports.append(&rust!("use crate::bindings::conversions::ToJs;")),
-            _ => {}
-        }
-        if self.errors {
-            imports.append(&rust!("use libjs_rust::api::{ErrorKind, ErrorType};"));
-        }
-        imports
-    }
-}
-
 impl<'m, 'a> Bindings<'m, 'a> {
     pub fn new(model: &'m Model<'a>) -> Self {
         Self {
@@ -133,13 +92,7 @@ impl<'m, 'a> Bindings<'m, 'a> {
         }
     }
 
-    fn result(
-        &self,
-        receiver: &resolve::Interface<'_>,
-        usage: &MemberUse<'_>,
-        ty: &Type,
-        imports: &mut Imports,
-    ) -> Result<Return, String> {
+    fn result(&self, receiver: &resolve::Interface<'_>, usage: &MemberUse<'_>, ty: &Type) -> Result<Return, String> {
         let native = self.mapper.result(receiver, usage)?;
         let ty = self.model.resolve_type(ty);
         if matches!(&ty.kind, TypeKind::Parameterized { name, .. } if name == "Promise") {
@@ -147,7 +100,6 @@ impl<'m, 'a> Bindings<'m, 'a> {
                 return Err("nullable promise".into());
             }
             if usage.extended_attributes.contains("CreatesPromise") {
-                imports.to_js = true;
                 return Ok(Return::CreatesPromise);
             }
             return Ok(Return::Promise);
@@ -166,33 +118,23 @@ impl<'m, 'a> Bindings<'m, 'a> {
             return Ok(Return::Branded);
         }
         if ty.nullable || !matches!(ty.kind, TypeKind::Named(_)) {
-            imports.conversions = true;
             let conversion = crate::emit::declarations::to_js(&self.mapper, &ty, &Expr::new("result"))?;
             return Ok(Return::Custom(conversion));
         }
-        imports.to_js = true;
         Ok(Return::Convert)
     }
 
-    fn arguments(
-        &self,
-        name: &str,
-        parameters: &[Argument],
-        imports: &mut Imports,
-    ) -> Result<(Source, Vec<Expr>, usize), String> {
+    fn arguments(&self, name: &str, parameters: &[Argument]) -> Result<(Source, Vec<Expr>, usize), String> {
         let s = compute_the_effective_overload_set(&[parameters], 0);
         let length = s.iter().map(|entry| entry.types.len()).min().unwrap();
-        imports.errors |= length != 0;
         let mut conversions = arity_check(name, length);
         let mut arguments = Vec::new();
         let mut locals = IndexSet::new();
         for (index, parameter) in parameters.iter().enumerate() {
-            self.mapper.parameter(parameter)?;
             let local = local_name(&parameter.name);
             if !locals.insert(local.clone()) {
                 return Err(format!("duplicate argument local {local}"));
             }
-            imports.argument(&self.mapper, &parameter.ty)?;
             conversions.append(&argument(self.model, &self.mapper, parameter, index)?);
             arguments.push(Expr::new(local));
         }
@@ -252,15 +194,13 @@ impl<'m, 'a> Bindings<'m, 'a> {
                 .map_err(|error| format!("{location}: {name}: {error}"))?,
             layout: layout::layout(self.model, receiver)?,
             collections: Default::default(),
-            imports: Source::default(),
             natives: Source::default(),
             properties: Vec::new(),
             constructor: None,
         };
-        let mut imports = Imports::default();
         let mut functions = IndexSet::new();
         for usage in &receiver.members {
-            self.member(receiver, usage, &mut output, &mut imports, &mut functions)
+            self.member(receiver, usage, &mut output, &mut functions)
                 .map_err(|error| {
                     let source = usage.origin.source;
                     let span = usage.member.span;
@@ -268,7 +208,7 @@ impl<'m, 'a> Bindings<'m, 'a> {
                     format!("{location}: {name}: {error} in {}", &source.text[span.start..span.end])
                 })?;
         }
-        self.collections(receiver, &mut output, &mut imports, &mut functions)?;
+        self.collections(receiver, &mut output, &mut functions)?;
         if receiver.name == "CSSStyleProperties" {
             output.natives.newline();
             output.natives.append(&crate::emit::member::css_property_accessors());
@@ -291,7 +231,6 @@ impl<'m, 'a> Bindings<'m, 'a> {
                 }
             "#});
         }
-        output.imports = imports.emit();
         Ok(output)
     }
 
@@ -300,11 +239,10 @@ impl<'m, 'a> Bindings<'m, 'a> {
         receiver: &resolve::Interface<'a>,
         usage: &MemberUse<'a>,
         output: &mut Interface<'a>,
-        imports: &mut Imports,
         functions: &mut IndexSet<String>,
     ) -> Result<(), String> {
         let attributes = &usage.extended_attributes;
-        if self.overloaded_member(receiver, usage, output, imports, functions)? {
+        if self.overloaded_member(receiver, usage, output, functions)? {
             return Ok(());
         }
         match &usage.member.kind {
@@ -322,7 +260,7 @@ impl<'m, 'a> Bindings<'m, 'a> {
                     return Err("overloaded constructor".into());
                 }
                 let brands = branded_arguments(self.model, arguments)?;
-                let (conversions, arguments, length) = self.arguments(receiver.name, arguments, imports)?;
+                let (conversions, arguments, length) = self.arguments(receiver.name, arguments)?;
                 output.constructor = Some(Constructor::Single {
                     brands,
                     method: Ident::new("construct"),
@@ -430,7 +368,7 @@ impl<'m, 'a> Bindings<'m, 'a> {
                     });
                     return Ok(());
                 }
-                let result = self.result(receiver, usage, ty, imports)?;
+                let result = self.result(receiver, usage, ty)?;
                 let implementation = if *inherit {
                     self.inherited_getter(receiver, name, result)?
                 } else {
@@ -478,7 +416,6 @@ impl<'m, 'a> Bindings<'m, 'a> {
                     {
                         return Err(format!("invalid [PutForwards] target {target_name}.{forward_id}"));
                     }
-                    imports.errors = true;
                     let setter = Ident::new(format!("{callback}_setter"));
                     output.add_native(
                         functions,
@@ -489,7 +426,6 @@ impl<'m, 'a> Bindings<'m, 'a> {
                 } else if *readonly {
                     None
                 } else {
-                    self.mapper.setter(ty)?;
                     let value = self.model.resolve_type(ty);
                     let brand = if value.is_named("any") {
                         rust! {r#"
@@ -499,7 +435,6 @@ impl<'m, 'a> Bindings<'m, 'a> {
                     } else {
                         Source::default()
                     };
-                    imports.argument(&self.mapper, ty)?;
                     let conversion = setter_value(self.model, &self.mapper, ty, attributes, name)?;
                     let setter = Ident::new(format!("{callback}_setter"));
                     let path = Path::new(format!("Implementation::set_{}", stem(&method)));
@@ -565,7 +500,7 @@ impl<'m, 'a> Bindings<'m, 'a> {
                 });
             }
             MemberKind::Operation { name: Some(_), .. } => {
-                self.operation(receiver, usage, output, imports, functions)?;
+                self.operation(receiver, usage, output, functions)?;
             }
             MemberKind::Stringifier
             | MemberKind::Maplike { .. }
@@ -605,7 +540,6 @@ impl<'m, 'a> Bindings<'m, 'a> {
         receiver: &resolve::Interface<'a>,
         usage: &MemberUse<'a>,
         output: &mut Interface<'a>,
-        imports: &mut Imports,
         functions: &mut IndexSet<String>,
     ) -> Result<(), String> {
         let attributes = &usage.extended_attributes;
@@ -642,8 +576,8 @@ impl<'m, 'a> Bindings<'m, 'a> {
         let path = Path::new(format!("Implementation::{method}"));
         let prefix = if *is_static { "static_" } else { "" };
         let function = Ident::new(format!("{prefix}{}_function", stem(&rust_identifier(name))));
-        let result = self.result(receiver, usage, return_type, imports)?;
-        let (conversions, values, _) = self.arguments(name, arguments, imports)?;
+        let result = self.result(receiver, usage, return_type)?;
+        let (conversions, values, _) = self.arguments(name, arguments)?;
         let brands = branded_arguments(self.model, arguments)?;
         let promise = matches!(&self.model.resolve_type(return_type).kind, TypeKind::Parameterized {name,..} if name == "Promise");
         let ce_reactions = attributes.contains("CEReactions");

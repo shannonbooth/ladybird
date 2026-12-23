@@ -55,12 +55,11 @@ impl<'a> Bindings<'_, 'a> {
         &self,
         receiver: &resolve::Interface<'a>,
         output: &mut Interface<'a>,
-        imports: &mut Imports,
         functions: &mut IndexSet<String>,
     ) -> Result<(), String> {
         let mut declarations = Declarations::default();
         for usage in &receiver.members {
-            self.collection_member(receiver, usage, output, imports, functions, &mut declarations)
+            self.collection_member(receiver, usage, output, functions, &mut declarations)
                 .map_err(|error| {
                     let source = usage.origin.source;
                     let span = usage.member.span;
@@ -80,7 +79,6 @@ impl<'a> Bindings<'_, 'a> {
         let indexed_property_getter = properties.indexed.is_some();
         let has_descendants = !output.inheritance.descendants.is_empty();
         if indexed_property_getter || properties.named.is_some() {
-            imports.to_js = true;
             let getter = legacy::legacy_platform_object_get_own_property(&output.module, &properties, has_descendants);
             append_native(output, &getter);
         }
@@ -132,7 +130,6 @@ impl<'a> Bindings<'_, 'a> {
         receiver: &resolve::Interface<'a>,
         usage: &MemberUse<'a>,
         output: &mut Interface<'a>,
-        imports: &mut Imports,
         functions: &mut IndexSet<String>,
         declarations: &mut Declarations,
     ) -> Result<(), String> {
@@ -146,7 +143,6 @@ impl<'a> Bindings<'_, 'a> {
                     check_attributes(attributes, &["Exposed", "LegacyUnforgeable", "SecureContext"])?;
                     "to_string".to_owned()
                 };
-                imports.to_js = true;
                 output.collections.has_receiver = true;
                 let unforgeable = attributes.contains("LegacyUnforgeable");
                 let (native, registration) = collections::stringifier(&Ident::new(method), unforgeable);
@@ -181,13 +177,14 @@ impl<'a> Bindings<'_, 'a> {
                     if key.nullable || !key.is_named("DOMString") {
                         return Err("maplike keys must be DOMString".into());
                     }
-                    let set = writable("set");
-                    if set {
-                        imports.argument(&self.mapper, &value)?;
-                    }
-                    collections::maplike(&self.mapper, &value, set, writable("delete"), writable("clear"))?
+                    collections::maplike(
+                        &self.mapper,
+                        &value,
+                        writable("set"),
+                        writable("delete"),
+                        writable("clear"),
+                    )?
                 } else {
-                    imports.argument(&self.mapper, &value)?;
                     collections::setlike(
                         &self.mapper,
                         &value,
@@ -197,7 +194,6 @@ impl<'a> Bindings<'_, 'a> {
                     )?
                 };
                 if !native.is_empty() {
-                    output.collections.converts_value = true;
                     append_native(output, &native);
                 }
                 output.collections.iterable = registration;
@@ -310,8 +306,6 @@ impl<'a> Bindings<'_, 'a> {
                     if value.optional || value.variadic {
                         return Err("a setter requires a single non-optional value".into());
                     }
-                    imports.argument(&self.mapper, &value.ty)?;
-                    output.collections.converts_value = true;
                     let conversion = property_setter_value(
                         &self.mapper,
                         &self.model.resolve_type(&value.ty),
@@ -374,8 +368,6 @@ impl<'a> Bindings<'_, 'a> {
                     if !locals.insert(local_name(&parameter.name)) {
                         return Err(format!("duplicate argument local {}", parameter.name));
                     }
-                    self.mapper.parameter(parameter)?;
-                    imports.argument(&self.mapper, &parameter.ty)?;
                 }
                 let (conversions, idl_args) =
                     convert_arguments_for_an_asynchronous_iterator_method(&self.mapper, arguments)?;
@@ -439,7 +431,7 @@ mod tests {
         assert!(!module.contains("MaplikeDeclaration"));
         let module = emit("readonly maplike<DOMString, unsigned long>;").unwrap();
         assert!(!module.contains("map_delete::<Implementation>"));
-        assert!(!module.contains("ThrowCompletionOr"));
+        assert!(!module.contains("-> ThrowCompletionOr"));
         assert!(!module.contains("MaplikeDeclaration"));
         let error = emit("maplike<long, long>;").unwrap_err();
         assert!(error.contains("DOM/A.idl:1:"));

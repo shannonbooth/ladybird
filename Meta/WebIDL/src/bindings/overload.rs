@@ -97,7 +97,6 @@ impl<'a> Bindings<'_, 'a> {
         receiver: &resolve::Interface<'a>,
         usage: &MemberUse<'a>,
         output: &mut Interface<'a>,
-        imports: &mut Imports,
         functions: &mut IndexSet<String>,
     ) -> Result<bool, String> {
         let Some((key, _)) = usage.member.kind.overload() else {
@@ -175,7 +174,6 @@ impl<'a> Bindings<'_, 'a> {
             };
             let mut locals = IndexSet::new();
             for parameter in parameters {
-                self.mapper.parameter(parameter)?;
                 if !locals.insert(local_name(&parameter.name)) {
                     return Err(format!("duplicate argument {} of overloaded {name}", parameter.name));
                 }
@@ -195,7 +193,7 @@ impl<'a> Bindings<'_, 'a> {
             let method = Path::new(format!("Implementation::{}", overload.method));
             let brands = branded_arguments(self.model, overload.parameters)?;
             if let Some(return_type) = overload.return_type {
-                let result = self.result(receiver, member, return_type, imports)?;
+                let result = self.result(receiver, member, return_type)?;
                 operations.push(Operation::Method {
                     method,
                     arguments,
@@ -221,11 +219,8 @@ impl<'a> Bindings<'_, 'a> {
             }
         }
         let f: Vec<_> = overloads.iter().map(|overload| overload.parameters).collect();
-        imports.conversions = true;
         if constructor {
             let dispatch = overload_resolution_algorithm(self.model, &self.mapper, &f, name, &calls)?;
-            imports.errors |= dispatch.uses_errors;
-            let dispatch = dispatch.body;
             let s = compute_the_effective_overload_set(&f, 0);
             let length = s.iter().map(|entry| entry.types.len()).min().unwrap();
             output.constructor = Some(Constructor::Overloaded { length, dispatch });
@@ -234,7 +229,6 @@ impl<'a> Bindings<'_, 'a> {
 
         let prefix = if is_static { "static_" } else { "" };
         let function = Ident::new(format!("{prefix}{}_function", stem(&rust_identifier(name))));
-        imports.errors = true;
         let (native, length) = create_operation_function(
             &self.mapper,
             target,
@@ -391,6 +385,10 @@ mod tests {
                 "different types or optionality",
             ),
             ("undefined f(); undefined f(long value);", "no [ImplementedAs]"),
+            (
+                "[ImplementedAs=f] undefined f(); [ImplementedAs=g] undefined f(sequence<symbol> values);",
+                "symbol",
+            ),
             (
                 "[ImplementedAs=f] undefined f(long x); [ImplementedAs=f] undefined f(DOMString x);",
                 "one required parameter",
