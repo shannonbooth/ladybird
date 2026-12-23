@@ -3412,10 +3412,7 @@ def write_rust_bindings(
     values = interface_name_values(intrinsics)
     host_member_records.clear()
     registry = registry or {}
-    if "cpp_interface_names" in registry:
-        out.write(registry["cpp_interface_names"])
-    else:
-        write_cpp_interface_names(out, usage, values)
+    write_cpp_interface_names(out, usage, values)
     if "definitions" in registry:
         if conversion_overrides:
             raise ValueError("Cannot replace both the definitions module and individual conversions")
@@ -3442,14 +3439,8 @@ def write_rust_bindings(
         out.write(registry["serializable_dispatch"])
     else:
         write_rust_serializable_dispatch(out, intrinsics, values)
-    if "wrap_for_cpp" in registry:
-        out.write(registry["wrap_for_cpp"])
-    else:
-        write_rust_wrap_for_cpp(out, context, usage)
-    if "wrapper_in_realm" in registry:
-        out.write(registry["wrapper_in_realm"])
-    else:
-        write_rust_wrapper_in_realm(out, context)
+    write_rust_wrap_for_cpp(out, context, usage)
+    write_rust_wrapper_in_realm(out, context)
     if "reflected_attributes" in registry:
         out.write(registry["reflected_attributes"])
     else:

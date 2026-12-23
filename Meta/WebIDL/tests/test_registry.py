@@ -33,9 +33,6 @@ class RegistryTests(unittest.TestCase):
             "wrapper_classes",
             "serializable_dispatch",
             "definitions",
-            "cpp_interface_names",
-            "wrap_for_cpp",
-            "wrapper_in_realm",
             "reflected_attributes",
             "event_handler_attributes",
         )
