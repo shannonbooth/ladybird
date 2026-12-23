@@ -497,7 +497,14 @@ pub fn setter_value(
     attributes: &ExtendedAttributes,
     identifier: &str,
 ) -> Result<Source, String> {
-    let ty = model.resolve_type(ty);
+    let mut ty = model.resolve_type(ty);
+    // NB: The implementation owns the cached frozen array and accepts its elements.
+    if attributes.contains("ReturnsJSValue")
+        && ty.is_frozen_array_of_objects()
+        && let TypeKind::Parameterized { name, .. } = &mut ty.kind
+    {
+        *name = "sequence".to_owned();
+    }
     if ty.is_named("any") {
         return Ok(rust!("let idl_value = v;"));
     }
@@ -877,6 +884,27 @@ mod tests {
             .into_string();
         assert_eq!(output.matches("async_sequence::AsyncSequence::from_js").count(), 2);
         assert!(output.contains("|_vm, value| { let value = value.raw();"));
+    }
+
+    #[test]
+    fn cached_frozen_array_setters_pass_rooted_elements() {
+        let modules = [Module::parse(SourceFile {
+            path: "Example/Metadata.idl".to_owned(),
+            text: "interface Metadata { [ReturnsJSValue] attribute FrozenArray<object> artwork; };".to_owned(),
+        })
+        .unwrap()];
+        let model = Model::resolve(&modules).unwrap();
+        let member = model.interfaces["Metadata"].members[0].member;
+        let MemberKind::Attribute { ty, name, .. } = &member.kind else {
+            panic!()
+        };
+        let output = setter_value(&model, &TypeMapper::new(&model), ty, &member.extended_attributes, name).unwrap();
+        assert!(
+            output
+                .as_str()
+                .contains("conversions::sequence_from_js(vm, v, libjs_rust::api::MarkedVec::new(vm)")
+        );
+        assert!(output.as_str().contains("StoredValue::from"));
     }
 
     #[test]
