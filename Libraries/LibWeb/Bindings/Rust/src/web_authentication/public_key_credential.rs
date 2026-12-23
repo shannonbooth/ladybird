@@ -174,6 +174,7 @@ pub(crate) enum AnyAuthenticatorResponse {
 }
 
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct PublicKeyCredential {
     credential: Credential,
     // https://w3c.github.io/webauthn/#dom-publickeycredential-identifier-slot
@@ -190,6 +191,8 @@ pub(crate) struct PublicKeyCredential {
 impl Wrappable for PublicKeyCredential {}
 
 impl Inherits<Credential> for PublicKeyCredential {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, credential) == 0;
+
     fn parent(&self) -> &Credential {
         &self.credential
     }

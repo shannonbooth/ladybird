@@ -38,6 +38,7 @@ pub(crate) enum PasswordCredentialInit {
 }
 
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct PasswordCredential {
     credential: Credential,
     user_data: CredentialUserData,
@@ -52,6 +53,8 @@ pub(crate) struct PasswordCredential {
 impl Wrappable for PasswordCredential {}
 
 impl Inherits<Credential> for PasswordCredential {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, credential) == 0;
+
     fn parent(&self) -> &Credential {
         &self.credential
     }

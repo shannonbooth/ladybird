@@ -50,6 +50,7 @@ fn matches_about_blank(url: &Url) -> bool {
 
 // https://w3c.github.io/ServiceWorker/#windowclient
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct WindowClient {
     client: Client,
 
@@ -73,6 +74,8 @@ impl Wrappable for WindowClient {
 }
 
 impl Inherits<Client> for WindowClient {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, client) == 0;
+
     fn parent(&self) -> &Client {
         &self.client
     }

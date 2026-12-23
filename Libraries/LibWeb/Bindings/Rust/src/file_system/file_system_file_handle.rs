@@ -56,6 +56,7 @@ pub(crate) struct FileSystemCreateSyncAccessHandleOptions {
 
 // https://fs.spec.whatwg.org/#filesystemfilehandle
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct FileSystemFileHandle {
     handle: FileSystemHandle,
 }
@@ -67,6 +68,8 @@ impl Wrappable for FileSystemFileHandle {
 }
 
 impl Inherits<FileSystemHandle> for FileSystemFileHandle {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, handle) == 0;
+
     fn parent(&self) -> &FileSystemHandle {
         &self.handle
     }

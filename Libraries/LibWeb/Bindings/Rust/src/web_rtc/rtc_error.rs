@@ -39,6 +39,7 @@ pub(crate) struct RTCErrorInit {
 
 // https://w3c.github.io/webrtc-pc/#rtcerror-interface
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct RTCError {
     dom_exception: DOMException,
 }
@@ -46,6 +47,8 @@ pub(crate) struct RTCError {
 impl Wrappable for RTCError {}
 
 impl Inherits<DOMException> for RTCError {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, dom_exception) == 0;
+
     fn parent(&self) -> &DOMException {
         &self.dom_exception
     }

@@ -16,11 +16,14 @@ use crate::indexed_db::idb_cursor::IDBCursor;
 
 // https://w3c.github.io/IndexedDB/#idbcursorwithvalue
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct IDBCursorWithValue {
     cursor: IDBCursor,
 }
 
 impl Inherits<IDBCursor> for IDBCursorWithValue {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, cursor) == 0;
+
     fn parent(&self) -> &IDBCursor {
         &self.cursor
     }

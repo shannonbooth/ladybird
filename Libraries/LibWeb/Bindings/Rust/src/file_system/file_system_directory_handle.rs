@@ -46,6 +46,7 @@ pub(crate) struct FileSystemRemoveOptions {
 
 // https://fs.spec.whatwg.org/#filesystemdirectoryhandle
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct FileSystemDirectoryHandle {
     handle: FileSystemHandle,
 }
@@ -57,6 +58,8 @@ impl Wrappable for FileSystemDirectoryHandle {
 }
 
 impl Inherits<FileSystemHandle> for FileSystemDirectoryHandle {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, handle) == 0;
+
     fn parent(&self) -> &FileSystemHandle {
         &self.handle
     }

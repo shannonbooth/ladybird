@@ -19,6 +19,7 @@ use crate::html::worklet::{AnyWorklet, Worklet};
 
 // https://webaudio.github.io/web-audio-api/#audioworklet
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct AudioWorklet {
     worklet: Worklet,
     context: AnyBaseAudioContext,
@@ -33,6 +34,8 @@ pub(crate) struct AudioWorklet {
 }
 
 impl Inherits<Worklet> for AudioWorklet {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, worklet) == 0;
+
     fn parent(&self) -> &Worklet {
         &self.worklet
     }

@@ -19,6 +19,7 @@ use crate::file_api::blob::{Blob, BlobPropertyBag, EndingType};
 use crate::file_api::file::{File, FilePropertyBag};
 
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct FileSystemFileEntry {
     entry: FileSystemEntry,
     file: Ref<File>,
@@ -31,6 +32,8 @@ impl Wrappable for FileSystemFileEntry {
 }
 
 impl Inherits<FileSystemEntry> for FileSystemFileEntry {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, entry) == 0;
+
     fn parent(&self) -> &FileSystemEntry {
         &self.entry
     }

@@ -20,11 +20,14 @@ use crate::indexed_db::idb_request::{IDBRequest, IDBRequestSource};
 
 // https://w3c.github.io/IndexedDB/#idbopendbrequest
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct IDBOpenDBRequest {
     request: IDBRequest,
 }
 
 impl Inherits<IDBRequest> for IDBOpenDBRequest {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, request) == 0;
+
     fn parent(&self) -> &IDBRequest {
         &self.request
     }

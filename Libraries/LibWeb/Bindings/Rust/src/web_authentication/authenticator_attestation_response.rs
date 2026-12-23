@@ -16,6 +16,7 @@ use crate::bindings::world::BrandedCallContext;
 use crate::webidl::world_bytes::{WorldBytes, WorldBytesRef};
 
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct AuthenticatorAttestationResponse {
     authenticator_response: AuthenticatorResponse,
     // https://w3c.github.io/webauthn/#dom-authenticatorattestationresponse-attestationobject
@@ -34,6 +35,8 @@ pub(crate) struct AuthenticatorAttestationResponse {
 impl Wrappable for AuthenticatorAttestationResponse {}
 
 impl Inherits<AuthenticatorResponse> for AuthenticatorAttestationResponse {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, authenticator_response) == 0;
+
     fn parent(&self) -> &AuthenticatorResponse {
         &self.authenticator_response
     }

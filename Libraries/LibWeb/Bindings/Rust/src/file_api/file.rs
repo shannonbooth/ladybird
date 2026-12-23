@@ -25,6 +25,7 @@ pub(crate) struct FilePropertyBag {
 }
 
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct File {
     blob: Blob,
     // https://w3c.github.io/FileAPI/#dfn-name
@@ -48,6 +49,8 @@ impl Wrappable for File {
 }
 
 impl Inherits<Blob> for File {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, blob) == 0;
+
     fn parent(&self) -> &Blob {
         &self.blob
     }

@@ -37,6 +37,7 @@ pub(crate) struct FederatedCredentialInit {
 }
 
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct FederatedCredential {
     credential: Credential,
     user_data: CredentialUserData,
@@ -51,6 +52,8 @@ pub(crate) struct FederatedCredential {
 impl Wrappable for FederatedCredential {}
 
 impl Inherits<Credential> for FederatedCredential {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, credential) == 0;
+
     fn parent(&self) -> &Credential {
         &self.credential
     }

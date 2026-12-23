@@ -24,6 +24,7 @@ pub(crate) struct QuotaExceededErrorOptions {
 
 // https://webidl.spec.whatwg.org/#quotaexceedederror
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct QuotaExceededError {
     dom_exception: DOMException,
     // https://webidl.spec.whatwg.org/#quotaexceedederror-quota
@@ -37,6 +38,8 @@ pub(crate) struct QuotaExceededError {
 impl Wrappable for QuotaExceededError {}
 
 impl Inherits<DOMException> for QuotaExceededError {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, dom_exception) == 0;
+
     fn parent(&self) -> &DOMException {
         &self.dom_exception
     }
