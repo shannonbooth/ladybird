@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+pub mod argument;
 pub mod interface;
 pub mod member;
 mod source;
