@@ -21,6 +21,7 @@ pub(crate) mod anonymous_unions;
     reason = "the asynchronous iterator steps are built-in functions, which can throw"
 )]
 pub(crate) mod async_iterable;
+pub(crate) mod async_sequence;
 pub(crate) mod attr_associated_elements;
 pub(crate) mod callback;
 pub(crate) mod conversions;
