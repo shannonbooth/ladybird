@@ -7,8 +7,8 @@
 use indexmap::IndexSet;
 
 use super::collections::{PropertyKey, has_property_getter};
-use super::layout::{self, Layout};
-use super::properties::{Exposure, Site, define_the_attributes, define_the_operations};
+use super::layout::{self, Layout, PropertyLayout};
+use super::properties::{Site, define_the_attributes, define_the_operations};
 use crate::emit::overload::overload_resolution_algorithm;
 use crate::emit::{Arguments, Expr, Ident, Literal, Path, Source, Type, rust};
 use crate::inheritance::Inheritance;
@@ -53,7 +53,7 @@ pub enum Property<'a> {
     },
     Attribute {
         is_static: bool,
-        exposure: Exposure,
+        layout: PropertyLayout,
         name: &'a str,
         getter: Ident,
         setter: Option<Ident>,
@@ -70,11 +70,22 @@ pub enum Property<'a> {
     Operation {
         is_static: bool,
         returns_values_of_other_worlds: bool,
-        exposure: Exposure,
+        layout: PropertyLayout,
         name: &'a str,
         function: Ident,
         length: usize,
     },
+}
+
+impl Interface<'_> {
+    pub(super) fn property_layouts(&self) -> impl Iterator<Item = (&str, &PropertyLayout)> {
+        self.properties.iter().filter_map(|property| match property {
+            Property::Attribute { name, layout, .. } | Property::Operation { name, layout, .. } => {
+                Some((*name, layout))
+            }
+            _ => None,
+        })
+    }
 }
 
 pub(super) fn module(mapper: &TypeMapper<'_, '_>, interface: &Interface<'_>) -> Result<Source, String> {
@@ -217,7 +228,7 @@ pub(super) fn module(mapper: &TypeMapper<'_, '_>, interface: &Interface<'_>) -> 
         methods.newline();
     }
     let unforgeable = &interface.collections.unforgeable;
-    if !interface.layout.unforgeable.is_empty() || !unforgeable.is_empty() {
+    if interface.property_layouts().any(|(_, layout)| layout.unforgeable) || !unforgeable.is_empty() {
         let operations = define_the_operations(interface, Site::Unforgeable);
         let attributes = define_the_attributes(interface, Site::Unforgeable);
         methods.append(&rust! {r#"
@@ -463,12 +474,16 @@ fn create_an_interface_prototype_object(
         rust!("interface::set_interface_prototype_object_prototype$arguments;")
     };
     let mut unscopables = Source::default();
-    if !interface.layout.unscopable.is_empty() {
-        let mut names = Source::default();
-        for (name, exposure) in &interface.layout.unscopable {
-            let id = Literal(name);
-            names.append(&exposure.guard(interface.idl.name, name, rust!("unscopable_names.push($id);")));
-        }
+    let mut names = Source::default();
+    for (name, layout) in interface.property_layouts().filter(|(_, layout)| layout.unscopable) {
+        let id = Literal(name);
+        names.append(
+            &layout
+                .exposure
+                .guard(interface.idl.name, name, rust!("unscopable_names.push($id);")),
+        );
+    }
+    if !names.is_empty() {
         unscopables = rust! {r#"
             let mut unscopable_names = Vec::new();
             $names

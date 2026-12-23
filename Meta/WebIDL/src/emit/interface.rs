@@ -159,7 +159,7 @@ impl<'a> Bindings<'a> {
             functions: IndexSet::new(),
             inheritance: crate::inheritance::inheritance(self.model, receiver)
                 .map_err(|error| format!("{location}: {name}: {error}"))?,
-            layout: layout::layout(self.model, receiver)?,
+            layout: layout::layout(self.model, receiver),
             collections: Default::default(),
             natives: Source::default(),
             properties: Vec::new(),

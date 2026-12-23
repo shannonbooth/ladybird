@@ -116,11 +116,11 @@ impl Site {
         }
     }
 
-    fn includes(self, interface: &Interface<'_>, name: &str, is_static: bool) -> bool {
+    fn includes(self, unforgeable: bool, is_static: bool) -> bool {
         if is_static {
             return self == Self::Constructor;
         }
-        self != Self::Constructor && interface.layout.unforgeable.contains(name) == (self == Self::Unforgeable)
+        self != Self::Constructor && unforgeable == (self == Self::Unforgeable)
     }
 }
 
@@ -151,12 +151,12 @@ pub(super) fn define_the_attributes(interface: &Interface<'_>, site: Site) -> So
             is_static,
             getter,
             setter,
-            exposure,
+            layout,
         } = property
         else {
             continue;
         };
-        if !site.includes(interface, name, *is_static) {
+        if !site.includes(layout.unforgeable, *is_static) {
             continue;
         }
 
@@ -175,7 +175,7 @@ pub(super) fn define_the_attributes(interface: &Interface<'_>, site: Site) -> So
         //     5. Let desc be the PropertyDescriptor{[[Getter]]: getter, [[Setter]]: setter, [[Enumerable]]: true,
         //        [[Configurable]]: configurable}.
         //     6. Let id be attr’s identifier.
-        let direct = interface.layout.direct_getters.get(*name).filter(|_| !is_static);
+        let direct = layout.direct_getter.as_ref().filter(|_| !is_static);
         let mut args = vec![Expr::new("vm"), Expr::new("realm"), target.clone()];
         if site == Site::Unforgeable {
             args.push(Expr::new("INTERFACE_NAME"));
@@ -184,11 +184,7 @@ pub(super) fn define_the_attributes(interface: &Interface<'_>, site: Site) -> So
 
         //     7. Perform ! DefinePropertyOrThrow(target, id, desc).
         let definition = if site == Site::Unforgeable {
-            args.extend([
-                getter,
-                setter,
-                Expr::new(interface.layout.cached_attributes.contains(*name).to_string()),
-            ]);
+            args.extend([getter, setter, Expr::new(layout.cached_attribute.to_string())]);
             args.push(match direct {
                 Some(direct) => Expr::new(format!("Some(&*{})", direct.descriptor)),
                 None => Expr::new("None"),
@@ -199,7 +195,7 @@ pub(super) fn define_the_attributes(interface: &Interface<'_>, site: Site) -> So
             args.extend([Expr::new(format!("|| ({getter}, &*{})", direct.descriptor)), setter]);
             let arguments = Arguments::new(args);
             rust!("interface::define_direct_getter_attribute$arguments;")
-        } else if matches!(site, Site::Prototype | Site::Global) && interface.layout.cached_accessors.contains(*name) {
+        } else if matches!(site, Site::Prototype | Site::Global) && layout.cached_accessor {
             args.push(getter);
             let arguments = Arguments::new(args);
             rust!("interface::define_cached_attribute$arguments;")
@@ -208,7 +204,7 @@ pub(super) fn define_the_attributes(interface: &Interface<'_>, site: Site) -> So
             let arguments = Arguments::new(args);
             rust!("interface::define_attribute$arguments;")
         };
-        attributes.append(&exposure.guard(interface.idl.name, name, definition));
+        attributes.append(&layout.exposure.guard(interface.idl.name, name, definition));
 
         // FIXME:     8. If attr’s type is an observable array type with type argument T, then set target’s backing
         //               observable array exotic object for attr to the result of creating an observable array exotic
@@ -245,12 +241,12 @@ pub(super) fn define_the_operations(interface: &Interface<'_>, site: Site) -> So
             function,
             returns_values_of_other_worlds,
             length,
-            exposure,
+            layout,
         } = property
         else {
             continue;
         };
-        if !site.includes(interface, name, *is_static) {
+        if !site.includes(layout.unforgeable, *is_static) {
             continue;
         }
 
@@ -280,7 +276,7 @@ pub(super) fn define_the_operations(interface: &Interface<'_>, site: Site) -> So
             let arguments = Arguments::new(args);
             rust!("interface::define_unforgeable_operation$arguments;")
         } else if site == Site::Prototype
-            && let Some(direct) = interface.layout.direct_getters.get(*name)
+            && let Some(direct) = layout.direct_getter.as_ref()
         {
             args.push(Expr::new(format!("&*{}", direct.descriptor)));
             let arguments = Arguments::new(args);
@@ -290,7 +286,7 @@ pub(super) fn define_the_operations(interface: &Interface<'_>, site: Site) -> So
             let arguments = Arguments::new(args);
             rust!("interface::define_operation$arguments;")
         };
-        operations.append(&exposure.guard(interface.idl.name, name, definition));
+        operations.append(&layout.exposure.guard(interface.idl.name, name, definition));
     }
     operations.append(&unimplemented);
     operations
