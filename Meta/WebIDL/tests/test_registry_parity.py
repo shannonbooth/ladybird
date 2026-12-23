@@ -26,6 +26,8 @@ from Generators.libweb_bindings.context import GenerationContext
 from Generators.libweb_bindings.intrinsics import collect_interface_sets
 from Generators.libweb_bindings.rust_types import is_implemented_in_rust
 from Generators.libweb_bindings.rust_types import rust_interface_path
+from Generators.libweb_bindings.rust_types import rust_union_path
+from Generators.libweb_bindings.rust_types import union_typedef_names
 from Generators.libweb_bindings.rust_usage import DefinitionUsage
 from Utils.webidl_parser import parse_module
 
@@ -163,6 +165,12 @@ class RegistryParityTests(unittest.TestCase):
             for path, group in re.findall(r"pub\(crate\) use ([\w:]+)::([^;]+);", module.read_text(encoding="utf-8"))
             for name in re.findall(r"\w+", group)
         }
+        anonymous = {
+            rust_union_path(union, self.context, "anonymous union")
+            for union in usage.rust_unions
+            if not union_typedef_names(union, self.context)
+        }
+        self.assertLessEqual(anonymous, set(reexports.values()))
 
         def implementations(source: str) -> list[str]:
             source = re.sub(r"crate::bindings::anonymous_unions::(\w+)", lambda m: reexports[m[1]], source)
