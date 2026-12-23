@@ -17,6 +17,8 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Optional
 
+import audit_steps
+
 from baseline import load_context
 from Generators.generate_libweb_bindings import write_rust_bindings
 from Generators.libweb_bindings import rust_bindings
@@ -91,7 +93,10 @@ def conversion_overrides(usage: DefinitionUsage) -> dict[str, str]:
     return sources
 
 
-def check_bindings(directory: Optional[Path], conversions: bool = False) -> int:
+def check_bindings(directory: Optional[Path], conversions: bool = False, spec: Optional[Path] = None) -> int:
+    if spec is not None:
+        audit_steps.check_bindings(spec.read_text(encoding="utf-8"), directory)
+        print("Web IDL step comments match the rendered specification.", flush=True)
     context = load_context(ROOT)
     overrides = module_overrides(context, directory) if directory is not None else {}
     interface_sets = collect_interface_sets(context.modules)
@@ -125,7 +130,7 @@ def check_bindings(directory: Optional[Path], conversions: bool = False) -> int:
         ).returncode
 
 
-def check_available_modules(conversions: bool) -> int:
+def check_available_modules(conversions: bool, spec: Optional[Path] = None) -> int:
     command = ["cargo", "run", "--quiet", "--locked", "-p", "webidl", "--"]
     result = subprocess.run([*command, "coverage"], cwd=ROOT, check=True, stdout=subprocess.PIPE)
     coverage = json.loads(result.stdout)
@@ -141,7 +146,7 @@ def check_available_modules(conversions: bool) -> int:
         manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
         if list(manifest) != names:
             raise ValueError("The generated manifest does not match the coverage report")
-        return check_bindings(directory, conversions)
+        return check_bindings(directory, conversions, spec)
 
 
 def main() -> int:
@@ -151,6 +156,7 @@ def main() -> int:
     parser.add_argument(
         "--available", action="store_true", help="Compile every module marked emittable by webidl coverage"
     )
+    parser.add_argument("--spec", type=Path, help="Audit step comments using this rendered Web IDL HTML file")
     arguments = parser.parse_args()
     if arguments.available and arguments.directory:
         parser.error("--available generates its own temporary modules")
@@ -159,8 +165,8 @@ def main() -> int:
         parser.error("Provide a module directory, --available or --conversions")
     try:
         if arguments.available:
-            return check_available_modules(arguments.conversions)
-        return check_bindings(arguments.directory, arguments.conversions)
+            return check_available_modules(arguments.conversions, arguments.spec)
+        return check_bindings(arguments.directory, arguments.conversions, arguments.spec)
     except (OSError, ValueError, subprocess.CalledProcessError, rust_bindings.UnsupportedByRustBindings) as error:
         parser.error(str(error))
 
