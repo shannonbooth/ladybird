@@ -306,6 +306,7 @@ def check_bindings(html: str, directory: Optional[Path]) -> None:
     source = Path(__file__).resolve().parent / "src"
     runtime = source.parents[2] / "Libraries/LibWeb/Bindings/Rust/src"
     conversions = runtime / "bindings/conversions.rs"
+    async_sequence = runtime / "bindings/async_sequence.rs"
     observable_array = runtime / "webidl/observable_array.rs"
     platform_object = runtime / "bindings/platform_object.rs"
     algorithms: dict[str, Path] = {
@@ -320,6 +321,11 @@ def check_bindings(html: str, directory: Optional[Path]) -> None:
         "named-properties-object-delete": platform_object,
         "named-properties-object-preventextensions": platform_object,
         "named-properties-object-setprototypeof": platform_object,
+        "js-to-async-iterable": async_sequence,
+        "async-sequence-to-js": async_sequence,
+        "async-sequence-open": async_sequence,
+        "async-iterator-get-next-value": async_sequence,
+        "async-iterator-close": async_sequence,
         "js-frozen-array": conversions,
         "create-frozen-array-from-iterable": conversions,
         "dfn-create-frozen-array": conversions,
