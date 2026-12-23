@@ -118,6 +118,8 @@ def numbered_steps(ordered_list: Element, depth: int = 0) -> Iterator[str]:
                 or (child.tag == "p" and index > 0 and item[index - 1].tag == "ol")
             ):
                 children.append(child)
+            elif child.tag == "dl" and child.find("dd/ol") is not None:
+                children.extend(child.findall("dd/ol"))
             elif child.tag in ("dl", "table") or (
                 child.tag == "p" and index > 0 and index + 1 < len(item) and item[index + 1].tag in ("dl", "table")
             ):
