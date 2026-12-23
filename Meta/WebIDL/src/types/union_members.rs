@@ -10,7 +10,7 @@ use crate::syntax::{DeclarationKind, InterfaceKind, TYPED_ARRAY_TYPES, Type, Typ
 #[derive(Default, Debug)]
 pub struct UnionMembers {
     pub interfaces: Vec<String>,
-    pub enumerations: Vec<String>,
+    pub enumeration: Option<Type>,
     pub typed_arrays: Vec<Type>,
     pub buffer_source: Option<Type>,
     pub array_buffer: Option<Type>,
@@ -28,7 +28,7 @@ pub struct UnionMembers {
 
 impl UnionMembers {
     pub fn requires_identifier(&self) -> bool {
-        !self.enumerations.is_empty()
+        self.enumeration.is_some()
             && self
                 .numeric
                 .as_ref()
@@ -93,8 +93,8 @@ impl TypeMapper<'_, '_> {
                 }
                 "record" if members.record.is_none() => members.record = Some(ty),
                 _ if TYPED_ARRAY_TYPES.contains(&name) => members.typed_arrays.push(ty),
-                _ if matches!(declaration, Some(DeclarationKind::Enumeration(_))) => {
-                    members.enumerations.push(name.to_owned());
+                _ if members.enumeration.is_none() && matches!(declaration, Some(DeclarationKind::Enumeration(_))) => {
+                    members.enumeration = Some(ty);
                 }
                 _ if name == "WindowProxy"
                     || matches!(
@@ -119,6 +119,9 @@ impl TypeMapper<'_, '_> {
                 }
                 _ => return Err(format!("unsupported or indistinguishable union member {name}")),
             }
+        }
+        if members.string.is_some() && members.enumeration.is_some() {
+            return Err("indistinguishable string members in a union".to_owned());
         }
         if members.buffer_source.is_some() && (members.array_buffer.is_some() || members.array_buffer_view.is_some()) {
             return Err("BufferSource overlaps another union member".to_owned());

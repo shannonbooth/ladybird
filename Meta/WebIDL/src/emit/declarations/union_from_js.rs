@@ -5,9 +5,9 @@
  */
 
 use crate::emit::argument::{Conversion, conversion, converter};
-use crate::emit::{Arguments, Expr, Ident, Literal, Path, Source, rust};
-use crate::names::{definition_path, enumeration_variant, implementation_path, module_name};
-use crate::syntax::{DeclarationKind, Type};
+use crate::emit::{Arguments, Expr, Ident, Path, Source, rust};
+use crate::names::{definition_path, implementation_path, module_name};
+use crate::syntax::Type;
 use crate::types::{RustType, TypeMapper, UnionMembers, UseSite};
 
 fn buffer_rules(ty: Option<&Type>) -> Expr {
@@ -316,46 +316,11 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type) -> Result<Source, S
     };
     // FIXME: 14. If V is a BigInt, then:
     // FIXME:     1. If types includes bigint, then return the result of converting V to bigint
-    if types.string.is_some() || !types.enumerations.is_empty() {
-        steps.append(&rust! {r#"
-            // 15. If types includes a string type, then return the result of converting V to that type.
-        "#});
-    }
-    if !types.enumerations.is_empty() {
-        let mut cases = Source::default();
-        for name in &types.enumerations {
-            let definition = model.definitions[name.as_str()];
-            let DeclarationKind::Enumeration(values) = &definition.declaration.kind else {
-                return Err(format!("expected an enumeration for {name}"));
-            };
-            let variant = Ident::new(name);
-            let enumeration = Path::new(definition_path(name, &definition.source.path));
-            for value in values {
-                if !value.is_ascii() {
-                    return Err(format!("{name}: non-ASCII enumeration literal {value:?}"));
-                }
-                let keyword = Ident::new(enumeration_variant(value)?);
-                let value = Literal(value);
-                cases.append(&rust! {r#"
-                    if string == Utf16String::from_ascii(b$value) {
-                        return Ok(Self::$variant($enumeration::$keyword));
-                    }
-                "#});
-            }
-        }
-        steps.append(&rust! {r#"
-            // AD-HOC: Legacy union conversion only recognizes exact enumeration strings.
-            if v.is_string() {
-                let string = conversions::to_dom_string(vm, v)?;
-                $cases
-            }
-        "#});
-    }
-
-    if let Some(ty) = &types.string {
+    if let Some(ty) = types.string.as_ref().or(types.enumeration.as_ref()) {
         let variant = Ident::new(mapper.union_variant(ty)?);
         let Conversion { function, arguments } = member_conversion(mapper, ty)?;
         steps.append(&rust! {r#"
+            // 15. If types includes a string type, then return the result of converting V to that type.
             Ok(Self::$variant($function$arguments?))
         "#});
     } else if let Some(result) = numeric {
@@ -415,6 +380,7 @@ mod tests {
     use super::*;
     use crate::input::SourceFile;
     use crate::resolve::{Model, Module};
+    use crate::syntax::DeclarationKind;
 
     fn emit(text: &str) -> String {
         let modules = [Module::parse(SourceFile {
@@ -451,7 +417,7 @@ mod tests {
     }
 
     #[test]
-    fn enumeration_precedes_numeric_fallback_and_preserves_identifier() {
+    fn only_numbers_take_the_numeric_member_in_a_union_with_an_enumeration() {
         let source = emit(
             r#"
             enum Auto { "auto" };
@@ -459,12 +425,13 @@ mod tests {
         "#,
         );
         assert!(source.contains("fn from_js_with_identifier(vm: &Vm, v: Value, identifier: &str)"));
-        assert_eq!(source.matches("conversions::to_double(vm, v, identifier)").count(), 2);
+        assert_eq!(source.matches("conversions::to_double(vm, v, identifier)").count(), 1);
         let numeric = source.find("if v.is_number()").unwrap();
         let step = source.find("// 15.").unwrap();
         let enumeration = source.find("Self::Auto(").unwrap();
-        let fallback = source.rfind("Self::Double(").unwrap();
-        assert!(numeric < step && step < enumeration && enumeration < fallback);
+        assert!(numeric < step && step < enumeration);
+        assert!(source.contains("Auto as conversions::FromJs>::from_js(vm, v)?"));
+        assert!(!source.contains("v.is_string()"));
     }
 
     #[test]
