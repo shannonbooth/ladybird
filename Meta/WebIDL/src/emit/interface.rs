@@ -619,6 +619,38 @@ mod tests {
     }
 
     #[test]
+    fn static_calls_use_the_current_realm_and_pass_only_the_context_and_arguments() {
+        use crate::emit::Return;
+        use crate::emit::Target;
+        use crate::emit::member::{Getter, attribute_getter, create_operation_function};
+
+        let getter = attribute_getter(
+            Target::Static("enabled"),
+            &Ident::new("enabled_getter"),
+            Getter::Method(Path::new("Implementation::enabled"), Return::Convert),
+        );
+        assert!(getter.as_str().contains("vm.current_realm()"));
+        assert!(getter.as_str().contains("Implementation::enabled(cx)"));
+        assert!(!getter.as_str().contains("this_implementation("));
+
+        let (operation, _) = create_operation_function(
+            Target::Static("create"),
+            &Ident::new("static_create"),
+            &Path::new("Implementation::create"),
+            &[],
+            &rust!("let value = convert(vm)?;"),
+            &[Expr::new("value")],
+            Return::Convert,
+        );
+        let code = operation.as_str();
+        let realm = code.find("vm.current_realm()").unwrap();
+        let conversion = code.find("let value = convert(vm)?;").unwrap();
+        let call = code.find("Implementation::create(cx, value)").unwrap();
+        assert!(realm < conversion && conversion < call);
+        assert!(!code.contains("this_implementation("));
+    }
+
+    #[test]
     fn static_members_are_installed_on_the_constructor_without_a_receiver() {
         let mut input = example();
         input.properties = vec![

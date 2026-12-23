@@ -14,6 +14,24 @@ mod source;
 pub use source::{Arguments, Expr, Ident, Literal, Path, Source, Type};
 pub use webidl_template::rust;
 
+#[derive(Clone, Copy)]
+pub enum Target<'a> {
+    Instance(&'a str),
+    Static(&'a str),
+}
+
+impl<'a> Target<'a> {
+    pub fn name(self) -> &'a str {
+        match self {
+            Self::Instance(name) | Self::Static(name) => name,
+        }
+    }
+
+    pub fn is_instance(self) -> bool {
+        matches!(self, Self::Instance(_))
+    }
+}
+
 pub enum Return {
     Branded,
     Custom(Source),
@@ -22,10 +40,12 @@ pub enum Return {
     Undefined,
 }
 
-pub fn native_call(method: &Path, arguments: &[Expr], result: Return) -> (Source, Source) {
+pub fn native_call(target: Target<'_>, method: &Path, arguments: &[Expr], result: Return) -> (Source, Source) {
+    let receiver = target.is_instance().then(|| Expr::new("&implementation"));
     let arguments = Arguments::new(
-        [Expr::new("&implementation"), Expr::new("cx")]
+        receiver
             .into_iter()
+            .chain([Expr::new("cx")])
             .chain(arguments.iter().cloned()),
     );
     let completion = match result {
@@ -113,6 +133,7 @@ mod tests {
     #[test]
     fn native_calls_keep_ordinary_rust_signatures() {
         let (mut call, completion) = native_call(
+            Target::Instance("encode"),
             &Path::new("Implementation::encode"),
             &[Expr::new("input")],
             Return::Convert,
@@ -125,8 +146,12 @@ mod tests {
 result.to_js(cx)
 "#
         );
-        let (mut call, completion) =
-            native_call(&Path::new("Implementation::stop_propagation"), &[], Return::Undefined);
+        let (mut call, completion) = native_call(
+            Target::Instance("stopPropagation"),
+            &Path::new("Implementation::stop_propagation"),
+            &[],
+            Return::Undefined,
+        );
         call.append(&completion);
         assert_eq!(
             call.as_str(),

@@ -9,7 +9,7 @@ use indexmap::IndexSet;
 use crate::emit::argument::{argument, setter_value};
 use crate::emit::interface::{Constructor, Exposure, Interface, Namespace, Property};
 use crate::emit::member::{Getter, Setter, attribute_getter, attribute_setter, create_operation_function};
-use crate::emit::{Arguments, Expr, Ident, Path, Return, Source, rust};
+use crate::emit::{Arguments, Expr, Ident, Path, Return, Source, Target, rust};
 use crate::names::{implementation_path, local_name, module_name, rust_identifier, wrapper_host_class};
 use crate::overloads::compute_the_effective_overload_set;
 use crate::resolve::{self, MemberUse, Model};
@@ -174,20 +174,29 @@ impl<'m, 'a> Bindings<'m, 'a> {
         if !receiver.implemented_in_rust() {
             return Err(format!("{location}: {name} is not implemented in Rust"));
         }
-        if receiver.kind != InterfaceKind::Interface {
+        if !matches!(receiver.kind, InterfaceKind::Interface | InterfaceKind::Namespace) {
             return Err(format!("{location}: {name}: unsupported {:?}", receiver.kind));
         }
-        check_attributes(
-            &receiver.extended_attributes,
+        let interface_attributes: &[&str] = if receiver.kind == InterfaceKind::Namespace {
+            &["ImplementedIn", "Exposed", "WithInitializer"]
+        } else {
             &[
                 "ImplementedIn",
                 "Exposed",
                 "SecureContext",
                 "Experimental",
+                "NavigatorCompatibilityMode",
+                // The shared registries still own exposure, serialization and wrapper identity.
                 "Serializable",
-            ],
-        )
-        .map_err(|error| format!("{location}: {name}: {error}"))?;
+                "Transferable",
+                "NotSharedAcrossWorlds",
+                "LegacyNamespace",
+                "LegacyWindowAlias",
+                "LegacyNoInterfaceObject",
+            ]
+        };
+        check_attributes(&receiver.extended_attributes, interface_attributes)
+            .map_err(|error| format!("{location}: {name}: {error}"))?;
         let mut output = Interface {
             name: receiver.name,
             namespace: (receiver.kind == InterfaceKind::Namespace).then_some(Namespace {
@@ -279,7 +288,7 @@ impl<'m, 'a> Bindings<'m, 'a> {
                 ty,
                 readonly,
                 inherit: false,
-                is_static: false,
+                is_static,
                 stringifier: false,
             } => {
                 check_attributes(
@@ -298,7 +307,15 @@ impl<'m, 'a> Bindings<'m, 'a> {
                         "LegacyNullToEmptyString",
                     ],
                 )?;
+                let target = if *is_static || receiver.kind == InterfaceKind::Namespace {
+                    Target::Static(name)
+                } else {
+                    Target::Instance(name)
+                };
                 let method = method_name(attributes, name)?;
+                if !target.is_instance() && !*readonly {
+                    return Err("writable static attribute".into());
+                }
                 let identifier = rust_identifier(name);
                 let getter = Ident::new(format!("{}_getter", stem(&identifier)));
                 if self.model.resolve_type(ty).is_event_handler() {
@@ -313,10 +330,10 @@ impl<'m, 'a> Bindings<'m, 'a> {
                     let custom = attributes
                         .contains("ImplementedAs")
                         .then(|| Path::new(format!("Implementation::{method}")));
-                    add_native(&getter, attribute_getter(name, &getter, Getter::EventHandler))?;
+                    add_native(&getter, attribute_getter(target, &getter, Getter::EventHandler))?;
                     add_native(&setter, attribute_setter(name, &setter, Setter::EventHandler(custom)))?;
                     output.properties.push(Property::Attribute {
-                        is_static: false,
+                        is_static: *is_static,
                         exposure: Exposure::new(&receiver.extended_attributes, attributes)?,
                         name,
                         getter,
@@ -326,7 +343,7 @@ impl<'m, 'a> Bindings<'m, 'a> {
                 }
                 let result = self.result(receiver, usage, ty, imports)?;
                 let path = Path::new(format!("Implementation::{method}"));
-                add_native(&getter, attribute_getter(name, &getter, Getter::Method(path, result)))?;
+                add_native(&getter, attribute_getter(target, &getter, Getter::Method(path, result)))?;
                 let setter = if *readonly {
                     None
                 } else {
@@ -352,7 +369,7 @@ impl<'m, 'a> Bindings<'m, 'a> {
                     Some(setter)
                 };
                 output.properties.push(Property::Attribute {
-                    is_static: false,
+                    is_static: *is_static,
                     exposure: Exposure::new(&receiver.extended_attributes, attributes)?,
                     name,
                     getter,
@@ -364,7 +381,7 @@ impl<'m, 'a> Bindings<'m, 'a> {
                 return_type,
                 arguments,
                 special: None,
-                is_static: false,
+                is_static,
             } => {
                 check_attributes(
                     attributes,
@@ -379,16 +396,22 @@ impl<'m, 'a> Bindings<'m, 'a> {
                         "NavigatorCompatibilityMode",
                     ],
                 )?;
+                let target = if *is_static || receiver.kind == InterfaceKind::Namespace {
+                    Target::Static(name)
+                } else {
+                    Target::Instance(name)
+                };
                 let method = method_name(attributes, name)?;
                 let path = Path::new(format!("Implementation::{method}"));
-                let function = Ident::new(format!("{}_function", stem(&rust_identifier(name))));
+                let prefix = if *is_static { "static_" } else { "" };
+                let function = Ident::new(format!("{prefix}{}_function", stem(&rust_identifier(name))));
                 let result = self.result(receiver, usage, return_type, imports)?;
                 let (conversions, values, _) = self.arguments(receiver, name, arguments, imports)?;
                 let (native, length) =
-                    create_operation_function(name, &function, &path, arguments, &conversions, &values, result);
+                    create_operation_function(target, &function, &path, arguments, &conversions, &values, result);
                 add_native(&function, native)?;
                 output.properties.push(Property::Operation {
-                    is_static: false,
+                    is_static: *is_static,
                     exposure: Exposure::new(&receiver.extended_attributes, attributes)?,
                     name,
                     function,
