@@ -249,7 +249,7 @@ class RegistryParityTests(unittest.TestCase):
 
     def test_serialization_wire_identifiers_and_dispatch(self) -> None:
         dispatch = compact(self.registry["serializable_dispatch"])
-        self.assertEqual(dispatch.count("host_class_of(&object)"), 1)
+        self.assertEqual(dispatch.count("wrapper_id(&object)"), 1)
         storage = re.findall(r'SerializableRegistryEntry\{interface_name:(\d+),identifier:b"(\w+)"\}', dispatch)
         self.assertEqual(
             storage, [(str(self.ids[name]), name) for name in rust_structured_serialize.STORAGE_IDENTIFIERS]
@@ -261,9 +261,8 @@ class RegistryParityTests(unittest.TestCase):
                 continue
             path = rust_interface_path(interface)
             value = self.ids[interface.name]
-            self.assertIn(
-                f"core::ptr::eq(class,<{path}asInterface>::wrapper_class()){{returnSome({value});}}", dispatch
-            )
+            wrapper = rust_bindings.rust_module_name(interface).upper()
+            self.assertIn(f"ids::{wrapper}=>Some({value}),", dispatch)
             self.assertIn(f"{value}=>{{structured_data::serialization_steps::<{path}>", dispatch)
             self.assertIn(f"{value}=>{{structured_data::deserialization_steps::<{path}>", dispatch)
 
