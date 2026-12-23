@@ -4,12 +4,14 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+mod bridges;
 mod defaults;
 mod dictionaries;
 mod dictionary_to_js;
 mod enumerations;
 mod to_js;
 
+pub use bridges::{cpp_interface_names, wrap_for_cpp, wrapper_in_realm};
 pub use defaults::empty_dictionary;
 pub use dictionaries::dictionary_from_js;
 pub use dictionary_to_js::dictionary_to_js;
