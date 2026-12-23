@@ -405,12 +405,22 @@ pub fn overload_resolution_algorithm(
             let callable = entry.callable;
             let parameters = f[callable];
             let mut converted = Source::default();
+            // NB: Bind the prefix simultaneously because different signatures may swap argument names.
+            let mut renames = Vec::new();
             for j in 0..i {
-                let local = Ident::new(local_name(&parameters[j].name));
-                let common = Ident::new(local_name(&f[entries[0].callable][j].name));
+                let local = Expr::new(local_name(&parameters[j].name));
+                let common = Expr::new(local_name(&f[entries[0].callable][j].name));
                 if local != common {
-                    converted.append(&rust!("let $local = $common;"));
+                    renames.push((local, common));
                 }
+            }
+            if let [(local, common)] = renames.as_slice() {
+                converted.append(&rust!("let $local = $common;"));
+            } else if !renames.is_empty() {
+                let (locals, common): (Vec<_>, Vec<_>) = renames.into_iter().unzip();
+                let locals = Arguments::new(locals);
+                let common = Arguments::new(common);
+                converted.append(&rust!("let $locals = $common;"));
             }
             let mut i = i;
             // 14. If i = d and method is not undefined, then
@@ -587,6 +597,18 @@ mod tests {
         assert!(!output.contains("sequence_from_js("));
         assert!(output.contains("let idl_source = idl_input;"));
         assert!(output.contains("let idl_options = <crate::dom::a::Options as conversions::FromJs>::from_js(vm, v)?;"));
+    }
+
+    #[test]
+    fn binds_swapped_prefix_names_simultaneously() {
+        let output = emit(
+            "interface A {
+                 undefined f(long a, long b, DOMString c);
+                 undefined f(long b, long a, long c);
+             };",
+        )
+        .unwrap();
+        assert!(output.contains("let (idl_b, idl_a) = (idl_a, idl_b);"));
     }
 
     #[test]
