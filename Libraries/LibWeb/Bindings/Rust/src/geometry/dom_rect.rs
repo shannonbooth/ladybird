@@ -10,7 +10,7 @@ use libjs_rust::api::Trace;
 
 use super::dom_rect_read_only::{DOMRectInit, DOMRectReadOnly, deserialize_rect, serialize_rect};
 use crate::bindings::WebIdlResult;
-use crate::bindings::interface::{Inherits, Ref, Wrappable, allocate};
+use crate::bindings::interface::{Ref, Wrappable, allocate, inherits};
 use crate::bindings::structured_data::{Serializable, SerializationReader, SerializationWriter};
 use crate::bindings::world::BrandedCallContext;
 
@@ -22,13 +22,7 @@ pub(crate) struct DOMRect {
 
 impl Wrappable for DOMRect {}
 
-impl Inherits<DOMRectReadOnly> for DOMRect {
-    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, rect) == 0;
-
-    fn parent(&self) -> &DOMRectReadOnly {
-        &self.rect
-    }
-}
+inherits!(DOMRect, DOMRectReadOnly, rect);
 
 impl DOMRect {
     pub(crate) fn new(x: f64, y: f64, width: f64, height: f64) -> Self {

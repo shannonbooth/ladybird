@@ -15,7 +15,7 @@ use super::dom_matrix_read_only::{
 };
 use super::matrix::ColumnMajor;
 use crate::bindings::WebIdlResult;
-use crate::bindings::interface::{Inherits, Ref, Wrappable, allocate};
+use crate::bindings::interface::{Ref, Wrappable, allocate, inherits};
 use crate::bindings::structured_data::{Serializable, SerializationReader, SerializationWriter};
 use crate::bindings::world::BrandedCallContext;
 
@@ -27,13 +27,7 @@ pub(crate) struct DOMMatrix {
 
 impl Wrappable for DOMMatrix {}
 
-impl Inherits<DOMMatrixReadOnly> for DOMMatrix {
-    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, matrix) == 0;
-
-    fn parent(&self) -> &DOMMatrixReadOnly {
-        &self.matrix
-    }
-}
+inherits!(DOMMatrix, DOMMatrixReadOnly, matrix);
 
 impl DOMMatrix {
     pub(crate) fn from_read_only(matrix: DOMMatrixReadOnly) -> Self {
