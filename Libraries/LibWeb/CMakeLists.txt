@@ -200,6 +200,7 @@ set(SOURCES
     HTML/EventLoop/TaskQueue.cpp
     HTML/EventSource.cpp
     HTML/FormAssociatedElement.cpp
+    HTML/FormAssociatedTextControlElement.cpp
     HTML/FormControlInfrastructure.cpp
     HTML/FormDataEvent.cpp
     HTML/GlobalScopeBindingsExports.cpp
