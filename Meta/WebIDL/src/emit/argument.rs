@@ -151,14 +151,7 @@ pub(super) fn conversion(
                         "buffer annotations must be on the union members of {identifier}"
                     ));
                 }
-                let members = if name == "union" {
-                    mapper.union_members(ty)
-                } else {
-                    Vec::new()
-                };
-                if members.iter().any(|member| member.is_named("double") || member.is_named("float"))
-                    && members.iter().any(|member| matches!(&member.kind, TypeKind::Named(name) if mapper.model.definitions.get(name.as_str()).is_some_and(|definition| matches!(definition.declaration.kind, DeclarationKind::Enumeration(_)))))
-                {
+                if name == "union" && mapper.classify_union(ty)?.requires_identifier() {
                     args.push(Expr::new(format!("{identifier:?}")));
                     format!("{path}::from_js_with_identifier")
                 } else if borrows_vm {

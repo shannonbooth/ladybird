@@ -10,6 +10,7 @@ mod results;
 mod storage;
 #[cfg(test)]
 mod tests;
+mod union_members;
 mod unions;
 
 use crate::names::definition_path;
@@ -18,6 +19,7 @@ use crate::syntax::{Argument, DeclarationKind, InterfaceKind, MemberKind, Type, 
 use native::plain_data;
 pub use native::{RustType, UseSite};
 use storage::{is_promise, is_script_value, stored_collection};
+pub use union_members::UnionMembers;
 use unions::Unions;
 
 pub struct TypeMapper<'m, 'a> {
