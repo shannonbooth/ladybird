@@ -22,6 +22,7 @@ pub enum RustType {
     Polymorphic(String),
     Optional(Box<Self>),
     Sequence { element: Box<Self>, rooted: bool },
+    AsyncSequence(Box<Self>),
     Pair(Box<Self>, Box<Self>),
     TypedCallback { result: Box<Self>, interface: bool },
 }
@@ -67,6 +68,9 @@ impl RustType {
                     format!("crate::bindings::callback::{name}")
                 }
                 "StoredValue" => "crate::bindings::world::StoredValue".to_owned(),
+                "WebIdlPromise" => "crate::bindings::promise::WebIdlPromise".to_owned(),
+                "Value" => "libjs_rust::api::Value".to_owned(),
+                "Gc<Object>" => "libjs_rust::api::Gc<libjs_rust::api::Object>".to_owned(),
                 "Gc<TypedArrayBase>" => "libjs_rust::api::Gc<libjs_rust::api::TypedArrayBase>".to_owned(),
                 "Gc<ArrayBuffer>" => "libjs_rust::api::Gc<libjs_rust::api::ArrayBuffer>".to_owned(),
                 _ => (*name).to_owned(),
@@ -76,6 +80,10 @@ impl RustType {
             Self::Definition { path, .. } | Self::Polymorphic(path) => path.clone(),
             Self::Exact(target) => format!("{}<{target}>", path("crate::bindings::interface", "Ref")),
             Self::Optional(inner) => format!("Option<{}>", inner.render(lifetime, qualified)),
+            Self::AsyncSequence(element) => format!(
+                "crate::bindings::async_sequence::AsyncSequence<{}>",
+                element.render(lifetime, qualified)
+            ),
             Self::Sequence { element, rooted } => {
                 let element = element.render(lifetime, qualified);
                 if *rooted {
