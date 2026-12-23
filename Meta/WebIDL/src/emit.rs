@@ -48,6 +48,7 @@ pub enum Return {
     Promise,
     CreatesPromise,
     Branded,
+    ValueOfOtherWorlds,
     Custom(Source),
     Convert,
     Value,
@@ -98,6 +99,7 @@ pub fn native_call(
     let completion = match result {
         Return::CreatesPromise => rust!("promise.to_js(cx)"),
         Return::Promise | Return::Branded => rust!("Ok(cx.return_value(result))"),
+        Return::ValueOfOtherWorlds => rust!("Ok(result.into_value_for_script())"),
         Return::Custom(conversion) => conversion,
         Return::Convert => rust!("result.to_js(cx)"),
         Return::Value => rust!("Ok(result)"),

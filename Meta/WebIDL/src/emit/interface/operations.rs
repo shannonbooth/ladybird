@@ -140,6 +140,7 @@ impl<'a> Bindings<'a> {
                         "CEReactions",
                         "NewObject",
                         "ReturnsJSValue",
+                        "ReturnsValuesOfOtherWorlds",
                         "NeedsCallerRealm",
                         "SecureContext",
                         "Experimental",
@@ -154,6 +155,7 @@ impl<'a> Bindings<'a> {
             for attribute in [
                 "LegacyUnforgeable",
                 "NeedsCallerRealm",
+                "ReturnsValuesOfOtherWorlds",
                 "Exposed",
                 "SecureContext",
                 "Experimental",
@@ -252,6 +254,7 @@ impl<'a> Bindings<'a> {
         }
         output.properties.push(Property::Operation {
             is_static,
+            returns_values_of_other_worlds: usage.extended_attributes.contains("ReturnsValuesOfOtherWorlds"),
             exposure: Exposure::new(&receiver.extended_attributes, &usage.extended_attributes)?,
             name,
             function,
@@ -288,6 +291,31 @@ mod tests {
         assert!(module.contains("web_native!(has_function), 1"));
         assert!(module.contains("Implementation::by_name(&implementation, cx, idl_name)"));
         assert!(module.contains("Implementation::by_index(&implementation, cx, idl_index, idl_strict)"));
+    }
+
+    #[test]
+    fn only_annotated_operations_can_return_values_of_other_worlds() {
+        let module = emit(
+            "",
+            "[ReturnsValuesOfOtherWorlds] any evaluateInWorld(DOMString worldName, DOMString source);
+             any evaluate(DOMString source);",
+        )
+        .unwrap();
+        assert!(module.contains("raw_native!(evaluate_in_world_function)"));
+        assert!(module.contains("web_native!(evaluate_function)"));
+        assert_eq!(module.matches("Ok(result.into_value_for_script())").count(), 1);
+        assert_eq!(module.matches("Ok(cx.return_value(result))").count(), 1);
+
+        for member in [
+            "[ReturnsValuesOfOtherWorlds] DOMString evaluate();",
+            "[ReturnsValuesOfOtherWorlds, CreatesPromise] any evaluate();",
+        ] {
+            assert!(
+                emit("", member)
+                    .unwrap_err()
+                    .contains("requires an operation returning any")
+            );
+        }
     }
 
     #[test]
@@ -438,6 +466,10 @@ mod tests {
             (
                 "[ImplementedAs=f] undefined f(long x); [ImplementedAs=g, SecureContext] undefined f(DOMString x);",
                 "different [SecureContext]",
+            ),
+            (
+                "[ImplementedAs=f, ReturnsValuesOfOtherWorlds] any f(long x); [ImplementedAs=g] any f(DOMString x);",
+                "different [ReturnsValuesOfOtherWorlds]",
             ),
             (
                 "[ImplementedAs=f] boolean f(long x); [ImplementedAs=g] Promise<any> f(DOMString x);",
