@@ -149,7 +149,7 @@ def calls(body: str) -> set[str]:
 def dispatch(name: str, functions: dict[str, str]) -> str:
     # Python moves the overload arms into separate helpers. Expand them before comparing each arity.
     body = functions[name]
-    for pattern in (r"\b(\w+_overload_resolution)\(vm\)", r"\b(\w+_steps)\(vm(?:, new_target)?\)"):
+    for pattern in (r"\b(\w+_overload_resolution)\(vm\)", r"\b(\w+_steps)\(vm(?:, new_target)?(?:, method)?\)"):
         body = re.sub(pattern, lambda m: functions.get(m[1], m[0]), body)
     targets = calls(body)
     if not targets:
