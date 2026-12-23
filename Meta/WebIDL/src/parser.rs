@@ -45,7 +45,7 @@ pub fn parse(source: &str) -> Result<Vec<Declaration>, ParseError> {
     let mut parser = Parser::new(source)?;
     let mut declarations = Vec::new();
     while parser.token.kind != Kind::End {
-        declarations.push(parser.declaration()?);
+        declarations.push(parser.definition()?);
     }
     Ok(declarations)
 }
@@ -118,77 +118,23 @@ impl<'a> Parser<'a> {
         Ok(self.advance()?.trim_start_matches('_').to_owned())
     }
 
-    fn declaration(&mut self) -> Result<Declaration, ParseError> {
+    // https://webidl.spec.whatwg.org/#prod-Definition
+    fn definition(&mut self) -> Result<Declaration, ParseError> {
         let start = self.token.start;
         let extended_attributes = self.extended_attributes()?;
         let partial = self.consume("partial")?;
         let (name, kind) = match self.token.text {
-            "dictionary" => {
-                self.advance()?;
-                let name = self.identifier()?;
-                let parent = self.parent(partial)?;
-                self.expect("{")?;
-                let mut members = Vec::new();
-                while !self.consume("}")? {
-                    members.push(self.dictionary_member()?);
-                }
-                (name, DeclarationKind::Dictionary { parent, members })
-            }
-            "interface" => {
-                self.advance()?;
-                let kind = if self.consume("mixin")? {
-                    InterfaceKind::Mixin
-                } else {
-                    InterfaceKind::Interface
-                };
-                self.interface(kind, partial)?
-            }
+            "dictionary" => self.dictionary(partial)?,
+            "interface" => self.interface_or_mixin(partial)?,
             "namespace" => {
                 self.advance()?;
                 self.interface(InterfaceKind::Namespace, partial)?
             }
             _ if partial => return Err(self.error("expected dictionary, interface or namespace after 'partial'")),
-            "callback" => {
-                self.advance()?;
-                if self.consume("interface")? {
-                    self.interface(InterfaceKind::CallbackInterface, false)?
-                } else {
-                    let name = self.identifier()?;
-                    self.expect("=")?;
-                    let return_type = self.ty()?;
-                    let arguments = self.arguments()?;
-                    (name, DeclarationKind::Callback { return_type, arguments })
-                }
-            }
-            "typedef" => {
-                self.advance()?;
-                let ty = self.type_with_extended_attributes()?;
-                (self.identifier()?, DeclarationKind::Typedef(ty))
-            }
-            "enum" => {
-                self.advance()?;
-                let name = self.identifier()?;
-                self.expect("{")?;
-                let mut values = Vec::new();
-                loop {
-                    if self.token.kind != Kind::String {
-                        return Err(self.error("expected enumeration value"));
-                    }
-                    let value = self.advance()?;
-                    values.push(value[1..value.len() - 1].to_owned());
-                    if !self.consume(",")? || self.token.text == "}" {
-                        break;
-                    }
-                }
-                self.expect("}")?;
-                (name, DeclarationKind::Enumeration(values))
-            }
-            _ => {
-                let name = self.identifier()?;
-                self.expect("includes")?;
-                let mixin = self.identifier()?;
-                (name, DeclarationKind::Includes { mixin })
-            }
+            "callback" => self.callback_rest_or_interface()?,
+            "typedef" => self.typedef()?,
+            "enum" => self.enumeration()?,
+            _ => self.includes_statement()?,
         };
         self.expect(";")?;
         Ok(Declaration {
@@ -200,17 +146,77 @@ impl<'a> Parser<'a> {
         })
     }
 
-    fn parent(&mut self, partial: bool) -> Result<Option<String>, ParseError> {
+    // https://webidl.spec.whatwg.org/#prod-Typedef
+    fn typedef(&mut self) -> Result<(String, DeclarationKind), ParseError> {
+        self.expect("typedef")?;
+        let ty = self.type_with_extended_attributes()?;
+        Ok((self.identifier()?, DeclarationKind::Typedef(ty)))
+    }
+
+    // https://webidl.spec.whatwg.org/#prod-IncludesStatement
+    fn includes_statement(&mut self) -> Result<(String, DeclarationKind), ParseError> {
+        let name = self.identifier()?;
+        self.expect("includes")?;
+        let mixin = self.identifier()?;
+        Ok((name, DeclarationKind::Includes { mixin }))
+    }
+
+    // https://webidl.spec.whatwg.org/#prod-Enum
+    fn enumeration(&mut self) -> Result<(String, DeclarationKind), ParseError> {
+        self.expect("enum")?;
+        let name = self.identifier()?;
+        self.expect("{")?;
+        let mut values = Vec::new();
+        loop {
+            if self.token.kind != Kind::String {
+                return Err(self.error("expected enumeration value"));
+            }
+            let value = self.advance()?;
+            values.push(value[1..value.len() - 1].to_owned());
+            if !self.consume(",")? || self.token.text == "}" {
+                break;
+            }
+        }
+        self.expect("}")?;
+        Ok((name, DeclarationKind::Enumeration(values)))
+    }
+
+    // https://webidl.spec.whatwg.org/#prod-CallbackRestOrInterface
+    fn callback_rest_or_interface(&mut self) -> Result<(String, DeclarationKind), ParseError> {
+        self.expect("callback")?;
+        if self.consume("interface")? {
+            return self.interface(InterfaceKind::CallbackInterface, false);
+        }
+        let name = self.identifier()?;
+        self.expect("=")?;
+        let return_type = self.ty()?;
+        let arguments = self.arguments()?;
+        Ok((name, DeclarationKind::Callback { return_type, arguments }))
+    }
+
+    // https://webidl.spec.whatwg.org/#prod-Inheritance
+    fn inheritance(&mut self, partial: bool) -> Result<Option<String>, ParseError> {
         if !partial && self.consume(":")? {
             return Ok(Some(self.identifier()?));
         }
         Ok(None)
     }
 
+    // https://webidl.spec.whatwg.org/#prod-InterfaceOrMixin
+    fn interface_or_mixin(&mut self, partial: bool) -> Result<(String, DeclarationKind), ParseError> {
+        self.expect("interface")?;
+        let kind = if self.consume("mixin")? {
+            InterfaceKind::Mixin
+        } else {
+            InterfaceKind::Interface
+        };
+        self.interface(kind, partial)
+    }
+
     fn interface(&mut self, kind: InterfaceKind, partial: bool) -> Result<(String, DeclarationKind), ParseError> {
         let name = self.identifier()?;
         let parent = if kind == InterfaceKind::Interface {
-            self.parent(partial)?
+            self.inheritance(partial)?
         } else {
             None
         };
@@ -235,6 +241,20 @@ impl<'a> Parser<'a> {
         Ok((name, DeclarationKind::Interface { kind, parent, members }))
     }
 
+    // https://webidl.spec.whatwg.org/#prod-Dictionary
+    fn dictionary(&mut self, partial: bool) -> Result<(String, DeclarationKind), ParseError> {
+        self.expect("dictionary")?;
+        let name = self.identifier()?;
+        let parent = self.inheritance(partial)?;
+        self.expect("{")?;
+        let mut members = Vec::new();
+        while !self.consume("}")? {
+            members.push(self.dictionary_member()?);
+        }
+        Ok((name, DeclarationKind::Dictionary { parent, members }))
+    }
+
+    // https://webidl.spec.whatwg.org/#prod-DictionaryMember
     fn dictionary_member(&mut self) -> Result<DictionaryMember, ParseError> {
         let start = self.token.start;
         let mut extended_attributes = self.extended_attributes()?;
