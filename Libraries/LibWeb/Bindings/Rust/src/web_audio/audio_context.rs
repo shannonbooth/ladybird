@@ -60,6 +60,7 @@ pub(crate) struct AudioTimestamp {
 
 // https://webaudio.github.io/web-audio-api/#AudioContext
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct AudioContext {
     context: BaseAudioContext,
     base_latency: f64,
@@ -73,6 +74,8 @@ pub(crate) struct AudioContext {
 }
 
 impl Inherits<BaseAudioContext> for AudioContext {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, context) == 0;
+
     fn parent(&self) -> &BaseAudioContext {
         &self.context
     }

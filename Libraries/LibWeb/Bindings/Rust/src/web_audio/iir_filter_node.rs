@@ -25,6 +25,7 @@ use crate::bindings::{Exception, WebIdlResult};
 
 // https://webaudio.github.io/web-audio-api/#IIRFilterNode
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct IIRFilterNode {
     node: AudioNode,
 
@@ -36,6 +37,8 @@ pub(crate) struct IIRFilterNode {
 }
 
 impl Inherits<AudioNode> for IIRFilterNode {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, node) == 0;
+
     fn parent(&self) -> &AudioNode {
         &self.node
     }

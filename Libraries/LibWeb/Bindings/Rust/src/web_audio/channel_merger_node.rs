@@ -23,12 +23,15 @@ use crate::bindings::{Exception, WebIdlResult};
 
 // https://webaudio.github.io/web-audio-api/#ChannelMergerNode
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct ChannelMergerNode {
     node: AudioNode,
     number_of_inputs: u32,
 }
 
 impl Inherits<AudioNode> for ChannelMergerNode {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, node) == 0;
+
     fn parent(&self) -> &AudioNode {
         &self.node
     }

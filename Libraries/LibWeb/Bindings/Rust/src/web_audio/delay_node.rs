@@ -25,6 +25,7 @@ use crate::bindings::{Exception, WebIdlResult};
 
 // https://webaudio.github.io/web-audio-api/#DelayNode
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct DelayNode {
     node: AudioNode,
 
@@ -33,6 +34,8 @@ pub(crate) struct DelayNode {
 }
 
 impl Inherits<AudioNode> for DelayNode {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, node) == 0;
+
     fn parent(&self) -> &AudioNode {
         &self.node
     }

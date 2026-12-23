@@ -51,6 +51,7 @@ use crate::html::structured_serialize::{structured_deserialize_with_transfer, st
 
 // https://webaudio.github.io/web-audio-api/#AudioWorkletNode
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct AudioWorkletNode {
     node: AudioNode,
 
@@ -68,6 +69,8 @@ pub(crate) struct AudioWorkletNode {
 }
 
 impl Inherits<AudioNode> for AudioWorkletNode {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, node) == 0;
+
     fn parent(&self) -> &AudioNode {
         &self.node
     }

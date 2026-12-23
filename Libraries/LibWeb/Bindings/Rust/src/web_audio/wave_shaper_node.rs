@@ -33,6 +33,7 @@ pub(crate) use libweb_webaudio::rendering::node_message::OverSampleType;
 
 // https://webaudio.github.io/web-audio-api/#WaveShaperNode
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct WaveShaperNode {
     node: AudioNode,
 
@@ -52,6 +53,8 @@ pub(crate) struct WaveShaperNode {
 }
 
 impl Inherits<AudioNode> for WaveShaperNode {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, node) == 0;
+
     fn parent(&self) -> &AudioNode {
         &self.node
     }

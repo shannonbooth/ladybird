@@ -23,12 +23,15 @@ use crate::bindings::{Exception, WebIdlResult};
 
 // https://webaudio.github.io/web-audio-api/#ChannelSplitterNode
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct ChannelSplitterNode {
     node: AudioNode,
     number_of_outputs: u32,
 }
 
 impl Inherits<AudioNode> for ChannelSplitterNode {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, node) == 0;
+
     fn parent(&self) -> &AudioNode {
         &self.node
     }

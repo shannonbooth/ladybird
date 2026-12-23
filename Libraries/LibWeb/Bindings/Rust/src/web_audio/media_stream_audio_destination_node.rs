@@ -29,6 +29,7 @@ use crate::media_capture::media_stream_track::{AnyMediaStreamTrack, MediaStreamT
 
 // https://webaudio.github.io/web-audio-api/#MediaStreamAudioDestinationNode
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct MediaStreamAudioDestinationNode {
     node: AudioNode,
 
@@ -40,6 +41,8 @@ pub(crate) struct MediaStreamAudioDestinationNode {
 }
 
 impl Inherits<AudioNode> for MediaStreamAudioDestinationNode {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, node) == 0;
+
     fn parent(&self) -> &AudioNode {
         &self.node
     }

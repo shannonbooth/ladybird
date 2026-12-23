@@ -24,6 +24,7 @@ use crate::bindings::world::BrandedCallContext;
 
 // https://webaudio.github.io/web-audio-api/#GainNode
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct GainNode {
     node: AudioNode,
 
@@ -32,6 +33,8 @@ pub(crate) struct GainNode {
 }
 
 impl Inherits<AudioNode> for GainNode {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, node) == 0;
+
     fn parent(&self) -> &AudioNode {
         &self.node
     }

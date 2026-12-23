@@ -33,6 +33,7 @@ pub(crate) use libweb_webaudio::rendering::node_message::OscillatorType;
 
 // https://webaudio.github.io/web-audio-api/#OscillatorNode
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct OscillatorNode {
     node: AudioScheduledSourceNode,
 
@@ -49,6 +50,8 @@ pub(crate) struct OscillatorNode {
 }
 
 impl Inherits<AudioScheduledSourceNode> for OscillatorNode {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, node) == 0;
+
     fn parent(&self) -> &AudioScheduledSourceNode {
         &self.node
     }

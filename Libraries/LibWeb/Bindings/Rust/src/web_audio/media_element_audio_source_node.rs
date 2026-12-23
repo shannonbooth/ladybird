@@ -23,12 +23,15 @@ use crate::css::css_rule::wrap_cpp_cell;
 
 // https://webaudio.github.io/web-audio-api/#MediaElementAudioSourceNode
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct MediaElementAudioSourceNode {
     node: AudioNode,
     media_element: CppCell,
 }
 
 impl Inherits<AudioNode> for MediaElementAudioSourceNode {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, node) == 0;
+
     fn parent(&self) -> &AudioNode {
         &self.node
     }

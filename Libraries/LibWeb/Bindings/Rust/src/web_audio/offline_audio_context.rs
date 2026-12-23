@@ -44,6 +44,7 @@ pub(crate) struct OfflineAudioContextOptions {
 
 // https://webaudio.github.io/web-audio-api/#OfflineAudioContext
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct OfflineAudioContext {
     context: BaseAudioContext,
     length: u32,
@@ -58,6 +59,8 @@ pub(crate) struct OfflineAudioContext {
 }
 
 impl Inherits<BaseAudioContext> for OfflineAudioContext {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, context) == 0;
+
     fn parent(&self) -> &BaseAudioContext {
         &self.context
     }

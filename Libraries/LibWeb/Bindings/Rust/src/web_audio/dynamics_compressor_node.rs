@@ -24,6 +24,7 @@ use crate::bindings::{Exception, WebIdlResult};
 
 // https://webaudio.github.io/web-audio-api/#DynamicsCompressorNode
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct DynamicsCompressorNode {
     node: AudioNode,
 
@@ -47,6 +48,8 @@ pub(crate) struct DynamicsCompressorNode {
 }
 
 impl Inherits<AudioNode> for DynamicsCompressorNode {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, node) == 0;
+
     fn parent(&self) -> &AudioNode {
         &self.node
     }

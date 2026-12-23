@@ -34,6 +34,7 @@ use crate::dom::event::{Event, EventInit};
 
 // https://webaudio.github.io/web-audio-api/#ScriptProcessorNode
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct ScriptProcessorNode {
     node: AudioNode,
     #[gc(untraced)]
@@ -44,6 +45,8 @@ pub(crate) struct ScriptProcessorNode {
 }
 
 impl Inherits<AudioNode> for ScriptProcessorNode {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, node) == 0;
+
     fn parent(&self) -> &AudioNode {
         &self.node
     }

@@ -29,6 +29,7 @@ pub(crate) use libweb_webaudio::rendering::node_message::{DistanceModelType, Pan
 
 // https://webaudio.github.io/web-audio-api/#PannerNode
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct PannerNode {
     node: AudioNode,
 
@@ -78,6 +79,8 @@ pub(crate) struct PannerNode {
 }
 
 impl Inherits<AudioNode> for PannerNode {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, node) == 0;
+
     fn parent(&self) -> &AudioNode {
         &self.node
     }

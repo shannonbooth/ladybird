@@ -31,6 +31,7 @@ use crate::bindings::{Exception, WebIdlResult};
 
 // https://webaudio.github.io/web-audio-api/#ConvolverNode
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct ConvolverNode {
     node: AudioNode,
 
@@ -42,6 +43,8 @@ pub(crate) struct ConvolverNode {
 }
 
 impl Inherits<AudioNode> for ConvolverNode {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, node) == 0;
+
     fn parent(&self) -> &AudioNode {
         &self.node
     }

@@ -23,6 +23,7 @@ use crate::bindings::world::BrandedCallContext;
 
 // https://webaudio.github.io/web-audio-api/#ConstantSourceNode
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct ConstantSourceNode {
     node: AudioScheduledSourceNode,
 
@@ -31,6 +32,8 @@ pub(crate) struct ConstantSourceNode {
 }
 
 impl Inherits<AudioScheduledSourceNode> for ConstantSourceNode {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, node) == 0;
+
     fn parent(&self) -> &AudioScheduledSourceNode {
         &self.node
     }

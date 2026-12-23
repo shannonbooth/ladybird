@@ -34,6 +34,7 @@ pub(crate) use libweb_webaudio::rendering::biquad_coefficients::BiquadFilterType
 
 // https://webaudio.github.io/web-audio-api/#BiquadFilterNode
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct BiquadFilterNode {
     node: AudioNode,
     #[gc(untraced)]
@@ -53,6 +54,8 @@ pub(crate) struct BiquadFilterNode {
 }
 
 impl Inherits<AudioNode> for BiquadFilterNode {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, node) == 0;
+
     fn parent(&self) -> &AudioNode {
         &self.node
     }

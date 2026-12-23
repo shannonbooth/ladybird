@@ -31,6 +31,7 @@ use crate::bindings::{Exception, WebIdlResult};
 
 // https://webaudio.github.io/web-audio-api/#AudioBufferSourceNode
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct AudioBufferSourceNode {
     node: AudioScheduledSourceNode,
     buffer: Cell<Option<Ref<AudioBuffer>>>,
@@ -45,6 +46,8 @@ pub(crate) struct AudioBufferSourceNode {
 }
 
 impl Inherits<AudioScheduledSourceNode> for AudioBufferSourceNode {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, node) == 0;
+
     fn parent(&self) -> &AudioScheduledSourceNode {
         &self.node
     }
