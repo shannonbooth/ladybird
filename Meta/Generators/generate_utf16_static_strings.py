@@ -14,7 +14,7 @@ the lists that a manifest names, lays out the table, and writes:
 - the offset of every string that a C++ list has, for C++ to find at compile time (--entries)
 - the table and a constant for every string, for the ak crate (--rust)
 
-Besides the lists, the manifest can name Libraries/LibWeb/idl_files.cmake, for the names of the property keys that the
+Besides the lists, the manifest can name Libraries/LibWeb/idl_files.cmake, for enum values and the property keys that the
 Rust bindings of the IDL files it lists make (see Meta/Generators/libweb_bindings/property_keys.py).
 
 The strings of the C++ lists come first in the table, then those of the Rust lists, then the names from the IDL files,
@@ -84,8 +84,7 @@ def read_list(path: Path) -> list[str]:
 
 
 def read_property_key_names(idl_files_list: Path) -> tuple[list[str], list[Path]]:
-    """Returns the names of the property keys that the Rust bindings of the IDL files that a list names make, and the
-    paths of the IDL files."""
+    """Returns the property names and enum values used by the Rust bindings and the paths of the IDL files."""
     sys.path.append(str(Path(__file__).resolve().parent.parent))
     from Generators.libweb_bindings.context import GenerationContext
     from Generators.libweb_bindings.property_keys import property_key_names
@@ -94,7 +93,11 @@ def read_property_key_names(idl_files_list: Path) -> tuple[list[str], list[Path]
     modules = read_idl_files(idl_files_list)
     if not modules:
         sys.exit(f"{idl_files_list}: found no IDL files")
-    return sorted(property_key_names(GenerationContext(modules))), [module.path for module in modules]
+    context = GenerationContext(modules)
+    names = property_key_names(context)
+    for enumeration in context.enumerations.values():
+        names.update(enumeration.values)
+    return sorted(names), [module.path for module in modules]
 
 
 def read_manifest(manifest: Path, source_root: Path) -> list[Path]:
