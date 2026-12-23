@@ -1276,7 +1276,11 @@ pub(crate) fn nullable_from_js<T>(
     value: Value,
     convert: impl FnOnce() -> ThrowCompletionOr<T>,
 ) -> ThrowCompletionOr<Option<T>> {
-    // NB: Legacy event handler attributes and unions including undefined do not use this conversion.
+    // 1. If V is not an Object, and the conversion to an IDL value is being performed due to V being assigned to an
+    //    attribute whose type is a nullable callback function that is annotated with [LegacyTreatNonObjectAsNull],
+    //    then return the IDL nullable type T? value null.
+    // NB: Event handler setters handle this case before ordinary nullable conversion.
+    // FIXME: 2. Otherwise, if V is undefined, and T includes undefined, return the unique undefined value.
     // 3. Otherwise, if V is null or undefined, then return the IDL nullable type T? value null.
     if value.is_nullish() {
         return Ok(None);

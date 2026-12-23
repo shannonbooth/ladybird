@@ -101,7 +101,7 @@ class AuditTests(unittest.TestCase):
             ["1. Let steps be:", "    1. Try.", "And then, if an exception E was thrown:", "    1. Throw."],
         )
 
-    def test_template_header_and_inlined_algorithm(self) -> None:
+    def test_template_header_does_not_hide_unrelated_steps(self) -> None:
         host = SOURCE.replace(
             "pub fn operation() {",
             """pub fn operation() {
@@ -122,13 +122,8 @@ class AuditTests(unittest.TestCase):
             path.write_text(
                 SOURCE + SOURCE.replace("// 3. Return x.", "// 1. Convert.\n    // 3. Return x."), encoding="utf-8"
             )
-            self.assertTrue(
-                audit_steps.check_comments([implementation, path], "operation", steps, True, {"1. Convert."})
-            )
             with redirect_stderr(io.StringIO()):
-                self.assertFalse(
-                    audit_steps.check_comments([implementation, path], "operation", steps, True, {"1. Convert!"})
-                )
+                self.assertFalse(audit_steps.check_comments([implementation, path], "operation", steps, True))
 
     def test_complete_specialization_cannot_hide_a_missing_host_step(self) -> None:
         steps = audit_steps.extract_steps(HTML, "operation")
