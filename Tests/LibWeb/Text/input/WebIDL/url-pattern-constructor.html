@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script>
+    test(() => {
+        println(new URLPattern().pathname);
+        println(new URLPattern(undefined, { ignoreCase: true }).pathname);
+
+        const baseURL = "https://example.com/";
+        println(new URLPattern("images/:id", baseURL).pathname);
+        try {
+            new URLPattern(undefined, baseURL);
+            println("Unexpectedly accepted a dictionary with a base URL");
+        } catch (error) {
+            println(error.name);
+        }
+
+        const input = {
+            get pathname() {
+                println("read input");
+                return "/TEST";
+            },
+        };
+        const options = {
+            get ignoreCase() {
+                println("read options");
+                return true;
+            },
+        };
+        println(new URLPattern(input, options).test("https://example.com/test"));
+    });
+</script>
