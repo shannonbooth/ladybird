@@ -73,3 +73,27 @@ fn invalid_selection_cannot_publish_a_partial_set() {
         assert!(!directory.exists());
     }
 }
+
+#[test]
+fn enumeration_setters_keep_the_existing_exception_boundary() {
+    use webidl::bindings::Bindings;
+    use webidl::emit::interface::interface;
+    use webidl::input::SourceFile;
+    use webidl::resolve::{Model, Module};
+
+    let modules = [Module::parse(SourceFile {
+        path: "Example/Control.idl".to_owned(),
+        text: r#"enum Mode { "idle", "active" };
+            [ImplementedIn=Rust] interface Control { attribute Mode mode; };"#
+            .to_owned(),
+    })
+    .unwrap()];
+    let model = Model::resolve(&modules).unwrap();
+    let plan = Bindings::new(&model).interface("Control").unwrap();
+    let module = interface(&plan).into_string();
+    let setter = module.split_once("fn mode_setter(").unwrap().1;
+    let conversion = setter.find("let Ok(idl_value)").unwrap();
+    let ignored = setter.find("return Ok(Value::UNDEFINED);").unwrap();
+    let call = setter.find("Implementation::set_mode").unwrap();
+    assert!(conversion < ignored && ignored < call);
+}
