@@ -1,154 +1,135 @@
 # Rust Web IDL generator
 
-This host tool generates Rust binding modules for LibWeb. The normal build still
-uses Python for every interface. Run these commands from the Ladybird root.
+The generator emits Rust bindings for LibWeb. The normal build still uses
+Python for every interface. Run these commands from the Ladybird root.
 
-## Generate and check everything
-
-```sh
-cargo build --locked -p webidl
-target/debug/webidl generate --format --output-dir Build/webidl-review --all
-python3 -B Meta/WebIDL/check_bindings.py --full Build/webidl-review --check-native-types
-python3 -B Meta/WebIDL/compare_properties.py Build/webidl-review
-```
-
-At Ladybird `193400a067a`, the generator reads 785 IDL inputs and emits all
-512 Rust interfaces and both Rust namespaces. The [output writer](src/output.rs)
-creates three groups in one run.
-
-| Directory | Contents |
-| --- | --- |
-| `modules/` | One file per Rust interface or namespace, plus a manifest of source locations and globally assigned IDs |
-| `shared/` | Conversions, external IDs, wrapper bridges, reflection, event handlers, serialization dispatch, interface objects and wrapper classes |
-| `native/` | Declaration previews grouped by the Rust module that owns the corresponding handwritten types |
-
-The top-level manifest records inputs, module order, shared sections and paths
-for 714 native types. `--format` runs rustfmt with the repository settings in a
-temporary directory before publishing. Omit it for direct template output.
-
-`--full` checks the selection against the Python inventory, requires all nine
-shared sections and builds the `libweb_bindings_rust` static library and rlib.
-Omit the directory to generate fresh files in a temporary directory.
-The checker sets `LIBWEB_RUST_BINDINGS` only for this Cargo process and keeps
-its target directory under `Build/webidl-check`. Python assembles the crate
-and supplies C++ interface contributions to the mixed tables. The Rust host
-tool computes the shared conversion directions independently.
-
-`--check-native-types` compiles the declarations used by the Rust bindings
-alongside the handwritten types. At this revision that checks 326 dictionaries,
-157 enums, 98 unions, 27 polymorphic families and 46 callback aliases. The
-checks compare fields, variant payloads and conversion signatures. They use
-the public conversions of the opaque `AnyEvent` handle. Production storage,
-custom tracing, event classes and API implementations remain handwritten.
-
-## Inspect a binding
+## Inspect one interface
 
 ```sh
 cargo build --locked -p webidl
+target/debug/webidl --help
 target/debug/webidl check
 target/debug/webidl generate --output-dir Build/webidl-modules TextEncoder TextDecoder
 python3 -B Meta/WebIDL/check_bindings.py Build/webidl-modules
 ```
 
-Read `Build/webidl-modules/TextEncoder.rs` alongside
+Compare `Build/webidl-modules/TextEncoder.rs` with
 [TextEncoder.idl](../../Libraries/LibWeb/Encoding/TextEncoder.idl). The module
-includes the getter from `TextEncoderCommon`. Selecting it leaves
-`TextEncoderStream` with Python. Each entry in `manifest.json` records the
-IDL source, generated file and interface ID from the full graph.
+includes the getter from `TextEncoderCommon`. The checker substitutes just
+the requested modules in an isolated Cargo build. Python still supplies
+`TextEncoderStream` and the shared definitions.
 
 Use a separate output directory for each selection. The generator plans the
 whole request before writing, rejects unexpected files and leaves unchanged
-files alone. Unsupported modules fail with a diagnostic. Generated code is
-for review and isolated builds only.
+files alone. Naming an ineligible interface fails the request with an IDL
+location and a reason.
 
-### Isolate a failure
+## Which modules qualify?
 
-The following options use `cargo check` for smaller comparisons.
-
-* Supply a module directory to replace just those modules in both Python
-  validation and emission. Add `--shared` to replace the shared sections too.
-* Use `--conversions` to isolate dictionary and enum conversions using Python's
-  requested directions. This is separate from the complete `--shared` check.
-* Use `--available` to check the subset accepted by `webidl coverage` if a new
-  IDL feature blocks a full build. The coverage report lists the first
-  planning error at its IDL location. Use `--full` to require every module.
-
-### Compare with Python
+The [resolver](src/resolve.rs) reads the entire IDL graph to preserve source
+order, mixins, inheritance, exposure and interface IDs. The
+[selection check](src/resolve/rust.rs) requires the receiver, its ancestors
+and descendants, and interface types used by the API to have Rust
+implementations. It follows typedefs, dictionary inheritance, callbacks,
+unions and generic arguments. A placeholder member or inconsistent overload
+group also defers the module.
 
 ```sh
 target/debug/webidl coverage > Build/webidl-coverage.json
-target/debug/webidl usage > Build/webidl-usage.json
 target/debug/webidl types > Build/webidl-types.json
+target/debug/webidl usage > Build/webidl-usage.json
+```
+
+At the current checkout, 309 of 514 Rust-marked modules qualify. For example,
+`AbortSignal` needs `EventTarget`, and `IntersectionObserver` needs `Element`
+through `IntersectionObserverInit.root`. The two
+[URLPattern constructors](https://urlpattern.spec.whatwg.org/#urlpattern)
+disagree on the optionality of the first argument before the
+[distinguishing argument](https://webidl.spec.whatwg.org/#dfn-distinguishing-argument-index).
+The generator leaves that interface on Python too.
+
+## Generate and check the full selection
+
+```sh
+target/debug/webidl generate --format --output-dir Build/webidl-review --all
+python3 -B Meta/WebIDL/check_bindings.py --full Build/webidl-review --check-native-types
+python3 -B Meta/WebIDL/compare_properties.py Build/webidl-review
+```
+
+The [output writer](src/output.rs) records the inputs, selected modules,
+deferral reasons, conversion directions and generated paths in
+`manifest.json`. Omit `--format` to inspect the raw template output.
+
+| Directory | Contents |
+| --- | --- |
+| `modules/` | One file per selected interface or namespace and an index of sources and IDs |
+| `shared/` | Conversions, interface objects, serialization dispatch and Rust wrapper classes |
+| `native/` | Declaration previews grouped by the Rust module that owns the handwritten types |
+
+`--full` checks that the selection and deferrals account for the Python
+inventory. It builds `libweb_bindings_rust` under `Build/webidl-check`.
+Python supplies the deferred modules, the conversion directions they still
+need, the mixed-language bridges and the reflection and event-handler tables.
+Omit the directory to generate fresh files for this check.
+
+The [type mapper](src/types.rs) derives the native call from resolved IDL,
+extended attributes and the use of each type. It does not parse handwritten
+Rust. Compiling the generated module against LibWeb tests the actual call.
+Use `target/debug/webidl declaration TextEncoderEncodeIntoResult` to inspect
+a native declaration and `target/debug/webidl assert-native-types` to inspect
+the compile-time checks. `--check-native-types` verifies the generated files,
+compiles the previews and checks the fields, variant payloads and conversion
+signatures used by the selected bindings. Storage, tracing and API
+implementations remain handwritten.
+
+The [property comparison](compare_properties.py) checks installation order,
+names, lengths, exposure guards, receivers, direct getter layouts and native
+dispatch targets. To compare the ordered inputs, resolved declarations and
+interface numbering separately, run the inventory check.
+
+```sh
 python3 -B Meta/WebIDL/baseline.py --inventory-only > Build/python-inventory.json
 target/debug/webidl inventory > Build/rust-inventory.json
 cmp Build/python-inventory.json Build/rust-inventory.json
-python3 -B Meta/WebIDL/baseline.py > Build/python-bindings.json
 ```
 
-The inventory comparison checks input order, resolved declarations, provenance
-and interface numbering. The full baseline adds Python binding decisions for
-review. The [property comparison](compare_properties.py) checks installation
-order, names, lengths, exposure guards, receivers, direct getter layouts and
-native dispatch targets. It cannot establish runtime behavior or equivalence
-of every branch predicate.
+## Compare linked browser behavior
 
-## How a native call is chosen
+Use a dedicated CMake build directory configured for tests. This command
+builds and runs `test-web` on `Text/input/WebIDL/*` with both assemblies,
+then restores the Python build. It saves results under the build directory.
 
-1. [Read the ordered inputs](src/input.rs), including generated CSS factories.
-   [Resolve](src/resolve.rs) aliases, inheritance, partials and mixins across the
-   full graph. C++ declarations participate in type lookup and numbering.
-   Only Rust implementations are eligible for module generation.
-2. [Map IDL types](src/types.rs) by use site. A dictionary field can need
-   different storage from a parameter or a return value. The mapper uses
-   resolved IDL and explicit policies. It never parses the handwritten Rust
-   implementation to guess the contract. Compiling against LibWeb tests it.
-3. [Plan the module](src/bindings.rs), including receiver, realm, exposed
-   properties, argument conversions and overload dispatch. [Emit](src/emit.rs)
-   Rust using the [template macro](Template/src/lib.rs). Keep control flow in
-   Rust and use typed fragments for names, paths, expressions and blocks.
-   The printer handles indentation and argument wrapping.
-4. Use `target/debug/webidl declaration TextEncoderEncodeIntoResult` to preview
-   a native declaration. Inspect the compile-only checks with
-   `target/debug/webidl assert-native-types`. The output is derived from IDL,
-   including the special storage for output-only rooted collections.
+```sh
+python3 -B Meta/WebIDL/compare_behavior.py --build-dir Build/release --full Build/webidl-review
+```
 
-### Return representations
-
-The initial audit identified 45 results. The 33 base-interface results need
-polymorphic Rust types derived from inheritance. The remaining 12 getters
-have [checked policies](src/types/results.rs) for existing native signatures.
-For each policy, test the producer, change the implementation separately, then
-remove the entry when the ordinary mapping compiles and preserves JS behavior.
-
-* For the seven USVString results, test lone surrogates at every input path
-  before changing stored UTF-16 values.
-* For the two animation results, establish the concrete animation type at
-  construction and preserve object identity.
-* For the three node results, keep the traced handle and verify its class
-  and nullability before narrowing the return type.
+Both runs use Python for deferred modules. Before switching an interface,
+exercise its own Web Platform Tests, incremental rebuilds, rollback and
+performance. Shared definitions can be transferred separately.
 
 ## Check the specification comments
 
 Use a local copy of the **rendered** [Web IDL specification](https://webidl.spec.whatwg.org/).
 Match the HTML revision to the checkout of `webidl` used for review. The
 initial audit used [fac975b](https://github.com/whatwg/webidl/commit/fac975b6f6c86c94723696d68ab12e367d42091b).
-The commands below work offline once the HTML and Cargo dependencies are present.
 
 ```sh
 python3 -B Meta/WebIDL/audit_steps.py Build/webidl/index.html dfn-create-operation-function
-python3 -B Meta/WebIDL/check_bindings.py --full --check-native-types --spec Build/webidl/index.html
+python3 -B Meta/WebIDL/check_bindings.py --full Build/webidl-review --spec Build/webidl/index.html
 ```
 
 Use a bare spec link on the implementing function. Copy the numbered steps
 verbatim in order, preserving punctuation, nested numbering and notes.
-Mark unimplemented steps with `// FIXME: N. …`. Keep the complete algorithm
-in the deciding function and retain the original numbers in specialized
-output. Review the rendered code alongside the spec.
+Mark unimplemented steps with `// FIXME: N. …`. Keep each algorithm in one
+function and retain the original numbers in specialized output. The
+[template macro](Template/src/lib.rs) handles typed fragments and indentation.
 
-`--spec` checks the [listed algorithms](audit_steps.py) and linked module
-specializations, including repeated calls in overload arms. It normalizes
-whitespace. Review unnumbered prose, tables, which branches were emitted and
-the actual behavior separately. Add new algorithms to the audit as they land.
+`--spec` checks the [listed algorithms](audit_steps.py) and the steps emitted
+for each linked specialization, including repeated calls in overload arms.
+It normalizes whitespace. Check unnumbered prose, tables and runtime behavior
+separately. Remaining gaps include observable-array accessors, async sequence
+overloads, named properties on globals and some union conversions, including
+nullable members, callback interfaces, frozen arrays and bigint.
 
 ## Tests
 
@@ -159,32 +140,3 @@ cargo fmt --check -p webidl -p webidl_template
 python3 -B -m unittest discover -s Meta/WebIDL/tests -p 'test_*.py'
 find Build/webidl-review -name '*.rs' -print0 | xargs -0 rustfmt --edition 2024 --check
 ```
-
-## Behavior to verify before a production switch
-
-All modules in the current corpus generate successfully. Existing `[FIXME]`
-members still install their placeholder properties. The compiler rejects
-unsupported future forms. Unused spec branches in the templates retain
-numbered FIXME comments.
-
-Keep observable changes separate from the port. The comparison build
-preserves the following legacy behavior.
-
-* Constructors read `newTarget.prototype` before argument conversion. Enum
-  setters also ignore exceptions thrown by the string conversion.
-* Overload selection has special cases for dictionary unions and callable
-  objects. An enum in a numeric union is tested against exact string keywords
-  before numeric fallback.
-* The async iterator security check uses the identifier `entries`.
-  Exposure to `Worker` includes audio worklets.
-
-The isolated generator already propagates a throwing iterator lookup and
-reuses the iterator method. The [iterator fixture](tests/fixtures/overload_iterator.rs.in)
-covers that change. The two [URLPattern constructor overloads](https://urlpattern.spec.whatwg.org/#urlpattern)
-disagree on optionality before their distinguishing argument. The validator
-reports that independently of dispatch compatibility.
-
-Before switching an interface, exercise the CMake dependencies, a linked
-browser, Web Platform Tests, incremental rebuilds, rollback and performance.
-Transfer ownership of shared definitions separately. Keep the production
-selection empty during these checks.
