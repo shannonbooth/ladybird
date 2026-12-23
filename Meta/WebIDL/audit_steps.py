@@ -219,34 +219,30 @@ def check_comments(
     inlined: Optional[set[str]] = None,
 ) -> bool:
     expected = [normalize(step) for step in steps]
-    complete = False
     valid = True
-    for path in paths:
+    for index, path in enumerate(paths):
         blocks = list(comment_blocks(path.read_text(encoding="utf-8"), anchor))
         if not blocks:
             print(f"{path}: missing spec link for #{anchor}", file=sys.stderr)
             valid = False
         for line, comments in blocks:
             if comments == expected:
-                complete = True
                 continue
-            if specialized and inlined:
+            generated = specialized and index != 0
+            if generated and inlined:
                 comments = [step for step in comments if step in expected or step not in inlined]
-            if specialized and anchor == "dfn-create-operation-function":
+            if generated and anchor == "dfn-create-operation-function":
                 comments = collapse_overload_calls(expected, comments)
-            if specialized and anchor == "default-tojson-steps":
+            if generated and anchor == "default-tojson-steps":
                 # The nested steps of step 5 occur once per exposed JSON attribute.
                 body = [normalize(step) for step in steps if step.startswith("    ")]
                 comments = collapse_repetitions(body, comments)
             remaining = iter(expected)
-            if specialized and comments and all(comment in remaining for comment in comments):
+            if generated and comments and all(comment in remaining for comment in comments):
                 continue
             diff = difflib.unified_diff(expected, comments, f"#{anchor}", f"{path}:{line}", lineterm="")
             print(*diff, sep="\n", file=sys.stderr)
             valid = False
-    if specialized and not complete:
-        print(f"No complete implementation of #{anchor} found", file=sys.stderr)
-        return False
     return valid
 
 
@@ -316,7 +312,9 @@ def main() -> int:
     parser.add_argument("anchor", help="Algorithm anchor, e.g. compute-the-effective-overload-set")
     parser.add_argument("--check", type=Path, nargs="+", help="Rust source files or generated fixtures")
     parser.add_argument(
-        "--specialized", action="store_true", help="Allow ordered subsets alongside a complete implementation"
+        "--specialized",
+        action="store_true",
+        help="Check the first file as a complete implementation and the rest as generated specializations",
     )
     parser.add_argument(
         "--inlined",
