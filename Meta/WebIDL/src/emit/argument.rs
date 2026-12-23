@@ -46,11 +46,12 @@ pub(super) fn conversion(
 
     let mut args = vec![Expr::new("vm"), Expr::new(value.as_str())];
     let method = match name {
-        "octet" | "short" | "unsigned short" | "long" | "unsigned long" | "long long" | "unsigned long long" => {
+        "byte" | "octet" | "short" | "unsigned short" | "long" | "unsigned long" | "long long"
+        | "unsigned long long" => {
             let suffix = match (has("Clamp"), has("EnforceRange")) {
                 (false, false) => "",
-                (true, false) if matches!(name, "long long" | "unsigned short" | "unsigned long") => "_clamping",
-                (false, true) if name != "short" => "_enforcing_range",
+                (true, false) => "_clamping",
+                (false, true) => "_enforcing_range",
                 _ => {
                     return Err(format!(
                         "unsupported integer conversion for {identifier} of type {name}"

@@ -308,6 +308,15 @@ pub(crate) fn to_long(vm: &Vm, value: Value) -> ThrowCompletionOr<i32> {
     value.to_i32(vm)
 }
 
+// https://webidl.spec.whatwg.org/#js-to-byte
+pub(crate) fn to_byte(vm: &Vm, value: Value) -> ThrowCompletionOr<i8> {
+    // 1. Let x be ? ConvertToInt(V, 8, "signed").
+    let x = value.to_i8(vm)?;
+
+    // 2. Return the IDL byte value that represents the same numeric value as x.
+    Ok(x)
+}
+
 /// A JS value converted to an octet, https://webidl.spec.whatwg.org/#js-octet
 pub(crate) fn to_octet(vm: &Vm, value: Value) -> ThrowCompletionOr<u8> {
     // 1. Let x be ? ConvertToInt(V, 8, "unsigned").
@@ -371,65 +380,6 @@ fn to_integer_enforcing_range(vm: &Vm, value: Value, lower_bound: f64, upper_bou
 /// [EnforceRange] or [Clamp].
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 
-/// A JS value converted to an octet with [EnforceRange], https://webidl.spec.whatwg.org/#js-octet
-#[allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "the value is an integer within the bounds of the type"
-)]
-pub(crate) fn to_octet_enforcing_range(vm: &Vm, value: Value) -> ThrowCompletionOr<u8> {
-    Ok(to_integer_enforcing_range(vm, value, 0.0, f64::from(u8::MAX))? as u8)
-}
-
-/// A JS value converted to an unsigned short with [EnforceRange], https://webidl.spec.whatwg.org/#js-unsigned-short
-#[allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "the value is an integer within the bounds of the type"
-)]
-pub(crate) fn to_unsigned_short_enforcing_range(vm: &Vm, value: Value) -> ThrowCompletionOr<u16> {
-    Ok(to_integer_enforcing_range(vm, value, 0.0, f64::from(u16::MAX))? as u16)
-}
-
-/// A JS value converted to a long with [EnforceRange], https://webidl.spec.whatwg.org/#js-long
-#[allow(
-    clippy::cast_possible_truncation,
-    reason = "the value is an integer within the bounds of the type"
-)]
-pub(crate) fn to_long_enforcing_range(vm: &Vm, value: Value) -> ThrowCompletionOr<i32> {
-    Ok(to_integer_enforcing_range(vm, value, f64::from(i32::MIN), f64::from(i32::MAX))? as i32)
-}
-
-/// A JS value converted to an unsigned long with [EnforceRange], https://webidl.spec.whatwg.org/#js-unsigned-long
-#[allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "the value is an integer within the bounds of the type"
-)]
-pub(crate) fn to_unsigned_long_enforcing_range(vm: &Vm, value: Value) -> ThrowCompletionOr<u32> {
-    Ok(to_integer_enforcing_range(vm, value, 0.0, f64::from(u32::MAX))? as u32)
-}
-
-/// A JS value converted to a long long with [EnforceRange], https://webidl.spec.whatwg.org/#js-long-long
-#[allow(
-    clippy::cast_possible_truncation,
-    reason = "the value is an integer within the bounds of the type"
-)]
-pub(crate) fn to_long_long_enforcing_range(vm: &Vm, value: Value) -> ThrowCompletionOr<i64> {
-    Ok(to_integer_enforcing_range(vm, value, -MAX_SAFE_INTEGER, MAX_SAFE_INTEGER)? as i64)
-}
-
-/// A JS value converted to an unsigned long long with [EnforceRange],
-/// https://webidl.spec.whatwg.org/#js-unsigned-long-long
-#[allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "the value is an integer within the bounds of the type"
-)]
-pub(crate) fn to_unsigned_long_long_enforcing_range(vm: &Vm, value: Value) -> ThrowCompletionOr<u64> {
-    Ok(to_integer_enforcing_range(vm, value, 0.0, MAX_SAFE_INTEGER)? as u64)
-}
-
 /// A JS value converted to an integer of the IDL type with [Clamp], whose bounds those are: steps 4, 5, 7 and 8 of
 /// https://webidl.spec.whatwg.org/#abstract-opdef-converttoint
 fn to_integer_clamping(vm: &Vm, value: Value, lower_bound: f64, upper_bound: f64) -> ThrowCompletionOr<f64> {
@@ -450,34 +400,57 @@ fn to_integer_clamping(vm: &Vm, value: Value, lower_bound: f64, upper_bound: f64
     Ok(0.0)
 }
 
-/// A JS value converted to a long long with [Clamp], https://webidl.spec.whatwg.org/#js-long-long
-#[allow(
-    clippy::cast_possible_truncation,
-    reason = "the value is an integer within the bounds of the type"
-)]
-pub(crate) fn to_long_long_clamping(vm: &Vm, value: Value) -> ThrowCompletionOr<i64> {
-    Ok(to_integer_clamping(vm, value, -MAX_SAFE_INTEGER, MAX_SAFE_INTEGER)? as i64)
+macro_rules! integer_conversions {
+    ($ty:ty, $enforce_range:ident, $clamp:ident) => {
+        integer_conversions!(
+            $ty,
+            f64::from(<$ty>::MIN),
+            f64::from(<$ty>::MAX),
+            $enforce_range,
+            $clamp
+        );
+    };
+    ($ty:ty, $min:expr, $max:expr, $enforce_range:ident, $clamp:ident) => {
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "the result is within the IDL type's bounds"
+        )]
+        pub(crate) fn $enforce_range(vm: &Vm, value: Value) -> ThrowCompletionOr<$ty> {
+            Ok(to_integer_enforcing_range(vm, value, $min, $max)? as $ty)
+        }
+
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "the result is within the IDL type's bounds"
+        )]
+        pub(crate) fn $clamp(vm: &Vm, value: Value) -> ThrowCompletionOr<$ty> {
+            Ok(to_integer_clamping(vm, value, $min, $max)? as $ty)
+        }
+    };
 }
 
-/// A JS value converted to an unsigned short with [Clamp], https://webidl.spec.whatwg.org/#js-unsigned-short
-#[allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "the value is an integer within the bounds of the type"
-)]
-pub(crate) fn to_unsigned_short_clamping(vm: &Vm, value: Value) -> ThrowCompletionOr<u16> {
-    Ok(to_integer_clamping(vm, value, 0.0, f64::from(u16::MAX))? as u16)
-}
-
-/// A JS value converted to an unsigned long with [Clamp], https://webidl.spec.whatwg.org/#js-unsigned-long
-#[allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "the value is an integer within the bounds of the type"
-)]
-pub(crate) fn to_unsigned_long_clamping(vm: &Vm, value: Value) -> ThrowCompletionOr<u32> {
-    Ok(to_integer_clamping(vm, value, 0.0, f64::from(u32::MAX))? as u32)
-}
+integer_conversions!(i8, to_byte_enforcing_range, to_byte_clamping);
+integer_conversions!(u8, to_octet_enforcing_range, to_octet_clamping);
+integer_conversions!(i16, to_short_enforcing_range, to_short_clamping);
+integer_conversions!(u16, to_unsigned_short_enforcing_range, to_unsigned_short_clamping);
+integer_conversions!(i32, to_long_enforcing_range, to_long_clamping);
+integer_conversions!(u32, to_unsigned_long_enforcing_range, to_unsigned_long_clamping);
+integer_conversions!(
+    i64,
+    -MAX_SAFE_INTEGER,
+    MAX_SAFE_INTEGER,
+    to_long_long_enforcing_range,
+    to_long_long_clamping
+);
+integer_conversions!(
+    u64,
+    0.0,
+    MAX_SAFE_INTEGER,
+    to_unsigned_long_long_enforcing_range,
+    to_unsigned_long_long_clamping
+);
 
 /// The integer that https://webidl.spec.whatwg.org/#abstract-opdef-converttoint has after step 10 for a bit length of
 /// 64.
@@ -1499,6 +1472,13 @@ impl ToJs for WebIdlPromise {
 #[inline(never)]
 fn promise_of_another_realm_to_js(cx: &CallContext, promise: WebIdlPromise) -> Value {
     Value::from_object(cx.with_brand(|cx| StoredPromise::from(promise).load(cx).raw()))
+}
+
+impl ToJs for i8 {
+    // https://webidl.spec.whatwg.org/#byte-to-js
+    fn to_js(self, _: &BrandedCallContext<'_>) -> ThrowCompletionOr<Value> {
+        Ok(Value::from_i32(i32::from(self)))
+    }
 }
 
 /// https://webidl.spec.whatwg.org/#js-octet
