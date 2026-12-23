@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script>
+    test(() => {
+        const type = Object.getOwnPropertyDescriptor(Event.prototype, "type").get;
+        const clientX = Object.getOwnPropertyDescriptor(MouseEvent.prototype, "clientX").get;
+        const pointer = new PointerEvent("pointermove", { clientX: 9 });
+        println(type.call(pointer));
+        println(clientX.call(pointer));
+
+        for (const invalid of [new UIEvent("x"), new KeyboardEvent("x"), Object.create(MouseEvent.prototype)]) {
+            try {
+                println(clientX.call(invalid));
+            } catch (error) {
+                println(error.name);
+            }
+        }
+
+        const file = new File(["text"], "test.txt");
+        const copy = structuredClone(file);
+        println(copy instanceof File);
+        println(copy.name);
+        println(new Blob([copy]).size);
+
+        const units = CSS.px(3);
+        const sum = new CSSMathSum(units, CSS.px(5));
+        println(sum.values[0] === units);
+        println(units.add(sum).to("px").value);
+    });
+</script>

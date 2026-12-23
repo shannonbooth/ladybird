@@ -1,0 +1,10 @@
+pointermove
+9
+TypeError
+TypeError
+TypeError
+true
+test.txt
+4
+true
+11
