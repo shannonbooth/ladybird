@@ -22,6 +22,7 @@ use crate::geometry::dom_matrix::DOMMatrix;
 use crate::geometry::matrix::Matrix4;
 
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct CSSScale {
     transform_component: CSSTransformComponent,
     x: GcRefCell<AnyCSSNumericValue>,
@@ -32,6 +33,8 @@ pub(crate) struct CSSScale {
 impl Wrappable for CSSScale {}
 
 impl Inherits<CSSTransformComponent> for CSSScale {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, transform_component) == 0;
+
     fn parent(&self) -> &CSSTransformComponent {
         &self.transform_component
     }

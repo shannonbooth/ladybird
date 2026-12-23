@@ -72,6 +72,7 @@ fn to_internal(vm: &Vm, value: CSSPerspectiveValue) -> WebIdlResult<CSSPerspecti
 }
 
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct CSSPerspective {
     transform_component: CSSTransformComponent,
     length: GcRefCell<CSSPerspectiveValueInternal>,
@@ -80,6 +81,8 @@ pub(crate) struct CSSPerspective {
 impl Wrappable for CSSPerspective {}
 
 impl Inherits<CSSTransformComponent> for CSSPerspective {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, transform_component) == 0;
+
     fn parent(&self) -> &CSSTransformComponent {
         &self.transform_component
     }

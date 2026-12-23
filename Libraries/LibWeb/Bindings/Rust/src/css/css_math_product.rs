@@ -20,6 +20,7 @@ use crate::bindings::world::BrandedCallContext;
 use crate::bindings::{Exception, WebIdlResult};
 
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct CSSMathProduct {
     math_value: CSSMathValue,
     values: Ref<CSSNumericArray>,
@@ -28,6 +29,8 @@ pub(crate) struct CSSMathProduct {
 impl Wrappable for CSSMathProduct {}
 
 impl Inherits<CSSMathValue> for CSSMathProduct {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, math_value) == 0;
+
     fn parent(&self) -> &CSSMathValue {
         &self.math_value
     }

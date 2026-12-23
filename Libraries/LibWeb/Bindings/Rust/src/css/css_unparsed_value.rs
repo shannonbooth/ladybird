@@ -28,6 +28,7 @@ pub(crate) enum CSSUnparsedSegment {
 }
 
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct CSSUnparsedValue {
     style_value: CSSStyleValue,
     // https://drafts.css-houdini.org/css-typed-om-1/#dom-cssunparsedvalue-tokens-slot
@@ -37,6 +38,8 @@ pub(crate) struct CSSUnparsedValue {
 impl Wrappable for CSSUnparsedValue {}
 
 impl Inherits<CSSStyleValue> for CSSUnparsedValue {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, style_value) == 0;
+
     fn parent(&self) -> &CSSStyleValue {
         &self.style_value
     }

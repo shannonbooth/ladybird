@@ -27,6 +27,7 @@ pub(crate) enum CSSKeywordish {
 }
 
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct CSSKeywordValue {
     style_value: CSSStyleValue,
     #[gc(untraced)]
@@ -36,6 +37,8 @@ pub(crate) struct CSSKeywordValue {
 impl Wrappable for CSSKeywordValue {}
 
 impl Inherits<CSSStyleValue> for CSSKeywordValue {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, style_value) == 0;
+
     fn parent(&self) -> &CSSStyleValue {
         &self.style_value
     }

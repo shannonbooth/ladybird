@@ -18,6 +18,7 @@ use crate::bindings::interface::{Inherits, Ref, Wrappable, allocate};
 use crate::bindings::world::BrandedCallContext;
 
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct CSSMathNegate {
     math_value: CSSMathValue,
     value: AnyCSSNumericValue,
@@ -26,6 +27,8 @@ pub(crate) struct CSSMathNegate {
 impl Wrappable for CSSMathNegate {}
 
 impl Inherits<CSSMathValue> for CSSMathNegate {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, math_value) == 0;
+
     fn parent(&self) -> &CSSMathValue {
         &self.math_value
     }

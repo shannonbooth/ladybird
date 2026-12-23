@@ -25,6 +25,7 @@ use crate::bindings::world::BrandedCallContext;
 use crate::bindings::{Exception, WebIdlResult};
 
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct CSSUnitValue {
     numeric_value: CSSNumericValue,
     #[gc(untraced)]
@@ -36,6 +37,8 @@ pub(crate) struct CSSUnitValue {
 impl Wrappable for CSSUnitValue {}
 
 impl Inherits<CSSNumericValue> for CSSUnitValue {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, numeric_value) == 0;
+
     fn parent(&self) -> &CSSNumericValue {
         &self.numeric_value
     }

@@ -16,6 +16,7 @@ use crate::bindings::interface::{Inherits, Ref, Wrappable, allocate};
 use crate::bindings::{Exception, WebIdlResult};
 
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct CSSImageValue {
     style_value: CSSStyleValue,
 }
@@ -23,6 +24,8 @@ pub(crate) struct CSSImageValue {
 impl Wrappable for CSSImageValue {}
 
 impl Inherits<CSSStyleValue> for CSSImageValue {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, style_value) == 0;
+
     fn parent(&self) -> &CSSStyleValue {
         &self.style_value
     }

@@ -21,6 +21,7 @@ use crate::geometry::dom_matrix_read_only::DOMMatrixReadOnly;
 use crate::geometry::matrix::Matrix4;
 
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct CSSTransformValue {
     style_value: CSSStyleValue,
     transforms: GcRefCell<Vec<AnyCSSTransformComponent>>,
@@ -29,6 +30,8 @@ pub(crate) struct CSSTransformValue {
 impl Wrappable for CSSTransformValue {}
 
 impl Inherits<CSSStyleValue> for CSSTransformValue {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, style_value) == 0;
+
     fn parent(&self) -> &CSSStyleValue {
         &self.style_value
     }

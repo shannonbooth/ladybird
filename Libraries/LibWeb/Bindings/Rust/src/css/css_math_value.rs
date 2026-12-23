@@ -29,6 +29,7 @@ pub(crate) enum CSSMathOperator {
 }
 
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct CSSMathValue {
     numeric_value: CSSNumericValue,
     #[gc(untraced)]
@@ -38,6 +39,8 @@ pub(crate) struct CSSMathValue {
 impl Wrappable for CSSMathValue {}
 
 impl Inherits<CSSNumericValue> for CSSMathValue {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, numeric_value) == 0;
+
     fn parent(&self) -> &CSSNumericValue {
         &self.numeric_value
     }

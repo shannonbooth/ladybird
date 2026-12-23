@@ -24,6 +24,7 @@ use crate::geometry::dom_matrix_read_only::DOMMatrixReadOnly;
 use crate::geometry::matrix::Matrix4;
 
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct CSSRotate {
     transform_component: CSSTransformComponent,
     x: GcRefCell<AnyCSSNumericValue>,
@@ -35,6 +36,8 @@ pub(crate) struct CSSRotate {
 impl Wrappable for CSSRotate {}
 
 impl Inherits<CSSTransformComponent> for CSSRotate {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, transform_component) == 0;
+
     fn parent(&self) -> &CSSTransformComponent {
         &self.transform_component
     }

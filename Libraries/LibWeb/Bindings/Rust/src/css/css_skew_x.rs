@@ -21,6 +21,7 @@ use crate::geometry::dom_matrix::DOMMatrix;
 use crate::geometry::matrix::Matrix4;
 
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct CSSSkewX {
     transform_component: CSSTransformComponent,
     ax: GcRefCell<AnyCSSNumericValue>,
@@ -29,6 +30,8 @@ pub(crate) struct CSSSkewX {
 impl Wrappable for CSSSkewX {}
 
 impl Inherits<CSSTransformComponent> for CSSSkewX {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, transform_component) == 0;
+
     fn parent(&self) -> &CSSTransformComponent {
         &self.transform_component
     }

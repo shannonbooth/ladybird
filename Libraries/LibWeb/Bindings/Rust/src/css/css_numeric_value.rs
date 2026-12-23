@@ -461,6 +461,7 @@ pub(crate) fn rectify_a_numberish_value(vm: &Vm, numberish: &CSSNumberish, unit:
 
 // https://drafts.css-houdini.org/css-typed-om-1/#cssnumericvalue
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct CSSNumericValue {
     style_value: CSSStyleValue,
     // https://drafts.css-houdini.org/css-typed-om-1/#cssnumericvalue-type
@@ -471,6 +472,8 @@ pub(crate) struct CSSNumericValue {
 impl Wrappable for CSSNumericValue {}
 
 impl Inherits<CSSStyleValue> for CSSNumericValue {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, style_value) == 0;
+
     fn parent(&self) -> &CSSStyleValue {
         &self.style_value
     }

@@ -25,6 +25,7 @@ pub(crate) struct CSSMatrixComponentOptions {
 }
 
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct CSSMatrixComponent {
     transform_component: CSSTransformComponent,
     matrix: GcRefCell<Ref<DOMMatrix>>,
@@ -33,6 +34,8 @@ pub(crate) struct CSSMatrixComponent {
 impl Wrappable for CSSMatrixComponent {}
 
 impl Inherits<CSSTransformComponent> for CSSMatrixComponent {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, transform_component) == 0;
+
     fn parent(&self) -> &CSSTransformComponent {
         &self.transform_component
     }
