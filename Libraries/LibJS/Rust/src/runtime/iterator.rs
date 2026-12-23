@@ -99,7 +99,7 @@ impl IteratorRecord {
         })
     }
 
-    fn create_from_impl(vm: &Vm, iterator_record: &IteratorRecordImpl) -> Gc<IteratorRecord> {
+    pub fn create_from_impl(vm: &Vm, iterator_record: &IteratorRecordImpl) -> Gc<IteratorRecord> {
         Self::create(
             vm,
             iterator_record.iterator.get(),
