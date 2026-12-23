@@ -58,12 +58,17 @@ fn run() -> Result<(), String> {
     match (command.as_str(), args) {
         ("check", []) => {
             let mut rust = 0;
+            let mut deferred = 0;
             for interface in model.interfaces.values().filter(|i| i.implemented_in_rust()) {
+                if model.rust_binding(interface).is_err() {
+                    deferred += 1;
+                    continue;
+                }
                 bindings.interface(interface.name)?;
                 rust += 1;
             }
             println!(
-                "{} inputs, {} interfaces and namespaces, {rust} implemented in Rust",
+                "{} inputs, {} interfaces and namespaces, {rust} Rust bindings, {deferred} deferred",
                 modules.len(),
                 model.interfaces.len()
             );

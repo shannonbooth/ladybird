@@ -1,0 +1,139 @@
+/*
+ * Copyright (c) 2026-present, the Ladybird developers.
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+use super::{Interface, Model};
+use crate::syntax::{DeclarationKind, InterfaceKind, MemberKind, Type, TypeKind};
+use std::collections::HashSet;
+
+impl Model<'_> {
+    pub fn rust_binding(&self, interface: &Interface<'_>) -> Result<(), String> {
+        self.rust_family(interface)?;
+        let mut visited = HashSet::new();
+        for usage in &interface.members {
+            let member = usage.member;
+            let location = || usage.origin.source.location(member.span.start);
+            if usage.extended_attributes.contains("FIXME") {
+                return Err(format!("{}: unimplemented member of {}", location(), interface.name));
+            }
+            member
+                .kind
+                .check_types(|ty| self.check_rust_type(ty, &mut visited))
+                .map_err(|error| format!("{}: {error}", location()))?;
+        }
+        Ok(())
+    }
+
+    fn rust_family(&self, interface: &Interface<'_>) -> Result<(), String> {
+        for base in self.inheritance_stack(interface) {
+            if !base.implemented_in_rust() {
+                return Err(format!("{} is not implemented in Rust", base.name));
+            }
+        }
+        if let Some(descendants) = self.descendants.get(interface.name) {
+            for name in descendants {
+                if !self.interfaces[name].implemented_in_rust() {
+                    return Err(format!("{name} is not implemented in Rust"));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn rust_type(&self, ty: &Type) -> Result<(), String> {
+        self.check_rust_type(ty, &mut HashSet::new())
+    }
+
+    pub fn rust_dictionary(&self, name: &str) -> Result<(), String> {
+        self.check_rust_dictionary(name, &mut HashSet::new())
+    }
+
+    fn check_rust_dictionary(&self, name: &str, visited: &mut HashSet<String>) -> Result<(), String> {
+        let dictionary = &self.dictionaries[name];
+        if let Some(parent) = dictionary.parent {
+            self.check_rust_dictionary(parent, visited)?;
+        }
+        for (_, field) in &dictionary.members {
+            self.check_rust_type(&field.ty, visited)
+                .map_err(|error| format!("{name}.{}: {error}", field.name))?;
+        }
+        Ok(())
+    }
+
+    fn check_rust_type(&self, ty: &Type, visited: &mut HashSet<String>) -> Result<(), String> {
+        let name = match &ty.kind {
+            TypeKind::Named(name) => name,
+            TypeKind::Union(types) | TypeKind::Parameterized { parameters: types, .. } => {
+                return types.iter().try_for_each(|ty| self.check_rust_type(ty, visited));
+            }
+        };
+        if !visited.insert(name.clone()) {
+            return Ok(());
+        }
+        let Some(definition) = self.definitions.get(name.as_str()) else {
+            if super::references::is_builtin(name) && name != "WindowProxy" {
+                return Ok(());
+            }
+            return Err(format!("{name} has no Rust implementation"));
+        };
+        match &definition.declaration.kind {
+            DeclarationKind::Typedef(ty) => self.check_rust_type(ty, visited),
+            DeclarationKind::Dictionary { .. } => self.check_rust_dictionary(name, visited),
+            DeclarationKind::Callback { return_type, arguments } => {
+                self.check_rust_type(return_type, visited)?;
+                arguments
+                    .iter()
+                    .try_for_each(|arg| self.check_rust_type(&arg.ty, visited))
+            }
+            DeclarationKind::Interface {
+                kind: InterfaceKind::CallbackInterface,
+                members,
+                ..
+            } => members
+                .iter()
+                .try_for_each(|member| member.kind.check_types(|ty| self.check_rust_type(ty, visited))),
+            DeclarationKind::Interface { .. } => self.rust_family(&self.interfaces[name.as_str()]),
+            DeclarationKind::Enumeration(_) => Ok(()),
+            DeclarationKind::Includes { .. } => unreachable!(),
+        }
+    }
+}
+
+impl MemberKind {
+    pub(super) fn check_types(&self, mut check: impl FnMut(&Type) -> Result<(), String>) -> Result<(), String> {
+        let arguments = match self {
+            Self::Constant { ty, .. } | Self::Attribute { ty, .. } => return check(ty),
+            Self::Operation {
+                return_type, arguments, ..
+            } => {
+                check(return_type)?;
+                arguments
+            }
+            Self::Constructor { arguments } => arguments,
+            Self::Maplike {
+                key_type, value_type, ..
+            } => {
+                check(key_type)?;
+                return check(value_type);
+            }
+            Self::Setlike { value_type, .. } => return check(value_type),
+            Self::Iterable { key_type, value_type }
+            | Self::AsyncIterable {
+                key_type, value_type, ..
+            } => {
+                if let Some(key) = key_type {
+                    check(key)?;
+                }
+                check(value_type)?;
+                let Self::AsyncIterable { arguments, .. } = self else {
+                    return Ok(());
+                };
+                arguments
+            }
+            Self::Stringifier => return Ok(()),
+        };
+        arguments.iter().try_for_each(|arg| check(&arg.ty))
+    }
+}

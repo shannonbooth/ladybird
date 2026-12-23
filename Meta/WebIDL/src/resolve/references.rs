@@ -7,7 +7,7 @@
 use super::{Model, Module};
 use crate::syntax::{Argument, DeclarationKind, InterfaceKind, MemberKind, Type, TypeKind};
 
-fn is_builtin(name: &str) -> bool {
+pub(super) fn is_builtin(name: &str) -> bool {
     crate::syntax::TYPED_ARRAY_TYPES.contains(&name)
         || matches!(
             name,
@@ -98,47 +98,22 @@ impl Model<'_> {
                             if member.extended_attributes.contains("FIXME") {
                                 continue;
                             }
-                            match &member.kind {
-                                MemberKind::Constant { ty, .. } | MemberKind::Attribute { ty, .. } => check(ty)?,
-                                MemberKind::Constructor { arguments } => check_arguments(arguments)?,
-                                MemberKind::Operation {
-                                    name,
-                                    return_type,
-                                    arguments,
-                                    ..
-                                } => {
-                                    // Navigator.getBattery() returns an opaque promise for an undeclared interface.
-                                    let is_battery_promise = declaration.name == "Navigator"
-                                        && name.as_deref() == Some("getBattery")
-                                        && matches!(&return_type.kind, TypeKind::Parameterized { name, parameters }
-                                            if name == "Promise" && parameters.len() == 1
-                                                && matches!(&parameters[0].kind, TypeKind::Named(ty) if ty == "BatteryManager"));
-                                    if !is_battery_promise {
-                                        check(return_type)?;
-                                    }
-                                    check_arguments(arguments)?;
-                                }
-                                MemberKind::Maplike {
-                                    key_type, value_type, ..
-                                } => {
-                                    check(key_type)?;
-                                    check(value_type)?;
-                                }
-                                MemberKind::Setlike { value_type, .. } => check(value_type)?,
-                                MemberKind::Iterable { key_type, value_type }
-                                | MemberKind::AsyncIterable {
-                                    key_type, value_type, ..
-                                } => {
-                                    if let Some(key_type) = key_type {
-                                        check(key_type)?;
-                                    }
-                                    check(value_type)?;
-                                    if let MemberKind::AsyncIterable { arguments, .. } = &member.kind {
-                                        check_arguments(arguments)?;
-                                    }
-                                }
-                                MemberKind::Stringifier => {}
+                            // Navigator.getBattery() returns an opaque promise for an undeclared interface.
+                            if let MemberKind::Operation {
+                                name: Some(name),
+                                return_type,
+                                arguments,
+                                ..
+                            } = &member.kind
+                                && declaration.name == "Navigator"
+                                && name == "getBattery"
+                                && matches!(&return_type.kind, TypeKind::Parameterized { name, parameters }
+                                    if name == "Promise" && parameters.len() == 1 && parameters[0].is_named("BatteryManager"))
+                            {
+                                check_arguments(arguments)?;
+                                continue;
                             }
+                            member.kind.check_types(check)?;
                         }
                     }
                     DeclarationKind::Dictionary { members, .. } => {
