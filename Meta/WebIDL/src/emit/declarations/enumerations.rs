@@ -35,21 +35,32 @@ pub fn enumeration_conversions(model: &Model<'_>, name: &str, from_js: bool, to_
     let mut output = Source::default();
     if from_js {
         output.append(&rust! {r#"
-            impl conversions::FromJs for $path {
-                // https://webidl.spec.whatwg.org/#js-to-enumeration
-                fn from_js(vm: &Vm, v: Value) -> ThrowCompletionOr<Self> {
+            impl conversions::Enumeration for $path {
+                fn from_string(s: &Utf16String) -> Option<Self> {
                     const VALUES: &[&str] = &[
                         $literals
                     ];
-                    // 1. Let S be the result of calling ? ToString(V).
-                    // 2. If S is not one of E’s enumeration values, then throw a TypeError.
-                    let index = conversions::to_enumeration_value(vm, v, $name, VALUES)?;
-
-                    // 3. Return the enumeration value of type E that is equal to S.
-                    Ok(match index {
+                    let index = conversions::enumeration_index(s, VALUES)?;
+                    Some(match index {
                         $indices
                         _ => unreachable!("index is within VALUES"),
                     })
+                }
+            }
+
+            impl conversions::FromJs for $path {
+                // https://webidl.spec.whatwg.org/#js-to-enumeration
+                fn from_js(vm: &Vm, v: Value) -> ThrowCompletionOr<Self> {
+                    // 1. Let S be the result of calling ? ToString(V).
+                    let s = v.to_utf16_string(vm)?;
+
+                    // 2. If S is not one of E’s enumeration values, then throw a TypeError.
+                    let Some(value) = <Self as conversions::Enumeration>::from_string(&s) else {
+                        return vm.throw_completion(ErrorKind::TypeError, ErrorType::InvalidEnumerationValue, &[&s, &$name]);
+                    };
+
+                    // 3. Return the enumeration value of type E that is equal to S.
+                    Ok(value)
                 }
             }
         "#});
