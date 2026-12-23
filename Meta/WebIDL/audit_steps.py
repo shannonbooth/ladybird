@@ -179,12 +179,13 @@ def comment_blocks(source: str, anchor: str) -> Iterator[tuple[int, list[str], s
             if not comment.startswith("//"):
                 code.append(comment)
                 continue
-            text = comment[2:].strip().removeprefix("FIXME: ").lstrip()
-            if re.match(r"(?:(?:[0-9]+|[a-zA-Z])\.|Note:|And then,|method is not undefined,)\s", text):
-                comments.append(text)
-            elif comments and comment.startswith("//  "):
-                comments[-1] += " " + text
-        yield line_number, [normalize(comment) for comment in comments], " ".join(code)
+            text = comment.removeprefix("//").removeprefix(" ").removeprefix("FIXME: ")
+            if re.match(r"(?:(?:[0-9]+|[a-zA-Z])\.|Note:|And then,|method is not undefined,)\s", text.lstrip()):
+                nesting = text[: len(text) - len(text.lstrip())]
+                comments.append(nesting + normalize(text))
+            elif comments and text.startswith(" "):
+                comments[-1] += " " + normalize(text)
+        yield line_number, comments, " ".join(code)
 
 
 def step_sections(steps: list[str]) -> dict[str, list[str]]:
@@ -201,7 +202,7 @@ def step_sections(steps: list[str]) -> dict[str, list[str]]:
             # The exception continuation starts a second list numbered from one.
             path = ["exception"]
         for level in range(1, len(path) + 1):
-            sections.setdefault(".".join(path[:level]), []).append(text)
+            sections.setdefault(".".join(path[:level]), []).append(line)
     return sections
 
 
@@ -220,32 +221,23 @@ def specialized_steps(anchor: str, steps: list[str], code: str) -> list[str]:
         count = max(1, code.count("prototype_from_new_target("))
         return span("1", 1, 7) + span("1", 8, 9) * count + span("1", 10, 13)
 
-    if anchor in ("dfn-create-operation-function", "dfn-attribute-getter"):
-        operation = anchor == "dfn-create-operation-function"
-        body = "2.1" if operation else "1.1"
-        receiver = body + ".2"
-        result = [sections[body][0], sections[body + ".1"][0], sections[receiver][0]]
+    if anchor == "dfn-create-operation-function":
+        # The receiver and argument conversions are shared. Each arm runs the full method steps.
+        calls = max(1, len(re.findall(r"\bImplementation::(?:r#)?\w+\s*\(", code)))
+        body = sections["2.1"]
+        split = body.index(sections["2.1.6"][0])
+        return body[:split] + body[split:] * calls + sections["exception"]
+
+    if anchor == "dfn-attribute-getter":
+        receiver = "1.1.2"
+        result = [sections["1.1"][0], sections["1.1.1"][0], sections[receiver][0]]
         if "this_implementation(" in code:
-            if operation:
-                result += span(receiver, 1, 4)
-            else:
-                result += span(receiver, 1, 2)
-                result.append(sections[receiver + ".3"][0])
-                lenient = "perform_a_security_check(" in code
-                result += sections[receiver + (".3.1" if lenient else ".3.2")]
-                result += span(receiver, 4, 5)
-        if operation:
-            result += span(body, 3, 5)
-            if "default_to_json(" in code:
-                result += span(body, 6, 7) + sections[body + ".9"]
-            else:
-                count = max(1, len(re.findall(r"\bImplementation::(?:r#)?\w+\s*\(", code)))
-                result += (sections[body + ".6"] + span(body, 8, 9)) * count
-        else:
-            result += span(body, 3, 4)
-        if "create_rejected_promise(" in code:
-            result += [sections["exception"][0], *sections["exception.1"]]
-        return result
+            result += span(receiver, 1, 2)
+            result.append(sections[receiver + ".3"][0])
+            lenient = "perform_a_security_check(" in code
+            result += sections[receiver + (".3.1" if lenient else ".3.2")]
+            result += span(receiver, 4, 5)
+        return result + span("1.1", 3, 4) + sections["exception"]
 
     if anchor == "dfn-attribute-setter":
         result = span("4", 1, 4) + [sections["4.5"][0]] + span("4.5", 1, 4)
@@ -273,7 +265,7 @@ def specialized_steps(anchor: str, steps: list[str], code: str) -> list[str]:
             return sections["4.1"][1:]
         return sections["5.1"][1:]
 
-    return [normalize(step) for step in steps]
+    return steps
 
 
 def check_comments(
@@ -283,7 +275,6 @@ def check_comments(
     specialized: bool = False,
     inlined: Optional[set[str]] = None,
 ) -> bool:
-    complete = [normalize(step) for step in steps]
     valid = True
     for index, path in enumerate(paths):
         blocks = list(comment_blocks(path.read_text(encoding="utf-8"), anchor))
@@ -291,7 +282,7 @@ def check_comments(
             print(f"{path}: missing spec link for #{anchor}", file=sys.stderr)
             valid = False
         for line, comments, code in blocks:
-            expected = complete
+            expected = steps
             if specialized and index != 0:
                 try:
                     expected = specialized_steps(anchor, steps, code)
@@ -300,7 +291,7 @@ def check_comments(
                     valid = False
                     continue
                 if inlined:
-                    comments = [step for step in comments if step in complete or step not in inlined]
+                    comments = [step for step in comments if step in steps or normalize(step) not in inlined]
             if comments == expected:
                 continue
             diff = difflib.unified_diff(expected, comments, f"#{anchor}", f"{path}:{line}", lineterm="")
@@ -327,6 +318,8 @@ def check_bindings(html: str, directory: Optional[Path]) -> None:
         "js-to-interface": "emit/declarations/polymorphic.rs",
         "js-to-union": "emit/declarations/union_from_js.rs",
         "js-stringifier": "emit/collections.rs",
+        "define-the-attributes": "emit/interface/properties.rs",
+        "define-the-operations": "emit/interface/properties.rs",
         "define-the-iteration-methods": "emit/collections/iterable.rs",
         "define-the-asynchronous-iteration-methods": "emit/collections/async_iterable.rs",
         "converting-arguments-for-an-asynchronous-iterator-method": "emit/collections/async_iterable.rs",
@@ -356,16 +349,10 @@ def check_bindings(html: str, directory: Optional[Path]) -> None:
                 modules[anchor].append(path)
 
     nullable = {normalize(step) for name in ("js-to-nullable", "nullable-to-js") for step in extract_steps(html, name)}
-    overload = {normalize(step) for step in extract_steps(html, "dfn-overload-resolution-algorithm")}
     for anchor, filename in algorithms.items():
         steps = extract_steps(html, anchor)
         paths = [source / filename, *modules[anchor]]
-        inlined = (
-            nullable | overload
-            if anchor in ("dfn-create-operation-function", "create-an-interface-object")
-            else nullable
-        )
-        if not check_comments(paths, anchor, steps, specialized=bool(modules[anchor]), inlined=inlined):
+        if not check_comments(paths, anchor, steps, specialized=bool(modules[anchor]), inlined=nullable):
             raise ValueError(f"Web IDL step comments differ for #{anchor}")
 
 
