@@ -4,12 +4,22 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+mod exposures;
 mod serializable;
 mod wrappers;
 
 use crate::resolve::{Interface, Model};
 use crate::syntax::MemberKind;
 use serde_json::{Value, json};
+
+fn interface_id(model: &Model<'_>, name: &str) -> Result<usize, String> {
+    model
+        .interfaces
+        .get(name)
+        .and_then(|interface| interface.id)
+        .map(usize::from)
+        .ok_or_else(|| format!("Missing ID for intrinsic {name}"))
+}
 
 enum IteratorPrototype {
     Pair,
@@ -23,6 +33,8 @@ fn iterator_prototype(interface: &Interface<'_>) -> Option<IteratorPrototype> {
         _ => None,
     })
 }
+
+pub use exposures::exposure_tables;
 
 pub fn registry(model: &Model<'_>) -> Result<Value, String> {
     Ok(json!({
@@ -50,6 +62,28 @@ mod tests {
         let model = Model::resolve(&modules).unwrap();
         let registry = registry(&model).unwrap();
         let id = |name: &str| model.interfaces[name].id.unwrap();
+
+        let tables = exposure_tables(&model).unwrap().into_string();
+        let window = tables
+            .split_once("static WINDOW_EXPOSED_INTERFACES:")
+            .unwrap()
+            .1
+            .split_once("static DEDICATED_WORKER_EXPOSED_INTERFACES:")
+            .unwrap()
+            .0;
+        assert!(window.contains(r#"name: "SVGMatrix""#));
+        assert!(window.contains(r#"name: "WebKitCSSMatrix""#));
+        assert!(window.contains(r#"name: "WebAssembly""#));
+        assert!(!window.contains(r#"name: "Memory""#));
+        assert!(!window.contains(r#"name: "WorkerLocation""#));
+        assert!(window.contains(&format!(
+            "accessor: legacy_factory_function_accessor::<{}>",
+            id("HTMLImageElement")
+        )));
+        let worklet = tables.split_once("static AUDIO_WORKLET_EXPOSED_INTERFACES:").unwrap().1;
+        assert!(worklet.contains(r#"name: "WorkerLocation""#));
+        assert!(!worklet.contains(r#"name: "SVGMatrix""#));
+        assert!(worklet.contains(r#"name: "AudioWorkletProcessor""#));
 
         let classes = registry["wrapper_classes"].as_str().unwrap();
         assert_eq!(
