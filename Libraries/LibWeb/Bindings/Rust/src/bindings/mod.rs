@@ -47,6 +47,8 @@ pub(crate) mod new_global_object;
 pub(crate) mod pending_exception;
 pub(crate) mod platform_object;
 pub(crate) mod promise;
+#[cfg(web_idl_bindings)]
+pub(crate) mod properties;
 pub(crate) mod realm_data;
 #[cfg(web_idl_bindings)]
 pub(crate) mod reflection;

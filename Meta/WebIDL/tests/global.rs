@@ -111,12 +111,8 @@ fn global_members_belong_to_the_instance_and_the_named_getter_to_its_prototype_c
     assert!(named.contains(r#"NamedPropertiesObjectClass::new("RealmProperties")"#));
     assert!(named.contains("interface::interface_prototype_object(realm, super::base::INTERFACE_NAME)"));
     let (instance, rest) = rest.split_once("fn initialize_prototype(").unwrap();
-    let operations = instance
-        .find(r#"define_operation(vm, realm, instance, "reset""#)
-        .unwrap();
-    let attributes = instance
-        .find(r#"define_attribute(vm, realm, instance, "size""#)
-        .unwrap();
+    let operations = instance.find(r#"Property::operation("reset""#).unwrap();
+    let attributes = instance.find(r#"Property::attribute("size""#).unwrap();
     let iterator = instance.find("iterable::define_pair_iterator_properties(").unwrap();
     let references = instance
         .find("define_exposed_interfaces(vm, realm, instance, exposed)")
@@ -125,8 +121,8 @@ fn global_members_belong_to_the_instance_and_the_named_getter_to_its_prototype_c
     let prototype = rest.split_once("fn initialize_constructor(").unwrap().0;
     assert!(prototype.contains("intrinsics::named_properties_object(vm, realm, INTERFACE_NAME)"));
     assert!(prototype.contains("interface::define_constants(vm, prototype, &CONSTANTS)"));
-    assert!(!prototype.contains("define_attribute("));
-    assert!(!prototype.contains("define_operation("));
+    assert!(!prototype.contains("Property::attribute("));
+    assert!(!prototype.contains("Property::operation("));
     assert!(!prototype.contains("define_pair_iterator_properties("));
 }
 

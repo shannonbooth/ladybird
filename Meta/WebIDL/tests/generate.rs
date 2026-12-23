@@ -215,7 +215,7 @@ fn unscopables_follow_member_exposure_and_idl_order() {
     let guard = module.find("if interface::realm_is_secure_context(realm)").unwrap();
     let select = module.find(r#"unscopable_names.push("select")"#).unwrap();
     let define = module.find("interface::define_unscopables(").unwrap();
-    let attribute = module.find("interface::define_attribute(").unwrap();
+    let attribute = module.find("Property::attribute(").unwrap();
     assert!(label < guard && guard < select && select < define && define < attribute);
     assert_eq!(module.matches("unscopable_names.push(").count(), 2);
 }

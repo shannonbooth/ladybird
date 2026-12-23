@@ -48,6 +48,34 @@ impl Exposure {
         })
     }
 
+    fn table_entry(&self, interface: &str, member: &str, property: Expr) -> Source {
+        let mut conditions = Vec::new();
+        if self.secure_context {
+            conditions.push("Condition::SecureContext".to_owned());
+        }
+        if let Some(realm) = &self.realm {
+            conditions.push(match realm {
+                Realm::Window => "Condition::Window".to_owned(),
+                Realm::WindowOrWorker => "Condition::WindowOrWorker".to_owned(),
+                Realm::DedicatedWorker => "Condition::DedicatedWorker".to_owned(),
+            });
+        }
+        if let Some(mode) = &self.compatibility_mode {
+            conditions.push(format!(
+                "Condition::CompatibilityMode(interface::NavigatorCompatibilityMode::{mode})"
+            ));
+        }
+        if self.experimental {
+            let name = format!("{interface}.{member}");
+            conditions.push(format!("Condition::Experimental({name:?})"));
+        }
+        if conditions.is_empty() {
+            return rust!("$property,");
+        }
+        let conditions = Expr::new(conditions.join(", "));
+        rust!("$property.when(&[$conditions]),")
+    }
+
     pub(crate) fn guard(&self, interface: &str, member: &str, definition: Source) -> Source {
         let mut conditions = Vec::new();
         if self.secure_context {
@@ -124,22 +152,37 @@ impl Site {
     }
 }
 
+fn flush_properties(output: &mut Source, target: &Expr, properties: &mut Source) {
+    if properties.is_empty() {
+        return;
+    }
+    let entries = std::mem::take(properties);
+    output.append(&rust! {r#"
+        Property::define(vm, realm, $target, const { &[
+            $entries
+        ] });
+    "#});
+}
+
 // https://webidl.spec.whatwg.org/#define-the-attributes
 pub(super) fn define_the_attributes(interface: &Interface<'_>, site: Site) -> Source {
     let target = site.target();
     let mut attributes = Source::default();
+    let mut entries = Source::default();
 
     // 1. For each attribute attr of attributes:
     for property in &interface.properties {
         if let Property::UnimplementedAttribute { name } = property {
             if matches!(site, Site::Prototype | Site::Global) {
                 let name = Literal(name);
+                flush_properties(&mut attributes, &target, &mut entries);
                 attributes.append(&rust!("interface::define_unimplemented_property(vm, $target, $name);"));
             }
             continue;
         }
         if let Property::ReflectedAttribute { number, .. } = property {
             if site == Site::Prototype {
+                flush_properties(&mut attributes, &target, &mut entries);
                 attributes.append(&rust! {r#"
                     crate::bindings::reflection::define_reflected_attribute(vm, realm, prototype, $number);
                 "#});
@@ -201,6 +244,11 @@ pub(super) fn define_the_attributes(interface: &Interface<'_>, site: Site) -> So
             let arguments = Arguments::new(args);
             rust!("interface::define_cached_attribute$arguments;")
         } else {
+            if observable_array.is_none() {
+                let property = Expr::new(format!("Property::attribute({name:?}, {getter}, {setter})"));
+                entries.append(&layout.exposure.table_entry(interface.idl.name, name, property));
+                continue;
+            }
             args.extend([getter, setter]);
             let arguments = Arguments::new(args);
             rust!("interface::define_attribute$arguments;")
@@ -212,9 +260,11 @@ pub(super) fn define_the_attributes(interface: &Interface<'_>, site: Site) -> So
         if let Some(array) = observable_array {
             definition.append(&rust!("$array::backing_array(vm, realm, $target);"));
         }
+        flush_properties(&mut attributes, &target, &mut entries);
         attributes.append(&layout.exposure.guard(interface.idl.name, name, definition));
     }
 
+    flush_properties(&mut attributes, &target, &mut entries);
     if site == Site::Prototype && interface.idl.name == "CSSStyleProperties" {
         attributes.append(&rust! {r#"
             Implementation::define_property_accessors(vm, realm, prototype, property_getter, property_setter);
@@ -227,6 +277,7 @@ pub(super) fn define_the_attributes(interface: &Interface<'_>, site: Site) -> So
 pub(super) fn define_the_operations(interface: &Interface<'_>, site: Site) -> Source {
     let target = site.target();
     let mut operations = Source::default();
+    let mut entries = Source::default();
     let mut unimplemented = Source::default();
 
     // 1. For each operation op of operations:
@@ -270,7 +321,7 @@ pub(super) fn define_the_operations(interface: &Interface<'_>, site: Site) -> So
             Expr::new("realm"),
             target.clone(),
             Expr::new(format!("{name:?}")),
-            method,
+            method.clone(),
         ];
 
         //     6. Perform ! DefinePropertyOrThrow(target, id, desc).
@@ -286,12 +337,14 @@ pub(super) fn define_the_operations(interface: &Interface<'_>, site: Site) -> So
             let arguments = Arguments::new(args);
             rust!("interface::define_direct_getter_operation$arguments;")
         } else {
-            args.push(Expr::new(length.to_string()));
-            let arguments = Arguments::new(args);
-            rust!("interface::define_operation$arguments;")
+            let property = Expr::new(format!("Property::operation({name:?}, {method}, {length})"));
+            entries.append(&layout.exposure.table_entry(interface.idl.name, name, property));
+            continue;
         };
+        flush_properties(&mut operations, &target, &mut entries);
         operations.append(&layout.exposure.guard(interface.idl.name, name, definition));
     }
+    flush_properties(&mut operations, &target, &mut entries);
     operations.append(&unimplemented);
     operations
 }
