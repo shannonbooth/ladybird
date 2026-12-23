@@ -236,6 +236,9 @@ impl<'m, 'a> Bindings<'m, 'a> {
                 "LegacyNamespace",
                 "LegacyWindowAlias",
                 "LegacyNoInterfaceObject",
+                "LegacyUnenumerableNamedProperties",
+                "LegacyOverrideBuiltIns",
+                "DefinesAsyncIteratorReturn",
             ]
         };
         check_attributes(&receiver.extended_attributes, interface_attributes)
@@ -508,7 +511,12 @@ impl<'m, 'a> Bindings<'m, 'a> {
                     length,
                 });
             }
-            MemberKind::Stringifier => {}
+            MemberKind::Stringifier
+            | MemberKind::Maplike { .. }
+            | MemberKind::Setlike { .. }
+            | MemberKind::Iterable { .. }
+            | MemberKind::AsyncIterable { .. }
+            | MemberKind::Operation { special: Some(_), .. } => {}
             _ => return Err("unsupported member".into()),
         }
         Ok(())

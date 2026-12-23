@@ -41,6 +41,11 @@ impl<'a> Bindings<'_, 'a> {
                         output.collections.stringifier = registration;
                     }
                 }
+                MemberKind::Maplike { .. }
+                | MemberKind::Setlike { .. }
+                | MemberKind::Iterable { .. }
+                | MemberKind::AsyncIterable { .. }
+                | MemberKind::Operation { special: Some(_), .. } => return Err("unsupported collection member".into()),
                 _ => {}
             }
         }
