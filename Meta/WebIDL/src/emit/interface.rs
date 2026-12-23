@@ -8,7 +8,7 @@ mod layout;
 mod properties;
 
 pub use properties::Exposure;
-use properties::{Registrations, Site, registrations};
+use properties::{Site, define_the_attributes, define_the_operations};
 
 use super::{Arguments, Expr, Ident, Literal, Path, Source, Type, rust};
 use crate::bindings::layout::Layout;
@@ -244,11 +244,12 @@ pub fn interface(interface: &Interface<'_>) -> Source {
     }
     let unforgeable = &interface.collections.unforgeable;
     if !interface.layout.unforgeable.is_empty() || !unforgeable.is_empty() {
-        let Registrations { attributes, operations } = registrations(interface, Site::Unforgeable);
+        let operations = define_the_operations(interface, Site::Unforgeable);
+        let attributes = define_the_attributes(interface, Site::Unforgeable);
         methods.append(&rust! {r#"
             pub(crate) fn define_unforgeable_members(vm: &Vm, realm: Gc<Realm>, prototype: Gc<Object>) {
-                $attributes
                 $operations
+                $attributes
                 $unforgeable
             }
         "#});
@@ -368,7 +369,8 @@ fn create_an_interface_prototype_object(interface: &Interface<'_>, parent: &Expr
             interface::define_unscopables(vm, realm, prototype, &unscopable_names);
         "#};
     }
-    let Registrations { attributes, operations } = registrations(interface, Site::Prototype);
+    let attributes = define_the_attributes(interface, Site::Prototype);
+    let operations = define_the_operations(interface, Site::Prototype);
     let Collections {
         stringifier,
         iterable,
@@ -579,7 +581,8 @@ fn create_an_interface_object(interface: &Interface<'_>, parent: &Expr, constant
         Expr::new("INTERFACE_NAME"),
         constructor_proto,
     ]);
-    let Registrations { attributes, operations } = registrations(interface, Site::Constructor);
+    let attributes = define_the_attributes(interface, Site::Constructor);
+    let operations = define_the_operations(interface, Site::Constructor);
     let constants = if constant_count > 0 {
         rust!("interface::define_constants(vm, constructor, &CONSTANTS);")
     } else {
@@ -622,7 +625,8 @@ fn create_an_interface_object(interface: &Interface<'_>, parent: &Expr, constant
 // https://webidl.spec.whatwg.org/#create-a-namespace-object
 fn create_a_namespace_object(interface: &Interface<'_>, namespace: &Namespace, constant_count: usize) -> Source {
     let name = Literal(interface.name);
-    let Registrations { attributes, operations } = registrations(interface, Site::Namespace);
+    let attributes = define_the_attributes(interface, Site::Namespace);
+    let operations = define_the_operations(interface, Site::Namespace);
     let constants = if constant_count > 0 {
         rust!("interface::define_constants(vm, object, &CONSTANTS);")
     } else {
