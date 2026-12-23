@@ -450,9 +450,19 @@ pub fn attribute_setter(target: Target<'_>, setter: &Ident, implementation: Sett
         //         4. If validThis is false and attribute was not specified with the [LegacyLenientThis] extended
         //            attribute, then throw a TypeError.
     "#});
-    if !lenient && matches!(implementation, Setter::Replaceable | Setter::PutForwards(_)) {
+    if !lenient
+        && matches!(
+            implementation,
+            Setter::Replaceable | Setter::PutForwards(_) | Setter::LegacyLenientSetter
+        )
+    {
+        let js_value = Ident::new(if matches!(implementation, Setter::LegacyLenientSetter) {
+            "_js_value"
+        } else {
+            "js_value"
+        });
         body.append(&rust! {r#"
-            let (js_value, _) = this_object(
+            let ($js_value, _) = this_object(
                 vm,
                 Implementation::wrapper_class(),
                 Implementation::NAME,
@@ -484,9 +494,6 @@ pub fn attribute_setter(target: Target<'_>, setter: &Ident, implementation: Sett
         "#});
     }
     if matches!(implementation, Setter::LegacyLenientSetter) {
-        if !lenient {
-            body.append(&rust!("this_implementation(vm, $id, SecurityCheckType::Setter)?;"));
-        }
         body.append(&rust! {r#"
             //         7. If attribute is declared with a [LegacyLenientSetter] extended attribute, then return
             //            undefined.
