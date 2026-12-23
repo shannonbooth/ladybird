@@ -19,7 +19,7 @@ use super::style_property_map_read_only::{
 };
 use super::typed_om::{comma_separated_style_value_list, parse_values, to_rust_string};
 use crate::bindings::conversions::UsvString;
-use crate::bindings::interface::{Inherits, Ref, Wrappable, allocate};
+use crate::bindings::interface::{Ref, Wrappable, allocate, inherits};
 use crate::bindings::world::BrandedCallContext;
 use crate::bindings::{Exception, WebIdlResult};
 use crate::css::css_style_value::PerformTypeCheck;
@@ -235,13 +235,7 @@ pub(crate) struct StylePropertyMap {
 
 impl Wrappable for StylePropertyMap {}
 
-impl Inherits<StylePropertyMapReadOnly> for StylePropertyMap {
-    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, read_only) == 0;
-
-    fn parent(&self) -> &StylePropertyMapReadOnly {
-        &self.read_only
-    }
-}
+inherits!(StylePropertyMap, StylePropertyMapReadOnly, read_only);
 
 impl StylePropertyMap {
     pub(crate) fn create(vm: &Vm, declaration: Ref<CSSStyleProperties>) -> Ref<Self> {

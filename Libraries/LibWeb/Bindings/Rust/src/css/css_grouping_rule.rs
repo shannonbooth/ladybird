@@ -14,7 +14,7 @@ use libweb_rust::{NativeRule, RuleInsertionResult, RuleRemovalResult, cssom};
 
 use super::css_rule::CSSRule;
 use super::css_rule_list::CSSRuleList;
-use crate::bindings::interface::{Inherits, Ref, Wrappable};
+use crate::bindings::interface::{Ref, Wrappable, inherits};
 use crate::bindings::world::BrandedCallContext;
 use crate::bindings::{Exception, WebIdlResult};
 
@@ -28,13 +28,7 @@ pub(crate) struct CSSGroupingRule {
 
 impl Wrappable for CSSGroupingRule {}
 
-impl Inherits<CSSRule> for CSSGroupingRule {
-    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, rule) == 0;
-
-    fn parent(&self) -> &CSSRule {
-        &self.rule
-    }
-}
+inherits!(CSSGroupingRule, CSSRule, rule);
 
 pub(crate) fn insertion_error(result: RuleInsertionResult) -> WebIdlResult<()> {
     match result {

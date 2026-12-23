@@ -12,7 +12,7 @@ use super::css_rule::{CSSRule, RuleText};
 use super::css_style_properties::CSSStyleProperties;
 use super::style_property_map::StylePropertyMap;
 use crate::bindings::WebIdlResult;
-use crate::bindings::interface::{Inherits, Ref, allocate};
+use crate::bindings::interface::{Ref, allocate, inherits};
 use crate::bindings::world::BrandedCallContext;
 use ak::Utf16String;
 use libjs_rust::api::GcRefCell;
@@ -30,13 +30,7 @@ pub(crate) struct CSSStyleRule {
 
 impl_rule_wrappable!(CSSStyleRule);
 
-impl Inherits<CSSGroupingRule> for CSSStyleRule {
-    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, grouping_rule) == 0;
-
-    fn parent(&self) -> &CSSGroupingRule {
-        &self.grouping_rule
-    }
-}
+inherits!(CSSStyleRule, CSSGroupingRule, grouping_rule);
 
 impl CSSStyleRule {
     pub(crate) fn create(vm: &Vm, native_rule: Rc<NativeRule>) -> Ref<Self> {

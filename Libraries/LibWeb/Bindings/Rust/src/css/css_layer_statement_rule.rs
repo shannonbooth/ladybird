@@ -11,7 +11,7 @@ use super::css_rule::RuleText;
 use super::css_rule::impl_rule_wrappable;
 use crate::bindings::WebIdlResult;
 use crate::bindings::conversions::{FrozenArray, WorldArrays};
-use crate::bindings::interface::{Inherits, Ref, allocate};
+use crate::bindings::interface::{Ref, allocate, inherits};
 use crate::bindings::world::BrandedCallContext;
 use ak::Utf16String;
 use libjs_rust::api::{Trace, Vm};
@@ -27,13 +27,7 @@ pub(crate) struct CSSLayerStatementRule {
 
 impl_rule_wrappable!(CSSLayerStatementRule);
 
-impl Inherits<CSSRule> for CSSLayerStatementRule {
-    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, rule) == 0;
-
-    fn parent(&self) -> &CSSRule {
-        &self.rule
-    }
-}
+inherits!(CSSLayerStatementRule, CSSRule, rule);
 
 impl CSSLayerStatementRule {
     pub(crate) fn create(vm: &Vm, native_rule: Rc<NativeRule>) -> Ref<Self> {

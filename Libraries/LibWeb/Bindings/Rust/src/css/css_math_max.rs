@@ -15,7 +15,7 @@ use libweb_rust::typed_om::{CalcNode, NumericType, SumValue};
 use super::css_math_value::*;
 use super::css_numeric_array::CSSNumericArray;
 use super::css_numeric_value::{AnyCSSNumericValue, CSSNumberish};
-use crate::bindings::interface::{Inherits, Ref, Wrappable, allocate};
+use crate::bindings::interface::{Ref, Wrappable, allocate, inherits};
 use crate::bindings::world::BrandedCallContext;
 use crate::bindings::{Exception, WebIdlResult};
 
@@ -28,13 +28,7 @@ pub(crate) struct CSSMathMax {
 
 impl Wrappable for CSSMathMax {}
 
-impl Inherits<CSSMathValue> for CSSMathMax {
-    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, math_value) == 0;
-
-    fn parent(&self) -> &CSSMathValue {
-        &self.math_value
-    }
-}
+inherits!(CSSMathMax, CSSMathValue, math_value);
 
 impl CSSMathMax {
     pub(crate) fn create(vm: &Vm, numeric_type: NumericType, values: Ref<CSSNumericArray>) -> Ref<Self> {

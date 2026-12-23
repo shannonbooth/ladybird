@@ -10,7 +10,7 @@ use super::css_grouping_rule::CSSGroupingRule;
 use super::css_rule::impl_rule_wrappable;
 use super::css_rule::{AnyCSSRule, CSSRule, RuleText};
 use crate::bindings::WebIdlResult;
-use crate::bindings::interface::{Inherits, Ref, allocate};
+use crate::bindings::interface::{Ref, allocate, inherits};
 use crate::bindings::world::BrandedCallContext;
 use ak::Utf16String;
 use libjs_rust::api::{Trace, Vm};
@@ -25,13 +25,7 @@ pub(crate) struct CSSLayerBlockRule {
 
 impl_rule_wrappable!(CSSLayerBlockRule);
 
-impl Inherits<CSSGroupingRule> for CSSLayerBlockRule {
-    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, grouping_rule) == 0;
-
-    fn parent(&self) -> &CSSGroupingRule {
-        &self.grouping_rule
-    }
-}
+inherits!(CSSLayerBlockRule, CSSGroupingRule, grouping_rule);
 
 impl CSSLayerBlockRule {
     pub(crate) fn create(vm: &Vm, native_rule: Rc<NativeRule>) -> Ref<Self> {

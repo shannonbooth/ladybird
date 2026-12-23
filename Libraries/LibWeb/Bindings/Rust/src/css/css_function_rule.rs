@@ -10,7 +10,7 @@ use super::css_grouping_rule::CSSGroupingRule;
 use super::css_rule::impl_rule_wrappable;
 use super::css_rule::{CSSRule, RuleText, serialized_rules};
 use crate::bindings::WebIdlResult;
-use crate::bindings::interface::{Inherits, Ref, allocate};
+use crate::bindings::interface::{Ref, allocate, inherits};
 use crate::bindings::world::BrandedCallContext;
 use ak::Utf16String;
 use libjs_rust::api::{Trace, Vm};
@@ -32,13 +32,7 @@ pub(crate) struct CSSFunctionRule {
 
 impl_rule_wrappable!(CSSFunctionRule);
 
-impl Inherits<CSSGroupingRule> for CSSFunctionRule {
-    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, grouping_rule) == 0;
-
-    fn parent(&self) -> &CSSGroupingRule {
-        &self.grouping_rule
-    }
-}
+inherits!(CSSFunctionRule, CSSGroupingRule, grouping_rule);
 
 impl CSSFunctionRule {
     pub(crate) fn create(vm: &Vm, native_rule: Rc<NativeRule>) -> Ref<Self> {

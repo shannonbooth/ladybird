@@ -24,7 +24,7 @@ use super::css_style_declaration::{
 };
 use crate::bindings::WebIdlResult;
 use crate::bindings::cpp_cell::{CppCell, LentCppCell, cpp_class};
-use crate::bindings::interface::{Inherits, InterfaceCell, Ref, allocate, cell_into_abi};
+use crate::bindings::interface::{InterfaceCell, Ref, allocate, cell_into_abi, inherits};
 use crate::bindings::world::BrandedCallContext;
 use crate::html::environments::agent_data;
 
@@ -125,13 +125,7 @@ pub(crate) struct CSSStyleProperties {
 
 impl_declaration_wrappable!(CSSStyleProperties);
 
-impl Inherits<CSSStyleDeclaration> for CSSStyleProperties {
-    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, declaration) == 0;
-
-    fn parent(&self) -> &CSSStyleDeclaration {
-        &self.declaration
-    }
-}
+inherits!(CSSStyleProperties, CSSStyleDeclaration, declaration);
 
 /// https://drafts.csswg.org/cssom/#css-property-to-idl-attribute
 fn css_property_to_idl_attribute(property: &str, lowercase_first: bool) -> String {

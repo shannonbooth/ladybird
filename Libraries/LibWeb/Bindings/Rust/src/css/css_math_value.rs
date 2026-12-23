@@ -13,7 +13,7 @@ use super::css_numeric_value::{
     AnyCSSNumericValue, CSSNumberish, CSSNumericValue, SerializationParams, rectify_a_numberish_value,
 };
 use crate::bindings::WebIdlResult;
-use crate::bindings::interface::{Inherits, Wrappable};
+use crate::bindings::interface::{Wrappable, inherits};
 use crate::bindings::world::BrandedCallContext;
 
 /// The enumeration CSSMathOperator of CSS/CSSMathValue.idl.
@@ -38,13 +38,7 @@ pub(crate) struct CSSMathValue {
 
 impl Wrappable for CSSMathValue {}
 
-impl Inherits<CSSNumericValue> for CSSMathValue {
-    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, numeric_value) == 0;
-
-    fn parent(&self) -> &CSSNumericValue {
-        &self.numeric_value
-    }
-}
+inherits!(CSSMathValue, CSSNumericValue, numeric_value);
 
 impl CSSMathValue {
     pub(crate) fn new(operator: CSSMathOperator, numeric_type: NumericType) -> Self {

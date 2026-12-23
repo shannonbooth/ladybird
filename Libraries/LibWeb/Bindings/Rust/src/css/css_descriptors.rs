@@ -18,15 +18,7 @@ macro_rules! descriptors_interface {
 
         $crate::css::css_style_declaration::impl_declaration_wrappable!($interface);
 
-        impl $crate::bindings::interface::Inherits<$crate::css::css_style_declaration::CSSStyleDeclaration>
-            for $interface
-        {
-            const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, declaration) == 0;
-
-            fn parent(&self) -> &$crate::css::css_style_declaration::CSSStyleDeclaration {
-                &self.declaration
-            }
-        }
+        $crate::bindings::interface::inherits!($interface, $crate::css::css_style_declaration::CSSStyleDeclaration, declaration);
 
         impl $interface {
             $(

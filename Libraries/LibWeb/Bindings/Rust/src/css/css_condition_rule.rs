@@ -15,7 +15,7 @@ use libweb_rust::NativeRule;
 use super::css_grouping_rule::CSSGroupingRule;
 use super::css_rule::{AnyCSSRule, CSSRule};
 use crate::bindings::WebIdlResult;
-use crate::bindings::interface::{Inherits, Wrappable};
+use crate::bindings::interface::{Wrappable, inherits};
 use crate::bindings::world::BrandedCallContext;
 
 #[derive(Trace)]
@@ -26,13 +26,7 @@ pub(crate) struct CSSConditionRule {
 
 impl Wrappable for CSSConditionRule {}
 
-impl Inherits<CSSGroupingRule> for CSSConditionRule {
-    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, grouping_rule) == 0;
-
-    fn parent(&self) -> &CSSGroupingRule {
-        &self.grouping_rule
-    }
-}
+inherits!(CSSConditionRule, CSSGroupingRule, grouping_rule);
 
 impl CSSConditionRule {
     pub(crate) fn new(native_rule: Rc<NativeRule>) -> Self {

@@ -19,7 +19,7 @@ use super::media_list::MediaList;
 use crate::bindings::WebIdlResult;
 use crate::bindings::conversions::UsvString;
 use crate::bindings::cpp_cell::CppCell;
-use crate::bindings::interface::{Inherits, Ref, allocate, cell_from_abi};
+use crate::bindings::interface::{Ref, allocate, cell_from_abi, inherits};
 use crate::bindings::world::BrandedCallContext;
 
 unsafe extern "C" {
@@ -37,13 +37,7 @@ pub(crate) struct CSSImportRule {
 
 impl_rule_wrappable!(CSSImportRule);
 
-impl Inherits<CSSRule> for CSSImportRule {
-    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, rule) == 0;
-
-    fn parent(&self) -> &CSSRule {
-        &self.rule
-    }
-}
+inherits!(CSSImportRule, CSSRule, rule);
 
 impl CSSImportRule {
     /// The object of the rule that `import` loads the sheet of, in the sheet `sheet`.

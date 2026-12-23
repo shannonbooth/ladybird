@@ -11,7 +11,7 @@ use super::css_rule::CSSRule;
 use super::css_rule::RuleText;
 use super::css_rule::impl_rule_wrappable;
 use crate::bindings::WebIdlResult;
-use crate::bindings::interface::{Inherits, Ref, allocate};
+use crate::bindings::interface::{Ref, allocate, inherits};
 use crate::bindings::world::BrandedCallContext;
 use crate::css::font_computer::{font_computer_of_sheet, synchronize_fonts_after_rule_change};
 use ak::Utf16String;
@@ -31,13 +31,7 @@ pub(crate) struct CSSFontFaceRule {
 
 impl_rule_wrappable!(CSSFontFaceRule);
 
-impl Inherits<CSSRule> for CSSFontFaceRule {
-    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, rule) == 0;
-
-    fn parent(&self) -> &CSSRule {
-        &self.rule
-    }
-}
+inherits!(CSSFontFaceRule, CSSRule, rule);
 
 impl CSSFontFaceRule {
     pub(crate) fn create(vm: &Vm, native_rule: Rc<NativeRule>) -> Ref<Self> {

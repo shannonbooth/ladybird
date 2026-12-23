@@ -15,7 +15,7 @@ use super::css_transform_component::{
     AnyCSSTransformComponent, CSSTransformComponent, Is2D, argument_style_value, create_dom_matrix, matches_number,
 };
 use super::css_unit_value::CSSUnitValue;
-use crate::bindings::interface::{Inherits, Ref, Wrappable, allocate};
+use crate::bindings::interface::{Ref, Wrappable, allocate, inherits};
 use crate::bindings::world::BrandedCallContext;
 use crate::bindings::{Exception, WebIdlResult};
 use crate::geometry::dom_matrix::DOMMatrix;
@@ -32,13 +32,7 @@ pub(crate) struct CSSScale {
 
 impl Wrappable for CSSScale {}
 
-impl Inherits<CSSTransformComponent> for CSSScale {
-    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, transform_component) == 0;
-
-    fn parent(&self) -> &CSSTransformComponent {
-        &self.transform_component
-    }
-}
+inherits!(CSSScale, CSSTransformComponent, transform_component);
 
 impl CSSScale {
     pub(crate) fn create(

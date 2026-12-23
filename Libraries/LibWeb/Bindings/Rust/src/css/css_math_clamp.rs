@@ -13,7 +13,7 @@ use libweb_rust::typed_om::{CalcNode, NumericType, SumValue, SumValueItem};
 
 use super::css_math_value::*;
 use super::css_numeric_value::{AnyCSSNumericValue, CSSNumberish, rectify_a_numberish_value};
-use crate::bindings::interface::{Inherits, Ref, Wrappable, allocate};
+use crate::bindings::interface::{Ref, Wrappable, allocate, inherits};
 use crate::bindings::world::BrandedCallContext;
 use crate::bindings::{Exception, WebIdlResult};
 
@@ -28,13 +28,7 @@ pub(crate) struct CSSMathClamp {
 
 impl Wrappable for CSSMathClamp {}
 
-impl Inherits<CSSMathValue> for CSSMathClamp {
-    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, math_value) == 0;
-
-    fn parent(&self) -> &CSSMathValue {
-        &self.math_value
-    }
-}
+inherits!(CSSMathClamp, CSSMathValue, math_value);
 
 impl CSSMathClamp {
     pub(crate) fn create(
