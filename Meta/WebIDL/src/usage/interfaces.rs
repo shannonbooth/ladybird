@@ -29,7 +29,7 @@ impl DefinitionUsage {
                             mapper,
                             &ty,
                             ConversionDirections {
-                                from_js: !readonly,
+                                from_js: !readonly || ty.observable_array_element().is_some(),
                                 to_js: true,
                             },
                         )?;

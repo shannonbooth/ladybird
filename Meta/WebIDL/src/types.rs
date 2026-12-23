@@ -60,6 +60,16 @@ impl<'m, 'a> TypeMapper<'m, 'a> {
 }
 
 impl Type {
+    pub fn observable_array_element(&self) -> Option<&Type> {
+        if let TypeKind::Parameterized { name, parameters } = &self.kind
+            && name == "ObservableArray"
+            && let [element] = parameters.as_slice()
+        {
+            return Some(element);
+        }
+        None
+    }
+
     pub fn is_event_handler(&self) -> bool {
         matches!(&self.kind, TypeKind::Named(name) if matches!(name.as_str(),
             "EventHandlerNonNull" | "OnErrorEventHandlerNonNull" | "OnBeforeUnloadEventHandlerNonNull"))

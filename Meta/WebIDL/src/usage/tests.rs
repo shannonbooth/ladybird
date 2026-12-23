@@ -47,6 +47,19 @@ fn directions_merge_across_inheritance_and_recursive_fields() {
 }
 
 #[test]
+fn readonly_observable_arrays_can_still_replace_elements() {
+    let usage = collect(&[(
+        "API/Example.idl",
+        r#"enum Color { "red", "green" };
+           [ImplementedIn=Rust] interface Example {
+               readonly attribute ObservableArray<Color> colors;
+           };"#,
+    )]);
+    let directions = usage.enumerations["Color"];
+    assert!(directions.to_js && directions.from_js);
+}
+
+#[test]
 fn placeholders_need_no_input_or_output_conversions() {
     let usage = collect(&[(
         "API/Example.idl",

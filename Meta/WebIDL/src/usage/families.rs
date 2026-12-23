@@ -38,7 +38,12 @@ impl DefinitionUsage {
                     continue;
                 }
                 match &usage.member.kind {
-                    MemberKind::Attribute { ty, inherit: false, .. } if !model.resolve_type(ty).is_event_handler() => {}
+                    MemberKind::Attribute { ty, inherit: false, .. } => {
+                        let ty = model.resolve_type(ty);
+                        if ty.is_event_handler() || ty.observable_array_element().is_some() {
+                            continue;
+                        }
+                    }
                     MemberKind::Operation { .. } => {}
                     _ => continue,
                 }
