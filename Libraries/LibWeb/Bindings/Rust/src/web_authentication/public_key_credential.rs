@@ -509,8 +509,7 @@ impl PublicKeyCredential {
             cx,
             capabilities
                 .into_iter()
-                .map(|(key, value)| (Utf16String::from_utf8(key), value))
-                .collect(),
+                .map(|(key, value)| (Utf16String::from_utf8(key), value)),
             |value| value.to_js(cx),
         )
         .map_err(Exception::from)?;

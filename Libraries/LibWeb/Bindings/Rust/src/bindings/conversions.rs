@@ -1989,11 +1989,10 @@ pub(crate) fn mark_sequence<'vm, T: Trace + Clone + 'static>(
     marked
 }
 
-/// An IDL record converted to a JS value, https://webidl.spec.whatwg.org/#js-record, with the conversion of its
-/// values. The entries of the record are in the order of the Vec.
+// https://webidl.spec.whatwg.org/#record-to-js
 pub(crate) fn record_to_js<K: Into<Utf16String>, V>(
     cx: &BrandedCallContext<'_>,
-    record: Vec<(K, V)>,
+    record: impl IntoIterator<Item = (K, V)>,
     mut value_to_js: impl FnMut(V) -> ThrowCompletionOr<Value>,
 ) -> ThrowCompletionOr<Value> {
     // 1. Let result be OrdinaryObjectCreate(%Object.prototype%).
@@ -2001,14 +2000,14 @@ pub(crate) fn record_to_js<K: Into<Utf16String>, V>(
 
     // 2. For each key → value of D:
     for (key, value) in record {
-        // 1. Let jsKey be key converted to a JavaScript value.
+        //     1. Let jsKey be key converted to a JavaScript value.
         let key = PropertyKey::from_utf16_string(&key.into());
 
-        // 2. Let jsValue be value converted to a JavaScript value.
+        //     2. Let jsValue be value converted to a JavaScript value.
         let value = value_to_js(value)?;
 
-        // 3. Let created be ! CreateDataProperty(result, jsKey, jsValue).
-        // 4. Assert: created is true.
+        //     3. Let created be ! CreateDataProperty(result, jsKey, jsValue).
+        //     4. Assert: created is true.
         result.create_data_property(cx.vm(), &key, value, None, None)?;
     }
 

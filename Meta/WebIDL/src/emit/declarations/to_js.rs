@@ -52,15 +52,16 @@ pub fn to_js(mapper: &TypeMapper<'_, '_>, ty: &Type, value: &Expr) -> Result<Sou
         TypeKind::Named(_) | TypeKind::Union(_) => Ok(rust!("$value.to_js(cx)")),
         TypeKind::Parameterized { name, parameters } if name == "record" => {
             let item = &parameters[1];
-            if mapper.holds_cells(item) {
-                return Err("cannot convert a record containing unrooted cells to JavaScript".to_owned());
-            }
-            if uses_to_js(mapper, item) {
+            let entries = if mapper.holds_cells(item) {
+                Expr::new(format!("{value}.values().iter().cloned()"))
+            } else if uses_to_js(mapper, item) {
                 return Ok(rust!("conversions::Record($value).to_js(cx)"));
-            }
+            } else {
+                value.clone()
+            };
             let conversion = to_js(mapper, item, &Expr::new("item"))?;
             Ok(rust! {r#"
-                conversions::record_to_js(cx, $value, |item| {
+                conversions::record_to_js(cx, $entries, |item| {
                     $conversion
                 })
             "#})

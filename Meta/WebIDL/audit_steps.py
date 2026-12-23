@@ -326,6 +326,7 @@ def check_bindings(html: str, directory: Optional[Path]) -> None:
         "async-sequence-open": async_sequence,
         "async-iterator-get-next-value": async_sequence,
         "async-iterator-close": async_sequence,
+        "record-to-js": conversions,
         "js-frozen-array": conversions,
         "create-frozen-array-from-iterable": conversions,
         "dfn-create-frozen-array": conversions,
