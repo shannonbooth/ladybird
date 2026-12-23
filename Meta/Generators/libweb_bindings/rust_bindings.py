@@ -1412,11 +1412,6 @@ def write_rust_attributes(
         if attribute.event_type is not None:
             write_rust_event_handler_attribute(out, attribute)
             continue
-        conversion = (
-            "Ok(result)"
-            if attribute.returns_js_value
-            else rust_to_js_value(attribute.attribute.type, "result", "&cx", context, f"{interface.name}.{name}")
-        )
         call = f"Implementation::{attribute.getter_method}(&implementation, &cx)"
         if attribute.attribute.inherit:
             call = inherited_attribute_getter_call(context, interface, attribute)
@@ -1426,16 +1421,15 @@ def write_rust_attributes(
         if "NeedsCallerRealm" in attribute.attribute.extended_attributes:
             receiver = "(implementation, _)"
             caller_realm_context = CALLER_REALM_CONTEXT
-        steps = f"""        let result = {call}
-            .map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;
-        {conversion}
-"""
         # NB: The implementation takes a branded context, which its result may need until it is converted.
-        unbranded_conversion = (
-            "Ok(result)"
-            if attribute.returns_js_value
-            else rust_to_js_value(attribute.attribute.type, "result", "cx", context, f"{interface.name}.{name}")
-        )
+        if attribute.returns_js_value:
+            unbranded_conversion = "Ok(result)"
+        elif attribute.attribute.type.name == "FrozenArray":
+            unbranded_conversion = "result.to_js(cx)"
+        else:
+            unbranded_conversion = rust_to_js_value(
+                attribute.attribute.type, "result", "cx", context, f"{interface.name}.{name}"
+            )
         steps = with_branded_call_context(
             f"""        let result = {call.replace("&cx", "cx", 1)}
             .map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;

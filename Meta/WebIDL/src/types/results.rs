@@ -43,6 +43,9 @@ impl TypeMapper<'_, '_> {
                     if arguments.iter().any(|arg| self.brands(&arg.ty)));
             return Ok(RustType::Builtin(if branded { "Value<'w>" } else { "Value" }));
         }
+        if !operation && ty.is_frozen_array() {
+            return self.map(ty, UseSite::Conversion);
+        }
         self.map(ty, UseSite::Result)
     }
 }

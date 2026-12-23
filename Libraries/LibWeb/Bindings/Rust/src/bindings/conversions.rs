@@ -1843,6 +1843,11 @@ pub(crate) fn sequence_to_js<T>(
 pub(crate) struct FrozenArray(crate::bindings::world::StoredValue);
 
 impl FrozenArray {
+    pub(crate) fn from_values(cx: &BrandedCallContext<'_>, values: impl ToJs) -> WebIdlResult<Self> {
+        let array = frozen_array_to_js(cx, values.to_js(cx))?;
+        Ok(Self(array.into()))
+    }
+
     pub(crate) fn from_frozen_object(array: Gc<Object>) -> Self {
         Self(Value::from_object(array).into())
     }
