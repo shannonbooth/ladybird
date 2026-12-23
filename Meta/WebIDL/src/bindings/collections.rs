@@ -7,7 +7,37 @@
 use super::*;
 use crate::emit::collections;
 use crate::emit::collections::iterable::{IteratorKind, define_the_iteration_methods, iterator_prototype};
+use crate::emit::collections::legacy::{self, IndexedGetter, LegacyProperties, NamedGetter};
 use crate::syntax::SpecialOperation;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum PropertyKey {
+    Named,
+    Indexed,
+}
+
+pub(crate) fn property_key(model: &Model<'_>, usage: &MemberUse<'_>) -> Option<PropertyKey> {
+    let MemberKind::Operation {
+        special: Some(_),
+        arguments,
+        ..
+    } = &usage.member.kind
+    else {
+        return None;
+    };
+    let argument = arguments.first()?;
+    let key = model.resolve_type(&argument.ty);
+    if key.nullable || argument.optional || argument.variadic {
+        return None;
+    }
+    if key.is_named("unsigned long") {
+        Some(PropertyKey::Indexed)
+    } else if key.is_named("DOMString") {
+        Some(PropertyKey::Named)
+    } else {
+        None
+    }
+}
 
 impl<'a> Bindings<'_, 'a> {
     pub(super) fn collections(
@@ -17,8 +47,9 @@ impl<'a> Bindings<'_, 'a> {
         imports: &mut Imports,
         functions: &mut IndexSet<String>,
     ) -> Result<(), String> {
+        let mut properties = LegacyProperties::default();
         for usage in &receiver.members {
-            self.collection_member(receiver, usage, output, imports, functions)
+            self.collection_member(receiver, usage, output, imports, functions, &mut properties)
                 .map_err(|error| {
                     let source = usage.origin.source;
                     let span = usage.member.span;
@@ -30,11 +61,19 @@ impl<'a> Bindings<'_, 'a> {
                     )
                 })?;
         }
-        let indexed_property_getter = receiver.members.iter().any(|usage| {
-            matches!(&usage.member.kind,
-                MemberKind::Operation { special: Some(SpecialOperation::Getter), arguments, .. }
-                if arguments.first().is_some_and(|argument| self.model.resolve_type(&argument.ty).is_named("unsigned long")))
-        });
+        let indexed_property_getter = properties.indexed.is_some();
+        let has_descendants = !output.inheritance.descendants.is_empty();
+        if indexed_property_getter || properties.named.is_some() {
+            imports.to_js = true;
+            let getter = legacy::legacy_platform_object_get_own_property(&output.module, &properties, has_descendants);
+            append_native(output, &getter);
+        }
+        if properties.named.is_some() {
+            append_native(
+                output,
+                &legacy::supported_property_names(&output.module, has_descendants),
+            );
+        }
         let iterator = receiver.members.iter().find_map(|usage| match &usage.member.kind {
             MemberKind::Iterable { key_type: Some(_), .. } => Some(IteratorKind::Pair),
             MemberKind::Iterable { key_type: None, .. } => Some(IteratorKind::Value),
@@ -64,6 +103,7 @@ impl<'a> Bindings<'_, 'a> {
         output: &mut Interface<'a>,
         imports: &mut Imports,
         functions: &mut IndexSet<String>,
+        properties: &mut LegacyProperties,
     ) -> Result<(), String> {
         let attributes = &usage.extended_attributes;
         match &usage.member.kind {
@@ -131,6 +171,75 @@ impl<'a> Bindings<'_, 'a> {
                 output.collections.iterable = registration;
             }
             MemberKind::Iterable { .. } => check_attributes(attributes, &[])?,
+            MemberKind::Operation {
+                special: Some(SpecialOperation::Getter),
+                name,
+                arguments,
+                return_type,
+                ..
+            } => {
+                if arguments.len() != 1 {
+                    return Err("a property getter must take one argument".into());
+                }
+                let nullable = self.model.resolve_type(return_type).nullable;
+                match property_key(self.model, usage) {
+                    Some(PropertyKey::Indexed) => {
+                        check_attributes(attributes, &["ImplementedAs"])?;
+                        if properties.indexed.is_some() {
+                            return Err("duplicate indexed property getter".into());
+                        }
+                        let length = receiver
+                            .members
+                            .iter()
+                            .find(|other| {
+                                matches!(
+                                    &other.member.kind,
+                                    MemberKind::Attribute { name, is_static: false, .. } if name == "length"
+                                )
+                            })
+                            .ok_or("indexed properties require a length attribute")?;
+                        let method = method_name(attributes, name.as_deref().unwrap_or("item"))?;
+                        properties.indexed = Some(IndexedGetter {
+                            method: Ident::new(method),
+                            length: Ident::new(method_name(&length.extended_attributes, "length")?),
+                            nullable,
+                        });
+                        if name.is_some() {
+                            self.operation(receiver, usage, output, imports, functions)?;
+                            let Some(Property::Operation {
+                                name, function, length, ..
+                            }) = output.properties.pop()
+                            else {
+                                unreachable!("operation emits one property");
+                            };
+                            output.collections.indexed = legacy::indexed_operation(name, &function, length);
+                        }
+                    }
+                    Some(PropertyKey::Named) => {
+                        if properties.named.is_some() {
+                            return Err("duplicate named property getter".into());
+                        }
+                        let method = if let Some(name) = name {
+                            check_attributes(attributes, &["ImplementedAs"])?;
+                            if !nullable {
+                                return Err(
+                                    "a named property getter with an identifier must return a nullable type".into()
+                                );
+                            }
+                            self.operation(receiver, usage, output, imports, functions)?;
+                            method_name(attributes, name)?
+                        } else {
+                            check_attributes(attributes, &[])?;
+                            "determine_value_of_named_property".to_owned()
+                        };
+                        properties.named = Some(NamedGetter {
+                            method: Ident::new(method),
+                            anonymous: name.is_none(),
+                        });
+                    }
+                    None => return Err("unsupported property getter key".into()),
+                }
+            }
             MemberKind::AsyncIterable { .. } | MemberKind::Operation { special: Some(_), .. } => {
                 return Err("unsupported collection member".into());
             }
@@ -215,5 +324,43 @@ mod tests {
                 .unwrap_err()
                 .contains("no indexed property")
         );
+    }
+
+    #[test]
+    fn indexed_getters_install_after_stringification_and_before_iteration() {
+        let module = emit("readonly attribute unsigned long length; getter DOMString? item(unsigned long index); stringifier; iterable<DOMString>;").unwrap();
+        assert!(module.contains("web_rust_a_item_value"));
+        assert!(module.contains("let Ok(Some(value))"));
+        let stringifier = module.find(r#""toString", web_native!"#).unwrap();
+        let item = module.find(r#""item", web_native!"#).unwrap();
+        let indexed = module.find("define_indexed_properties_iterator").unwrap();
+        let iterator = module.find("define_value_iterator_properties").unwrap();
+        assert!(stringifier < item && item < indexed && indexed < iterator);
+    }
+
+    #[test]
+    fn anonymous_indexed_getters_check_the_implemented_length() {
+        let module = emit("[ImplementedAs=len] readonly attribute unsigned long length; [ImplementedAs=at] getter DOMString (unsigned long index);").unwrap();
+        assert!(module.contains("let length = cx.with_brand(|cx| Implementation::len"));
+        assert!(module.contains("if index >= length"));
+        assert!(module.contains("Implementation::at(&implementation, cx, index)"));
+        assert!(!module.contains("define_value_iterator_properties"));
+    }
+
+    #[test]
+    fn named_getters_define_hooks_and_optional_methods() {
+        let module = emit("getter DOMString? namedItem(DOMString name);").unwrap();
+        for hook in [
+            "named_item_value",
+            "supported_property_names",
+            "is_supported_property_name",
+        ] {
+            assert!(module.contains(&format!("fn web_rust_a_{hook}(")));
+        }
+        assert!(module.contains("fn named_item_function("));
+        assert!(module.contains("let Ok(Some(value))"));
+        let module = emit("getter DOMString (DOMString name);").unwrap();
+        assert!(module.contains("Implementation::determine_value_of_named_property("));
+        assert!(!module.contains("named_item_function"));
     }
 }
