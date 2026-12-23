@@ -141,9 +141,6 @@ impl<'a> Bindings<'_, 'a> {
             usage.extended_attributes.contains("Default")
                 && matches!(&usage.member.kind, MemberKind::Operation {name: Some(name), ..} if name == "toJSON")
         }) {
-            if !i.implemented_in_rust() {
-                return Err(format!("cannot invoke the default toJSON of {}", i.name));
-            }
             for attr in &i.members {
                 let MemberKind::Attribute {
                     name,
@@ -154,9 +151,6 @@ impl<'a> Bindings<'_, 'a> {
                 else {
                     continue;
                 };
-                if attr.extended_attributes.contains("FIXME") {
-                    continue;
-                }
                 let exposure = Exposure::new(&i.extended_attributes, &attr.extended_attributes)?;
 
                 // 1. If attr’s type is not a JSON type, then continue.

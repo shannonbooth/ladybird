@@ -331,23 +331,6 @@ impl<'m, 'a> Bindings<'m, 'a> {
                 let number = self.reflected_attributes.number(receiver, name)?;
                 output.properties.push(Property::Reflected { number });
             }
-            MemberKind::Attribute {
-                name, is_static: false, ..
-            } if attributes.contains("FIXME") => {
-                check_attributes(
-                    attributes,
-                    &["FIXME", "SameObject", "NewObject", "Exposed", "SecureContext"],
-                )?;
-                output.properties.push(Property::UnimplementedAttribute { name });
-            }
-            MemberKind::Operation {
-                name: Some(name),
-                is_static: false,
-                ..
-            } if attributes.contains("FIXME") => {
-                check_attributes(attributes, &["FIXME", "NewObject", "Exposed", "SecureContext"])?;
-                output.properties.push(Property::UnimplementedOperation { name });
-            }
             MemberKind::Constructor { arguments } => {
                 check_attributes(attributes, &[])?;
                 if output.constructor.is_some() {

@@ -107,7 +107,7 @@ impl<'a> Bindings<'_, 'a> {
             } => (name.as_str(), false, *is_static),
             _ => return Ok(false),
         };
-        let mut group: Vec<_> = receiver
+        let group: Vec<_> = receiver
             .members
             .iter()
             .filter(|member| match &member.member.kind {
@@ -124,16 +124,8 @@ impl<'a> Bindings<'_, 'a> {
         if group.len() <= 1 {
             return Ok(false);
         }
-        let first = group[0];
-        group.retain(|member| !member.extended_attributes.contains("FIXME"));
-        if group.is_empty() {
-            return Ok(!std::ptr::eq(usage, first));
-        }
         if !std::ptr::eq(usage, group[0]) {
             return Ok(true);
-        }
-        if group.len() == 1 {
-            return Ok(false);
         }
 
         let target = member_target(receiver, &usage.extended_attributes, name, is_static);
