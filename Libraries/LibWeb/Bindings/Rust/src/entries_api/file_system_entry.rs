@@ -14,7 +14,7 @@ use libjs_rust::api::{Gc, Realm, ThrowCompletionOr, Trace, Value};
 
 use super::file_system_file_entry::FileSystemFileEntry;
 use crate::bindings::WebIdlResult;
-use crate::bindings::conversions::ToJs;
+use crate::bindings::conversions::{ToJs, UsvString};
 use crate::bindings::interface::{Inherits, Ref, Wrappable, wrap};
 use crate::bindings::world::BrandedCallContext;
 
@@ -33,10 +33,10 @@ pub(crate) struct FileSystemEntry {
     entry_type: EntryType,
     // https://wicg.github.io/entries-api/#file-system-entry-name
     #[gc(untraced)]
-    name: Utf16String,
+    name: UsvString,
     // https://wicg.github.io/entries-api/#full-path
     #[gc(untraced)]
-    full_path: Utf16String,
+    full_path: UsvString,
 }
 
 impl Wrappable for FileSystemEntry {
@@ -51,8 +51,8 @@ impl FileSystemEntry {
         Self {
             realm,
             entry_type,
-            name,
-            full_path,
+            name: UsvString::from_utf16_string(&name),
+            full_path: UsvString::from_utf16_string(&full_path),
         }
     }
 
@@ -69,13 +69,13 @@ impl FileSystemEntry {
     }
 
     // https://wicg.github.io/entries-api/#dom-filesystementry-name
-    pub(crate) fn name(&self, _: &BrandedCallContext<'_>) -> WebIdlResult<Utf16String> {
+    pub(crate) fn name(&self, _: &BrandedCallContext<'_>) -> WebIdlResult<UsvString> {
         // The name getter steps are to return this's name.
         Ok(self.name.clone())
     }
 
     // https://wicg.github.io/entries-api/#dom-filesystementry-fullpath
-    pub(crate) fn full_path(&self, _: &BrandedCallContext<'_>) -> WebIdlResult<Utf16String> {
+    pub(crate) fn full_path(&self, _: &BrandedCallContext<'_>) -> WebIdlResult<UsvString> {
         // The fullPath getter steps are to return this's full path.
         Ok(self.full_path.clone())
     }

@@ -105,7 +105,12 @@ impl TransitionEvent {
         Ok(self.pseudo_element.clone())
     }
 
-    pub(crate) fn animation(&self, cx: &BrandedCallContext<'_>) -> WebIdlResult<Option<AnyAnimation>> {
-        Ok(self.animation.as_ref().map(|animation| animation.wrap(cx)))
+    pub(crate) fn animation(&self, cx: &BrandedCallContext<'_>) -> WebIdlResult<Option<Ref<CSSTransition>>> {
+        Ok(self.animation.as_ref().map(|animation| {
+            let AnyAnimation::CSSTransition(transition) = animation.wrap(cx) else {
+                unreachable!("TransitionEvent holds a CSS transition");
+            };
+            transition
+        }))
     }
 }

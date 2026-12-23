@@ -151,7 +151,12 @@ impl AnimationEvent {
         Ok(self.pseudo_element.clone())
     }
 
-    pub(crate) fn animation(&self, cx: &BrandedCallContext<'_>) -> WebIdlResult<Option<AnyAnimation>> {
-        Ok(self.animation.as_ref().map(|animation| animation.wrap(cx)))
+    pub(crate) fn animation(&self, cx: &BrandedCallContext<'_>) -> WebIdlResult<Option<Ref<CSSAnimation>>> {
+        Ok(self.animation.as_ref().map(|animation| {
+            let AnyAnimation::CSSAnimation(animation) = animation.wrap(cx) else {
+                unreachable!("AnimationEvent holds a CSS animation");
+            };
+            animation
+        }))
     }
 }

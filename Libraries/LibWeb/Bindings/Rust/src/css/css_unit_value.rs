@@ -9,7 +9,6 @@
 use core::cell::Cell;
 use std::sync::Arc;
 
-use ak::Utf16String;
 use libjs_rust::api::{Trace, Vm};
 use libweb_rust::typed_om::{
     CalcNode, NumericValue, RetainedStyleValue, SumValue, SumValueItem, UnitMap, conversion_ratio,
@@ -113,8 +112,8 @@ impl CSSUnitValue {
     }
 
     // https://drafts.css-houdini.org/css-typed-om-1/#dom-cssunitvalue-unit
-    pub(crate) fn unit(&self, _: &BrandedCallContext<'_>) -> WebIdlResult<Utf16String> {
-        Ok(Utf16String::from_utf8(&self.unit))
+    pub(crate) fn unit(&self, _: &BrandedCallContext<'_>) -> WebIdlResult<UsvString> {
+        Ok(UsvString::from_utf8(&self.unit))
     }
 
     // https://drafts.css-houdini.org/css-typed-om-1/#serialize-a-cssunitvalue

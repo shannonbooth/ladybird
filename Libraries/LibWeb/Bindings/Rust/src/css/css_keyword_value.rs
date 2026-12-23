@@ -73,8 +73,8 @@ impl CSSKeywordValue {
     }
 
     // https://drafts.css-houdini.org/css-typed-om-1/#dom-csskeywordvalue-value
-    pub(crate) fn value(&self, _: &BrandedCallContext<'_>) -> WebIdlResult<Utf16String> {
-        Ok(self.raw_value())
+    pub(crate) fn value(&self, _: &BrandedCallContext<'_>) -> WebIdlResult<UsvString> {
+        Ok(UsvString::from_utf16_string(&self.value.borrow()))
     }
 
     // https://drafts.css-houdini.org/css-typed-om-1/#dom-csskeywordvalue-value
