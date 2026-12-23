@@ -384,6 +384,8 @@ impl<'a> Parser<'a> {
             }
             let value = if self.consume("=")? {
                 self.extended_attribute_value(&name)?
+            } else if name == "Global" {
+                return Err(self.error("[Global] requires an identifier or identifier list"));
             } else {
                 String::new()
             };
@@ -400,6 +402,17 @@ impl<'a> Parser<'a> {
     }
 
     fn extended_attribute_value(&mut self, name: &str) -> Result<String, ParseError> {
+        if name == "Global" {
+            if !self.consume("(")? {
+                return self.identifier();
+            }
+            let mut names = vec![self.identifier()?];
+            while self.consume(",")? {
+                names.push(self.identifier()?);
+            }
+            self.expect(")")?;
+            return Ok(format!("({})", names.join(",")));
+        }
         let start = self.token.start;
         if name == "LegacyFactoryFunction" {
             self.identifier()?;
