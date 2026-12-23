@@ -432,3 +432,33 @@ pub fn attribute_setter(target: Target<'_>, setter: &Ident, implementation: Sett
     // NB: define_attribute creates the built-in function when installing the property.
     steps
 }
+
+pub fn css_property_accessors() -> Source {
+    rust! {r#"
+        fn property_getter(
+            vm: &Vm,
+            property: &crate::css::css_style_properties::CSSPropertyAccessor,
+        ) -> ThrowCompletionOr<Value> {
+            let (implementation, cx) = this_implementation(vm, property.property_name(), SecurityCheckType::Getter)?;
+            cx.with_brand(|cx| {
+                let result = Implementation::property_value(&implementation, cx, property)
+                    .map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;
+                result.to_js(cx)
+            })
+        }
+
+        fn property_setter(
+            vm: &Vm,
+            property: &crate::css::css_style_properties::CSSPropertyAccessor,
+        ) -> ThrowCompletionOr<Value> {
+            let value = vm.argument(0);
+            let (implementation, cx) = this_implementation(vm, property.property_name(), SecurityCheckType::Setter)?;
+            let idl_value = conversions::to_dom_string_treating_null_as_empty(vm, value)?;
+            crate::bindings::with_custom_element_reactions(|| {
+                cx.with_brand(|cx| Implementation::set_property_value(&implementation, cx, property, idl_value))
+            })
+            .map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;
+            Ok(Value::UNDEFINED)
+        }
+    "#}
+}

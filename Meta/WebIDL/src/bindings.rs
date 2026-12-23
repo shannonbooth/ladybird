@@ -288,6 +288,10 @@ impl<'m, 'a> Bindings<'m, 'a> {
                 })?;
         }
         self.collections(receiver, &mut output, &mut imports, &mut functions)?;
+        if receiver.name == "CSSStyleProperties" {
+            output.natives.line(0);
+            output.natives.append(&crate::emit::member::css_property_accessors());
+        }
         if output.layout.location {
             if !functions.contains("href_setter") || !functions.contains("replace_function") {
                 return Err("Location lacks a cross-origin property callback".into());
