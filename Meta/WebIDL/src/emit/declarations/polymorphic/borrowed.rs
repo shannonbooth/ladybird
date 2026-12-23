@@ -33,8 +33,7 @@ pub(super) fn layout(mapper: &TypeMapper<'_, '_>, base: &Path, descendants: &[&s
 
             $checks
         };
-        // SAFETY: Each subclass starts with its parent at the same offset in the cell.
-        unsafe impl crate::bindings::interface::InlineSubclasses for $base {}
+        impl crate::bindings::interface::InlineSubclasses for $base {}
     "#})
 }
 
@@ -71,7 +70,7 @@ mod tests {
         assert_eq!(shared.matches("IMPLEMENTATION_OFFSET_IN_CELL").count(), 4);
         assert_eq!(
             shared
-                .matches("unsafe impl crate::bindings::interface::InlineSubclasses")
+                .matches("impl crate::bindings::interface::InlineSubclasses")
                 .count(),
             1
         );
