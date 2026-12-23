@@ -7,7 +7,6 @@
 //! FileSystemHandle, https://fs.spec.whatwg.org/#api-filesystemhandle
 
 use core::cell::RefCell;
-use core::ops::Deref;
 use std::rc::Rc;
 
 use ak::Utf16String;
@@ -16,7 +15,7 @@ use libjs_rust::api::{Gc, Realm, Trace, Value};
 use crate::bindings::conversions::UsvString;
 use crate::bindings::environment_settings_object::relevant_settings_object;
 use crate::bindings::global_object::relevant_global_object;
-use crate::bindings::interface::{Inherits, Ref, Wrappable};
+use crate::bindings::interface::{Inherits, Receiver, Ref, Wrappable};
 use crate::bindings::realm_data::realm_data;
 use crate::bindings::structured_data::{Serializable, SerializationReader, SerializationWriter};
 use crate::bindings::world::{self, BrandedCallContext, StoredPromise};
@@ -24,7 +23,6 @@ use crate::bindings::{Exception, WebIdlResult};
 pub(crate) use crate::file_system::entry::FileSystemHandleKind;
 use crate::file_system::entry::{FileSystemError, FileSystemLocator, is_valid_file_name, move_entry, remove_entry};
 use crate::file_system::file_system_directory_handle::{FileSystemDirectoryHandle, FileSystemRemoveOptions};
-use crate::file_system::file_system_file_handle::FileSystemFileHandle;
 use crate::file_system::file_system_queue::{enqueue_steps, exception_for};
 use crate::storage_api::storage_key::obtain_a_storage_key;
 
@@ -75,33 +73,6 @@ impl Drop for PendingModification {
         for path in &self.paths {
             if let Some(index) = held_paths.iter().position(|held| held == path) {
                 held_paths.swap_remove(index);
-            }
-        }
-    }
-}
-
-/// An object of FileSystemHandle or of an interface that inherits from it.
-#[derive(Clone, Trace)]
-#[allow(clippy::enum_variant_names, reason = "the variants have the interfaces’ names")]
-pub(crate) enum AnyFileSystemHandle {
-    FileSystemHandle(Ref<FileSystemHandle>),
-    FileSystemDirectoryHandle(Ref<FileSystemDirectoryHandle>),
-    FileSystemFileHandle(Ref<FileSystemFileHandle>),
-}
-
-impl Deref for AnyFileSystemHandle {
-    type Target = FileSystemHandle;
-
-    fn deref(&self) -> &FileSystemHandle {
-        match self {
-            Self::FileSystemHandle(handle) => handle,
-            Self::FileSystemDirectoryHandle(handle) => {
-                let handle: &FileSystemDirectoryHandle = handle;
-                handle.parent()
-            }
-            Self::FileSystemFileHandle(handle) => {
-                let handle: &FileSystemFileHandle = handle;
-                handle.parent()
             }
         }
     }
@@ -171,7 +142,7 @@ impl FileSystemHandle {
     pub(crate) fn is_same_entry<'w>(
         &self,
         cx: &mut BrandedCallContext<'w>,
-        other: AnyFileSystemHandle,
+        other: Receiver<FileSystemHandle>,
     ) -> WebIdlResult<world::Promise<'w>> {
         // 1. Let realm be this's relevant Realm.
         let realm = self.realm;

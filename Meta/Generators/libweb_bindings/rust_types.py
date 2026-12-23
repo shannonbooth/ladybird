@@ -704,10 +704,15 @@ def rust_interface_path(interface: Interface) -> str:
     return f"{rust_module_path(interface.path)}::{interface.name}"
 
 
+def borrows_base(interface: Interface) -> bool:
+    """Whether all arguments of this type need only the base implementation."""
+    return interface.name in ("DOMMatrixReadOnly", "FileSystemHandle")
+
+
 def rust_any_interface_path(interface: Interface) -> str:
-    """The Rust path of the enum of an object of an interface that others inherit from, which is an object of the
-    interface or of any of those, with a variant for each that is named after its interface:
-    crate::file_api::blob::AnyBlob for FileAPI/Blob.idl."""
+    """The native argument type for an interface with subclasses."""
+    if borrows_base(interface):
+        return f"crate::bindings::interface::Receiver<{rust_interface_path(interface)}>"
     return f"{rust_module_path(interface.path)}::Any{interface.name}"
 
 

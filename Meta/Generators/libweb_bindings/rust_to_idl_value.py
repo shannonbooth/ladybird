@@ -21,6 +21,7 @@ from Generators.libweb_bindings.rust_types import FLOATING_POINT_TYPES
 from Generators.libweb_bindings.rust_types import INTEGER_TYPES
 from Generators.libweb_bindings.rust_types import TYPED_ARRAY_NAMES
 from Generators.libweb_bindings.rust_types import UnsupportedByRustBindings
+from Generators.libweb_bindings.rust_types import borrows_base
 from Generators.libweb_bindings.rust_types import callback_interface_rust_type
 from Generators.libweb_bindings.rust_types import cpp_interface
 from Generators.libweb_bindings.rust_types import cpp_interface_name_constant
@@ -30,6 +31,7 @@ from Generators.libweb_bindings.rust_types import holds_cells
 from Generators.libweb_bindings.rust_types import inheriting_interfaces
 from Generators.libweb_bindings.rust_types import is_callback_interface
 from Generators.libweb_bindings.rust_types import is_event_interface
+from Generators.libweb_bindings.rust_types import is_implemented_in_rust
 from Generators.libweb_bindings.rust_types import is_named_union
 from Generators.libweb_bindings.rust_types import is_promise_type
 from Generators.libweb_bindings.rust_types import is_record_of_cells
@@ -672,9 +674,32 @@ def write_enumeration_from_js(out: TextIO, context: GenerationContext, enumerati
 
 
 def write_any_interface_from_js(out: TextIO, interface: Interface, context: GenerationContext) -> None:
-    """The conversion of a JS value to the enum of an object of an interface that others inherit from,
-    rust_any_interface_path(), whose variant is the interface of the object."""
+    """The conversion of a JS value to a native argument of an interface with subclasses."""
     interface_path = rust_interface_path(interface)
+    if borrows_base(interface):
+        descendants = inheriting_interfaces(interface, context)
+        for child in descendants:
+            if not is_implemented_in_rust(child):
+                raise UnsupportedByRustBindings(f"cannot borrow a Rust base of {child.name} implemented in C++")
+        imports = "".join(f"        use {rust_interface_path(child)};\n" for child in descendants)
+        checks = "".join(
+            f"""        assert!(<{child.name} as Inherits<{child.parent_name}>>::PARENT_IS_AT_START);
+        assert!(Wrapped::<{child.name}>::IMPLEMENTATION_OFFSET_IN_CELL == Wrapped::<{child.parent_name}>::IMPLEMENTATION_OFFSET_IN_CELL);
+"""
+            for child in descendants
+        )
+        out.write(
+            f"""
+    const _: () = {{
+        use crate::bindings::interface::{{Inherits, Wrapped}};
+        use {interface_path};
+{imports}
+{checks}    }};
+    // SAFETY: Each subclass starts with its parent at the same offset in the cell.
+    unsafe impl crate::bindings::interface::InlineSubclasses for {interface_path} {{}}
+"""
+        )
+        return
     any_interface_path = rust_any_interface_path(interface)
     arms = "".join(
         f"""                if let Some(object) = implementation_if::<{rust_interface_path(implementing)}>(value.as_object()) {{
