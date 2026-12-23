@@ -17,6 +17,8 @@ sys.path.append(str(Path(__file__).resolve().parents[1]))
 
 import compare_properties
 
+from Generators.libweb_bindings.context import GenerationContext
+
 SOURCE = """
 pub(crate) mod sample {
     use crate::sample::Sample as Implementation;
@@ -94,6 +96,50 @@ class PropertyTests(unittest.TestCase):
         first = next(i for i, line in enumerate(lines) if "define_indexed_properties_iterator" in line)
         lines[first], lines[first + 1] = lines[first + 1], lines[first]
         self.assertNotEqual(fingerprint(SOURCE), fingerprint("\n".join(lines)))
+
+    def test_named_special_positions_come_from_the_idl(self) -> None:
+        module = compare_properties.PropertyOrderParser(
+            Path("Sample.idl"),
+            """
+                interface Sample {
+                    getter DOMString? getItem(DOMString key);
+                    undefined clear();
+                };
+                partial interface Sample {
+                    setter undefined setItem(DOMString key, DOMString value);
+                };
+            """,
+        ).parse()
+        interface = GenerationContext([module]).interfaces["Sample"]
+        order = compare_properties.property_order(interface)["initialize_prototype"]
+        self.assertEqual(order, ["getItem", "clear", "setItem"])
+        self.assertEqual([op.name for op in interface.regular_operations], ["clear"])
+
+        get = 'define_operation(vm,realm,prototype,"getItem",web_native!(get_item),1);'
+        clear = 'define_operation(vm,realm,prototype,"clear",web_native!(clear),0);'
+        set_item = 'define_operation(vm,realm,prototype,"setItem",web_native!(set_item),2);'
+        python = clear + get + set_item
+        expected = compare_properties.ordered_registrations(python, order)
+        self.assertEqual(expected, get + clear + set_item)
+        for change in (python, expected.replace(",2);", ",1);"), expected.replace("get_item", "set_item")):
+            self.assertTrue(compare_properties.differences({"prototype": expected}, {"prototype": change}))
+        for invalid in (get + clear, python + get, clear + "if secure {" + get + "}" + set_item):
+            with self.assertRaisesRegex(ValueError, "unrecognized Python registrations"):
+                compare_properties.ordered_registrations(invalid, order)
+
+    def test_unforgeables_install_operations_before_attributes(self) -> None:
+        module = compare_properties.PropertyOrderParser(
+            Path("Sample.idl"),
+            """
+                interface Sample {
+                    [LegacyUnforgeable] stringifier attribute DOMString value;
+                    [LegacyUnforgeable] undefined reset();
+                };
+            """,
+        ).parse()
+        assert module.interface is not None
+        order = compare_properties.property_order(module.interface)["define_unforgeable_members"]
+        self.assertEqual(order, ["reset", "value", "toString"])
 
     def test_descriptor_layout_and_field_are_compared_at_the_use_site(self) -> None:
         field = "let field = Implementation::LENGTH_GETTER; assert!(matches!(field.kind, Uint32)); field"

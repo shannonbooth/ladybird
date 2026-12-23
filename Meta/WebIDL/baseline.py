@@ -29,10 +29,10 @@ from Generators.libweb_bindings.rust_usage import DefinitionUsage
 from Utils.css_dimensions import get_css_dimensions
 from Utils.css_dimensions import load_css_dimensions
 from Utils.webidl_parser import Interface
-from Utils.webidl_parser import parse_module
+from Utils.webidl_parser import Parser
 
 
-def load_context(root: Path) -> GenerationContext:
+def load_context(root: Path, parser: type[Parser] = Parser) -> GenerationContext:
     libweb = root / "Libraries/LibWeb"
     manifest = (libweb / "idl_files.cmake").read_text(encoding="utf-8")
     modules = []
@@ -45,7 +45,7 @@ def load_context(root: Path) -> GenerationContext:
             text = source.getvalue()
         else:
             text = (libweb.parent / path).read_text(encoding="utf-8")
-        modules.append(parse_module(path, text))
+        modules.append(parser(path, text).parse())
     return GenerationContext(modules)
 
 
