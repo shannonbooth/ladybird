@@ -304,10 +304,24 @@ def check_comments(
 
 def check_bindings(html: str, directory: Optional[Path]) -> None:
     source = Path(__file__).resolve().parent / "src"
-    runtime = source.parents[2] / "Libraries/LibWeb/Bindings/Rust/src/bindings/conversions.rs"
+    runtime = source.parents[2] / "Libraries/LibWeb/Bindings/Rust/src"
+    conversions = runtime / "bindings/conversions.rs"
+    observable_array = runtime / "webidl/observable_array.rs"
+    platform_object = runtime / "bindings/platform_object.rs"
     algorithms: dict[str, Path] = {
-        "js-to-nullable": runtime,
-        "nullable-to-js": runtime,
+        "js-observable-array-defineProperty": observable_array,
+        "js-observable-array-deleteProperty": observable_array,
+        "js-observable-array-preventExtensions": observable_array,
+        "js-observable-array-set": observable_array,
+        "observable-array-exotic-object-set-the-indexed-value": observable_array,
+        "observable-array-exotic-object-set-the-length": observable_array,
+        "named-properties-object-getownproperty": platform_object,
+        "named-properties-object-defineownproperty": platform_object,
+        "named-properties-object-delete": platform_object,
+        "named-properties-object-preventextensions": platform_object,
+        "named-properties-object-setprototypeof": platform_object,
+        "js-to-nullable": conversions,
+        "nullable-to-js": conversions,
         "create-an-inheritance-stack": source / "resolve.rs",
         "dfn-exposure-set": source / "emit/registry/exposures.rs",
         "qualified-name": source / "resolve.rs",
