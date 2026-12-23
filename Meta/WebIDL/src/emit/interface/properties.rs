@@ -105,122 +105,98 @@ pub(super) enum Site {
     Namespace,
 }
 
-pub(super) struct Registrations {
-    pub attributes: Source,
-    pub operations: Source,
+impl Site {
+    fn target(self) -> Expr {
+        match self {
+            Self::Prototype | Self::Unforgeable => Expr::new("prototype"),
+            Self::Constructor => Expr::new("constructor"),
+            Self::Namespace => Expr::new("object"),
+        }
+    }
+
+    fn includes(self, interface: &Interface<'_>, name: &str, is_static: bool) -> bool {
+        if is_static {
+            return self == Self::Constructor;
+        }
+        self != Self::Constructor && interface.layout.unforgeable.contains(name) == (self == Self::Unforgeable)
+    }
 }
 
-pub(super) fn registrations(interface: &Interface<'_>, site: Site) -> Registrations {
-    let target = match site {
-        Site::Prototype | Site::Unforgeable => Expr::new("prototype"),
-        Site::Constructor => Expr::new("constructor"),
-        Site::Namespace => Expr::new("object"),
-    };
+// https://webidl.spec.whatwg.org/#define-the-attributes
+pub(super) fn define_the_attributes(interface: &Interface<'_>, site: Site) -> Source {
+    let target = site.target();
     let mut attributes = Source::default();
-    let mut operations = Source::default();
+
+    // 1. For each attribute attr of attributes:
     for property in &interface.properties {
-        match property {
-            Property::Constant { .. } => continue,
-            Property::Attribute { is_static, .. } | Property::Operation { is_static, .. }
-                if *is_static != (site == Site::Constructor) =>
-            {
-                continue;
-            }
-            Property::Attribute {
-                name, is_static: false, ..
-            }
-            | Property::Operation {
-                name, is_static: false, ..
-            } if interface.layout.unforgeable.contains(*name) != (site == Site::Unforgeable) => {
-                continue;
-            }
-            Property::Attribute {
-                name,
+        let Property::Attribute {
+            name,
+            is_static,
+            getter,
+            setter,
+            exposure,
+        } = property
+        else {
+            continue;
+        };
+        if !site.includes(interface, name, *is_static) {
+            continue;
+        }
+
+        //     1. If attr is not exposed in realm, then continue.
+        //     2. Let getter be the result of creating an attribute getter given attr, definition, and realm.
+        let getter = Expr::new(format!("web_native!({getter})"));
+
+        //     3. Let setter be the result of creating an attribute setter given attr, definition, and realm.
+        // Note: the algorithm to create an attribute setter returns undefined if attr is read only.
+        let setter = match setter {
+            Some(setter) => Expr::new(format!("web_native!({setter})")),
+            None => Expr::new("None"),
+        };
+
+        //     4. Let configurable be false if attr is unforgeable and true otherwise.
+        //     5. Let desc be the PropertyDescriptor{[[Getter]]: getter, [[Setter]]: setter, [[Enumerable]]: true,
+        //        [[Configurable]]: configurable}.
+        //     6. Let id be attr’s identifier.
+        let direct = interface.layout.direct_getters.get(*name).filter(|_| !is_static);
+        let mut args = vec![Expr::new("vm"), Expr::new("realm"), target.clone()];
+        if site == Site::Unforgeable {
+            args.push(Expr::new("INTERFACE_NAME"));
+        }
+        args.push(Expr::new(format!("{name:?}")));
+
+        //     7. Perform ! DefinePropertyOrThrow(target, id, desc).
+        let definition = if site == Site::Unforgeable {
+            args.extend([
                 getter,
                 setter,
-                exposure,
-                ..
-            } => {
-                let setter = match setter {
-                    Some(setter) => Expr::new(format!("web_native!({setter})")),
-                    None => Expr::new("None"),
-                };
-                let direct = interface
-                    .layout
-                    .direct_getters
-                    .get(*name)
-                    .filter(|_| site != Site::Constructor);
-                let mut args = vec![Expr::new("vm"), Expr::new("realm"), target.clone()];
-                if site == Site::Unforgeable {
-                    args.push(Expr::new("INTERFACE_NAME"));
-                }
-                args.push(Expr::new(format!("{name:?}")));
-                let native = Expr::new(format!("web_native!({getter})"));
-                let definition = if site == Site::Unforgeable {
-                    args.extend([
-                        native,
-                        setter,
-                        Expr::new(interface.layout.cached_attributes.contains(*name).to_string()),
-                    ]);
-                    args.push(match direct {
-                        Some(direct) => Expr::new(format!("Some(&*{})", direct.descriptor)),
-                        None => Expr::new("None"),
-                    });
-                    let arguments = Arguments::new(args);
-                    rust!("crate::bindings::intrinsics::define_unforgeable_attribute$arguments;")
-                } else if let Some(direct) = direct {
-                    args.extend([Expr::new(format!("|| ({native}, &*{})", direct.descriptor)), setter]);
-                    let arguments = Arguments::new(args);
-                    rust!("interface::define_direct_getter_attribute$arguments;")
-                } else if site == Site::Prototype && interface.layout.cached_accessors.contains(*name) {
-                    args.push(native);
-                    let arguments = Arguments::new(args);
-                    rust!("interface::define_cached_attribute$arguments;")
-                } else {
-                    args.extend([native, setter]);
-                    let arguments = Arguments::new(args);
-                    rust!("interface::define_attribute$arguments;")
-                };
-                if site == Site::Unforgeable {
-                    attributes.append(&definition);
-                } else {
-                    attributes.append(&exposure.guard(interface.name, name, definition));
-                }
-            }
-            Property::Operation {
-                name,
-                function,
-                length,
-                exposure,
-                ..
-            } => {
-                let mut args = vec![
-                    Expr::new("vm"),
-                    Expr::new("realm"),
-                    target.clone(),
-                    Expr::new(format!("{name:?}")),
-                    Expr::new(format!("web_native!({function})")),
-                ];
-                if site == Site::Unforgeable {
-                    args.push(Expr::new(length.to_string()));
-                    let arguments = Arguments::new(args);
-                    operations.append(&rust!("interface::define_unforgeable_operation$arguments;"));
-                    continue;
-                }
-                let definition = if site == Site::Prototype
-                    && let Some(direct) = interface.layout.direct_getters.get(*name)
-                {
-                    args.push(Expr::new(format!("&*{}", direct.descriptor)));
-                    let arguments = Arguments::new(args);
-                    rust!("interface::define_direct_getter_operation$arguments;")
-                } else {
-                    args.push(Expr::new(length.to_string()));
-                    let arguments = Arguments::new(args);
-                    rust!("interface::define_operation$arguments;")
-                };
-                operations.append(&exposure.guard(interface.name, name, definition));
-            }
-        }
+                Expr::new(interface.layout.cached_attributes.contains(*name).to_string()),
+            ]);
+            args.push(match direct {
+                Some(direct) => Expr::new(format!("Some(&*{})", direct.descriptor)),
+                None => Expr::new("None"),
+            });
+            let arguments = Arguments::new(args);
+            rust!("crate::bindings::intrinsics::define_unforgeable_attribute$arguments;")
+        } else if let Some(direct) = direct {
+            args.extend([Expr::new(format!("|| ({getter}, &*{})", direct.descriptor)), setter]);
+            let arguments = Arguments::new(args);
+            rust!("interface::define_direct_getter_attribute$arguments;")
+        } else if site == Site::Prototype && interface.layout.cached_accessors.contains(*name) {
+            args.push(getter);
+            let arguments = Arguments::new(args);
+            rust!("interface::define_cached_attribute$arguments;")
+        } else {
+            args.extend([getter, setter]);
+            let arguments = Arguments::new(args);
+            rust!("interface::define_attribute$arguments;")
+        };
+        attributes.append(&exposure.guard(interface.name, name, definition));
+
+        // FIXME:     8. If attr’s type is an observable array type with type argument T, then set target’s backing
+        //               observable array exotic object for attr to the result of creating an observable array exotic
+        //               object in realm, given T, attr’s set an indexed value algorithm, and attr’s delete an indexed
+        //               value algorithm.
     }
 
     if site == Site::Prototype && interface.name == "CSSStyleProperties" {
@@ -228,8 +204,65 @@ pub(super) fn registrations(interface: &Interface<'_>, site: Site) -> Registrati
             Implementation::define_property_accessors(vm, realm, prototype, property_getter, property_setter);
         "#});
     }
+    attributes
+}
 
-    Registrations { attributes, operations }
+// https://webidl.spec.whatwg.org/#define-the-operations
+pub(super) fn define_the_operations(interface: &Interface<'_>, site: Site) -> Source {
+    let target = site.target();
+    let mut operations = Source::default();
+
+    // 1. For each operation op of operations:
+    for property in &interface.properties {
+        let Property::Operation {
+            name,
+            is_static,
+            function,
+            length,
+            exposure,
+        } = property
+        else {
+            continue;
+        };
+        if !site.includes(interface, name, *is_static) {
+            continue;
+        }
+
+        //     1. If op is not exposed in realm, then continue.
+        //     2. Let method be the result of creating an operation function given op, definition, and realm.
+        let method = Expr::new(format!("web_native!({function})"));
+
+        //     3. Let modifiable be false if op is unforgeable and true otherwise.
+        //     4. Let desc be the PropertyDescriptor{[[Value]]: method, [[Writable]]: modifiable, [[Enumerable]]: true,
+        //        [[Configurable]]: modifiable}.
+        //     5. Let id be op’s identifier.
+        let mut args = vec![
+            Expr::new("vm"),
+            Expr::new("realm"),
+            target.clone(),
+            Expr::new(format!("{name:?}")),
+            method,
+        ];
+
+        //     6. Perform ! DefinePropertyOrThrow(target, id, desc).
+        let definition = if site == Site::Unforgeable {
+            args.push(Expr::new(length.to_string()));
+            let arguments = Arguments::new(args);
+            rust!("interface::define_unforgeable_operation$arguments;")
+        } else if site == Site::Prototype
+            && let Some(direct) = interface.layout.direct_getters.get(*name)
+        {
+            args.push(Expr::new(format!("&*{}", direct.descriptor)));
+            let arguments = Arguments::new(args);
+            rust!("interface::define_direct_getter_operation$arguments;")
+        } else {
+            args.push(Expr::new(length.to_string()));
+            let arguments = Arguments::new(args);
+            rust!("interface::define_operation$arguments;")
+        };
+        operations.append(&exposure.guard(interface.name, name, definition));
+    }
+    operations
 }
 
 #[cfg(test)]

@@ -143,7 +143,7 @@ impl<'a> Bindings<'_, 'a> {
                 let method = if let MemberKind::Attribute { name, .. } = &usage.member.kind {
                     method_name(attributes, name)?
                 } else {
-                    check_attributes(attributes, &["Exposed", "LegacyUnforgeable"])?;
+                    check_attributes(attributes, &["Exposed", "LegacyUnforgeable", "SecureContext"])?;
                     "to_string".to_owned()
                 };
                 imports.to_js = true;
