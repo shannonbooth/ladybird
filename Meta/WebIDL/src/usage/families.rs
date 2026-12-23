@@ -34,6 +34,9 @@ impl DefinitionUsage {
             .filter(|interface| model.rust_binding(interface).is_ok())
         {
             for usage in &interface.members {
+                if usage.extended_attributes.contains("FIXME") {
+                    continue;
+                }
                 match &usage.member.kind {
                     MemberKind::Attribute { ty, inherit: false, .. } if !model.resolve_type(ty).is_event_handler() => {}
                     MemberKind::Operation { .. } => {}
