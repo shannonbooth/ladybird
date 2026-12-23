@@ -1,0 +1,70 @@
+#!/usr/bin/env python3
+
+# Copyright (c) 2026-present, the Ladybird developers.
+#
+# SPDX-License-Identifier: BSD-2-Clause
+
+import sys
+import tempfile
+import unittest
+
+from io import StringIO
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.append(str(Path(__file__).resolve().parents[1]))
+
+import check_bindings
+
+from Generators.generate_libweb_bindings import write_rust_bindings
+from Generators.libweb_bindings import rust_bindings
+from Generators.libweb_bindings.intrinsics import collect_interface_sets
+from Generators.libweb_bindings.rust_usage import DefinitionUsage
+
+
+class CheckBindingsTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.context = check_bindings.load_context(check_bindings.ROOT)
+        cls.usage = DefinitionUsage(cls.context)
+        cls.interface_sets = collect_interface_sets(cls.context.modules)
+
+    def test_empty_selection_matches_default(self) -> None:
+        default = StringIO()
+        write_rust_bindings(default, self.context, self.usage, self.interface_sets)
+        empty = StringIO()
+        write_rust_bindings(empty, self.context, self.usage, self.interface_sets, {})
+        self.assertEqual(default.getvalue(), empty.getvalue())
+
+    def test_both_renders_replace_only_the_selected_module(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "TextEncoder.rs"
+            path.touch()
+            overrides = check_bindings.module_overrides(self.context, path.parent)
+            with patch.object(
+                rust_bindings, "write_rust_interface", wraps=rust_bindings.write_rust_interface
+            ) as writer:
+                rust_bindings.check_rust_bindings(self.context, self.usage, self.interface_sets.intrinsics, overrides)
+                output = StringIO()
+                write_rust_bindings(output, self.context, self.usage, self.interface_sets, overrides)
+
+            emitted = [call.args[3].name for call in writer.call_args_list]
+            self.assertNotIn("TextEncoder", emitted)
+            self.assertEqual(emitted.count("TextEncoderStream"), 2)
+            source = output.getvalue()
+            self.assertEqual(source.count(overrides["TextEncoder"]), 1)
+            self.assertIn("mod text_encoder_stream {", source)
+            self.assertIn("mod interface_objects {", source)
+            self.assertIn("mod wrapper_classes {", source)
+
+    def test_unknown_definitions_and_cpp_interfaces_are_rejected(self) -> None:
+        for name in ("NoSuchInterface", "EventTarget"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / f"{name}.rs"
+                path.touch()
+                with self.assertRaisesRegex(ValueError, name):
+                    check_bindings.module_overrides(self.context, path.parent)
+
+
+if __name__ == "__main__":
+    unittest.main()
