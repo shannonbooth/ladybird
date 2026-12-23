@@ -749,7 +749,7 @@ mod tests {
 
         for ty in ["(long or USVString)", "(long or DOMString)?", "(Options or DOMString)"] {
             let error = emit(
-                "dictionary Options {};",
+                "dictionary Options { required long id; };",
                 &format!("[LegacyNullToEmptyString] {ty} value"),
             )
             .unwrap_err();
