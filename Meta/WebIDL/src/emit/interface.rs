@@ -64,6 +64,9 @@ pub enum Property<'a> {
         name: &'a str,
         value: i128,
     },
+    Reflected {
+        number: usize,
+    },
     UnimplementedAttribute {
         name: &'a str,
     },
