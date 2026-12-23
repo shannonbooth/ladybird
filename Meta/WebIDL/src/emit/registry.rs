@@ -38,7 +38,7 @@ fn iterator_prototype(interface: &Interface<'_>) -> Option<IteratorPrototype> {
 pub fn registry(model: &Model<'_>) -> Result<Value, String> {
     Ok(json!({
         "interface_objects": objects::interface_objects(model)?.into_string(),
-        "wrapper_classes": wrappers::wrapper_classes(model)?.into_string(),
+        "wrapper_classes": wrappers::wrapper_classes(model).into_string(),
         "serializable_dispatch": serializable::serializable_dispatch(model)?.into_string(),
     }))
 }
