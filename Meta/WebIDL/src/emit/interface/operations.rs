@@ -304,14 +304,42 @@ mod tests {
     }
 
     #[test]
-    fn creates_the_promise_after_selecting_and_converting_the_overload() {
+    fn scroll_overloads_create_promises_even_with_no_arguments() {
         let module = emit(
-            "dictionary Options {};",
-            "[CreatesPromise, ImplementedAs=create] Promise<any> create(long image, optional Options options = {});
-             [CreatesPromise, ImplementedAs=create_part] Promise<any> create(long image, long x, long y, optional Options options = {});",
+            "dictionary ScrollToOptions {};",
+            "[CreatesPromise, ImplementedAs=scroll] Promise<undefined> scroll(optional ScrollToOptions options = {});
+             [CreatesPromise, ImplementedAs=scroll_coordinates] Promise<undefined> scroll(unrestricted double x, unrestricted double y);",
         )
         .unwrap();
-        let body = module.split_once("fn create_function(").unwrap().1;
+        assert!(module.contains("web_native!(scroll_function), 0"));
+        let (_, dispatch) = module.split_once("match vm.argument_count().min(2)").unwrap();
+        let (empty, rest) = dispatch.split_once("1 => {").unwrap();
+        let (options, coordinates) = rest.split_once("2 => {").unwrap();
+        for arm in [empty, options] {
+            let conversion = arm.find("let idl_options =").unwrap();
+            let promise = arm.find("let promise =").unwrap();
+            let call = arm.find("Implementation::scroll(").unwrap();
+            assert!(conversion < promise && promise < call);
+            assert!(arm.contains("StoredPromise::from(promise), idl_options)"));
+        }
+        assert!(coordinates.contains("Implementation::scroll_coordinates("));
+        assert!(coordinates.contains("StoredPromise::from(promise), idl_x, idl_y)"));
+        assert_eq!(dispatch.matches("create_rejected_promise(").count(), 1);
+    }
+
+    #[test]
+    fn creates_the_promise_after_selecting_and_converting_the_overload() {
+        let module = emit(
+            "[ImplementedIn=Rust] interface ImageBitmap {};
+             typedef ImageBitmap ImageBitmapSource;
+             dictionary ImageBitmapOptions {};",
+            "[CreatesPromise, ImplementedAs=create_image_bitmap] Promise<ImageBitmap> createImageBitmap(
+                 ImageBitmapSource image, optional ImageBitmapOptions options = {});
+             [CreatesPromise, ImplementedAs=create_image_bitmap_with_source_rectangle] Promise<ImageBitmap> createImageBitmap(
+                 ImageBitmapSource image, long sx, long sy, long sw, long sh, optional ImageBitmapOptions options = {});",
+        )
+        .unwrap();
+        let body = module.split_once("fn create_image_bitmap_function(").unwrap().1;
         assert_eq!(body.matches("create_rejected_promise(").count(), 1);
         assert_eq!(body.matches("promise.to_js(cx)").count(), 4);
         let mut arms = body.split("let promise = crate::bindings::promise::create_promise(cx.vm(), cx.realm());");
@@ -319,7 +347,12 @@ mod tests {
         assert!(prefix.find("match vm.argument_count()").unwrap() < prefix.find("let idl_options =").unwrap());
         let calls: Vec<_> = arms.map(|arm| arm.split_whitespace().collect::<String>()).collect();
         assert_eq!(calls.len(), 4);
-        for (arm, method) in calls.iter().zip(["create", "create", "create_part", "create_part"]) {
+        for (arm, method) in calls.iter().zip([
+            "create_image_bitmap",
+            "create_image_bitmap",
+            "create_image_bitmap_with_source_rectangle",
+            "create_image_bitmap_with_source_rectangle",
+        ]) {
             assert!(arm.starts_with(&format!(
                 "Implementation::{method}(&implementation,cx,crate::bindings::world::StoredPromise::from(promise),idl_image,"
             )));
