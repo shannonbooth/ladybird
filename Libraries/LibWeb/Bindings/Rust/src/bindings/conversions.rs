@@ -658,7 +658,20 @@ pub(crate) fn to_shared_array_buffer(
     Ok(buffer)
 }
 
-/// A JS value converted to an IDL typed array value of the kind, whose name is the type's name.
+pub(crate) fn typed_array_if(
+    vm: &Vm,
+    object: Gc<Object>,
+    kind: TypedArrayKind,
+    rules: &BufferSourceRules,
+) -> ThrowCompletionOr<Option<Gc<TypedArrayBase>>> {
+    let Some(array) = object.downcast::<TypedArrayBase>().filter(|array| array.kind() == kind) else {
+        return Ok(None);
+    };
+    check_buffer_of_buffer_source(vm, &array.viewed_array_buffer(), array.class_name(), rules)?;
+    Ok(Some(array))
+}
+
+// https://webidl.spec.whatwg.org/#js-buffer-source-types
 pub(crate) fn to_typed_array(
     vm: &Vm,
     value: Value,
@@ -667,17 +680,20 @@ pub(crate) fn to_typed_array(
     rules: &BufferSourceRules,
 ) -> ThrowCompletionOr<Gc<TypedArrayBase>> {
     // 1. Let T be the IDL type V is being converted to.
-    // 2. If V is not an Object, or V does not have a [[TypedArrayName]] internal slot with a value equal to T's name,
+    // 2. If V is not an Object, or V does not have a [[TypedArrayName]] internal slot with a value equal to T’s name,
     //    then throw a TypeError.
-    let typed_array = value
-        .is_object()
-        .then(|| value.as_object().downcast::<TypedArrayBase>())
-        .flatten()
-        .filter(|typed_array| typed_array.kind() == kind);
+    // 3. If the conversion is not to an IDL type associated with the [AllowShared] extended attribute, and
+    //    IsSharedArrayBuffer(V.[[ViewedArrayBuffer]]) is true, then throw a TypeError.
+    // 4. If the conversion is not to an IDL type associated with the [AllowResizable] extended attribute, and
+    //    IsFixedLengthArrayBuffer(V.[[ViewedArrayBuffer]]) is false, then throw a TypeError.
+    let typed_array = if value.is_object() {
+        typed_array_if(vm, value.as_object(), kind, rules)?
+    } else {
+        None
+    };
     let Some(typed_array) = typed_array else {
         return vm.throw_completion(ErrorKind::TypeError, ErrorType::NotAnObjectOfType, &[&name]);
     };
-    check_buffer_of_buffer_source(vm, &typed_array.viewed_array_buffer(), name, rules)?;
 
     // 5. Return the IDL value of type T that is a reference to the same object as V.
     Ok(typed_array)
