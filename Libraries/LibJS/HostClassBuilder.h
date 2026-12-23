@@ -36,6 +36,7 @@ static_assert(sizeof(JSCompletion) == 16);
 static_assert(offsetof(JSPropertyDescriptor, property_offset) == 24);
 static_assert(offsetof(JSPropertyDescriptor, flags) == 28);
 static_assert(sizeof(JSPropertyDescriptor) == 32);
+static_assert(offsetof(JSHostClass, embedder_id) == 2);
 static_assert(offsetof(JSHostClass, flags) == 4);
 static_assert(offsetof(JSHostClass, name) == 8);
 static_assert(offsetof(JSHostClass, user_data) == 40);
@@ -174,6 +175,7 @@ consteval JSHostClass make_host_class(u8 kind, StringView name, JSHostClass cons
 
     return JSHostClass {
         .kind = kind,
+        .embedder_id = 0,
         .flags = flags,
         .name = name.characters_without_null_termination(),
         .name_length = name.length(),

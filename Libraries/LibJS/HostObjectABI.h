@@ -236,6 +236,8 @@ typedef struct JSHostModuleHooks {
 
 typedef struct JSHostClass {
     uint8_t kind;
+    // An optional index into an embedder-owned table, zero for unindexed classes.
+    uint16_t embedder_id;
     uint32_t flags;
     char const* name;
     size_t name_length;

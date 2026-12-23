@@ -210,6 +210,8 @@ pub struct JSHostModuleHooks {
 #[repr(C)]
 pub struct JSHostClass {
     pub kind: u8,
+    /// An optional index into an embedder-owned table, zero for unindexed classes.
+    pub embedder_id: u16,
     pub flags: u32,
     pub name: *const c_char,
     pub name_length: usize,

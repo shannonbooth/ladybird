@@ -472,7 +472,7 @@ pub fn generate() -> LayoutHeader {
     check_host_object_abi_struct!(w, JSHostArrayHooks { define_own_property, set, delete_property, prevent_extensions });
     check_host_object_abi_struct!(w, JSResolvedBinding { module, binding_name, r#type });
     check_host_object_abi_struct!(w, JSHostModuleHooks { get_exported_names, resolve_export, initialize_environment, execute_module });
-    check_host_object_abi_struct!(w, JSHostClass { kind, flags, name, name_length, parent, hooks, user_data });
+    check_host_object_abi_struct!(w, JSHostClass { kind, embedder_id, flags, name, name_length, parent, hooks, user_data });
     check_host_object_abi_constants!(
         w,
         JS_COMPLETION_NORMAL,
