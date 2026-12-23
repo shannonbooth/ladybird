@@ -197,6 +197,7 @@ pub fn interface(interface: &Interface<'_>) -> Source {
                 identifier: &str,
                 check_type: SecurityCheckType,
             ) -> ThrowCompletionOr<($ty, CallContext<'vm>)> {
+                // AD-HOC: Bindings use the receiver’s realm unless [NeedsCallerRealm] requests the current realm.
                 let (object, realm) = this_object(
                     vm,
                     Implementation::wrapper_class(),
@@ -205,7 +206,6 @@ pub fn interface(interface: &Interface<'_>) -> Source {
                     check_type,
                 )?;
                 $check
-                // AD-HOC: Bindings use the receiver’s realm unless [NeedsCallerRealm] requests the current realm.
                 Ok(($get, CallContext::new(vm, realm)))
             }
 
@@ -732,7 +732,7 @@ mod tests {
         assert!(module.rfind("define_attribute").unwrap() < module.find("define_operation").unwrap());
         assert!(module.contains("fn interface_object_construct_steps("));
         assert!(module.contains("Implementation::construct(cx)"));
-        assert!(!module.contains("AD-HOC:"));
+        assert!(module.contains("AD-HOC: Bindings use the receiver’s realm"));
     }
 
     #[test]

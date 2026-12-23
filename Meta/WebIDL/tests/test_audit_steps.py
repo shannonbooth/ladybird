@@ -44,11 +44,11 @@ pub fn operation() {
 
     // 2. While i ≥ 0:
     while i >= 0 {
-        // 3. Set i to i − 1.
+        //     3. Set i to i − 1.
         i -= 1;
 
-        // FIXME: 5. If x is true, then:
-        // FIXME: a. Return “a&b”.
+        // FIXME:     5. If x is true, then:
+        // FIXME:     a. Return “a&b”.
     }
     // 3. Return x.
     x
@@ -169,10 +169,13 @@ class AuditTests(unittest.TestCase):
         default = ["        7. If default:", "            1. Assert.", "            2. Run."]
         ordinary = "        8. Otherwise."
         end = "        9. Return."
-        steps = ["1. Name.", "2. Steps:", *prefix, start, *default, ordinary, end]
-        arm = [start, ordinary, end]
-        self.assert_required_steps(anchor, steps, "Implementation::a(); Implementation::b();", prefix + arm * 2)
-        self.assert_required_steps(anchor, steps, "default_to_json(vm)?;", [*prefix, start, *default, end])
+        arm = [start, *default, ordinary, end]
+        exception = ["And then, if an exception E was thrown:", "    1. Reject.", "    2. Propagate."]
+        steps = ["1. Name.", "2. Steps:", *prefix, *arm, *exception]
+        self.assert_required_steps(
+            anchor, steps, "Implementation::a(); Implementation::b();", prefix + arm * 2 + exception
+        )
+        self.assert_required_steps(anchor, steps, "default_to_json(vm)?;", prefix + arm + exception)
 
     def test_constructor_steps_repeat_per_overload(self) -> None:
         constructor = [f"    {n}. Construct." for n in range(1, 14)]
@@ -199,6 +202,7 @@ class AuditTests(unittest.TestCase):
         prefix.extend(f"            {number}. Check." for number in range(1, 4))
         checks = ["                1. If lenient.", "                2. Otherwise."]
         suffix = ["            4. Array.", "            5. Set.", "        3. Get.", "        4. Return."]
+        suffix += ["And then, if an exception E was thrown:", "    1. Reject.", "    2. Propagate."]
         steps = ["1. Steps:", *prefix, *checks, *suffix]
         for check, code in zip(checks, ("perform_a_security_check();", "")):
             self.assert_required_steps(
@@ -242,6 +246,8 @@ class AuditTests(unittest.TestCase):
             path.write_text(SOURCE, encoding="utf-8")
             self.assertTrue(audit_steps.check_comments([path], "operation", steps))
             for change in (
+                SOURCE.replace("//     3. Set", "// 3. Set"),
+                SOURCE.replace("FIXME:     5.", "FIXME: 5."),
                 SOURCE.replace("−", "-"),
                 SOURCE.replace("5.", "4."),
                 SOURCE.replace("Return x.", "Return x"),

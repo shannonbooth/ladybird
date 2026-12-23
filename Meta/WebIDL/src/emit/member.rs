@@ -76,15 +76,15 @@ pub fn attribute_getter(target: Target<'_>, getter: &Ident, implementation: Gett
 
     // 1. Let steps be the following series of steps:
     let mut receiver = rust! {r#"
-        // 1. Try running the following steps:
-        //     1. Let idlObject be null.
-        //     2. If target is an interface, and attribute is a regular attribute:
+        //     1. Try running the following steps:
+        //         1. Let idlObject be null.
+        //         2. If target is an interface, and attribute is a regular attribute:
     "#};
     if target.is_instance() {
         receiver.append(&rust! {r#"
-            //         1. Let jsValue be the this value, if it is not null or undefined, or realm’s global object
-            //            otherwise. (This will subsequently cause a TypeError in a few steps, if the global
-            //            object does not implement target and [LegacyLenientThis] is not specified.)
+            //             1. Let jsValue be the this value, if it is not null or undefined, or realm’s global object
+            //                otherwise. (This will subsequently cause a TypeError in a few steps, if the global
+            //                object does not implement target and [LegacyLenientThis] is not specified.)
         "#});
         let lenient = matches!(target, Target::LegacyLenientThis { .. });
         if lenient {
@@ -97,8 +97,8 @@ pub fn attribute_getter(target: Target<'_>, getter: &Ident, implementation: Gett
             "#});
         }
         receiver.append(&rust! {r#"
-            //         2. If jsValue is a platform object, then perform a security check, passing jsValue,
-            //            attribute’s identifier, and "getter".
+            //             2. If jsValue is a platform object, then perform a security check, passing jsValue,
+            //                attribute’s identifier, and "getter".
         "#});
         if lenient {
             receiver.append(&rust! {r#"
@@ -106,25 +106,25 @@ pub fn attribute_getter(target: Target<'_>, getter: &Ident, implementation: Gett
             "#});
         }
         receiver.append(&rust! {r#"
-            //         3. If jsValue does not implement target, then:
+            //             3. If jsValue does not implement target, then:
         "#});
         if lenient {
             receiver.append(&rust! {r#"
                 if !js_value.is_object() || !libjs_rust::api::is_host_instance_of(&js_value.as_object(), Implementation::wrapper_class()) {
-                    //             1. If attribute was specified with the [LegacyLenientThis] extended attribute,
-                    //                then return undefined.
+                    //                 1. If attribute was specified with the [LegacyLenientThis] extended attribute,
+                    //                    then return undefined.
                     return Ok(Value::UNDEFINED);
                 }
             "#});
         } else {
             receiver.append(&rust! {r#"
-                //             2. Otherwise, throw a TypeError.
+                //                 2. Otherwise, throw a TypeError.
             "#});
         }
         receiver.append(&rust! {r#"
-            // FIXME:         4. If attribute’s type is an observable array type, then return jsValue’s backing
-            //                   observable array exotic object for attribute.
-            //         5. Set idlObject to the IDL interface type value that represents a reference to jsValue.
+            // FIXME:             4. If attribute’s type is an observable array type, then return jsValue’s backing
+            //                       observable array exotic object for attribute.
+            //             5. Set idlObject to the IDL interface type value that represents a reference to jsValue.
         "#});
         let (context, caller_realm) = receiver_context(target, context);
         receiver.append(&rust! {r#"
@@ -137,11 +137,11 @@ pub fn attribute_getter(target: Target<'_>, getter: &Ident, implementation: Gett
         "#});
     }
     let body = rust! {r#"
-        // 3. Let R be the result of running the getter steps of attribute with idlObject as this.
+        //         3. Let R be the result of running the getter steps of attribute with idlObject as this.
         $call
 
-        // 4. Return the result of converting R to a JavaScript value of the type attribute is declared
-        //    as.
+        //         4. Return the result of converting R to a JavaScript value of the type attribute is declared
+        //            as.
         $conversion
     "#};
     let body = if event_handler {
@@ -158,13 +158,17 @@ pub fn attribute_getter(target: Target<'_>, getter: &Ident, implementation: Gett
 
         $body
     "#};
+    let exception = rust! {r#"
+        // And then, if an exception E was thrown:
+        //     1. If attribute’s type is a promise type, then return ! Call(%Promise.reject%, %Promise%, «E»).
+        //     2. Otherwise, end these steps and allow the exception to propagate.
+    "#};
     let steps = if promise {
         rust! {r#"
             let steps = || -> ThrowCompletionOr<Value> {
                 $steps
             };
-            // And then, if an exception E was thrown:
-            //     1. If attribute’s type is a promise type, then return ! Call(%Promise.reject%, %Promise%, «E»).
+            $exception
             steps().or_else(|throw| {
                 let realm = vm.current_realm().expect("a native function runs in a realm");
                 // AD-HOC: Reject a fresh promise capability directly instead of calling %Promise.reject%.
@@ -173,8 +177,10 @@ pub fn attribute_getter(target: Target<'_>, getter: &Ident, implementation: Gett
             })
         "#}
     } else {
-        //     2. Otherwise, end these steps and allow the exception to propagate.
-        steps
+        rust! {r#"
+            $steps
+            $exception
+        "#}
     };
     let steps = rust! {r#"
         // https://webidl.spec.whatwg.org/#dfn-attribute-getter
@@ -216,9 +222,16 @@ pub fn create_operation_function(
 
     // 2. Let steps be the following series of steps, given function argument values args:
     let mut receiver = rust! {r#"
-        // 1. Try running the following steps:
-        //     1. Let idlObject be null.
-        //     2. If target is an interface, and op is not a static operation:
+        //     1. Try running the following steps:
+        //         1. Let idlObject be null.
+        //         2. If target is an interface, and op is not a static operation:
+        //             1. Let jsValue be the this value, if it is not null or undefined, or realm’s global object
+        //                otherwise. (This will subsequently cause a TypeError in a few steps, if the global
+        //                object does not implement target.)
+        //             2. If jsValue is a platform object, then perform a security check, passing jsValue, id, and
+        //                "method".
+        //             3. If jsValue does not implement the interface target, throw a TypeError.
+        //             4. Set idlObject to the IDL interface type value that represents a reference to jsValue.
     "#};
     if target.is_instance() {
         let (implementation, context, caller_realm) = match operations.as_slice() {
@@ -229,13 +242,6 @@ pub fn create_operation_function(
             }
         };
         receiver.append(&rust! {r#"
-            //         1. Let jsValue be the this value, if it is not null or undefined, or realm’s global object
-            //            otherwise. (This will subsequently cause a TypeError in a few steps, if the global
-            //            object does not implement target.)
-            //         2. If jsValue is a platform object, then perform a security check, passing jsValue, id, and
-            //            "method".
-            //         3. If jsValue does not implement the interface target, throw a TypeError.
-            //         4. Set idlObject to the IDL interface type value that represents a reference to jsValue.
             let ($implementation, $context) = this_implementation(vm, $id, SecurityCheckType::Method)?;
             $caller_realm
         "#});
@@ -247,21 +253,21 @@ pub fn create_operation_function(
     let mut steps = rust! {r#"
         $receiver
 
-        // 3. Let n be the size of args.
-        // 4. Compute the effective overload set for regular operations (if op is a regular operation) or for
-        //    static operations (if op is a static operation) with identifier id on target and with argument
-        //    count n, and let S be the result.
-        // 5. Let <operation, values> be the result of passing S and args to the overload resolution
-        //    algorithm.
+        //         3. Let n be the size of args.
+        //         4. Compute the effective overload set for regular operations (if op is a regular operation) or for
+        //            static operations (if op is a static operation) with identifier id on target and with argument
+        //            count n, and let S be the result.
+        //         5. Let <operation, values> be the result of passing S and args to the overload resolution
+        //            algorithm.
     "#};
     let mut calls = Vec::new();
     for operation in operations {
         let start = rust! {r#"
-            // 6. Let R be null.
-            // 7. If operation is declared with a [Default] extended attribute, then:
-            //     1. Assert: operation has default method steps.
-            //     2. Set R to the result of running the default method steps for operation, with
-            //        idlObject as this and values as the argument values.
+            //         6. Let R be null.
+            //         7. If operation is declared with a [Default] extended attribute, then:
+            //             1. Assert: operation has default method steps.
+            //             2. Set R to the result of running the default method steps for operation, with
+            //                idlObject as this and values as the argument values.
         "#};
         let (call, conversion, brands) = match operation {
             Operation::DefaultToJson => (
@@ -281,10 +287,12 @@ pub fn create_operation_function(
             }
         };
         let otherwise = rust! {r#"
-            // 8. Otherwise, set R to the result of running the method steps of operation, with idlObject as
-            //    this and values as the argument values.
+            //         8. Otherwise, set R to the result of running the method steps of operation, with idlObject as
+            //            this and values as the argument values.
         "#};
-        let end = rust!("// 9. Return R, converted to a JavaScript value.");
+        let end = rust! {r#"
+            //         9. Return R, converted to a JavaScript value.
+        "#};
         let body = if let Some(brands) = brands {
             let context = if target.is_instance() {
                 Source::default()
@@ -323,13 +331,17 @@ pub fn create_operation_function(
         steps.append(&dispatch);
     }
 
+    let exception = rust! {r#"
+        // And then, if an exception E was thrown:
+        //     1. If op has a return type that is a promise type, then return ! Call(%Promise.reject%, %Promise%, «E»).
+        //     2. Otherwise, end these steps and allow the exception to propagate.
+    "#};
     let steps = if promise {
         rust! {r#"
             let steps = || -> ThrowCompletionOr<Value> {
                 $steps
             };
-            // And then, if an exception E was thrown:
-            // 1. If op has a return type that is a promise type, then return ! Call(%Promise.reject%, %Promise%, «E»).
+            $exception
             steps().or_else(|throw| {
                 let realm = vm.current_realm().expect("a native function runs in a realm");
                 // AD-HOC: Reject a fresh promise capability directly instead of calling %Promise.reject%.
@@ -338,8 +350,10 @@ pub fn create_operation_function(
             })
         "#}
     } else {
-        // 2. Otherwise, end these steps and allow the exception to propagate.
-        steps
+        rust! {r#"
+            $steps
+            $exception
+        "#}
     };
 
     // 3. Compute the effective overload set for regular operations (if op is a regular operation) or for static
@@ -380,16 +394,16 @@ pub fn attribute_setter(target: Target<'_>, setter: &Ident, implementation: Sett
         "v"
     });
     let mut body = rust! {r#"
-        // 1. Let V be undefined.
-        // 2. If any arguments were passed, then set V to the value of the first argument passed.
+        //     1. Let V be undefined.
+        //     2. If any arguments were passed, then set V to the value of the first argument passed.
         let $value = vm.argument(0);
 
-        // 3. Let id be attribute’s identifier.
-        // 4. Let idlObject be null.
-        // 5. If attribute is a regular attribute:
-        //     1. Let jsValue be the this value, if it is not null or undefined, or realm’s global object
-        //        otherwise. (This will subsequently cause a TypeError in a few steps, if the global object
-        //        does not implement target and [LegacyLenientThis] is not specified.)
+        //     3. Let id be attribute’s identifier.
+        //     4. Let idlObject be null.
+        //     5. If attribute is a regular attribute:
+        //         1. Let jsValue be the this value, if it is not null or undefined, or realm’s global object
+        //            otherwise. (This will subsequently cause a TypeError in a few steps, if the global object
+        //            does not implement target and [LegacyLenientThis] is not specified.)
     "#};
     let lenient = matches!(target, Target::LegacyLenientThis { .. });
     let replaceable = matches!(implementation, Setter::Replaceable);
@@ -403,8 +417,8 @@ pub fn attribute_setter(target: Target<'_>, setter: &Ident, implementation: Sett
         "#});
     }
     body.append(&rust! {r#"
-        //     2. If jsValue is a platform object, then perform a security check, passing jsValue, id, and
-        //        "setter".
+        //         2. If jsValue is a platform object, then perform a security check, passing jsValue, id, and
+        //            "setter".
     "#});
     if lenient {
         body.append(&rust! {r#"
@@ -412,7 +426,7 @@ pub fn attribute_setter(target: Target<'_>, setter: &Ident, implementation: Sett
         "#});
     }
     body.append(&rust! {r#"
-        //     3. Let validThis be true if jsValue implements target, or false otherwise.
+        //         3. Let validThis be true if jsValue implements target, or false otherwise.
     "#});
     if lenient && !replaceable {
         body.append(&rust! {r#"
@@ -420,8 +434,8 @@ pub fn attribute_setter(target: Target<'_>, setter: &Ident, implementation: Sett
         "#});
     }
     body.append(&rust! {r#"
-        //     4. If validThis is false and attribute was not specified with the [LegacyLenientThis] extended
-        //        attribute, then throw a TypeError.
+        //         4. If validThis is false and attribute was not specified with the [LegacyLenientThis] extended
+        //            attribute, then throw a TypeError.
     "#});
     if !lenient && matches!(implementation, Setter::Replaceable | Setter::PutForwards(_)) {
         body.append(&rust! {r#"
@@ -441,16 +455,16 @@ pub fn attribute_setter(target: Target<'_>, setter: &Ident, implementation: Sett
             Source::default()
         };
         body.append(&rust! {r#"
-            //     5. If attribute is declared with the [Replaceable] extended attribute, then:
-            //         1. Perform ? CreateDataPropertyOrThrow(jsValue, id, V).
+            //         5. If attribute is declared with the [Replaceable] extended attribute, then:
+            //             1. Perform ? CreateDataPropertyOrThrow(jsValue, id, V).
             $object
             js_value.create_data_property_or_throw(vm, const { &libjs_rust::api::PropertyKey::from_constant_string($id) }, v)?;
-            //         2. Return undefined.
+            //             2. Return undefined.
             Ok(Value::UNDEFINED)
         "#});
     } else if lenient {
         body.append(&rust! {r#"
-            //     6. If validThis is false, then return undefined.
+            //         6. If validThis is false, then return undefined.
             if !valid_this {
                 return Ok(Value::UNDEFINED);
             }
@@ -461,11 +475,11 @@ pub fn attribute_setter(target: Target<'_>, setter: &Ident, implementation: Sett
             body.append(&rust!("this_implementation(vm, $id, SecurityCheckType::Setter)?;"));
         }
         body.append(&rust! {r#"
-            //     7. If attribute is declared with a [LegacyLenientSetter] extended attribute, then return
-            //        undefined.
+            //         7. If attribute is declared with a [LegacyLenientSetter] extended attribute, then return
+            //            undefined.
             Ok(Value::UNDEFINED)
         "#});
-    //     8. If attribute is declared with a [PutForwards] extended attribute, then:
+    //         8. If attribute is declared with a [PutForwards] extended attribute, then:
     } else if let Setter::PutForwards(forward_id) = &implementation {
         let forward_id = Literal(forward_id);
         if lenient {
@@ -473,21 +487,21 @@ pub fn attribute_setter(target: Target<'_>, setter: &Ident, implementation: Sett
         }
         body.append(&rust! {r#"
 
-            // 1. Let Q be ? Get(jsValue, id).
+            //             1. Let Q be ? Get(jsValue, id).
             let q = js_value.get(vm, const { &libjs_rust::api::PropertyKey::from_constant_string($id) })?;
 
-            // 2. If Q is not an Object, then throw a TypeError.
+            //             2. If Q is not an Object, then throw a TypeError.
             if !q.is_object() {
                 return vm.throw_completion(ErrorKind::TypeError, ErrorType::NotAnObject, &[&$id]);
             }
 
-            // 3. Let forwardId be the identifier argument of the [PutForwards] extended attribute.
+            //             3. Let forwardId be the identifier argument of the [PutForwards] extended attribute.
             let forward_id = const { &libjs_rust::api::PropertyKey::from_constant_string($forward_id) };
 
-            // 4. Perform ? Set(Q, forwardId, V, false).
+            //             4. Perform ? Set(Q, forwardId, V, false).
             q.as_object().set(vm, forward_id, v, libjs_rust::api::ShouldThrowExceptions::No)?;
 
-            // 5. Return undefined.
+            //             5. Return undefined.
             Ok(Value::UNDEFINED)
         "#});
     } else if !replaceable {
@@ -544,33 +558,33 @@ pub fn attribute_setter(target: Target<'_>, setter: &Ident, implementation: Sett
         let (context, caller_realm) = receiver_context(target, context);
 
         body.append(&rust! {r#"
-            //     9. Set idlObject to the IDL interface type value that represents a reference to jsValue.
+            //         9. Set idlObject to the IDL interface type value that represents a reference to jsValue.
             let (implementation, $context) = this_implementation(vm, $id, SecurityCheckType::Setter)?;
             $caller_realm
 
-            // FIXME:     10. If attribute’s type is an observable array type with type argument T:
-            // FIXME:         1. Let newValues be the result of converting V to an IDL value of type sequence<T>.
-            // FIXME:         2. Let oa be idlObject’s attribute’s backing observable array exotic object.
-            // FIXME:         3. Set the length of oa.[[ProxyHandler]] to 0.
-            // FIXME:         4. Let i be 0.
-            // FIXME:         5. While i < newValues’s size:
-            // FIXME:             1. Perform the algorithm steps given by oa.[[ProxyHandler]].[[SetAlgorithm]],
-            //                       given newValues[i] and i.
-            // FIXME:             2. Append newValues[i] to oa.[[ProxyHandler]].[[BackingList]].
-            // FIXME:         6. Return undefined.
-            // 6. Let idlValue be determined as follows:
+            // FIXME:         10. If attribute’s type is an observable array type with type argument T:
+            // FIXME:             1. Let newValues be the result of converting V to an IDL value of type sequence<T>.
+            // FIXME:             2. Let oa be idlObject’s attribute’s backing observable array exotic object.
+            // FIXME:             3. Set the length of oa.[[ProxyHandler]] to 0.
+            // FIXME:             4. Let i be 0.
+            // FIXME:             5. While i < newValues’s size:
+            // FIXME:                 1. Perform the algorithm steps given by oa.[[ProxyHandler]].[[SetAlgorithm]],
+            //                           given newValues[i] and i.
+            // FIXME:                 2. Append newValues[i] to oa.[[ProxyHandler]].[[BackingList]].
+            // FIXME:             6. Return undefined.
+            //     6. Let idlValue be determined as follows:
             // attribute’s type is an enumeration
-            //     1. Let S be ? ToString(V).
-            //     2. If S is not one of the enumeration’s values, then return undefined.
-            //     3. Otherwise, idlValue is the enumeration value equal to S.
+            //         1. Let S be ? ToString(V).
+            //         2. If S is not one of the enumeration’s values, then return undefined.
+            //         3. Otherwise, idlValue is the enumeration value equal to S.
             // Otherwise
             // idlValue is the result of converting V to an IDL value of attribute’s type.
             $conversion
 
-            // 7. Perform the setter steps of attribute, with idlObject as this and idlValue as the given value.
+            //     7. Perform the setter steps of attribute, with idlObject as this and idlValue as the given value.
             $call
 
-            // 8. Return undefined
+            //     8. Return undefined
             Ok(Value::UNDEFINED)
         "#});
     }
