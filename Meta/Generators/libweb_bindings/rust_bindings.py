@@ -333,8 +333,10 @@ def rust_operation_definition(interface: Interface, operation_set: RustOperation
             )
         fields = direct_getter_fields(interface, operation, context)
         return f'crate::bindings::interface::define_direct_getter_operation(vm, realm, prototype, "{name}", {function}, {fields});'
-    define = "define_unforgeable_operation" if operation_set.is_unforgeable else "define_operation"
-    return f'{define}(vm, realm, prototype, "{name}", {function}, {operation_set.length});'
+    if operation_set.is_unforgeable:
+        owner = "INTERFACE_NAME" if is_implemented_in_rust(interface) else cpp_interface_name_constant(interface)
+        return f'define_unforgeable_operation(vm, realm, prototype, {owner}, "{name}", {function}, {operation_set.length});'
+    return f'define_operation(vm, realm, prototype, "{name}", {function}, {operation_set.length});'
 
 
 def rust_host_class_flag(flag: str) -> str:
@@ -343,10 +345,12 @@ def rust_host_class_flag(flag: str) -> str:
     return flag
 
 
-def rust_stringifier_definition(stringifier: RustStringifier) -> str:
+def rust_stringifier_definition(interface: Interface, stringifier: RustStringifier) -> str:
     """Define the stringifier on the interface prototype or an unforgeable stringifier on a wrapper."""
-    define = "define_unforgeable_operation" if stringifier.is_unforgeable else "define_operation"
-    return f'{define}(vm, realm, prototype, "toString", web_native!({stringifier.function}), 0);'
+    if stringifier.is_unforgeable:
+        owner = "INTERFACE_NAME" if is_implemented_in_rust(interface) else cpp_interface_name_constant(interface)
+        return f'define_unforgeable_operation(vm, realm, prototype, {owner}, "toString", web_native!({stringifier.function}), 0);'
+    return f'define_operation(vm, realm, prototype, "toString", web_native!({stringifier.function}), 0);'
 
 
 def wrapper_class_path(interface: Interface) -> str:
@@ -1727,7 +1731,7 @@ def write_rust_interface(
             if operation_set.is_unforgeable
         )
         if members.stringifier is not None and members.stringifier.is_unforgeable:
-            definitions.append(rust_stringifier_definition(members.stringifier))
+            definitions.append(rust_stringifier_definition(interface, members.stringifier))
         out.write(
             """
     pub(crate) fn define_unforgeable_members(vm: &Vm, realm: Gc<Realm>, prototype: Gc<Object>) {
@@ -1825,7 +1829,7 @@ def write_rust_interface(
         out.write(f'        define_unimplemented_property(vm, prototype, "{name}");\n')
         recorded_unimplemented_names.append(name)
     if members.stringifier is not None and not members.stringifier.is_unforgeable:
-        definition = rust_stringifier_definition(members.stringifier)
+        definition = rust_stringifier_definition(interface, members.stringifier)
         out.write(member_exposure_definition(definition, exposure_condition=members.stringifier.exposure_condition))
         defined_property_names.append("toString")
     if members.indexed_property_getter is not None:
@@ -3639,7 +3643,7 @@ pub(crate) mod {rust_module_name(interface)} {{
             f"""
     /// Defines {interface.name}.toString(), the stringifier, on the interface prototype object.
     pub(crate) fn {rust_member_definition_entry_point(interface, rust_members_of_interface.stringifier)}(vm: &Vm, realm: Gc<Realm>, prototype: Gc<Object>) {{
-        {rust_stringifier_definition(members.stringifier)}
+        {rust_stringifier_definition(interface, members.stringifier)}
     }}
 """
         )

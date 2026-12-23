@@ -275,6 +275,7 @@ pub(super) fn define_the_operations(interface: &Interface<'_>, site: Site) -> So
 
         //     6. Perform ! DefinePropertyOrThrow(target, id, desc).
         let definition = if site == Site::Unforgeable {
+            args.insert(3, Expr::new("INTERFACE_NAME"));
             args.push(Expr::new(length.to_string()));
             let arguments = Arguments::new(args);
             rust!("interface::define_unforgeable_operation$arguments;")

@@ -45,11 +45,11 @@ fn unforgeable_members_check_exposure_and_install_operations_before_attributes()
     let branches = members.split("if interface::").collect::<Vec<_>>();
     assert_eq!(branches.len(), 4);
     assert!(branches[1].starts_with("realm_is_secure_context(realm) {"));
-    assert!(branches[1].contains(r#"define_unforgeable_operation(vm, realm, prototype, "reset""#));
+    assert!(branches[1].contains(r#"define_unforgeable_operation(vm, realm, prototype, INTERFACE_NAME, "reset""#));
     assert!(branches[2].starts_with("realm_is_window(realm) {"));
     assert!(branches[2].contains(r#"define_unforgeable_attribute(vm, realm, prototype, INTERFACE_NAME, "id""#));
     assert!(branches[3].starts_with("realm_is_secure_context(realm) {"));
-    assert!(branches[3].contains(r#"define_unforgeable_operation(vm, realm, prototype, "toString""#));
+    assert!(branches[3].contains(r#"define_unforgeable_operation(vm, realm, prototype, INTERFACE_NAME, "toString""#));
     assert!(!prototype.contains("define_unforgeable_"));
 }
 

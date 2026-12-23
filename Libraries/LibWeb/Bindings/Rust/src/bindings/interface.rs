@@ -1214,24 +1214,30 @@ pub(crate) fn define_operation(
     );
 }
 
-/// Defines an unforgeable operation of an interface implemented in C++ on an object of the interface, which is not
-/// writable or configurable, as LibWeb's C++ bindings define it: https://webidl.spec.whatwg.org/#define-the-unforgeable-regular-operations
+// https://webidl.spec.whatwg.org/#define-the-operations
 pub(crate) fn define_unforgeable_operation(
     vm: &Vm,
     realm: Gc<Realm>,
     object: Gc<Object>,
+    interface_name: u16,
     name: &'static str,
     behaviour: RawNativeFunctionPointer,
     length: i32,
 ) {
-    object.define_native_function(
+    let function = crate::bindings::intrinsics::ensure_unforgeable_function(
         vm,
         realm,
-        &vm.static_property_key(name),
+        interface_name,
+        name,
         behaviour,
-        length,
-        PropertyAttributes::new(Attribute::ENUMERABLE),
+        crate::bindings::intrinsics::UnforgeableFunctionType::Operation(length),
         None,
+    );
+    object.define_direct_property(
+        vm,
+        &vm.static_property_key(name),
+        Value::from_object(function),
+        PropertyAttributes::new(Attribute::ENUMERABLE),
     );
 }
 
