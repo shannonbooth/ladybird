@@ -210,24 +210,41 @@ pub(super) fn conversion(
     })
 }
 
-pub(super) fn converter(
+fn uses_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type) -> bool {
+    if !ty.extended_attributes.0.is_empty() {
+        return false;
+    }
+    match &ty.kind {
+        TypeKind::Named(name) => {
+            ty.is_named("DOMString")
+                || ty.is_named("USVString")
+                || mapper.model.definitions.get(name.as_str()).is_some_and(|definition| {
+                    matches!(definition.declaration.kind, DeclarationKind::Enumeration(_))
+                        || mapper.model.dictionaries.contains_key(name.as_str()) && !mapper.dictionary_borrows_vm(name)
+                })
+        }
+        TypeKind::Parameterized { name, parameters } if name == "sequence" => {
+            matches!(parameters.as_slice(), [element] if !mapper.holds_cells(element) && uses_from_js(mapper, element))
+        }
+        _ => false,
+    }
+}
+
+pub(super) fn converted_value(
     mapper: &TypeMapper<'_, '_>,
     ty: &Type,
+    attributes: &ExtendedAttributes,
     identifier: &str,
     name: &str,
     stored: bool,
-    callback: bool,
 ) -> Result<Expr, String> {
-    if matches!(ty.kind, TypeKind::Parameterized { .. }) && mapper.holds_cells(ty) && !stored {
-        return Err(format!("nested collection of cells in {identifier}"));
+    if (ty.nullable || matches!(&ty.kind, TypeKind::Parameterized { name, .. } if name == "sequence"))
+        && attributes.0.is_empty()
+        && uses_from_js(mapper, ty)
+    {
+        return Ok(Expr::new(format!("conversions::FromJs::from_js(vm, {name})")));
     }
-    let Conversion { function, arguments } = conversion(
-        mapper,
-        ty,
-        &ExtendedAttributes::default(),
-        identifier,
-        &Ident::new(name),
-    )?;
+    let Conversion { function, arguments } = conversion(mapper, ty, attributes, identifier, &Ident::new(name))?;
     let mut expression = format!("{function}{}", arguments.inline());
     if stored && ty.is_named("any") {
         expression.push_str(".map(crate::bindings::world::StoredValue::from)");
@@ -239,8 +256,23 @@ pub(super) fn converter(
         expression.push_str(".map(crate::bindings::world::StoredPromise::from)");
     }
     if ty.nullable {
-        expression = format!("if {name}.is_nullish() {{ Ok(None) }} else {{ {expression}.map(Some) }}");
+        expression = format!("conversions::nullable_from_js({name}, || {expression})");
     }
+    Ok(Expr::new(expression))
+}
+
+pub(super) fn converter(
+    mapper: &TypeMapper<'_, '_>,
+    ty: &Type,
+    identifier: &str,
+    name: &str,
+    stored: bool,
+    callback: bool,
+) -> Result<Expr, String> {
+    if matches!(ty.kind, TypeKind::Parameterized { .. }) && mapper.holds_cells(ty) && !stored {
+        return Err(format!("nested collection of cells in {identifier}"));
+    }
+    let expression = converted_value(mapper, ty, &ExtendedAttributes::default(), identifier, name, stored)?;
     let vm = if !callback {
         ""
     } else if ty.is_named("boolean") {
@@ -354,22 +386,6 @@ pub(crate) fn default_value(
     Ok(Expr::new(expression))
 }
 
-fn required_value(local: &Ident, value: &Ident, ty: &Type, conversion: Conversion) -> Source {
-    let Conversion { function, arguments } = conversion;
-    if ty.nullable {
-        return rust! {r#"
-            let $local = if $value.is_nullish() {
-                // 3. Otherwise, if V is null or undefined, then return the IDL nullable type T? value null.
-                None
-            } else {
-                // 4. Otherwise, return the result of converting V using the rules for the inner IDL type T.
-                Some($function$arguments?)
-            };
-        "#};
-    }
-    rust!("let $local = $function$arguments?;")
-}
-
 pub fn setter_value(
     model: &Model<'_>,
     mapper: &TypeMapper<'_, '_>,
@@ -405,9 +421,8 @@ pub(crate) fn property_setter_value(
     attributes: &ExtendedAttributes,
     identifier: &str,
 ) -> Result<Source, String> {
-    let value = Ident::new("v");
-    let conversion = conversion(mapper, ty, attributes, identifier, &value)?;
-    Ok(required_value(&Ident::new("idl_value"), &value, ty, conversion))
+    let conversion = converted_value(mapper, ty, attributes, identifier, "v", false)?;
+    Ok(rust!("let idl_value = $conversion?;"))
 }
 
 pub fn branded_arguments(model: &Model<'_>, parameters: &[Argument]) -> Result<Source, String> {
@@ -476,10 +491,25 @@ pub fn argument(
     }
     let ty = model.resolve_type(&argument.ty);
     let local = Ident::new(local_name(&argument.name));
-    let value = Ident::new("v");
-    let convert = conversion(mapper, &ty, &argument.extended_attributes, &argument.name, &value)?;
+    let value =
+        if ty.is_named("any") && ty.extended_attributes.0.is_empty() && argument.extended_attributes.0.is_empty() {
+            Expr::new(if argument.variadic {
+                "crate::bindings::world::StoredValue::from(v)"
+            } else {
+                "v"
+            })
+        } else {
+            let conversion = converted_value(
+                mapper,
+                &ty,
+                &argument.extended_attributes,
+                &argument.name,
+                "v",
+                argument.variadic,
+            )?;
+            Expr::new(format!("{conversion}?"))
+        };
     if argument.variadic {
-        let Conversion { function, arguments } = convert;
         if ty.nullable {
             return Err(format!("unsupported nullable variadic argument {}", argument.name));
         }
@@ -488,62 +518,25 @@ pub fn argument(
         } else {
             rust!("let mut $local = Vec::with_capacity(vm.argument_count().saturating_sub($index));")
         };
-        let append = if ty.is_named("any") {
-            rust!("$local.push(crate::bindings::world::StoredValue::from(v));")
-        } else {
-            rust!("$local.push($function$arguments?);")
-        };
         return Ok(rust! {r#"
             $storage
             for i in $index..vm.argument_count() {
                 let v = vm.argument(i);
-                $append
+                $local.push($value);
             }
         "#});
     }
 
     let mut source = rust!("let v = vm.argument($index);");
-    if ty.is_named("any") {
-        if argument.optional {
-            let (missing, present) = match &argument.default_value {
-                Some(literal) => (default_value(model, mapper, &ty, literal)?, Expr::new("v")),
-                None => (Expr::new("None"), Expr::new("Some(v)")),
-            };
-            source.append(&rust! {r#"
-                let $local = if v.is_undefined() {
-                    $missing
-                } else {
-                    $present
-                };
-            "#});
-        } else {
-            source.append(&rust!("let $local = v;"));
-        }
-        return Ok(source);
-    }
     if !argument.optional {
-        source.append(&required_value(&local, &value, &ty, convert));
+        source.append(&rust!("let $local = $value;"));
         return Ok(source);
     }
 
-    let Conversion { function, arguments } = convert;
     let (missing, present) = if let Some(literal) = &argument.default_value {
-        let default = default_value(model, mapper, &ty, literal)?;
-        let missing = rust!("$default");
-        let present = if ty.nullable {
-            rust!("if v.is_null() { None } else { Some($function$arguments?) }")
-        } else {
-            rust!("$function$arguments?")
-        };
-        (missing, present)
+        (default_value(model, mapper, &ty, literal)?, value)
     } else {
-        let missing = rust!("None");
-        let present = if ty.nullable {
-            rust!("Some(if v.is_null() { None } else { Some($function$arguments?) })")
-        } else {
-            rust!("Some($function$arguments?)")
-        };
-        (missing, present)
+        (Expr::new("None"), Expr::new(format!("Some({value})")))
     };
     source.append(&rust! {r#"
         let $local = if v.is_undefined() {
@@ -656,8 +649,8 @@ mod tests {
         .unwrap();
         assert!(source.contains("1_u32"));
         assert!(source.contains("crate::encoding::codec::Kind::AB"));
-        assert!(source.contains("Some(if v.is_null() { None } else { Some(conversions::to_long(vm, v)?) })"));
-        assert!(source.contains("if v.is_null() { None } else { Some(conversions::to_dom_string(vm, v)?) }"));
+        assert!(source.contains("Some(conversions::nullable_from_js(v, || conversions::to_long(vm, v))?)"));
+        assert!(source.contains("conversions::FromJs::from_js(vm, v)?"));
     }
 
     #[test]
@@ -698,6 +691,21 @@ mod tests {
             setter.as_str(),
             "let idl_value = conversions::to_dom_string_treating_null_as_empty(vm, v)?;\n"
         );
+    }
+
+    #[test]
+    fn infer_only_unannotated_unrooted_sequences() {
+        let source = emit(
+            r#"enum Kind { "kind" }; [ImplementedIn=Rust] interface Item {};"#,
+            "sequence<Kind?> kinds, sequence<USVString>? names, sequence<Item> items, sequence<[Clamp] unsigned long> limits",
+        )
+        .unwrap();
+        assert!(source.contains("let idl_kinds = conversions::FromJs::from_js(vm, v)?;"));
+        assert!(source.contains("let idl_names = conversions::FromJs::from_js(vm, v)?;"));
+        assert!(
+            source.contains("let idl_items = conversions::sequence_from_js(vm, v, libjs_rust::api::MarkedVec::new(vm)")
+        );
+        assert!(source.contains("conversions::to_unsigned_long_clamping(vm, value)"));
     }
 
     #[test]
