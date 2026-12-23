@@ -123,7 +123,7 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type, distinguishes_overl
         let base = Path::new(implementation_path(name, file));
         let object = if model.descendants.contains_key(name.as_str()) {
             let family = Path::new(definition_path(&format!("Any{name}"), file));
-            Expr::new(format!("{family}::from_js(vm, v)?"))
+            Expr::new(format!("{family}::of_wrapper(v.as_object())"))
         } else {
             Expr::new(format!("implementation_of::<{base}>(v.as_object())"))
         };
@@ -545,7 +545,7 @@ mod tests {
         "#,
         );
         let nullish = source.find("if v.is_nullish()").unwrap();
-        let base = source.find("AnyBase::from_js(vm, v)").unwrap();
+        let base = source.find("AnyBase::of_wrapper(v.as_object())").unwrap();
         let iterator = source.find("conversions::iterator_method(vm, v)").unwrap();
         let fallback = source.rfind("Self::Config(").unwrap();
         let string = source.find("Self::DOMString(").unwrap();
