@@ -17,6 +17,7 @@
 # The bindings of the attributes and operations of an interface implemented in C++ are Rust code as well. Each calls a
 # function of the Rust module of the interface's IDL file, which receives the wrapper of the object it runs on.
 
+import json
 import textwrap
 
 from contextlib import nullcontext
@@ -107,7 +108,6 @@ from Generators.libweb_bindings.rust_types import rust_type
 from Generators.libweb_bindings.rust_types import stored_script_values
 from Generators.libweb_bindings.rust_types import without_rust_bindings
 from Generators.libweb_bindings.rust_types import wrapper_host_class_checks_this
-from Generators.libweb_bindings.rust_usage import ConversionDirections
 from Generators.libweb_bindings.rust_usage import DefinitionUsage
 from Generators.libweb_bindings.security_checks import SecurityCheckType
 from Generators.libweb_bindings.security_checks import cross_origin_functions
@@ -119,7 +119,6 @@ from Utils.utils import title_case_to_snake_case
 from Utils.webidl_parser import Attribute
 from Utils.webidl_parser import IDLParameterizedType
 from Utils.webidl_parser import IDLType
-from Utils.webidl_parser import IDLUnionType
 from Utils.webidl_parser import Interface
 from Utils.webidl_parser import Module
 from Utils.webidl_parser import Operation
@@ -3293,6 +3292,7 @@ def write_rust_definitions(
     context: GenerationContext,
     usage: DefinitionUsage,
     conversion_overrides: Optional[dict[str, str]] = None,
+    generated_usage: Optional[dict] = None,
 ) -> None:
     """The conversions of the dictionaries and unions that the interfaces implemented in Rust name, each written once,
     whichever interfaces name it."""
@@ -3303,11 +3303,14 @@ def write_rust_definitions(
         and not usage.rust_any_interfaces
     ):
         return
+    module = "definitions" if generated_usage is None else "deferred_definitions"
     out.write(
         """
 /// The conversions of the definitions that the interfaces implemented in Rust name, whose types the modules of their
 /// IDL files define next to the implementations.
-pub(crate) mod definitions {
+"""
+        f"pub(crate) mod {module} {{"
+        """
     #![allow(unused_imports)]
 
     use ak::Utf16String;
@@ -3342,56 +3345,48 @@ pub(crate) mod definitions {
     use crate::bindings::new_global_object::{run_in_a_new_global_object, serialize_to_json_in_a_new_global_object};
 """
     )
-    write_rust_definition_conversions(
-        out, context, usage.rust_dictionaries, usage.rust_enumerations, usage.rust_unions, conversion_overrides
-    )
-    for interface in usage.rust_any_interfaces.values():
-        write_any_interface_from_js(out, interface, context)
-    out.write("}\n")
-
-
-def write_rust_definition_conversions(
-    out: TextIO,
-    context: GenerationContext,
-    dictionaries: Dict[str, ConversionDirections],
-    enumerations: Dict[str, ConversionDirections],
-    unions: Dict[IDLUnionType, ConversionDirections],
-    conversion_overrides: Optional[dict[str, str]] = None,
-) -> None:
-    """The conversions of the dictionaries, enumerations and unions, in the directions that their uses need."""
+    generated_usage = generated_usage or {}
     if conversion_overrides:
-        if unknown := conversion_overrides.keys() - dictionaries.keys() - enumerations.keys():
+        if unknown := conversion_overrides.keys() - usage.rust_dictionaries.keys() - usage.rust_enumerations.keys():
             raise ValueError(f"No conversion requested for {', '.join(sorted(unknown))}")
         out.write("    use crate::bindings::conversions;\n")
-    for name, directions in dictionaries.items():
+    for name, directions in usage.rust_dictionaries.items():
         dictionary = context.dictionaries[name]
+        generated = generated_usage.get("dictionaries", {}).get(name, {})
         with stored_script_values(dictionary_stores_script_values(dictionary, context)):
             if conversion_overrides and name in conversion_overrides:
                 out.write(conversion_overrides[name])
             else:
-                if directions.from_js:
+                if directions.from_js and not generated.get("from_js"):
                     write_dictionary_from_js(out, context, dictionary)
-                if directions.to_js:
+                if directions.to_js and not generated.get("to_js"):
                     write_dictionary_to_js(out, context, dictionary, directions.from_js)
-            write_rust_dictionary_json_conversions(out, context, dictionary)
-    for name, directions in enumerations.items():
+            if not generated:
+                write_rust_dictionary_json_conversions(out, context, dictionary)
+    for name, directions in usage.rust_enumerations.items():
         if conversion_overrides and name in conversion_overrides:
             out.write(conversion_overrides[name])
             continue
         enumeration = context.enumerations[name]
-        if directions.from_js:
+        generated = generated_usage.get("enumerations", {}).get(name, {})
+        if directions.from_js and not generated.get("from_js"):
             write_enumeration_from_js(out, context, enumeration)
-        if directions.to_js:
+        if directions.to_js and not generated.get("to_js"):
             write_enumeration_to_js(out, context, enumeration)
-    for union_type, directions in unions.items():
-        if directions.from_js:
+    for union_type, directions in usage.rust_unions.items():
+        generated = generated_usage.get("unions", {}).get(str(union_type), {})
+        if directions.from_js and not generated.get("from_js"):
             if is_dom_node_handle_union(union_type, context):
                 with dom_node_handles():
                     write_union_from_js(out, context, union_type)
             else:
                 write_union_from_js(out, context, union_type)
-        if directions.to_js:
+        if directions.to_js and not generated.get("to_js"):
             write_union_to_js(out, context, union_type)
+    for name, interface in usage.rust_any_interfaces.items():
+        if name not in generated_usage.get("polymorphic_inputs", ()):
+            write_any_interface_from_js(out, interface, context)
+    out.write("}\n")
 
 
 def write_rust_bindings(
@@ -3417,6 +3412,7 @@ def write_rust_bindings(
         if conversion_overrides:
             raise ValueError("Cannot replace both the definitions module and individual conversions")
         out.write(registry["definitions"])
+        write_rust_definitions(out, context, usage, generated_usage=json.loads(registry["usage"]))
     else:
         write_rust_definitions(out, context, usage, conversion_overrides)
     for module in context.modules:

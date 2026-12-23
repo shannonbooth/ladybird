@@ -158,6 +158,27 @@ class RegistryParityTests(unittest.TestCase):
         wrappers = output.getvalue().split("pub(crate) mod wrapper_classes {", 1)[1]
         self.assertEqual(statics(reference.getvalue()), statics(wrappers))
 
+    def test_partial_definitions_keep_each_requested_conversion_once(self) -> None:
+        generated = subprocess.check_output(
+            ["cargo", "run", "--quiet", "--locked", "-p", "webidl", "--", "usage"],
+            cwd=Path(__file__).resolve().parents[3],
+        )
+        usage = DefinitionUsage(self.context)
+        reference = StringIO()
+        rust_bindings.write_rust_definitions(reference, self.context, usage)
+        assembled = StringIO()
+        assembled.write(self.registry["definitions"])
+        rust_bindings.write_rust_definitions(assembled, self.context, usage, generated_usage=json.loads(generated))
+
+        def implementations(source: str) -> list[str]:
+            return [
+                line.strip().replace("conversions::", "")
+                for line in source.splitlines()
+                if line.startswith("    impl ")
+            ]
+
+        self.assertCountEqual(implementations(reference.getvalue()), implementations(assembled.getvalue()))
+
     def test_serialization_wire_identifiers_and_dispatch(self) -> None:
         dispatch = compact(self.registry["serializable_dispatch"])
         storage = re.findall(r'SerializableRegistryEntry\{interface_name:(\d+),identifier:b"(\w+)"\}', dispatch)
