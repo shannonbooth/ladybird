@@ -68,6 +68,26 @@ class RegistryParityTests(unittest.TestCase):
         )
         cls.eligible = {name for name, row in json.loads(coverage).items() if row["emittable"]}
 
+    def test_frozen_array_getters_document_and_return_the_native_array(self) -> None:
+        module = parse_module(
+            Path("Libraries/LibWeb/Example/Control.idl"),
+            """
+            [ImplementedIn=Rust] interface Control {
+                [SameObject] readonly attribute FrozenArray<long> sizes;
+                static readonly attribute FrozenArray<DOMString>? names;
+                readonly attribute FrozenArray<object> items;
+            };
+            """,
+        )
+        context = GenerationContext([module])
+        output = StringIO()
+        rust_bindings.write_rust_interface(output, context, module, context.interfaces["Control"], 1)
+        source = output.getvalue()
+        self.assertIn("WebIdlResult<crate::bindings::conversions::FrozenArray>", source)
+        self.assertIn("WebIdlResult<Option<crate::bindings::conversions::FrozenArray>>", source)
+        self.assertEqual(source.count("result.to_js(cx)"), 3)
+        self.assertNotIn("frozen_array_to_js(", source)
+
     def test_unscopables_follow_member_exposure(self) -> None:
         source = """
             [ImplementedIn=Rust] interface Control {
