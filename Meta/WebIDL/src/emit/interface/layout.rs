@@ -186,6 +186,13 @@ pub(super) fn direct_getters(interface: &Interface<'_>) -> Source {
             } else {
                 checks.block(4, &rust!("&& $check"));
             }
+            checks.block(
+                4,
+                &rust! {r#"
+                && Wrapped::<$name>::IMPLEMENTATION_OFFSET_IN_CELL
+                    == Wrapped::<Implementation>::IMPLEMENTATION_OFFSET_IN_CELL
+            "#},
+            );
         }
         result.append(&rust! {r#"
             const SUBCLASSES_SHARE_LAYOUT: bool = {
@@ -264,6 +271,8 @@ mod tests {
         assert!(event.contains("let field = Implementation::EVENT_TARGET_GETTER;"));
         assert!(event.contains("matches!(field.kind, Pointer | CompressedPointer)"));
         assert!(event.contains("<PointerEvent as Inherits<MouseEvent>>::PARENT_IS_AT_START"));
+        assert!(event.contains("&& Wrapped::<PointerEvent>::IMPLEMENTATION_OFFSET_IN_CELL"));
+        assert!(event.contains("== Wrapped::<Implementation>::IMPLEMENTATION_OFFSET_IN_CELL"));
         assert_eq!(event.matches("const SUBCLASSES_SHARE_LAYOUT:").count(), 1);
         assert!(event.contains("fn define_unforgeable_members("));
         assert!(event.contains("Some(&*IS_TRUSTED_DIRECT_GETTER)"));
