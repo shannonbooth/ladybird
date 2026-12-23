@@ -124,6 +124,12 @@ def full_sources(directory: Path, context: GenerationContext) -> dict[str, str]:
     actual = {file.name for file in (directory / "shared").iterdir()}
     if actual != {Path(path).name for path in paths.values()}:
         raise ValueError("Shared directory contents differ from the manifest")
+    native = manifest.get("native")
+    if not isinstance(native, dict) or not native:
+        raise ValueError("Missing native declaration manifest")
+    native_paths = {path.relative_to(directory).as_posix() for path in (directory / "native").rglob("*.rs")}
+    if native_paths != set(native.values()):
+        raise ValueError("Native declaration files differ from the manifest")
     return validate_shared_sources(
         {name: (directory / path).read_text(encoding="utf-8") for name, path in paths.items()}
     )
@@ -198,7 +204,15 @@ def check_bindings(
             selected.append(f"{len(definitions)} dictionary and enumeration definitions")
         print(f"Checking {', '.join(selected)} against LibWeb", flush=True)
         return subprocess.run(
-            ["cargo", "check", "--locked", "-p", "libweb_bindings_rust", "--target-dir", build / "webidl-check"],
+            [
+                "cargo",
+                "build" if full else "check",
+                "--locked",
+                "-p",
+                "libweb_bindings_rust",
+                "--target-dir",
+                build / "webidl-check",
+            ],
             cwd=ROOT,
             env={**os.environ, "LIBWEB_RUST_BINDINGS": str(bindings)},
         ).returncode
