@@ -151,6 +151,7 @@ pub(super) fn define_the_attributes(interface: &Interface<'_>, site: Site) -> So
             is_static,
             getter,
             setter,
+            observable_array,
             layout,
         } = property
         else {
@@ -183,7 +184,7 @@ pub(super) fn define_the_attributes(interface: &Interface<'_>, site: Site) -> So
         args.push(Expr::new(format!("{name:?}")));
 
         //     7. Perform ! DefinePropertyOrThrow(target, id, desc).
-        let definition = if site == Site::Unforgeable {
+        let mut definition = if site == Site::Unforgeable {
             args.extend([getter, setter, Expr::new(layout.cached_attribute.to_string())]);
             args.push(match direct {
                 Some(direct) => Expr::new(format!("Some(&*{})", direct.descriptor)),
@@ -204,12 +205,14 @@ pub(super) fn define_the_attributes(interface: &Interface<'_>, site: Site) -> So
             let arguments = Arguments::new(args);
             rust!("interface::define_attribute$arguments;")
         };
-        attributes.append(&layout.exposure.guard(interface.idl.name, name, definition));
-
-        // FIXME:     8. If attr’s type is an observable array type with type argument T, then set target’s backing
+        //     8. If attr’s type is an observable array type with type argument T, then set target’s backing
         //               observable array exotic object for attr to the result of creating an observable array exotic
         //               object in realm, given T, attr’s set an indexed value algorithm, and attr’s delete an indexed
         //               value algorithm.
+        if let Some(array) = observable_array {
+            definition.append(&rust!("$array::backing_array(vm, realm, $target);"));
+        }
+        attributes.append(&layout.exposure.guard(interface.idl.name, name, definition));
     }
 
     if site == Site::Prototype && interface.idl.name == "CSSStyleProperties" {

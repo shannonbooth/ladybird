@@ -85,3 +85,42 @@ fn placeholders_keep_their_property_slots_and_need_no_native_types() {
     assert!(!source.contains("Unknown"));
     assert!(!source.contains("Implementation::later"));
 }
+
+#[test]
+fn observable_arrays_keep_per_attribute_backing_lists_and_convert_before_replacing() {
+    let source = emit(
+        "Example",
+        r#"
+        typedef ObservableArray<long> Numbers;
+        [ImplementedIn=Rust] interface Example {
+            attribute Numbers values;
+            readonly attribute ObservableArray<DOMString> labels;
+            [SecureContext] attribute ObservableArray<long?> extra;
+        };"#,
+    );
+    let (methods, prototype) = source.split_once("fn initialize_prototype(").unwrap();
+    assert!(methods.contains("impl ObservableArrayAttribute for ValuesObservableArray"));
+    assert!(methods.contains("conversions::to_long(vm, value)"));
+    assert!(methods.contains("conversions::to_dom_string(vm, value)"));
+    assert!(methods.contains("conversions::nullable_from_js(value, false,"));
+    assert!(!methods.contains("fn labels_setter("));
+    assert!(!methods.contains("Implementation::values("));
+    let (getter, setter) = methods.split_once("fn values_setter(").unwrap();
+    assert!(getter.contains("ValuesObservableArray::backing_array(vm, realm, js_value)"));
+    let mut remaining = setter;
+    for step in [
+        "conversions::sequence_from_js(",
+        "ValuesObservableArray::convert(",
+        "ValuesObservableArray::backing_array(vm, realm, idl_object)",
+        "set_the_length::<ValuesObservableArray>",
+        "ValuesObservableArray::set_an_indexed_value(",
+        "observable_array::append_to_backing_list(",
+    ] {
+        remaining = remaining.split_once(step).unwrap_or_else(|| panic!("missing {step}")).1;
+    }
+    assert!(prototype.contains("ValuesObservableArray::backing_array(vm, realm, prototype)"));
+    assert!(prototype.contains("LabelsObservableArray::backing_array(vm, realm, prototype)"));
+    let secure = prototype.split_once("is_secure_context(").unwrap().1;
+    let block = secure.split_once('}').unwrap().0;
+    assert!(block.contains("ExtraObservableArray::backing_array(vm, realm, prototype)"));
+}

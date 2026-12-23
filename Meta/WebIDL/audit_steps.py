@@ -231,12 +231,15 @@ def specialized_steps(anchor: str, steps: list[str], code: str) -> list[str]:
     if anchor == "dfn-attribute-getter":
         receiver = "1.1.2"
         result = [sections["1.1"][0], sections["1.1.1"][0], sections[receiver][0]]
-        if "this_implementation(" in code:
+        if "this_implementation(" in code or "::backing_array(" in code:
             result += span(receiver, 1, 2)
             result.append(sections[receiver + ".3"][0])
             lenient = "perform_a_security_check(" in code
             result += sections[receiver + (".3.1" if lenient else ".3.2")]
-            result += span(receiver, 4, 5)
+            result += sections[receiver + ".4"]
+            if "::backing_array(" in code:
+                return result + sections["exception"]
+            result += sections[receiver + ".5"]
         return result + span("1.1", 3, 4) + sections["exception"]
 
     if anchor == "dfn-attribute-setter":
@@ -249,7 +252,9 @@ def specialized_steps(anchor: str, steps: list[str], code: str) -> list[str]:
             return result + sections["4.5.7"]
         if "let forward_id =" in code:
             return result + sections["4.5.8"][1:]
-        return result + span("4.5", 9, 10) + span("4", 6, 8)
+        if "::backing_array(" in code:
+            return result + span("4.5", 9, 10)
+        return result + sections["4.5.9"] + [sections["4.5.10"][0]] + span("4", 6, 8)
 
     if anchor == "default-tojson-steps":
         attributes = code.count("set_dictionary_member(")
@@ -330,6 +335,8 @@ def check_bindings(html: str, directory: Optional[Path]) -> None:
         "dfn-attribute-getter": source / "emit/member.rs",
         "dfn-attribute-setter": source / "emit/member.rs",
         "dfn-create-operation-function": source / "emit/member.rs",
+        "create-a-named-properties-object": source / "emit/interface/objects.rs",
+        "internally-create-a-new-object-implementing-the-interface": source / "emit/interface/objects.rs",
         "create-an-interface-prototype-object": source / "emit/interface/objects.rs",
         "create-an-interface-object": source / "emit/interface/objects.rs",
         "create-a-namespace-object": source / "emit/interface/objects.rs",
