@@ -1664,7 +1664,6 @@ def write_rust_interface(
         const ID: u16 = INTERFACE_NAME;
         const IDL_NAME: &'static str = "{interface.namespaced_name}";
         const UNFORGEABLE: Option<u16> = {unforgeable_members_interface};
-
     }}
 
 """

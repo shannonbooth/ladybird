@@ -153,8 +153,10 @@ pub(super) fn event_interface(event: &Event) -> Source {
     };
     rust! {r#"
         $assertions
-        // SAFETY: Each derived event starts with its parent at the same offset in the cell.
-        unsafe impl crate::dom::event::EventInterface for Implementation {}
+        const _: () = {
+            fn require_event<T: crate::dom::event::EventInterface>() {}
+            let _ = require_event::<Implementation>;
+        };
     "#}
 }
 
@@ -259,7 +261,7 @@ mod tests {
         let emit = |name| bindings.interface(name).unwrap().into_string();
 
         let event = emit("Event");
-        assert!(event.contains("unsafe impl crate::dom::event::EventInterface for Implementation"));
+        assert!(event.contains("let _ = require_event::<Implementation>;"));
         assert!(event.contains("crate::dom::event::event_of_wrapper(object)"));
         assert!(event.contains("let field = Implementation::EVENT_TARGET_GETTER;"));
         assert!(event.contains("matches!(field.kind, Pointer | CompressedPointer)"));
