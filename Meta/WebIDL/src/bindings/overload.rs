@@ -210,10 +210,16 @@ impl<'a> Bindings<'_, 'a> {
             } else {
                 let arguments = Arguments::new([Expr::new("cx")].into_iter().chain(arguments));
                 rust! {r#"
+                    // 8. Let object be the result of internally creating a new object implementing I, with realm and NewTarget.
+                    let prototype = interface::prototype_from_new_target(vm, new_target, INTERFACE_NAME)?;
+                    let cx = crate::bindings::CallContext::new(vm, realm);
+
+                    // 9. Perform the constructor steps of constructor with object as this and values as the argument values.
                     cx.with_brand(|cx| {
                         $brands
                         $method$arguments
                     })
+                        .map(|implementation| (prototype, implementation))
                         .map_err(|exception| exception.throw_in_current_realm(cx.vm()))
                 "#}
             };
@@ -332,8 +338,15 @@ mod tests {
             module.matches("interface::construct_wrapper::<Implementation>").count(),
             1
         );
-        assert!(module.contains("Implementation::from_count(cx, idl_count)"));
-        assert!(module.contains("Implementation::from_label(cx, idl_label)"));
+        assert_eq!(module.matches("interface::prototype_from_new_target(").count(), 2);
+        for argument in ["count", "label"] {
+            let conversion = module.split_once(&format!("let idl_{argument} =")).unwrap().1;
+            let lookup = conversion.find("interface::prototype_from_new_target(").unwrap();
+            let call = conversion
+                .find(&format!("Implementation::from_{argument}(cx, idl_{argument})"))
+                .unwrap();
+            assert!(lookup < call);
+        }
         assert!(module.contains(r#"constructor, "A", 1, INTERFACE_NAME,"#));
     }
 

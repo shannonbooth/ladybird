@@ -447,11 +447,21 @@ fn create_an_interface_prototype_object(interface: &Interface<'_>, parent: &Expr
 fn create_an_interface_object(interface: &Interface<'_>, parent: &Expr, constant_count: usize) -> Source {
     // 1. Let steps be I’s overridden constructor steps if they exist, or the following steps otherwise:
     let steps = if let Some(constructor) = &interface.constructor {
-        let lookup = rust! {r#"
+        let prepare = rust! {r#"
+            // 1. If I was not declared with a constructor operation, then throw a TypeError.
+            // 2. If NewTarget is undefined, then throw a TypeError.
+            // NB: The shared [[Call]] and [[Construct]] hooks check these conditions before entering this function.
+
+            // 3. Let args be the passed arguments.
+            // 4. Let n be the size of args.
+            // 5. Let id be the identifier of interface I.
             let realm = vm.current_realm().expect("a construction runs in a realm");
-            let prototype = interface::prototype_from_new_target(vm, new_target, INTERFACE_NAME)?;
+
+            // 6. Compute the effective overload set for constructors with identifier id on interface I and with
+            //    argument count n, and let S be the result.
+            // 7. Let <constructor, values> be the result of passing S and args to the overload resolution algorithm.
         "#};
-        let (resolve, create, invoke) = match constructor {
+        let construction = match constructor {
             Constructor::Single {
                 brands,
                 method,
@@ -459,16 +469,6 @@ fn create_an_interface_object(interface: &Interface<'_>, parent: &Expr, constant
                 conversions,
                 ..
             } => {
-                let (resolve, create) = if arguments.is_empty() {
-                    (rust!("// NB: The only constructor takes no arguments."), lookup)
-                } else {
-                    let resolve = rust! {r#"
-                        // AD-HOC: LibWeb reads newTarget.prototype before checking and converting the arguments.
-                        $lookup
-                        $conversions
-                    "#};
-                    (resolve, Source::default())
-                };
                 let arguments = Arguments::new([Expr::new("cx")].into_iter().chain(arguments.iter().cloned()));
                 let invoke = if brands.is_empty() {
                     rust! {r#"
@@ -486,20 +486,22 @@ fn create_an_interface_object(interface: &Interface<'_>, parent: &Expr, constant
                             .map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;
                     "#}
                 };
-                (resolve, create, invoke)
+                rust! {r#"
+                    $conversions
+
+                    // 8. Let object be the result of internally creating a new object implementing I, with realm and NewTarget.
+                    let prototype = interface::prototype_from_new_target(vm, new_target, INTERFACE_NAME)?;
+                    let cx = crate::bindings::CallContext::new(vm, realm);
+
+                    // 9. Perform the constructor steps of constructor with object as this and values as the argument values.
+                    $invoke
+                "#}
             }
-            Constructor::Overloaded { dispatch, .. } => {
-                let resolve = rust! {r#"
-                    // AD-HOC: LibWeb reads newTarget.prototype before checking and converting the arguments.
-                    $lookup
-                "#};
-                let invoke = rust! {r#"
-                    let implementation = {
-                        $dispatch
-                    }?;
-                "#};
-                (resolve, Source::default(), invoke)
-            }
+            Constructor::Overloaded { dispatch, .. } => rust! {r#"
+                let (prototype, implementation) = {
+                    $dispatch
+                }?;
+            "#},
         };
         let initialize_event = if interface.layout.event.is_some() {
             rust! {r#"
@@ -517,24 +519,8 @@ fn create_an_interface_object(interface: &Interface<'_>, parent: &Expr, constant
         rust! {r#"
             // https://webidl.spec.whatwg.org/#create-an-interface-object
             fn construct(vm: &Vm, new_target: Gc<Object>) -> ThrowCompletionOr<Value> {
-                // 1. If I was not declared with a constructor operation, then throw a TypeError.
-                // 2. If NewTarget is undefined, then throw a TypeError.
-                // NB: The shared [[Call]] and [[Construct]] hooks check these conditions before entering this function.
-
-                // 3. Let args be the passed arguments.
-                // 4. Let n be the size of args.
-                // 5. Let id be the identifier of interface I.
-                // 6. Compute the effective overload set for constructors with identifier id on interface I and with
-                //    argument count n, and let S be the result.
-                // 7. Let <constructor, values> be the result of passing S and args to the overload resolution algorithm.
-                $resolve
-
-                // 8. Let object be the result of internally creating a new object implementing I, with realm and NewTarget.
-                $create
-                let cx = crate::bindings::CallContext::new(vm, realm);
-
-                // 9. Perform the constructor steps of constructor with object as this and values as the argument values.
-                $invoke
+                $prepare
+                $construction
                 $initialize_event
 
                 // 10. Let O be object, converted to a JavaScript value.
@@ -946,7 +932,7 @@ mod tests {
     }
 
     #[test]
-    fn constructor_reads_prototype_before_converting_arguments() {
+    fn constructor_reads_prototype_after_converting_arguments() {
         let mut input = example();
         input.constructor = Some(Constructor::Single {
             brands: Source::default(),
@@ -959,7 +945,7 @@ mod tests {
         let lookup = module.find("interface::prototype_from_new_target(").unwrap();
         let conversion = module.find("let idl_name =").unwrap();
         let call = module.find("Implementation::construct(cx, idl_name)").unwrap();
-        assert!(lookup < conversion && conversion < call);
+        assert!(conversion < lookup && lookup < call);
         assert!(module.contains(r#"constructor, "Example", 1, INTERFACE_NAME, None"#));
     }
 }
