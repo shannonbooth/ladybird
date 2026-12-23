@@ -19,10 +19,7 @@ fn member_conversion(mapper: &TypeMapper<'_, '_>, member: &DictionaryMember) -> 
     let conversion = if ty.is_named("any") {
         rust!("crate::bindings::world::StoredValue::from($value)")
     } else if ty.is_named("object") {
-        rust! {r#"
-            let object = $function$arguments?;
-            crate::bindings::world::StoredValue::from(Value::from_object(object))
-        "#}
+        rust!("crate::bindings::world::StoredValue::from(Value::from_object($function$arguments?))")
     } else if matches!(&ty.kind, TypeKind::Parameterized { name, .. } if name == "Promise") {
         rust!("crate::bindings::world::StoredPromise::from($function$arguments?)")
     } else {
@@ -38,9 +35,9 @@ fn member_conversion(mapper: &TypeMapper<'_, '_>, member: &DictionaryMember) -> 
             None
         } else {
             // 4. Otherwise, return the result of converting V using the rules for the inner IDL type T.
-            Some({
+            Some(
                 $conversion
-            })
+            )
         }
     "#})
 }
