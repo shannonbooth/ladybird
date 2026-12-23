@@ -93,7 +93,22 @@ def conversion_overrides(usage: DefinitionUsage) -> dict[str, str]:
     return sources
 
 
-def check_bindings(directory: Optional[Path], conversions: bool = False, spec: Optional[Path] = None) -> int:
+def shared_sources() -> dict[str, str]:
+    command = ["cargo", "run", "--quiet", "--locked", "-p", "webidl", "--", "shared"]
+    result = subprocess.run(command, cwd=ROOT, check=True, stdout=subprocess.PIPE)
+    sources = json.loads(result.stdout)
+    expected = {"cpp_interface_names", "wrap_for_cpp", "wrapper_in_realm"}
+    if not isinstance(sources, dict) or sources.keys() != expected:
+        raise ValueError("Shared Rust definitions differ from the requested set")
+    for name, source in sources.items():
+        if not isinstance(source, str) or not source.strip():
+            raise ValueError(f"No source emitted for {name}")
+    return sources
+
+
+def check_bindings(
+    directory: Optional[Path], conversions: bool = False, spec: Optional[Path] = None, shared: bool = False
+) -> int:
     if spec is not None:
         audit_steps.check_bindings(spec.read_text(encoding="utf-8"), directory)
         print("Web IDL step comments match the rendered specification.", flush=True)
@@ -106,20 +121,23 @@ def check_bindings(directory: Optional[Path], conversions: bool = False, spec: O
             check_manifest(manifest, context, interface_sets, overrides)
     usage = DefinitionUsage(context)
     definitions = conversion_overrides(usage) if conversions else {}
-    rust_bindings.check_rust_bindings(context, usage, interface_sets.intrinsics, overrides, definitions)
+    registry = shared_sources() if shared else {}
+    rust_bindings.check_rust_bindings(context, usage, interface_sets.intrinsics, overrides, definitions, registry)
 
     build = ROOT / "Build"
     build.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="webidl-", dir=build) as temporary_directory:
         bindings = Path(temporary_directory) / "RustBindings.rs"
         with bindings.open("w", encoding="utf-8") as file:
-            write_rust_bindings(file, context, usage, interface_sets, overrides, definitions)
+            write_rust_bindings(file, context, usage, interface_sets, overrides, definitions, registry)
 
         if names := names_that_are_no_constants(context):
             raise ValueError(f"Rust bindings use non-static constant property keys: {names}")
         rust_types.check_raw_script_value_definitions()
 
         selected = list(overrides) if len(overrides) <= 8 else [f"{len(overrides)} modules"]
+        if registry:
+            selected.extend(registry)
         if definitions:
             selected.append(f"{len(definitions)} dictionary and enumeration definitions")
         print(f"Checking {', '.join(selected)} against LibWeb", flush=True)
@@ -130,7 +148,7 @@ def check_bindings(directory: Optional[Path], conversions: bool = False, spec: O
         ).returncode
 
 
-def check_available_modules(conversions: bool, spec: Optional[Path] = None) -> int:
+def check_available_modules(conversions: bool, spec: Optional[Path] = None, shared: bool = False) -> int:
     command = ["cargo", "run", "--quiet", "--locked", "-p", "webidl", "--"]
     result = subprocess.run([*command, "coverage"], cwd=ROOT, check=True, stdout=subprocess.PIPE)
     coverage = json.loads(result.stdout)
@@ -146,7 +164,7 @@ def check_available_modules(conversions: bool, spec: Optional[Path] = None) -> i
         manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
         if list(manifest) != names:
             raise ValueError("The generated manifest does not match the coverage report")
-        return check_bindings(directory, conversions, spec)
+        return check_bindings(directory, conversions, spec, shared)
 
 
 def main() -> int:
@@ -156,17 +174,18 @@ def main() -> int:
     parser.add_argument(
         "--available", action="store_true", help="Compile every module marked emittable by webidl coverage"
     )
+    parser.add_argument("--shared", action="store_true", help="Compile Rust-generated shared definitions")
     parser.add_argument("--spec", type=Path, help="Audit step comments using this rendered Web IDL HTML file")
     arguments = parser.parse_args()
     if arguments.available and arguments.directory:
         parser.error("--available generates its own temporary modules")
 
-    if not (arguments.directory or arguments.conversions or arguments.available):
-        parser.error("Provide a module directory, --available or --conversions")
+    if not (arguments.directory or arguments.conversions or arguments.available or arguments.shared):
+        parser.error("Provide a module directory, --available, --conversions or --shared")
     try:
         if arguments.available:
-            return check_available_modules(arguments.conversions, arguments.spec)
-        return check_bindings(arguments.directory, arguments.conversions, arguments.spec)
+            return check_available_modules(arguments.conversions, arguments.spec, arguments.shared)
+        return check_bindings(arguments.directory, arguments.conversions, arguments.spec, arguments.shared)
     except (OSError, ValueError, subprocess.CalledProcessError, rust_bindings.UnsupportedByRustBindings) as error:
         parser.error(str(error))
 
