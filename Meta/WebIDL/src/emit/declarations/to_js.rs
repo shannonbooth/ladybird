@@ -96,9 +96,9 @@ pub fn to_js(mapper: &TypeMapper<'_, '_>, ty: &Type, value: &Expr) -> Result<Sou
             };
             if name == "FrozenArray" {
                 Ok(rust! {r#"
-                    conversions::frozen_array_to_js(cx, {
+                    conversions::frozen_array_to_js(cx,
                         $array
-                    })
+                    )
                 "#})
             } else {
                 Ok(array)
@@ -130,6 +130,7 @@ mod tests {
         let source = to_js(&mapper, return_type, &Expr::new("result")).unwrap().into_string();
         assert!(source.contains("conversions::frozen_array_to_js(cx,"));
         assert!(source.contains("result.to_js(cx)"));
+        assert!(!source.contains("cx, {"));
         assert!(!source.contains("sequence_to_js("));
     }
 }
