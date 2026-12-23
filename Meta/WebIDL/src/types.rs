@@ -133,6 +133,14 @@ impl TypeMapper<'_, '_> {
         self.map(&self.model.resolve_type(ty), site)
     }
 
+    pub fn union_member(&self, member: &Type, from_js: bool) -> Result<RustType, String> {
+        // Union variants retain their rooted collections in either conversion direction.
+        if !from_js && member.is_named("ArrayBuffer") {
+            return Ok(RustType::Builtin("StoredValue"));
+        }
+        self.map(member, UseSite::DictionaryMember)
+    }
+
     pub fn definition_member(&self, ty: &Type, from_js: bool) -> Result<RustType, String> {
         let ty = self.model.resolve_type(ty);
         let site = if !from_js && ty.is_frozen_array() {
@@ -345,7 +353,7 @@ impl TypeMapper<'_, '_> {
         let mut borrows_vm = false;
         for member in self.unions.members(ty) {
             // The same union enum stores its members in every conversion direction.
-            let native = self.map(&member, UseSite::DictionaryMember)?;
+            let native = self.union_member(&member, true)?;
             borrows_vm |= native.borrows_vm();
         }
         Ok(RustType::Definition {
