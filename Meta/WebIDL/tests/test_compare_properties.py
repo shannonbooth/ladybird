@@ -63,6 +63,19 @@ def fingerprint(source: str) -> dict[str, str]:
 
 
 class PropertyTests(unittest.TestCase):
+    def test_constant_tables_preserve_guard_order_and_signatures(self) -> None:
+        start = SOURCE.index("        define_attribute(")
+        end = SOURCE.index("        define_indexed_properties_iterator(")
+        table = SOURCE[:start] + """
+        Property::define(vm, realm, prototype, const { &[
+            Property::attribute("length", web_native!(length_getter), None),
+            Property::operation("item", web_native!(item_function), 1).when(&[Condition::Window]),
+        ] });
+""" + SOURCE[end:]
+        self.assertEqual(fingerprint(SOURCE), fingerprint(table))
+        for change in (table.replace("Window", "DedicatedWorker"), table.replace("), 1)", "), 2)")):
+            self.assertNotEqual(fingerprint(SOURCE), fingerprint(change))
+
     def test_receivers_compare_checked_classes(self) -> None:
         start = SOURCE.index("    fn this_implementation")
         end = SOURCE.index("    fn item_function")

@@ -184,6 +184,44 @@ def descriptor(source: str, implementation: str, subclasses: str) -> str:
     return f"DirectGetter({field[1]}, {kinds[1]}, {parents})"
 
 
+def expand_property_tables(source: str) -> str:
+    """Compare each table entry in place against its Python installation."""
+    def expand(table: re.Match[str]) -> str:
+        target, entries = table.groups()
+        result = []
+        while entries:
+            entry = re.match(
+                r'Property::(attribute|operation)\(("[^"]+",(?:[\w:]+!\(\w+\)|None),(?:web_native!\(\w+\)|None|\d+))\)'
+                r'(?:\.when\(&\[(.*?)\]\))?(?:,|$)', entries,
+            )
+            if not entry:
+                raise ValueError(f"unrecognized property table entry {entries[:100]}")
+            kind, arguments, guards = entry.groups()
+            call = f"define_{kind}(vm,realm,{target},{arguments});"
+            if guards:
+                checks = []
+                for guard in guards.split(","):
+                    check = {
+                        "Condition::Window": "realm_is_window(realm)",
+                        "Condition::SecureContext": "realm_is_secure_context(realm)",
+                        "Condition::WindowOrWorker": "window_or_worker_global_scope_from_global_object(realm.global_object()).is_some()",
+                        "Condition::DedicatedWorker": "is_dedicated_worker_global_scope(realm.global_object())",
+                    }.get(guard)
+                    if match := re.fullmatch(r"Condition::CompatibilityMode\((\w+::\w+)\)", guard):
+                        check = f"navigator_compatibility_mode_is({match[1]})"
+                    if match := re.fullmatch(r'Condition::Experimental\(("[^"]+")\)', guard):
+                        check = f"realm_exposes_experimental_member(realm,{match[1]})"
+                    if not check:
+                        raise ValueError(f"unrecognized property condition {guard}")
+                    checks.append(check)
+                call = f"if{'&&'.join(checks)}{{{call}}}"
+            result.append(call)
+            entries = entries[entry.end():]
+        return "".join(result)
+
+    return re.sub(r"Property::define\(vm,realm,(\w+),const\{&\[(.*?)\]\}\);", expand, source)
+
+
 def installations(body: str, functions: dict[str, str], implementation: str) -> dict[str, str]:
     # The old generator places a lazy static inline. The new one hoists it and shares the subclass layout check.
     descriptors = {}
@@ -201,7 +239,7 @@ def installations(body: str, functions: dict[str, str], implementation: str) -> 
         )
         source = re.sub(r"&\*(\w+_DIRECT_GETTER)\b", lambda m: descriptors[m[1]], source)
         # rustfmt wraps long getter tuples in a block.
-        result[name] = re.sub(r"\|\|\{(\(web_native!\([^{}]+\))\}", r"||\1", normalized(source))
+        result[name] = re.sub(r"\|\|\{(\(web_native!\([^{}]+\))\}", r"||\1", expand_property_tables(normalized(source)))
     constants = re.search(r"static CONSTANTS: .*?\]\s*=\s*\[.*?\];", body, re.DOTALL)
     if constants:
         result["constants"] = normalized(constants[0])
