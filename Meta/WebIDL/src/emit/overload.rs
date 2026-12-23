@@ -6,7 +6,7 @@
 
 use indexmap::IndexMap;
 
-use super::argument::{ArgumentValue, argument, async_sequence_converter, converter, default_value};
+use super::argument::{ArgumentValue, argument, async_sequence_converter, buffer_arguments, converter, default_value};
 use super::{Arguments, Expr, Ident, Literal, Source, rust};
 use crate::names::{definition_path, local_name};
 use crate::overloads::{
@@ -28,17 +28,36 @@ fn object_conversion(mapper: &TypeMapper<'_, '_>, parameter: &Argument) -> Resul
     let ty = mapper.model.resolve_type(&parameter.ty);
     if parameter.optional
         || ty.nullable
-        || !ty.extended_attributes.0.is_empty()
-        || !parameter.extended_attributes.0.is_empty()
+        || ty
+            .extended_attributes
+            .0
+            .iter()
+            .chain(&parameter.extended_attributes.0)
+            .any(|attribute| !matches!(attribute.name.as_str(), "AllowShared" | "AllowResizable"))
     {
         return Ok(None);
     }
-    Ok(match mapper.rust_type(&ty, UseSite::Conversion)? {
-        RustType::Exact(path) => Some(Expr::new(format!(
-            "crate::bindings::interface::implementation_if_wrapper::<{path}>(v.as_object())"
-        ))),
-        _ => None,
-    })
+    let mut args = vec![Expr::new("vm"), Expr::new("v.as_object()")];
+    let function = match mapper.rust_type(&ty, UseSite::Conversion)? {
+        RustType::Exact(path) => {
+            return Ok(Some(Expr::new(format!(
+                "crate::bindings::interface::implementation_if_wrapper::<{path}>(v.as_object())"
+            ))));
+        }
+        RustType::Builtin("Gc<TypedArrayBase>") => {
+            let TypeKind::Named(name) = &ty.kind else {
+                unreachable!()
+            };
+            args.push(Expr::new(format!("libjs_rust::api::TypedArrayKind::{name}")));
+            "typed_array_if"
+        }
+        _ => return Ok(None),
+    };
+    let arguments = buffer_arguments(args, &ty, &parameter.extended_attributes);
+    Ok(Some(Expr::new(format!(
+        "conversions::{function}{}?",
+        arguments.inline()
+    ))))
 }
 
 // https://webidl.spec.whatwg.org/#dfn-overload-resolution-algorithm
@@ -828,6 +847,21 @@ mod tests {
         assert!(output.contains("is_wrapper_of::<crate::dom::a::Directory>"));
         assert!(output.contains("|| v.is_nullish()"));
         assert!(output.contains("to_interface::<crate::dom::a::Directory>"));
+    }
+
+    #[test]
+    fn a_typed_array_overload_checks_the_kind_and_buffer_once() {
+        let output = emit(
+            "typedef Uint8ClampedArray ImageDataArray;
+             interface A { undefined f(unsigned long width); undefined f([AllowShared, AllowResizable] ImageDataArray pixels); };"
+        ).unwrap();
+        assert_eq!(output.matches("TypedArrayKind::Uint8ClampedArray").count(), 1);
+        assert!(output.contains("let Some(selected) = conversions::typed_array_if(vm, v.as_object(),"));
+        assert!(output.contains("allow_shared: true, allow_resizable: true"));
+        assert!(output.contains("let idl_pixels = selected;"));
+        assert!(!output.contains("to_typed_array("));
+        assert!(!output.contains("v.is_number()"));
+        assert!(output.contains("let idl_width = conversions::to_unsigned_long(vm, v)?;"));
     }
 
     #[test]

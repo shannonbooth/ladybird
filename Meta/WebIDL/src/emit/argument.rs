@@ -16,6 +16,22 @@ pub(super) struct Conversion {
     pub(super) arguments: Arguments,
 }
 
+pub(super) fn buffer_arguments(args: Vec<Expr>, ty: &Type, attributes: &ExtendedAttributes) -> Arguments {
+    let has = |name| ty.extended_attributes.contains(name) || attributes.contains(name);
+    let mut arguments = Arguments::new(args);
+    arguments.push_struct(
+        Expr::new("&conversions::BufferSourceRules"),
+        [
+            (Ident::new("allow_shared"), Expr::new(has("AllowShared").to_string())),
+            (
+                Ident::new("allow_resizable"),
+                Expr::new(has("AllowResizable").to_string()),
+            ),
+        ],
+    );
+    arguments
+}
+
 pub(super) fn conversion(
     mapper: &TypeMapper<'_, '_>,
     ty: &Type,
@@ -123,10 +139,8 @@ pub(super) fn conversion(
             "ArrayBuffer" | "SharedArrayBuffer" | "BufferSource" | "ArrayBufferView" | "DataView"
         ) || crate::syntax::TYPED_ARRAY_TYPES.contains(&name) =>
         {
-            let allow_shared = has("AllowShared");
-            let allow_resizable = has("AllowResizable");
             let method = match name {
-                "ArrayBuffer" if allow_shared => {
+                "ArrayBuffer" if has("AllowShared") => {
                     return Err(format!("unsupported [AllowShared] ArrayBuffer for {identifier}"));
                 }
                 "ArrayBuffer" => "to_array_buffer",
@@ -140,17 +154,9 @@ pub(super) fn conversion(
                     "to_typed_array"
                 }
             };
-            let mut arguments = Arguments::new(args);
-            arguments.push_struct(
-                Expr::new("&conversions::BufferSourceRules"),
-                [
-                    (Ident::new("allow_shared"), Expr::new(allow_shared.to_string())),
-                    (Ident::new("allow_resizable"), Expr::new(allow_resizable.to_string())),
-                ],
-            );
             return Ok(Conversion {
                 function: Expr::new(format!("conversions::{method}")),
-                arguments,
+                arguments: buffer_arguments(args, ty, attributes),
             });
         }
         _ => match native {
