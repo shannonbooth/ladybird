@@ -5,14 +5,46 @@
  */
 
 use super::ParseError;
+use crate::syntax::TYPED_ARRAY_TYPES;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Kind {
     Identifier,
+    ArgumentNameKeyword,
+    PrimitiveType,
+    NamedType,
+    Keyword,
     String,
     Number,
     Punctuation,
     End,
+}
+
+impl Kind {
+    fn word(text: &str) -> Self {
+        match text {
+            "attribute" | "callback" | "const" | "constructor" | "deleter" | "dictionary" | "enum" | "getter"
+            | "includes" | "inherit" | "interface" | "iterable" | "maplike" | "mixin" | "namespace" | "partial"
+            | "readonly" | "required" | "setlike" | "setter" | "static" | "stringifier" | "typedef"
+            | "unrestricted" => Self::ArgumentNameKeyword,
+            "bigint" | "boolean" | "byte" | "double" | "float" | "long" | "octet" | "short" | "unsigned" => {
+                Self::PrimitiveType
+            }
+            "ByteString" | "DOMString" | "USVString" | "object" | "symbol" | "undefined" | "ArrayBuffer"
+            | "SharedArrayBuffer" | "DataView" => Self::NamedType,
+            _ if TYPED_ARRAY_TYPES.contains(&text) => Self::NamedType,
+            "FrozenArray" | "Infinity" | "NaN" | "ObservableArray" | "Promise" | "any" | "async_iterable"
+            | "async_sequence" | "false" | "null" | "optional" | "or" | "record" | "sequence" | "true" => Self::Keyword,
+            _ => Self::Identifier,
+        }
+    }
+
+    pub fn is_word(self) -> bool {
+        matches!(
+            self,
+            Self::Identifier | Self::ArgumentNameKeyword | Self::PrimitiveType | Self::NamedType | Self::Keyword
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -95,7 +127,7 @@ impl<'a> Lexer<'a> {
                     return Err(ParseError::new(start, "expected identifier after '_'"));
                 }
                 self.skip_while(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'));
-                Kind::Identifier
+                Kind::word(&self.input[start..self.offset])
             }
             Some(byte) if b"()[]{}<>:,;=?*/".contains(byte) => {
                 self.offset += 1;

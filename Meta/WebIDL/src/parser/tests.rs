@@ -206,6 +206,35 @@ fn generic_types_enforce_their_own_parameter_grammar() {
 }
 
 #[test]
+fn keywords_are_allowed_only_in_their_name_productions() {
+    let declarations = parse(
+        "interface Example {
+            attribute boolean required;
+            boolean includes(object _object, DOMString constructor, long unrestricted);
+        };",
+    )
+    .unwrap();
+    let DeclarationKind::Interface { members, .. } = &declarations[0].kind else {
+        panic!()
+    };
+    let MemberKind::Operation { arguments, .. } = &members[1].kind else {
+        panic!()
+    };
+    assert_eq!(arguments[0].name, "object");
+    for source in [
+        "interface long {};",
+        "dictionary D { long readonly; };",
+        "interface A { attribute long constructor; };",
+        "interface A { undefined getter(); };",
+        "interface A { undefined f(object object); };",
+        "interface A { undefined f(long optional); };",
+        "typedef long Uint8Array;",
+    ] {
+        assert!(parse(source).is_err(), "{source}");
+    }
+}
+
+#[test]
 fn reports_invalid_token_offsets() {
     for test in [
         "[^Unsure] interface A {};",
