@@ -365,6 +365,19 @@ fn create_an_interface_prototype_object(interface: &Interface<'_>, parent: &Expr
         ]);
         rust!("interface::set_interface_prototype_object_prototype$arguments;")
     };
+    let mut unscopables = Source::default();
+    if !interface.layout.unscopable.is_empty() {
+        let mut names = Source::default();
+        for (name, exposure) in &interface.layout.unscopable {
+            let id = Literal(name);
+            names.append(&exposure.guard(interface.name, name, rust!("unscopable_names.push($id);")));
+        }
+        unscopables = rust! {r#"
+            let mut unscopable_names = Vec::new();
+            $names
+            interface::define_unscopables(vm, realm, prototype, &unscopable_names);
+        "#};
+    }
     let Registrations { attributes, operations } = registrations(interface, Site::Prototype);
     let Collections {
         stringifier,
@@ -407,15 +420,16 @@ fn create_an_interface_prototype_object(interface: &Interface<'_>, parent: &Expr
             // 10. Otherwise, set interfaceProtoObj to OrdinaryObjectCreate(proto).
             // NB: The runtime allocates the prototype with the immutability flag from its host class.
 
-            // FIXME: 11. If interface has any member declared with the [Unscopable] extended attribute, then:
-            // FIXME:     1. Let unscopableObject be OrdinaryObjectCreate(null).
-            // FIXME:     2. For each exposed member member of interface that is declared with the [Unscopable]
-            //               extended attribute:
-            // FIXME:         1. Let id be member’s identifier.
-            // FIXME:         2. Perform ! CreateDataPropertyOrThrow(unscopableObject, id, true).
-            // FIXME:     3. Let desc be the PropertyDescriptor{[[Value]]: unscopableObject, [[Writable]]: false,
-            //               [[Enumerable]]: false, [[Configurable]]: true}.
-            // FIXME:     4. Perform ! DefinePropertyOrThrow(interfaceProtoObj, %Symbol.unscopables%, desc).
+            // 11. If interface has any member declared with the [Unscopable] extended attribute, then:
+            //     1. Let unscopableObject be OrdinaryObjectCreate(null).
+            //     2. For each exposed member member of interface that is declared with the [Unscopable]
+            //        extended attribute:
+            //         1. Let id be member’s identifier.
+            //         2. Perform ! CreateDataPropertyOrThrow(unscopableObject, id, true).
+            //     3. Let desc be the PropertyDescriptor{[[Value]]: unscopableObject, [[Writable]]: false,
+            //        [[Enumerable]]: false, [[Configurable]]: true}.
+            //     4. Perform ! DefinePropertyOrThrow(interfaceProtoObj, %Symbol.unscopables%, desc).
+            $unscopables
 
             // 12. If interface is not declared with the [Global] extended attribute, then:
             //     1. Define the regular attributes of interface on interfaceProtoObj given realm.

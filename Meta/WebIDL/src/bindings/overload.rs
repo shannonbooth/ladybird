@@ -148,6 +148,7 @@ impl<'a> Bindings<'_, 'a> {
                     "SameObject",
                     "NewObject",
                     "ReturnsJSValue",
+                    "Unscopable",
                     "NeedsCallerRealm",
                     "SecureContext",
                     "Experimental",

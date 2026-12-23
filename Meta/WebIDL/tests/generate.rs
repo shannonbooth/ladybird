@@ -93,7 +93,9 @@ fn enumeration_setters_propagate_string_conversion_errors() {
     let module = interface(&plan).into_string();
     let setter = module.split_once("fn mode_setter(").unwrap().1;
     let conversion = setter.find("let s = v.to_utf16_string(vm)?;").unwrap();
-    let lookup = setter.find("Mode as conversions::Enumeration>::from_string(&s)").unwrap();
+    let lookup = setter
+        .find("Mode as conversions::Enumeration>::from_string(&s)")
+        .unwrap();
     let ignored = setter.find("return Ok(Value::UNDEFINED);").unwrap();
     let call = setter.find("Implementation::set_mode").unwrap();
     assert!(conversion < lookup && lookup < ignored && ignored < call);
@@ -180,4 +182,34 @@ fn full_generation_publishes_all_groups_only_after_validation() {
     assert!(String::from_utf8_lossy(&result.stderr).contains("Extra.rs"));
     assert_eq!(fs::read_to_string(&encoder).unwrap(), "previous output");
     fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn unscopables_follow_member_exposure_and_idl_order() {
+    use webidl::bindings::Bindings;
+    use webidl::emit::interface::interface;
+    use webidl::input::SourceFile;
+    use webidl::resolve::{Model, Module};
+
+    let modules = [Module::parse(SourceFile {
+        path: "Example/Control.idl".to_owned(),
+        text: "[ImplementedIn=Rust] interface Control {
+                   [Unscopable] attribute DOMString label;
+                   attribute boolean enabled;
+                   [Unscopable, SecureContext, ImplementedAs=by_name] undefined select(DOMString name);
+                   [Unscopable, SecureContext, ImplementedAs=by_index] undefined select(long index);
+               };"
+        .to_owned(),
+    })
+    .unwrap()];
+    let model = Model::resolve(&modules).unwrap();
+    let plan = Bindings::new(&model).interface("Control").unwrap();
+    let module = interface(&plan).into_string();
+    let label = module.find(r#"unscopable_names.push("label")"#).unwrap();
+    let guard = module.find("if interface::realm_is_secure_context(realm)").unwrap();
+    let select = module.find(r#"unscopable_names.push("select")"#).unwrap();
+    let define = module.find("interface::define_unscopables(").unwrap();
+    let attribute = module.find("interface::define_attribute(").unwrap();
+    assert!(label < guard && guard < select && select < define && define < attribute);
+    assert_eq!(module.matches("unscopable_names.push(").count(), 2);
 }

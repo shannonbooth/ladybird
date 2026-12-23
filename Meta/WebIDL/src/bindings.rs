@@ -402,6 +402,7 @@ impl<'m, 'a> Bindings<'m, 'a> {
                         "Exposed",
                         "NavigatorCompatibilityMode",
                         "AttributeCallbackName",
+                        "Unscopable",
                         "LegacyUnforgeable",
                         "DirectGetter",
                         "CachedAccessor",
@@ -565,7 +566,7 @@ impl<'m, 'a> Bindings<'m, 'a> {
                 arguments,
                 return_type,
             } if attributes.contains("Default") => {
-                check_attributes(attributes, &["Default"])?;
+                check_attributes(attributes, &["Default", "Unscopable"])?;
                 let return_type = self.model.resolve_type(return_type);
                 if name != "toJSON" || !arguments.is_empty() || return_type.nullable || !return_type.is_named("object")
                 {
@@ -654,6 +655,7 @@ impl<'m, 'a> Bindings<'m, 'a> {
                 "ImplementedAs",
                 "SameObject",
                 "CreatesPromise",
+                "Unscopable",
                 "LegacyUnforgeable",
                 "CEReactions",
                 "NewObject",
