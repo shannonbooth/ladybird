@@ -22,7 +22,7 @@ use crate::bindings::{Exception, WebIdlResult};
 use crate::clipboard::clipboard::{
     SystemClipboardItem, clipboard_item_data_blob, os_specific_well_known_format, string_to_code_points,
 };
-use crate::file_api::blob::{AnyBlob, Blob};
+use crate::file_api::blob::Blob;
 
 pub(crate) const WEB_CUSTOM_FORMAT_PREFIX: &str = "web ";
 
@@ -48,13 +48,6 @@ impl PresentationStyle {
 /// The dictionary ClipboardItemOptions of Clipboard/ClipboardItem.idl.
 pub(crate) struct ClipboardItemOptions {
     pub(crate) presentation_style: PresentationStyle,
-}
-
-/// The union (DOMString or Blob) of Clipboard/ClipboardItem.idl, whose members the bindings convert.
-#[derive(Clone, Trace)]
-pub(crate) enum DOMStringOrBlob {
-    DOMString(Utf16String),
-    Blob(AnyBlob),
 }
 
 // https://w3c.github.io/clipboard-apis/#representation

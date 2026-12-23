@@ -36,9 +36,7 @@ use crate::crypto::crypto_algorithms::{
     unused_imports,
     reason = "the generated bindings name definitions through their IDL file"
 )]
-pub(crate) use crate::crypto::crypto_bindings::{
-    CryptoKeyPair, EncapsulatedBits, EncapsulatedKey, JsonWebKey, RsaOtherPrimesInfo,
-};
+pub(crate) use crate::crypto::crypto_bindings::{JsonWebKey, RsaOtherPrimesInfo};
 use crate::crypto::crypto_bindings::{
     array_buffer, crypto_key_pair, encapsulated_bits as encapsulated_bits_value,
     encapsulated_key as encapsulated_key_value, parse_json_web_key,
@@ -53,20 +51,6 @@ pub(crate) enum AlgorithmIdentifier {
 
 pub(crate) enum KeyDataType {
     BufferSource(BufferSource),
-    JsonWebKey(JsonWebKey),
-}
-
-#[allow(
-    dead_code,
-    reason = "the generated bindings name the type of generateKey()'s result, which LibWeb builds as a GeneratedKey"
-)]
-pub(crate) enum CryptoKeyOrCryptoKeyPair {
-    CryptoKey(Ref<CryptoKey>),
-    CryptoKeyPair(CryptoKeyPair),
-}
-
-pub(crate) enum ArrayBufferOrJsonWebKey {
-    ArrayBuffer(StoredValue),
     JsonWebKey(JsonWebKey),
 }
 
@@ -234,14 +218,15 @@ pub(crate) struct SubtleCrypto;
 impl Wrappable for SubtleCrypto {}
 
 fn export_key_result_to_js_value(vm: &Vm, realm: Gc<Realm>, result: ExportKeyResult) -> WebIdlResult<Value> {
-    let result = match result {
-        ExportKeyResult::Bytes(bytes) => ArrayBufferOrJsonWebKey::ArrayBuffer(array_buffer(vm, realm, &bytes).into()),
-        ExportKeyResult::JsonWebKey(key) => ArrayBufferOrJsonWebKey::JsonWebKey(key),
-    };
-    #[cfg(web_idl_bindings)]
-    return with_call_context(vm, realm, |cx| result.to_js(cx)).map_err(Into::into);
-    #[cfg(not(web_idl_bindings))]
-    crate::crypto::crypto_bindings::bindings_unavailable(result)
+    match result {
+        ExportKeyResult::Bytes(bytes) => Ok(array_buffer(vm, realm, &bytes)),
+        ExportKeyResult::JsonWebKey(key) => {
+            #[cfg(web_idl_bindings)]
+            return with_call_context(vm, realm, |cx| key.to_js(cx)).map_err(Into::into);
+            #[cfg(not(web_idl_bindings))]
+            crate::crypto::crypto_bindings::bindings_unavailable(key)
+        }
+    }
 }
 
 #[cfg_attr(not(web_idl_bindings), allow(clippy::unnecessary_wraps))]

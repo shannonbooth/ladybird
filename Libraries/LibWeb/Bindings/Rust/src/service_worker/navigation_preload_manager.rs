@@ -47,13 +47,6 @@ enum NavigationPreloadOperation {
     GetState,
 }
 
-/// The dictionary NavigationPreloadState of ServiceWorker/NavigationPreloadManager.idl, whose members the bindings
-/// convert.
-pub(crate) struct NavigationPreloadState {
-    pub(crate) enabled: bool,
-    pub(crate) header_value: Option<ByteString>,
-}
-
 // https://w3c.github.io/ServiceWorker/#navigationpreloadmanager
 #[derive(Trace)]
 pub(crate) struct NavigationPreloadManager {

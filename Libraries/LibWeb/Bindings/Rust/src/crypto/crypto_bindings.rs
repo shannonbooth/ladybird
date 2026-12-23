@@ -13,7 +13,7 @@ use libjs_rust::api::{
 };
 
 use crate::bindings::interface::{Ref, create_dictionary_object, implementation_if_wrapper, wrap};
-use crate::bindings::world::{StoredValue, with_call_context};
+use crate::bindings::world::with_call_context;
 use crate::bindings::{Exception, WebIdlResult};
 use crate::crypto::crypto_algorithms::{Bytes, EncapsulatedBitsData, EncapsulatedKeyData};
 use crate::crypto::crypto_key::CryptoKey;
@@ -47,21 +47,6 @@ pub(crate) struct JsonWebKey {
     pub(crate) ext: Option<bool>,
     pub(crate) key_ops: Option<Vec<Utf16String>>,
     pub(crate) oth: Option<Vec<RsaOtherPrimesInfo>>,
-}
-
-pub(crate) struct CryptoKeyPair {
-    pub(crate) public_key: Option<Ref<CryptoKey>>,
-    pub(crate) private_key: Option<Ref<CryptoKey>>,
-}
-
-pub(crate) struct EncapsulatedKey {
-    pub(crate) shared_key: Option<Ref<CryptoKey>>,
-    pub(crate) ciphertext: Option<StoredValue>,
-}
-
-pub(crate) struct EncapsulatedBits {
-    pub(crate) shared_key: Option<StoredValue>,
-    pub(crate) ciphertext: Option<StoredValue>,
 }
 
 // https://w3c.github.io/webcrypto/#concept-parse-a-jwk

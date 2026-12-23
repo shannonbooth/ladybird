@@ -63,14 +63,13 @@ impl DefinitionUsage {
     pub fn collect(mapper: &TypeMapper<'_, '_>) -> Result<Self, String> {
         let mut usage = Self::default();
         for &name in mapper.model.dictionaries.keys() {
-            if mapper.model.definitions[name]
-                .declaration
-                .extended_attributes
-                .get("ImplementedIn")
-                == Some("Rust")
-                && mapper.model.rust_dictionary(name).is_ok()
-            {
-                usage.name_dictionary(mapper, name, ConversionDirections::FROM_JS)?;
+            let attributes = &mapper.model.definitions[name].declaration.extended_attributes;
+            let directions = ConversionDirections {
+                from_js: attributes.get("ImplementedIn") == Some("Rust") || attributes.contains("GenerateFromJSON"),
+                to_js: attributes.contains("GenerateToValue"),
+            };
+            if (directions.from_js || directions.to_js) && mapper.model.rust_dictionary(name).is_ok() {
+                usage.name_dictionary(mapper, name, directions)?;
             }
         }
         for interface in mapper.model.interfaces.values() {
@@ -153,6 +152,10 @@ impl DefinitionUsage {
                 }
             }
             TypeKind::Parameterized { name, parameters } => {
+                // A promise crosses the native boundary as a promise, without converting its fulfillment value.
+                if name == "Promise" {
+                    return Ok(());
+                }
                 let mut directions = directions;
                 if directions.from_js && matches!(name.as_str(), "FrozenArray" | "async_sequence") {
                     directions.to_js = true;

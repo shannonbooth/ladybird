@@ -101,8 +101,11 @@ class DefinitionUsage:
         # NB: An implementation in Rust converts JS values to a dictionary marked [ImplementedIn=Rust] itself, as the
         #     constructor of ReadableStream converts its underlyingSource object to an UnderlyingSource.
         for dictionary in self.context.dictionaries.values():
-            if dictionary.extended_attributes.get("ImplementedIn") == "Rust":
-                self._name_for_rust(IDLType(dictionary.name), from_js=True, to_js=False)
+            attributes = dictionary.extended_attributes
+            from_js = attributes.get("ImplementedIn") == "Rust" or "GenerateFromJSON" in attributes
+            to_js = "GenerateToValue" in attributes
+            if from_js or to_js:
+                self._name_for_rust(IDLType(dictionary.name), from_js=from_js, to_js=to_js)
         for module in self.context.modules:
             interface = module.interface
             rust_members_of_cpp_interface = rust_implemented_members(interface)
@@ -137,7 +140,7 @@ class DefinitionUsage:
 
     def _name_members_for_rust(self, interface: Interface) -> None:
         members = rust_members(interface)
-        for attribute in members.attributes:
+        for attribute in members.attributes + members.static_attributes:
             if attribute.event_type is not None:
                 continue
             has_setter = attribute.setter_method is not None
@@ -163,6 +166,8 @@ class DefinitionUsage:
                 self._name_for_rust(parameter.type, from_js=True, to_js=False)
 
     def _name_for_rust(self, idl_type: IDLType, from_js: bool, to_js: bool) -> None:
+        if idl_type.name == "Promise":
+            return
         if isinstance(idl_type, IDLUnionType):
             # NB: The bindings runtime converts the unions that it has a type for as a whole.
             if runtime_union_type(idl_type, self.context) is not None:
