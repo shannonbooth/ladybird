@@ -77,7 +77,7 @@ SHARED_SECTIONS = {
 }
 
 
-def full_sources(directory: Path, context: GenerationContext) -> dict[str, str]:
+def full_sources(directory: Path, context: GenerationContext) -> tuple[dict[str, str], dict]:
     manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
     expected = [
         module.interface.name
@@ -114,8 +114,7 @@ def full_sources(directory: Path, context: GenerationContext) -> dict[str, str]:
             raise ValueError(f"No source emitted for {name}")
     if not isinstance(manifest.get("usage"), dict):
         raise ValueError("Missing definition usage")
-    sources["usage"] = json.dumps(manifest["usage"])
-    return sources
+    return sources, manifest["usage"]
 
 
 def native_assertions(directory: Optional[Path]) -> str:
@@ -142,10 +141,10 @@ def check_bindings(
     if full:
         if directory is None:
             raise ValueError("Missing full generation directory")
-        registry = full_sources(directory, context)
+        registry, generated_usage = full_sources(directory, context)
         directory = directory / "modules"
     else:
-        registry = {}
+        registry, generated_usage = {}, None
     if spec is not None:
         audit_steps.check_bindings(spec.read_text(encoding="utf-8"), directory)
         print("Web IDL step comments match the rendered specification.", flush=True)
@@ -156,14 +155,14 @@ def check_bindings(
         if manifest.exists():
             check_manifest(manifest, context, interface_sets, overrides)
     usage = DefinitionUsage(context)
-    rust_bindings.check_rust_bindings(context, usage, interface_sets.intrinsics, overrides, registry=registry)
+    rust_bindings.check_rust_bindings(context, usage, interface_sets.intrinsics, overrides, generated_usage, registry)
 
     build = ROOT / "Build"
     build.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="webidl-", dir=build) as temporary_directory:
         bindings = write_bindings or Path(temporary_directory) / "RustBindings.rs"
         with bindings.open("w", encoding="utf-8") as file:
-            write_rust_bindings(file, context, usage, interface_sets, overrides, registry=registry)
+            write_rust_bindings(file, context, usage, interface_sets, overrides, generated_usage, registry)
             file.write(assertions)
 
         if names := names_that_are_no_constants(context):
