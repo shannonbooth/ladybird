@@ -131,11 +131,6 @@ pub(crate) trait Wrappable {
     {
     }
 
-    /// Whether the name is a supported property name, or None to look for it among the supported property names.
-    fn is_supported_property_name(&self, _cx: &BrandedCallContext<'_>, _name: &Utf16String) -> Option<bool> {
-        None
-    }
-
     /// The C++ EventTarget that the object owns, which its wrappers hold as their wrappable
     /// (bindings::event_target).
     fn cpp_parent(&self) -> Option<NonNull<c_void>> {

@@ -520,6 +520,8 @@ mod tests {
         ] {
             assert!(module.contains(&format!("fn web_rust_a_{hook}(")));
         }
+        assert!(module.contains("Implementation::is_supported_property_name(&implementation, cx, &name)"));
+        assert!(!module.contains("supported_property_names(&implementation, cx).contains"));
         assert!(module.contains("fn named_item_function("));
         assert!(module.contains("let Ok(Some(value))"));
         let module = emit("getter DOMString (DOMString name);").unwrap();

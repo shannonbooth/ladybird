@@ -208,10 +208,7 @@ pub fn supported_property_names(module: &Ident, receiver: &Expr) -> Source {
             let name = Utf16String::from(unsafe { Utf16FlyString::from_raw_borrowed(name) });
             let implementation = $receiver;
             let cx = crate::bindings::CallContext::new(vm, realm);
-            cx.with_brand(|cx| {
-                <Implementation as interface::Wrappable>::is_supported_property_name(&implementation, cx, &name)
-                    .unwrap_or_else(|| Implementation::supported_property_names(&implementation, cx).contains(&name))
-            })
+            cx.with_brand(|cx| Implementation::is_supported_property_name(&implementation, cx, &name))
         }
     "#}
 }
