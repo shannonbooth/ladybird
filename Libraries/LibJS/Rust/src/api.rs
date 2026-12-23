@@ -91,6 +91,7 @@ pub use crate::runtime::array_buffer::{
     OwnedBackingStore, Shared as ArrayBufferShared, clone_array_buffer, create_byte_data_block, detach_array_buffer,
 };
 pub use crate::runtime::array_iterator::{iterated_array_like_element, packed_array_iteration_is_unobservable};
+pub use crate::runtime::async_from_sync_iterator_prototype::create_async_from_sync_iterator;
 pub use crate::runtime::async_generator::AsyncGenerator;
 pub use crate::runtime::big_int::BigInt;
 pub use crate::runtime::big_int_object::BigIntObject;
@@ -117,8 +118,9 @@ pub use crate::runtime::function_prototype::NativeFunctionSourceSyntax;
 pub use crate::runtime::generator_object::GeneratorObject;
 pub use crate::runtime::intrinsics::Intrinsics;
 pub use crate::runtime::iterator::{
-    IteratorHint, IteratorRecord, create_iterator_result_object, get_iterator, get_iterator_from_method_impl,
-    iterator_complete, iterator_next, iterator_step_value, iterator_to_list, iterator_value,
+    IteratorHint, IteratorRecord, create_iterator_result_object, get_iterator, get_iterator_from_method,
+    get_iterator_from_method_impl, iterator_complete, iterator_next, iterator_step_value, iterator_to_list,
+    iterator_value,
 };
 pub use crate::runtime::job_callback::JobCallback;
 pub use crate::runtime::json_object::JSONObject;
