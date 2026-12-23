@@ -21,13 +21,17 @@ pub use webidl_template::rust;
 pub enum Target<'a> {
     Instance(&'a str),
     InstanceInCallerRealm(&'a str),
+    LegacyLenientThis { name: &'a str, needs_caller_realm: bool },
     Static(&'a str),
 }
 
 impl<'a> Target<'a> {
     pub fn name(self) -> &'a str {
         match self {
-            Self::Instance(name) | Self::InstanceInCallerRealm(name) | Self::Static(name) => name,
+            Self::Instance(name)
+            | Self::InstanceInCallerRealm(name)
+            | Self::LegacyLenientThis { name, .. }
+            | Self::Static(name) => name,
         }
     }
 
