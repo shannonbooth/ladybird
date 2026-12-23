@@ -6,6 +6,7 @@
 
 pub mod emit;
 pub mod input;
+pub mod integer;
 pub mod inventory;
 pub mod names;
 pub mod overloads;
