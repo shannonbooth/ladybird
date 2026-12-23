@@ -75,7 +75,7 @@ fn invalid_selection_cannot_publish_a_partial_set() {
 }
 
 #[test]
-fn enumeration_setters_keep_the_existing_exception_boundary() {
+fn enumeration_setters_propagate_string_conversion_errors() {
     use webidl::bindings::Bindings;
     use webidl::emit::interface::interface;
     use webidl::input::SourceFile;
@@ -92,10 +92,11 @@ fn enumeration_setters_keep_the_existing_exception_boundary() {
     let plan = Bindings::new(&model).interface("Control").unwrap();
     let module = interface(&plan).into_string();
     let setter = module.split_once("fn mode_setter(").unwrap().1;
-    let conversion = setter.find("let Ok(idl_value)").unwrap();
+    let conversion = setter.find("let s = v.to_utf16_string(vm)?;").unwrap();
+    let lookup = setter.find("Mode as conversions::Enumeration>::from_string(&s)").unwrap();
     let ignored = setter.find("return Ok(Value::UNDEFINED);").unwrap();
     let call = setter.find("Implementation::set_mode").unwrap();
-    assert!(conversion < ignored && ignored < call);
+    assert!(conversion < lookup && lookup < ignored && ignored < call);
 }
 
 #[test]

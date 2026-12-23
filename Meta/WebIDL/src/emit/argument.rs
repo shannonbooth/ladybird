@@ -407,24 +407,22 @@ pub fn setter_value(
         return Ok(rust!("let idl_value = v;"));
     }
     let value = Ident::new("v");
-    let conversion = conversion(mapper, &ty, attributes, identifier, &value)?;
     if let TypeKind::Named(name) = &ty.kind
-        && model
-            .definitions
-            .get(name.as_str())
-            .is_some_and(|definition| matches!(definition.declaration.kind, DeclarationKind::Enumeration(_)))
+        && let Some(definition) = model.definitions.get(name.as_str())
+        && matches!(definition.declaration.kind, DeclarationKind::Enumeration(_))
     {
         if ty.nullable {
             return Err("nullable enumeration setter".into());
         }
-        let Conversion { function, arguments } = conversion;
+        let path = super::Path::new(crate::names::definition_path(name, &definition.source.path));
         return Ok(rust! {r#"
-            // AD-HOC: LibWeb also ignores an exception thrown while converting the value to a string.
-            let Ok(idl_value) = $function$arguments else {
+            let s = v.to_utf16_string(vm)?;
+            let Some(idl_value) = <$path as conversions::Enumeration>::from_string(&s) else {
                 return Ok(Value::UNDEFINED);
             };
         "#});
     }
+    let conversion = conversion(mapper, &ty, attributes, identifier, &value)?;
     Ok(required_value(&Ident::new("idl_value"), &value, &ty, conversion))
 }
 
