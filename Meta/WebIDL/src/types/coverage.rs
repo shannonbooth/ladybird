@@ -80,7 +80,7 @@ impl TypeMapper<'_, '_> {
                     row["result"] = json!(self.result(interface, usage)?.to_string());
                 }
                 if !readonly {
-                    let ty = self.setter(ty).map_err(|error| {
+                    let ty = self.setter(ty, attributes).map_err(|error| {
                         let location = source.location(ty.span.start);
                         format!("{location}: {}.{name} setter: {error}", interface.name)
                     })?;

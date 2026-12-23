@@ -59,7 +59,7 @@ impl DefinitionUsage {
         }
         for union in self.unions.values() {
             for member in mapper.union_members(&union.ty) {
-                let native = mapper.definition_member(&member, union.directions.from_js)?;
+                let native = mapper.definition_member(&member, union.directions.from_js || member.is_frozen_array())?;
                 collect_paths(&native, &mut paths);
             }
         }

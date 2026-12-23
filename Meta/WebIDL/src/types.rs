@@ -15,7 +15,7 @@ mod unions;
 
 use crate::names::definition_path;
 use crate::resolve::Model;
-use crate::syntax::{Argument, DeclarationKind, InterfaceKind, MemberKind, Type, TypeKind};
+use crate::syntax::{Argument, DeclarationKind, ExtendedAttributes, InterfaceKind, MemberKind, Type, TypeKind};
 use native::plain_data;
 pub use native::{RustType, UseSite};
 use storage::{is_promise, is_script_value, stored_collection};
@@ -56,6 +56,15 @@ impl<'m, 'a> TypeMapper<'m, 'a> {
 }
 
 impl Type {
+    pub fn is_frozen_array(&self) -> bool {
+        matches!(&self.kind, TypeKind::Parameterized { name, .. } if name == "FrozenArray")
+    }
+
+    pub fn is_frozen_array_of_objects(&self) -> bool {
+        matches!(&self.kind, TypeKind::Parameterized { name, parameters } if name == "FrozenArray"
+            && matches!(parameters.as_slice(), [element] if element.is_named("object") && !element.nullable))
+    }
+
     pub fn member_or_undefined(&self) -> Option<&Type> {
         if let TypeKind::Union(members) = &self.kind
             && let [a, b] = members.as_slice()
@@ -111,8 +120,13 @@ impl TypeMapper<'_, '_> {
         Ok(native)
     }
 
-    pub fn setter(&self, ty: &Type) -> Result<RustType, String> {
-        self.rust_type(ty, UseSite::Argument)
+    pub fn setter(&self, ty: &Type, attributes: &ExtendedAttributes) -> Result<RustType, String> {
+        let ty = self.model.resolve_type(ty);
+        // MediaMetadata.artwork takes the array's elements.
+        if attributes.contains("ReturnsJSValue") && ty.is_frozen_array_of_objects() {
+            return self.map(&ty, UseSite::Result);
+        }
+        self.map(&ty, UseSite::Argument)
     }
 
     pub fn rust_type(&self, ty: &Type, site: UseSite) -> Result<RustType, String> {
@@ -121,7 +135,12 @@ impl TypeMapper<'_, '_> {
 
     pub fn definition_member(&self, ty: &Type, from_js: bool) -> Result<RustType, String> {
         let ty = self.model.resolve_type(ty);
-        let mut native = self.map(&ty, UseSite::DictionaryMember)?;
+        let site = if !from_js && ty.is_frozen_array() {
+            UseSite::Result
+        } else {
+            UseSite::DictionaryMember
+        };
+        let mut native = self.map(&ty, site)?;
         if !from_js {
             let storage = match &mut native {
                 RustType::Optional(inner) => inner.as_mut(),
@@ -160,6 +179,9 @@ impl TypeMapper<'_, '_> {
                         return Err("async_sequence elements cannot borrow the VM across iterations".to_owned());
                     }
                     RustType::AsyncSequence(Box::new(self.map(element, UseSite::Conversion)?))
+                }
+                ("FrozenArray", [_]) if site != UseSite::Result => {
+                    RustType::Builtin("crate::bindings::conversions::FrozenArray")
                 }
                 ("sequence" | "FrozenArray", [element]) => {
                     let inner = self.element_site(ty, site);
@@ -209,6 +231,7 @@ impl TypeMapper<'_, '_> {
         }
         match name {
             "bigint" => return Ok(RustType::Builtin("libjs_rust::api::Gc<libjs_rust::api::BigInt>")),
+            "DataView" => return Ok(RustType::Builtin("libjs_rust::api::Gc<libjs_rust::api::DataView>")),
             "any" | "object" => {
                 return Ok(RustType::Builtin(match site {
                     UseSite::Conversion if name == "object" => "Gc<Object>",
