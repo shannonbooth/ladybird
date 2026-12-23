@@ -527,7 +527,7 @@ fn create_{name}_named_properties_object(vm: &Vm, realm: Gc<Realm>) -> Gc<Object
             if owned_interface.extended_attributes.get("LegacyNamespace") == interface.name
         ]
         entries = "".join(
-            f'        ("{owned_interface.name}", interface_object_accessor::<{self.value(owned_interface.name)}>),\n'
+            f'        ({self.value(owned_interface.name)}, "{owned_interface.name}", interface_object_accessor::<{self.value(owned_interface.name)}>),\n'
             for owned_interface in owned
         )
         self.out.write(

@@ -106,6 +106,12 @@ class RegistryParityTests(unittest.TestCase):
         self.assertIn('interface_prototype_object_host_class("WorkletGlobalScope", true)', original)
         self.assertIn('interface_prototype_object_host_class("AudioWorkletProcessor", false)', original)
         emitted = self.registry["interface_objects"]
+        for interface in self.interfaces.intrinsics:
+            if "LegacyNamespace" in interface.extended_attributes:
+                number = self.ids[interface.name]
+                entry = f'({number},"{interface.name}",interface_object_accessor::<{number}>)'
+                self.assertIn(entry, compact(emitted))
+                self.assertIn(entry, compact(original))
         marker = "pub(crate) static INTRINSIC_DEFINITIONS:"
         # Python retains the enclosing module, along with all C++ definitions.
         expected = compact(original.split(marker)[1]).removesuffix("}").split("},")
