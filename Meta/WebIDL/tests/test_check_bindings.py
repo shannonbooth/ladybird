@@ -100,6 +100,12 @@ class CheckBindingsTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "TextEncoder has"):
                         check_bindings.check_manifest(path, self.context, self.interface_sets, selection)
 
+    def test_shared_sources_must_account_for_every_requested_section(self) -> None:
+        with patch.object(check_bindings.subprocess, "run") as run:
+            run.return_value.stdout = '{"cpp_interface_names": "partial"}'
+            with self.assertRaisesRegex(ValueError, "differ from the requested set"):
+                check_bindings.shared_sources()
+
     def test_available_modules_must_match_the_coverage_report(self) -> None:
         coverage = {"TextEncoder": {"emittable": True}, "Event": {"emittable": False}}
 
