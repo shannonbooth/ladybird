@@ -13,9 +13,16 @@ use indexmap::IndexMap;
 
 pub(super) fn union(mapper: &TypeMapper<'_, '_>, path: &str, usage: &UnionUse) -> Result<NativeDefinition, String> {
     let mut variants = IndexMap::new();
+    if mapper.classify_union(&usage.ty)?.nullable {
+        variants.insert("Null".to_owned(), None);
+    }
     for member in mapper.union_members(&usage.ty) {
         let name = mapper.union_variant(&member)?;
-        let ty = mapper.definition_member(&member, usage.directions.from_js)?;
+        let ty = if member.is_named("undefined") {
+            None
+        } else {
+            Some(mapper.union_member(&member, usage.directions.from_js)?)
+        };
         if variants.insert(name.clone(), ty).is_some() {
             return Err(format!("{path}: duplicate union variant {name}"));
         }
@@ -45,7 +52,7 @@ pub(super) fn family(mapper: &TypeMapper<'_, '_>, path: &str, name: &str) -> Res
 
     let mut variants = IndexMap::new();
     if !matches!(name, "PerformanceEntry" | "FileSystemEntry") {
-        variants.insert(name.to_owned(), RustType::Exact(base));
+        variants.insert(name.to_owned(), Some(RustType::Exact(base)));
     }
     let descendants = model
         .descendants
@@ -54,23 +61,28 @@ pub(super) fn family(mapper: &TypeMapper<'_, '_>, path: &str, name: &str) -> Res
     for &descendant in descendants {
         let child = &model.interfaces[descendant];
         let implementation = implementation_path(descendant, &child.definition.source.path);
-        variants.insert(descendant.to_owned(), RustType::Exact(implementation));
+        variants.insert(descendant.to_owned(), Some(RustType::Exact(implementation)));
     }
     Ok(variant_enum(path, &variants))
 }
 
-fn variant_enum(path: &str, variants: &IndexMap<String, RustType>) -> NativeDefinition {
+fn variant_enum(path: &str, variants: &IndexMap<String, Option<RustType>>) -> NativeDefinition {
     let name = Ident::new(path.rsplit("::").next().unwrap());
     let path = Path::new(path);
     let mut fields = Source::default();
     let mut arms = Source::default();
     for (variant, ty) in variants {
         let variant = Ident::new(variant);
-        let ty = Type::new(ty.declaration_type());
-        fields.append(&rust!("$variant($ty),"));
-        arms.append(&rust!("$path::$variant(value) => $name::$variant(value),"));
+        if let Some(ty) = ty {
+            let ty = Type::new(ty.declaration_type());
+            fields.append(&rust!("$variant($ty),"));
+            arms.append(&rust!("$path::$variant(value) => $name::$variant(value),"));
+        } else {
+            fields.append(&rust!("$variant,"));
+            arms.append(&rust!("$path::$variant => $name::$variant,"));
+        }
     }
-    let borrowed = variants.values().any(RustType::borrows_vm);
+    let borrowed = variants.values().flatten().any(RustType::borrows_vm);
     let ty = with_lifetime(name.as_str(), borrowed);
     let source = rust! {r#"
         pub(crate) enum $ty {
@@ -92,6 +104,36 @@ mod tests {
     use crate::input::SourceFile;
     use crate::resolve::{Model, Module};
     use crate::types::TypeMapper;
+
+    #[test]
+    fn union_declarations_keep_null_and_undefined_distinct() {
+        let modules = [Module::parse(SourceFile {
+            path: "Example/Sink.idl".to_owned(),
+            text: "
+                callback interface Handler { undefined notify(); };
+                typedef (DOMString or bigint) Scalar;
+                typedef (Scalar? or FrozenArray<long> or undefined) Input;
+                typedef (Handler or async_sequence<long> or DataView) Output;
+                [ImplementedIn=Rust] interface Sink { Output convert(Input value); };
+            "
+            .to_owned(),
+        })
+        .unwrap()];
+        let model = Model::resolve(&modules).unwrap();
+        let mapper = TypeMapper::new(&model);
+        let input = declaration(&model, &mapper, "Input").unwrap();
+        let input = input.as_str();
+        assert!(input.contains("Null,"));
+        assert!(input.contains("Undefined,"));
+        assert!(input.contains("DOMString(ak::Utf16String)"));
+        assert!(input.contains("BigInt(libjs_rust::api::Gc<libjs_rust::api::BigInt>)"));
+        assert!(input.contains("FrozenArray(crate::bindings::conversions::FrozenArray)"));
+        let output = declaration(&model, &mapper, "Output").unwrap();
+        let output = output.as_str();
+        assert!(output.contains("Handler(crate::bindings::callback::CallbackInterface)"));
+        assert!(output.contains("AsyncSequence(crate::bindings::async_sequence::AsyncSequence<i32>)"));
+        assert!(output.contains("DataView(libjs_rust::api::Gc<libjs_rust::api::DataView>)"));
+    }
 
     #[test]
     fn families_include_concrete_variants_and_retain_event_handles() {

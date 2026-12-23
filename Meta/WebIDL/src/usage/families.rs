@@ -16,7 +16,7 @@ fn collect_paths(native: &RustType, paths: &mut IndexSet<String>) {
             paths.insert(path.clone());
         }
         RustType::Optional(element) | RustType::AsyncSequence(element) | RustType::Sequence { element, .. } => {
-            collect_paths(element, paths)
+            collect_paths(element, paths);
         }
         RustType::Pair(key, value) => {
             collect_paths(key, paths);
@@ -59,7 +59,7 @@ impl DefinitionUsage {
         }
         for union in self.unions.values() {
             for member in mapper.union_members(&union.ty) {
-                let native = mapper.definition_member(&member, union.directions.from_js || member.is_frozen_array())?;
+                let native = mapper.union_member(&member, union.directions.from_js)?;
                 collect_paths(&native, &mut paths);
             }
         }
