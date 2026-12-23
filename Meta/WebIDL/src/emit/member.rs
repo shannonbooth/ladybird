@@ -9,7 +9,14 @@ use crate::overloads::compute_the_effective_overload_set;
 use crate::syntax::Argument;
 
 fn receiver_context(target: Target<'_>, context: Expr) -> (Expr, Source) {
-    if matches!(target, Target::InstanceInCallerRealm(_)) {
+    if matches!(
+        target,
+        Target::InstanceInCallerRealm(_)
+            | Target::LegacyLenientThis {
+                needs_caller_realm: true,
+                ..
+            }
+    ) {
         let context = rust! {r#"
             let realm = vm.current_realm().expect("a native function runs in a realm");
             let cx = CallContext::new(vm, realm);
@@ -78,12 +85,43 @@ pub fn attribute_getter(target: Target<'_>, getter: &Ident, implementation: Gett
             //         1. Let jsValue be the this value, if it is not null or undefined, or realm’s global object
             //            otherwise. (This will subsequently cause a TypeError in a few steps, if the global
             //            object does not implement target and [LegacyLenientThis] is not specified.)
+        "#});
+        let lenient = matches!(target, Target::LegacyLenientThis { .. });
+        if lenient {
+            receiver.append(&rust! {r#"
+                let mut js_value = vm.this_value();
+                if js_value.is_nullish() {
+                    let realm = vm.current_realm().expect("a native function runs in a realm");
+                    js_value = Value::from_object(realm.global_object());
+                }
+            "#});
+        }
+        receiver.append(&rust! {r#"
             //         2. If jsValue is a platform object, then perform a security check, passing jsValue,
             //            attribute’s identifier, and "getter".
+        "#});
+        if lenient {
+            receiver.append(&rust! {r#"
+                interface::perform_a_security_check(vm, js_value, $id, SecurityCheckType::Getter)?;
+            "#});
+        }
+        receiver.append(&rust! {r#"
             //         3. If jsValue does not implement target, then:
-            // FIXME:             1. If attribute was specified with the [LegacyLenientThis] extended attribute,
-            //                       then return undefined.
-            //             2. Otherwise, throw a TypeError.
+        "#});
+        if lenient {
+            receiver.append(&rust! {r#"
+                if !js_value.is_object() || !libjs_rust::api::is_host_instance_of(&js_value.as_object(), Implementation::wrapper_class()) {
+                    //             1. If attribute was specified with the [LegacyLenientThis] extended attribute,
+                    //                then return undefined.
+                    return Ok(Value::UNDEFINED);
+                }
+            "#});
+        } else {
+            receiver.append(&rust! {r#"
+                //             2. Otherwise, throw a TypeError.
+            "#});
+        }
+        receiver.append(&rust! {r#"
             // FIXME:         4. If attribute’s type is an observable array type, then return jsValue’s backing
             //                   observable array exotic object for attribute.
             //         5. Set idlObject to the IDL interface type value that represents a reference to jsValue.
@@ -321,13 +359,40 @@ pub fn attribute_setter(target: Target<'_>, setter: &Ident, implementation: Sett
         //     1. Let jsValue be the this value, if it is not null or undefined, or realm’s global object
         //        otherwise. (This will subsequently cause a TypeError in a few steps, if the global object
         //        does not implement target and [LegacyLenientThis] is not specified.)
+    "#};
+    let lenient = matches!(target, Target::LegacyLenientThis { .. });
+    let replaceable = matches!(implementation, Setter::Replaceable);
+    if lenient {
+        body.append(&rust! {r#"
+            let mut js_value = vm.this_value();
+            if js_value.is_nullish() {
+                let realm = vm.current_realm().expect("a native function runs in a realm");
+                js_value = Value::from_object(realm.global_object());
+            }
+        "#});
+    }
+    body.append(&rust! {r#"
         //     2. If jsValue is a platform object, then perform a security check, passing jsValue, id, and
         //        "setter".
+    "#});
+    if lenient {
+        body.append(&rust! {r#"
+            interface::perform_a_security_check(vm, js_value, $id, SecurityCheckType::Setter)?;
+        "#});
+    }
+    body.append(&rust! {r#"
         //     3. Let validThis be true if jsValue implements target, or false otherwise.
+    "#});
+    if lenient && !replaceable {
+        body.append(&rust! {r#"
+            let valid_this = js_value.is_object() && libjs_rust::api::is_host_instance_of(&js_value.as_object(), Implementation::wrapper_class());
+        "#});
+    }
+    body.append(&rust! {r#"
         //     4. If validThis is false and attribute was not specified with the [LegacyLenientThis] extended
         //        attribute, then throw a TypeError.
-    "#};
-    if matches!(implementation, Setter::Replaceable | Setter::PutForwards(_)) {
+    "#});
+    if !lenient && matches!(implementation, Setter::Replaceable | Setter::PutForwards(_)) {
         body.append(&rust! {r#"
             let (js_value, _) = this_object(
                 vm,
@@ -338,18 +403,33 @@ pub fn attribute_setter(target: Target<'_>, setter: &Ident, implementation: Sett
             )?;
         "#});
     }
-    if matches!(implementation, Setter::Replaceable) {
+    if replaceable {
+        let object = if lenient {
+            rust!("let js_value = crate::bindings::conversions::to_object(vm, js_value)?;")
+        } else {
+            Source::default()
+        };
         body.append(&rust! {r#"
             //     5. If attribute is declared with the [Replaceable] extended attribute, then:
             //         1. Perform ? CreateDataPropertyOrThrow(jsValue, id, V).
+            $object
             js_value.create_data_property_or_throw(vm, const { &libjs_rust::api::PropertyKey::from_constant_string($id) }, v)?;
             //         2. Return undefined.
             Ok(Value::UNDEFINED)
         "#});
-    // FIXME:     6. If validThis is false, then return undefined.
-    } else if matches!(implementation, Setter::LegacyLenientSetter) {
+    } else if lenient {
         body.append(&rust! {r#"
-            this_implementation(vm, $id, SecurityCheckType::Setter)?;
+            //     6. If validThis is false, then return undefined.
+            if !valid_this {
+                return Ok(Value::UNDEFINED);
+            }
+        "#});
+    }
+    if matches!(implementation, Setter::LegacyLenientSetter) {
+        if !lenient {
+            body.append(&rust!("this_implementation(vm, $id, SecurityCheckType::Setter)?;"));
+        }
+        body.append(&rust! {r#"
             //     7. If attribute is declared with a [LegacyLenientSetter] extended attribute, then return
             //        undefined.
             Ok(Value::UNDEFINED)
@@ -357,6 +437,9 @@ pub fn attribute_setter(target: Target<'_>, setter: &Ident, implementation: Sett
     //     8. If attribute is declared with a [PutForwards] extended attribute, then:
     } else if let Setter::PutForwards(forward_id) = &implementation {
         let forward_id = Literal(forward_id);
+        if lenient {
+            body.append(&rust!("let js_value = js_value.as_object();"));
+        }
         body.append(&rust! {r#"
 
             // 1. Let Q be ? Get(jsValue, id).
@@ -376,7 +459,7 @@ pub fn attribute_setter(target: Target<'_>, setter: &Ident, implementation: Sett
             // 5. Return undefined.
             Ok(Value::UNDEFINED)
         "#});
-    } else {
+    } else if !replaceable {
         let (context, conversion, call) = match implementation {
             Setter::Replaceable | Setter::LegacyLenientSetter | Setter::PutForwards(_) => unreachable!(),
             Setter::Method {

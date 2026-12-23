@@ -56,7 +56,38 @@ fn read_only_setter_attributes_are_exclusive_and_require_a_regular_attribute() {
         "[Replaceable, PutForwards=x] readonly attribute Control child;",
         "[Replaceable=x] readonly attribute long x;",
         "[LegacyLenientSetter=x] readonly attribute long x;",
+        "[LegacyLenientThis=x] attribute long x;",
+        "[LegacyLenientThis] static readonly attribute long x;",
     ] {
         assert!(emit(member).is_err(), "{member}");
     }
+}
+
+#[test]
+fn legacy_lenient_this_preserves_security_errors_before_ignoring_the_wrong_receiver() {
+    let module = emit("[LegacyLenientThis] attribute long size;").unwrap();
+    for (function, check) in [("size_getter", "Getter"), ("size_setter", "Setter")] {
+        let body = module.split_once(&format!("fn {function}(")).unwrap().1;
+        let fallback = body.find("realm.global_object()").unwrap();
+        let security = body
+            .find(&format!(
+                r#"perform_a_security_check(vm, js_value, "size", SecurityCheckType::{check})?"#
+            ))
+            .unwrap();
+        let brand = body.find("is_host_instance_of(").unwrap();
+        let ignored = body.find("return Ok(Value::UNDEFINED);").unwrap();
+        let invoke = body.find("this_implementation(").unwrap();
+        assert!(fallback < security && security < brand && brand < ignored && ignored < invoke);
+    }
+}
+
+#[test]
+fn replaceable_precedes_the_lenient_receiver_return() {
+    let module = emit("[LegacyLenientThis, Replaceable] readonly attribute long size;").unwrap();
+    let setter = module.split_once("fn size_setter(").unwrap().1;
+    let security = setter.find("perform_a_security_check(").unwrap();
+    let create = setter.find("create_data_property_or_throw(").unwrap();
+    assert!(security < create);
+    assert!(!setter[..create].contains("return Ok(Value::UNDEFINED)"));
+    assert!(!setter[..create].contains("this_object("));
 }

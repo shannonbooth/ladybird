@@ -408,6 +408,7 @@ impl<'m, 'a> Bindings<'m, 'a> {
                         "CachedAccessor",
                         "CachedAttribute",
                         "LegacyLenientSetter",
+                        "LegacyLenientThis",
                         "PutForwards",
                         "Replaceable",
                         "Clamp",
@@ -417,6 +418,17 @@ impl<'m, 'a> Bindings<'m, 'a> {
                     ],
                 )?;
                 let target = member_target(receiver, attributes, name, *is_static);
+                let target = if let Some(value) = attributes.get("LegacyLenientThis") {
+                    if !value.is_empty() || !target.is_instance() {
+                        return Err("[LegacyLenientThis] takes no arguments and requires a regular attribute".into());
+                    }
+                    Target::LegacyLenientThis {
+                        name,
+                        needs_caller_realm: attributes.contains("NeedsCallerRealm"),
+                    }
+                } else {
+                    target
+                };
                 let method = method_name(attributes, name)?;
                 if !target.is_instance() && !*readonly {
                     return Err("writable static attribute".into());
@@ -437,7 +449,13 @@ impl<'m, 'a> Bindings<'m, 'a> {
                     }
                     check_attributes(
                         attributes,
-                        &["ImplementedAs", "SecureContext", "Experimental", "Exposed"],
+                        &[
+                            "ImplementedAs",
+                            "SecureContext",
+                            "Experimental",
+                            "Exposed",
+                            "LegacyLenientThis",
+                        ],
                     )?;
                     let setter = Ident::new(format!("{callback}_setter"));
                     let custom = attributes
