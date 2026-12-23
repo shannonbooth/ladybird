@@ -97,3 +97,26 @@ fn enumeration_setters_keep_the_existing_exception_boundary() {
     let call = setter.find("Implementation::set_mode").unwrap();
     assert!(conversion < ignored && ignored < call);
 }
+
+#[test]
+fn caller_realm_members_keep_the_receiver_check() {
+    let directory = std::env::temp_dir().join(format!("webidl-realms-{}", std::process::id()));
+    let output = generate(&directory, &["IDBRecord", "AbortSignal", "WebAssembly", "CSS"]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let record = fs::read_to_string(directory.join("IDBRecord.rs")).unwrap();
+    let receiver = record.find(r#"this_implementation(vm, "key""#).unwrap();
+    let current = record.find("vm.current_realm()").unwrap();
+    let invoke = record.find("Implementation::key(").unwrap();
+    assert!(receiver < current && current < invoke);
+    let signal = fs::read_to_string(directory.join("AbortSignal.rs")).unwrap();
+    assert!(signal.contains("Implementation::abort(cx, idl_reason)"));
+    assert!(signal.contains("cx.argument_unchecked(value)"));
+    let namespace = fs::read_to_string(directory.join("WebAssembly.rs")).unwrap();
+    assert!(namespace.contains("Implementation::instantiate_bytes("));
+    assert!(namespace.contains("Implementation::instantiate_module("));
+    assert!(!namespace.contains("this_implementation("));
+    let css = fs::read_to_string(directory.join("CSS.rs")).unwrap();
+    assert!(css.contains("Implementation::supports_property("));
+    assert!(css.contains("Implementation::supports_condition("));
+    fs::remove_dir_all(directory).unwrap();
+}

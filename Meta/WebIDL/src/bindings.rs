@@ -20,6 +20,21 @@ use crate::resolve::{self, MemberUse, Model};
 use crate::syntax::{Argument, ExtendedAttributes, InterfaceKind, MemberKind, Type, TypeKind};
 use crate::types::{RustType, TypeMapper, UseSite};
 
+fn member_target<'a>(
+    receiver: &resolve::Interface<'_>,
+    attributes: &ExtendedAttributes,
+    name: &'a str,
+    is_static: bool,
+) -> Target<'a> {
+    if is_static || receiver.kind == InterfaceKind::Namespace {
+        Target::Static(name)
+    } else if attributes.contains("NeedsCallerRealm") {
+        Target::InstanceInCallerRealm(name)
+    } else {
+        Target::Instance(name)
+    }
+}
+
 fn check_attributes(attributes: &ExtendedAttributes, supported: &[&str]) -> Result<(), String> {
     for attribute in &attributes.0 {
         if !supported.contains(&attribute.name.as_str()) {
@@ -329,6 +344,7 @@ impl<'m, 'a> Bindings<'m, 'a> {
                         "SameObject",
                         "NewObject",
                         "ReturnsJSValue",
+                        "NeedsCallerRealm",
                         "SecureContext",
                         "Experimental",
                         "Exposed",
@@ -338,11 +354,7 @@ impl<'m, 'a> Bindings<'m, 'a> {
                         "LegacyNullToEmptyString",
                     ],
                 )?;
-                let target = if *is_static || receiver.kind == InterfaceKind::Namespace {
-                    Target::Static(name)
-                } else {
-                    Target::Instance(name)
-                };
+                let target = member_target(receiver, attributes, name, *is_static);
                 let method = method_name(attributes, name)?;
                 if !target.is_instance() && !*readonly {
                     return Err("writable static attribute".into());
@@ -362,7 +374,7 @@ impl<'m, 'a> Bindings<'m, 'a> {
                         .contains("ImplementedAs")
                         .then(|| Path::new(format!("Implementation::{method}")));
                     add_native(&getter, attribute_getter(target, &getter, Getter::EventHandler))?;
-                    add_native(&setter, attribute_setter(name, &setter, Setter::EventHandler(custom)))?;
+                    add_native(&setter, attribute_setter(target, &setter, Setter::EventHandler(custom)))?;
                     output.properties.push(Property::Attribute {
                         is_static: *is_static,
                         exposure: Exposure::new(&receiver.extended_attributes, attributes)?,
@@ -388,7 +400,7 @@ impl<'m, 'a> Bindings<'m, 'a> {
                     let path = Path::new(format!("Implementation::set_{}", stem(&method)));
                     add_native(
                         &setter,
-                        attribute_setter(name, &setter, Setter::Method(path, conversion)),
+                        attribute_setter(target, &setter, Setter::Method(path, conversion)),
                     )?;
                     Some(setter)
                 };
@@ -415,17 +427,14 @@ impl<'m, 'a> Bindings<'m, 'a> {
                         "CreatesPromise",
                         "NewObject",
                         "ReturnsJSValue",
+                        "NeedsCallerRealm",
                         "SecureContext",
                         "Experimental",
                         "Exposed",
                         "NavigatorCompatibilityMode",
                     ],
                 )?;
-                let target = if *is_static || receiver.kind == InterfaceKind::Namespace {
-                    Target::Static(name)
-                } else {
-                    Target::Instance(name)
-                };
+                let target = member_target(receiver, attributes, name, *is_static);
                 let method = method_name(attributes, name)?;
                 let path = Path::new(format!("Implementation::{method}"));
                 let prefix = if *is_static { "static_" } else { "" };

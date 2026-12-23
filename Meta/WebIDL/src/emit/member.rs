@@ -8,6 +8,18 @@ use super::{Expr, Ident, Literal, Path, Return, Source, Target, native_call, rus
 use crate::overloads::compute_the_effective_overload_set;
 use crate::syntax::Argument;
 
+fn receiver_context(target: Target<'_>, context: Expr) -> (Expr, Source) {
+    if matches!(target, Target::InstanceInCallerRealm(_)) {
+        let context = rust! {r#"
+            let realm = vm.current_realm().expect("a native function runs in a realm");
+            let cx = CallContext::new(vm, realm);
+        "#};
+        (Expr::new("_"), context)
+    } else {
+        (context, Source::default())
+    }
+}
+
 pub enum Getter {
     Method(Path, Return),
     EventHandler,
@@ -60,9 +72,10 @@ pub fn attribute_getter(target: Target<'_>, getter: &Ident, implementation: Gett
             //                   observable array exotic object for attribute.
             //         5. Set idlObject to the IDL interface type value that represents a reference to jsValue.
         "#});
+        let (context, caller_realm) = receiver_context(target, context);
         if promise {
             receiver.append(&rust! {r#"
-                let (implementation, cx) = match this_implementation(vm, $id, SecurityCheckType::Getter) {
+                let (implementation, $context) = match this_implementation(vm, $id, SecurityCheckType::Getter) {
                     Ok(receiver) => receiver,
                     Err(throw) => {
                         let realm = vm.current_realm().expect("a native function runs in a realm");
@@ -76,6 +89,7 @@ pub fn attribute_getter(target: Target<'_>, getter: &Ident, implementation: Gett
                 let (implementation, $context) = this_implementation(vm, $id, SecurityCheckType::Getter)?;
             "#});
         }
+        receiver.append(&caller_realm);
     } else {
         receiver.append(&rust! {r#"
             let cx = CallContext::new(vm, vm.current_realm().expect("a native function runs in a realm"));
@@ -167,6 +181,7 @@ pub fn create_operation_function(
         //     2. If target is an interface, and op is not a static operation:
     "#};
     if target.is_instance() {
+        let (context, caller_realm) = receiver_context(target, Expr::new("cx"));
         receiver.append(&rust! {r#"
             //         1. Let jsValue be the this value, if it is not null or undefined, or realm’s global object
             //            otherwise. (This will subsequently cause a TypeError in a few steps, if the global
@@ -175,7 +190,8 @@ pub fn create_operation_function(
             //            "method".
             //         3. If jsValue does not implement the interface target, throw a TypeError.
             //         4. Set idlObject to the IDL interface type value that represents a reference to jsValue.
-            let (implementation, cx) = this_implementation(vm, $id, SecurityCheckType::Method)?;
+            let (implementation, $context) = this_implementation(vm, $id, SecurityCheckType::Method)?;
+            $caller_realm
         "#});
     } else {
         receiver.append(&rust! {r#"
@@ -243,7 +259,8 @@ pub fn create_operation_function(
 }
 
 // https://webidl.spec.whatwg.org/#dfn-attribute-setter
-pub fn attribute_setter(name: &str, setter: &Ident, implementation: Setter) -> Source {
+pub fn attribute_setter(target: Target<'_>, setter: &Ident, implementation: Setter) -> Source {
+    let name = target.name();
     let id = Literal(name);
     let (context, conversion, call) = match implementation {
         Setter::Method(method, conversion) => {
@@ -272,6 +289,8 @@ pub fn attribute_setter(name: &str, setter: &Ident, implementation: Setter) -> S
             (Expr::new("cx"), Source::default(), call)
         }
     };
+
+    let (context, caller_realm) = receiver_context(target, context);
 
     // FIXME: 1. If target is a namespace:
     // FIXME:     1. Assert: attribute is read only.
@@ -312,6 +331,7 @@ pub fn attribute_setter(name: &str, setter: &Ident, implementation: Setter) -> S
             // FIXME:         5. Return undefined.
             //     9. Set idlObject to the IDL interface type value that represents a reference to jsValue.
             let (implementation, $context) = this_implementation(vm, $id, SecurityCheckType::Setter)?;
+            $caller_realm
 
             // FIXME:     10. If attribute’s type is an observable array type with type argument T:
             // FIXME:         1. Let newValues be the result of converting V to an IDL value of type sequence<T>.

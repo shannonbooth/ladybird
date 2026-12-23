@@ -136,11 +136,7 @@ impl<'a> Bindings<'_, 'a> {
             return Ok(false);
         }
 
-        let target = if is_static || receiver.kind == InterfaceKind::Namespace {
-            Target::Static(name)
-        } else {
-            Target::Instance(name)
-        };
+        let target = member_target(receiver, &usage.extended_attributes, name, is_static);
         let mut overloads = Vec::new();
         let mut promise = None;
         for member in &group {
@@ -152,6 +148,7 @@ impl<'a> Bindings<'_, 'a> {
                     "SameObject",
                     "NewObject",
                     "ReturnsJSValue",
+                    "NeedsCallerRealm",
                     "SecureContext",
                     "Experimental",
                     "Exposed",
@@ -161,7 +158,13 @@ impl<'a> Bindings<'_, 'a> {
             if !attributes.contains("ImplementedAs") {
                 return Err(format!("overload of {name} has no [ImplementedAs]"));
             }
-            for attribute in ["Exposed", "SecureContext", "Experimental", "NavigatorCompatibilityMode"] {
+            for attribute in [
+                "NeedsCallerRealm",
+                "Exposed",
+                "SecureContext",
+                "Experimental",
+                "NavigatorCompatibilityMode",
+            ] {
                 if attributes.get(attribute) != usage.extended_attributes.get(attribute) {
                     return Err(format!("overloads of {name} have different [{attribute}]"));
                 }
