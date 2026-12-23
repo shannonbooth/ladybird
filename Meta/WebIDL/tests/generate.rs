@@ -68,7 +68,6 @@ fn invalid_selection_cannot_publish_a_partial_set() {
             "IntersectionObserver",
             "IntersectionObserverInit.root: Element is not implemented in Rust",
         ),
-        ("URLPattern", "different types or optionality"),
         ("UnknownInterface", "unknown interface"),
         ("TextEncoder", "duplicate output"),
     ] {
@@ -149,6 +148,14 @@ fn full_generation_publishes_all_groups_only_after_validation() {
     let names = manifest["modules"].as_array().unwrap();
     let index: Value = serde_json::from_slice(&fs::read(modules.join("manifest.json")).unwrap()).unwrap();
     assert_eq!(names.len(), index.as_object().unwrap().len());
+    let pattern = fs::read_to_string(modules.join("URLPattern.rs")).unwrap();
+    let construct = pattern.split_once("fn construct(").unwrap().1;
+    let two = construct.split_once("2 => {").unwrap().1;
+    let (input, rest) = two.split_once("let v = vm.argument(1);").unwrap();
+    assert!(input.contains("if v.is_undefined()"));
+    assert!(input.contains("URLPatternInput::URLPatternInit("));
+    assert!(rest.contains("Implementation::construct_with_base_url("));
+    assert!(rest.contains("Implementation::construct("));
     for name in names {
         let file = index[name.as_str().unwrap()]["file"].as_str().unwrap();
         assert!(modules.join(file).is_file());
