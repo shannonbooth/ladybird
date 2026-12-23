@@ -11,10 +11,11 @@ use std::process::ExitCode;
 use webidl::input::read_libweb;
 use webidl::inventory::inventory;
 use webidl::resolve::{Model, Module};
+use webidl::types::TypeMapper;
 
 fn run() -> Result<(), String> {
     let args: Vec<_> = env::args().skip(1).collect();
-    let usage = "usage: webidl <check|inventory> [--root DIR]";
+    let usage = "usage: webidl <check|inventory|types> [--root DIR]";
     let (command, root) = match args.as_slice() {
         [flag] if flag == "--help" => {
             println!("{usage}");
@@ -30,6 +31,8 @@ fn run() -> Result<(), String> {
         .map(Module::parse)
         .collect::<Result<Vec<_>, _>>()?;
     let model = Model::resolve(&modules)?;
+    let mapper = TypeMapper::new(&model);
+    mapper.validate_result_policies()?;
     match command.as_str() {
         "check" => {
             let rust = model.interfaces.values().filter(|i| i.implemented_in_rust()).count();
@@ -39,8 +42,12 @@ fn run() -> Result<(), String> {
                 model.interfaces.len()
             );
         }
-        "inventory" => {
-            let inventory = inventory(&modules, &model);
+        "inventory" | "types" => {
+            let inventory = if command == "types" {
+                mapper.coverage()?
+            } else {
+                inventory(&modules, &model)
+            };
             serde_json::to_writer_pretty(std::io::stdout().lock(), &inventory).map_err(|error| error.to_string())?;
             println!();
         }
