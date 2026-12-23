@@ -275,7 +275,7 @@ impl<T: Interface> EmbedderValue for Wrapped<T> {
 
 /// # Safety
 /// Every wrapper accepted by the host class must hold a cell of exactly this interface.
-pub(crate) unsafe trait LeafInterface: Interface {
+pub(in crate::bindings) unsafe trait LeafInterface: Interface {
     fn this_implementation<'vm>(
         vm: &'vm Vm,
         identifier: &str,
