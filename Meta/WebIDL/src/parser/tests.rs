@@ -284,6 +284,20 @@ fn constants_and_default_values_have_different_grammars() {
 }
 
 #[test]
+fn tokenization_uses_the_longest_match() {
+    let declarations = parse(
+        "interface -InfinityTest {
+            const long MASK = -077;
+            const unrestricted double MINUS_INFINITY = -Infinity;
+            const double EXPONENT = 09e2;
+            const double FRACTION = 08.5;
+        };",
+    )
+    .unwrap();
+    assert_eq!(declarations[0].name, "-InfinityTest");
+}
+
+#[test]
 fn reports_invalid_token_offsets() {
     for test in [
         "[^Unsure] interface A {};",
@@ -291,6 +305,9 @@ fn reports_invalid_token_offsets() {
         "[Exposed=(Window,^)] interface A {};",
         "dictionary A { required long value ^= 1; };",
         "dictionary A { double value = ^-3e; };",
+        "dictionary A { long value = ^-08; };",
+        "interface A { const long VALUE = ^019; };",
+        "interface^\u{000c}A {};",
         "enum A { ^\"unterminated };",
         "interface A { ^/* unterminated",
         "interface A { getter DOMString (^short index); };",
