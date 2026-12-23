@@ -185,9 +185,6 @@ impl<'a> Bindings<'_, 'a> {
             let mut locals = IndexSet::new();
             for parameter in parameters {
                 self.mapper.parameter_for(receiver, parameter)?;
-                if self.mapper.brands(&parameter.ty) {
-                    return Err(format!("branded argument {} of overloaded {name}", parameter.name));
-                }
                 if !locals.insert(local_name(&parameter.name)) {
                     return Err(format!("duplicate argument {} of overloaded {name}", parameter.name));
                 }
@@ -203,13 +200,17 @@ impl<'a> Bindings<'_, 'a> {
         for (member, overload) in group.iter().zip(&overloads) {
             let arguments = native_arguments(self.model, &overloads, overload, target.is_instance() && !constructor)?;
             let method = Path::new(format!("Implementation::{}", overload.method));
+            let brands = branded_arguments(self.model, overload.parameters)?;
             let call = if let Some(return_type) = overload.return_type {
                 let result = self.result(receiver, member, return_type, imports)?;
-                operation_call(target, &method, &arguments, result)
+                operation_call(target, &method, &arguments, &brands, result)
             } else {
                 let arguments = Arguments::new([Expr::new("cx")].into_iter().chain(arguments));
                 rust! {r#"
-                    cx.with_brand(|cx| $method$arguments)
+                    cx.with_brand(|cx| {
+                        $brands
+                        $method$arguments
+                    })
                         .map_err(|exception| exception.throw_in_current_realm(cx.vm()))
                 "#}
             };

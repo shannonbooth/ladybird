@@ -117,7 +117,13 @@ pub fn attribute_getter(target: Target<'_>, getter: &Ident, implementation: Gett
     steps
 }
 
-pub fn operation_call(target: Target<'_>, method: &Path, arguments: &[Expr], result: Return) -> Source {
+pub fn operation_call(
+    target: Target<'_>,
+    method: &Path,
+    arguments: &[Expr],
+    brands: &Source,
+    result: Return,
+) -> Source {
     let (call, conversion) = native_call(target, method, arguments, result);
     let context = if target.is_instance() {
         Source::default()
@@ -127,6 +133,7 @@ pub fn operation_call(target: Target<'_>, method: &Path, arguments: &[Expr], res
     rust! {r#"
         $context
         cx.with_brand(|cx| {
+            $brands
             // 6. Let R be null.
             // FIXME: 7. If operation is declared with a [Default] extended attribute, then:
             // FIXME:     1. Assert: operation has default method steps.

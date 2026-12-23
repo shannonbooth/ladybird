@@ -32,6 +32,7 @@ pub struct Namespace {
 
 pub enum Constructor {
     Single {
+        brands: Source,
         method: Ident,
         length: usize,
         conversions: Source,
@@ -377,6 +378,7 @@ fn create_an_interface_object(interface: &Interface<'_>, parent: &Expr, constant
         "#};
         let (resolve, create, invoke) = match constructor {
             Constructor::Single {
+                brands,
                 method,
                 arguments,
                 conversions,
@@ -393,11 +395,22 @@ fn create_an_interface_object(interface: &Interface<'_>, parent: &Expr, constant
                     (resolve, Source::default())
                 };
                 let arguments = Arguments::new([Expr::new("cx")].into_iter().chain(arguments.iter().cloned()));
-                let invoke = rust! {r#"
-                    let implementation = cx
-                        .with_brand(|cx| Implementation::$method$arguments)
-                        .map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;
-                "#};
+                let invoke = if brands.is_empty() {
+                    rust! {r#"
+                        let implementation = cx
+                            .with_brand(|cx| Implementation::$method$arguments)
+                            .map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;
+                    "#}
+                } else {
+                    rust! {r#"
+                        let implementation = cx
+                            .with_brand(|cx| {
+                                $brands
+                                Implementation::$method$arguments
+                            })
+                            .map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;
+                    "#}
+                };
                 (resolve, create, invoke)
             }
             Constructor::Overloaded { dispatch, .. } => {
@@ -603,6 +616,7 @@ mod tests {
     fn attributes_are_installed_before_operations() {
         let mut input = example();
         input.constructor = Some(Constructor::Single {
+            brands: Source::default(),
             method: Ident::new("construct"),
             length: 0,
             conversions: Source::default(),
@@ -666,6 +680,7 @@ mod tests {
             target,
             &Path::new("Implementation::create"),
             &[Expr::new("value")],
+            &Source::default(),
             Return::Convert,
         ));
         let (operation, _) = create_operation_function(target, &Ident::new("static_create"), &[&[]], body, false);
@@ -816,6 +831,7 @@ mod tests {
     fn constructor_reads_prototype_before_converting_arguments() {
         let mut input = example();
         input.constructor = Some(Constructor::Single {
+            brands: Source::default(),
             method: Ident::new("construct"),
             length: 1,
             conversions: rust!("let idl_name = to_dom_string(vm, vm.argument(0))?;"),
