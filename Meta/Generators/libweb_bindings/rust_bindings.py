@@ -3423,7 +3423,7 @@ def write_rust_bindings(
         write_rust_serializable_dispatch(out, intrinsics, values)
     write_rust_wrap_for_cpp(out, context, usage)
     write_rust_wrapper_in_realm(out, context)
-    write_rust_reflected_attributes(out, context)
+    write_rust_reflected_attributes(out, context, module_overrides)
     write_rust_event_handler_attributes(out, context)
 
 

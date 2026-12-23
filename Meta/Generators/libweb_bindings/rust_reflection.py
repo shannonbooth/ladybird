@@ -18,6 +18,7 @@ from typing import Tuple
 
 from Generators.libweb_bindings.context import GenerationContext
 from Generators.libweb_bindings.rust_types import UnsupportedByRustBindings
+from Utils.utils import title_case_to_snake_case
 from Utils.webidl_parser import Attribute
 from Utils.webidl_parser import IDLParameterizedType
 from Utils.webidl_parser import IDLType
@@ -188,12 +189,19 @@ def enumeration_constant_name(name: str) -> str:
     return snake.upper()
 
 
-def write_rust_reflected_attributes(out, context: GenerationContext) -> None:
+def write_rust_reflected_attributes(
+    out, context: GenerationContext, module_overrides: Optional[dict[str, str]] = None
+) -> None:
     """The table of the reflected attributes, crate::bindings::reflection::REFLECTED_ATTRIBUTES, with a line for each."""
     attributes = reflected_attributes(context)
     enumerations = {}
+    numbers = []
     lines = []
     for number, (interface, attribute) in enumerate(attributes):
+        if module_overrides and interface.name in module_overrides:
+            receiver = title_case_to_snake_case(interface.name).upper()
+            name = title_case_to_snake_case(attribute.name).upper()
+            numbers.append(f"    pub(crate) const {receiver}_{name}: usize = {number};\n")
         extended_attributes = attribute.extended_attributes
         function = element_reference_function(attribute) or REFLECTED_TYPES[attribute.type.name]
         if attribute.type.nullable and attribute.type.name == "DOMString":
@@ -244,6 +252,7 @@ pub(crate) mod reflected_attributes {
 
 """
     )
+    out.write("".join(numbers))
     for name, enumeration in sorted(enumerations.items()):
         # NB: The keywords of the enumeration are its values. An enumeration without a missing value default has the
         #     empty string as one, and one without an invalid value default has its missing value default as one.
