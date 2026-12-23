@@ -141,6 +141,7 @@ impl<'a> Bindings<'a> {
                         "ImplementedAs",
                         "SameObject",
                         "CreatesPromise",
+                        "DirectGetter",
                         "Unscopable",
                         "LegacyUnforgeable",
                         "CEReactions",
@@ -159,7 +160,7 @@ impl<'a> Bindings<'a> {
                 && (group.len() != 1
                     || is_static
                     || attributes.contains("LegacyUnforgeable")
-                    || !matches!(&member.member.kind, MemberKind::Operation{arguments,..} if arguments.is_empty()))
+                    || !matches!(&member.member.kind, MemberKind::Operation { arguments, .. } if arguments.is_empty()))
             {
                 return Err(format!(
                     "[DirectGetter] requires one regular zero-argument operation on {name}"

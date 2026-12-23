@@ -282,10 +282,27 @@ mod tests {
     }
 
     #[test]
+    fn direct_operations_use_their_own_descriptor() {
+        let modules = [Module::parse(SourceFile {
+            path: "Test/Example.idl".into(),
+            text: "[ImplementedIn=Rust] interface Example { [DirectGetter] boolean hasChildNodes(); };".into(),
+        })
+        .unwrap()];
+        let model = Model::resolve(&modules).unwrap();
+        let module = Bindings::new(&model).interface("Example").unwrap().into_string();
+        assert!(module.contains("let field = Implementation::HAS_CHILD_NODES_GETTER;"));
+        assert!(module.contains("interface::define_direct_getter_operation("));
+        assert!(module.contains("&*HAS_CHILD_NODES_DIRECT_GETTER"));
+    }
+
+    #[test]
     fn rejects_getters_with_incompatible_member_signatures() {
         for member in [
             "[DirectGetter] DOMString title();",
             "[DirectGetter] boolean test(boolean flag);",
+            "[DirectGetter] static boolean test();",
+            "[DirectGetter, LegacyUnforgeable] boolean test();",
+            "[DirectGetter, ImplementedAs=first] boolean test(); [ImplementedAs=second] boolean test(long value);",
             "[CachedAccessor] attribute boolean flag;",
             "[CachedAttribute] readonly attribute boolean flag;",
         ] {
