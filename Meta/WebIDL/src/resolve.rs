@@ -386,7 +386,10 @@ impl<'a> Interface<'a> {
         if let Some(defaults) = mixin_defaults {
             attributes = with_defaults(&attributes, defaults);
         }
-        if let Some(index) = attributes.0.iter().position(|a| a.name == "LegacyOverrideBuiltIns") {
+        for attribute in ["Global", "LegacyOverrideBuiltIns"] {
+            let Some(index) = attributes.0.iter().position(|a| a.name == attribute) else {
+                continue;
+            };
             let has_named_getter = members.iter().any(|member| {
                 let MemberKind::Operation {
                     special: Some(SpecialOperation::Getter),
@@ -402,7 +405,7 @@ impl<'a> Interface<'a> {
             });
             if !has_named_getter {
                 return Err(format!(
-                    "{}: [LegacyOverrideBuiltIns] requires a named getter on the same partial interface",
+                    "{}: [{attribute}] requires a named getter on the same partial interface",
                     origin.location()
                 ));
             }
