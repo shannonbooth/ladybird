@@ -216,7 +216,7 @@ pub(super) fn direct_getters(interface: &Interface<'_>) -> Source {
     for (name, getter) in &interface.layout.direct_getters {
         let descriptor = &getter.descriptor;
         let field = &getter.field;
-        let message = format!("Invalid [DirectGetter] field for {}.{name}", interface.name);
+        let message = format!("Invalid [DirectGetter] field for {}.{name}", interface.idl.name);
         let assertion = Arguments::new([
             Expr::new(format!("matches!(field.kind, {})", getter.kinds)),
             Expr::new(format!("{message:?}")),

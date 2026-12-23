@@ -16,11 +16,11 @@ use indexmap::IndexSet;
 use crate::emit::argument::{branded_arguments, setter_value};
 use crate::emit::member::{Getter, Operation, Setter, attribute_getter, attribute_setter, create_operation_function};
 use crate::emit::{Expr, Ident, Path, Return, Source, Target, rust};
-use crate::names::{implementation_path, local_name, module_name, rust_identifier, wrapper_host_class};
+use crate::names::{implementation_path, local_name, module_name, rust_identifier};
 use crate::resolve::{self, MemberUse, Model};
 use crate::syntax::{Argument, ExtendedAttributes, InterfaceKind, MemberKind, Type, TypeKind};
 use crate::types::TypeMapper;
-use objects::{Constructor, Interface, Namespace, Property};
+use objects::{Constructor, Interface, Property};
 use properties::Exposure;
 
 fn member_target<'a>(
@@ -63,13 +63,13 @@ fn stem(name: &str) -> &str {
     name.strip_suffix('_').unwrap_or(name)
 }
 
-pub struct Bindings<'m, 'a> {
-    pub model: &'m Model<'a>,
-    pub mapper: TypeMapper<'m, 'a>,
+pub struct Bindings<'a> {
+    pub model: &'a Model<'a>,
+    pub mapper: TypeMapper<'a, 'a>,
 }
 
-impl<'m, 'a> Bindings<'m, 'a> {
-    pub fn new(model: &'m Model<'a>) -> Self {
+impl<'a> Bindings<'a> {
+    pub fn new(model: &'a Model<'a>) -> Self {
         Self {
             model,
             mapper: TypeMapper::new(model),
@@ -148,15 +148,9 @@ impl<'m, 'a> Bindings<'m, 'a> {
         check_attributes(&receiver.extended_attributes, interface_attributes)
             .map_err(|error| format!("{location}: {name}: {error}"))?;
         let mut output = Interface {
-            name: receiver.name,
-            qualified_name: receiver.qualified_name(),
-            namespace: (receiver.kind == InterfaceKind::Namespace).then_some(Namespace {
-                with_initializer: receiver.extended_attributes.contains("WithInitializer"),
-            }),
+            idl: receiver,
             module: Ident::new(module_name(name)),
-            id: receiver.id.unwrap(),
-            wrapper: Ident::new(wrapper_host_class(name)),
-            implementation: Path::new(implementation_path(name, &receiver.definition.source.path)),
+            functions: IndexSet::new(),
             inheritance: crate::inheritance::inheritance(self.model, receiver)
                 .map_err(|error| format!("{location}: {name}: {error}"))?,
             layout: layout::layout(self.model, receiver)?,
@@ -165,27 +159,23 @@ impl<'m, 'a> Bindings<'m, 'a> {
             properties: Vec::new(),
             constructors: Vec::new(),
         };
-        let mut functions = IndexSet::new();
         for usage in &receiver.members {
-            self.member(receiver, usage, &mut output, &mut functions)
-                .map_err(|error| {
-                    let source = usage.origin.source;
-                    let span = usage.member.span;
-                    let location = source.location(span.start);
-                    format!("{location}: {name}: {error} in {}", &source.text[span.start..span.end])
-                })?;
+            self.member(usage, &mut output).map_err(|error| {
+                let source = usage.origin.source;
+                let span = usage.member.span;
+                let location = source.location(span.start);
+                format!("{location}: {name}: {error} in {}", &source.text[span.start..span.end])
+            })?;
         }
-        self.collections(receiver, &mut output, &mut functions)?;
+        self.collections(&mut output)?;
         if receiver.name == "CSSStyleProperties" {
-            output.natives.newline();
-            output.natives.append(&crate::emit::member::css_property_accessors());
+            output.append_native(&crate::emit::member::css_property_accessors());
         }
         if output.layout.location {
-            if !functions.contains("href_setter") || !functions.contains("replace_function") {
+            if !output.functions.contains("href_setter") || !output.functions.contains("replace_function") {
                 return Err("Location lacks a cross-origin property callback".into());
             }
-            output.natives.newline();
-            output.natives.append(&rust! {r#"
+            output.append_native(&rust! {r#"
                 pub(crate) fn cross_origin_function(
                     identifier: &str,
                     kind: SecurityCheckType,
@@ -198,16 +188,11 @@ impl<'m, 'a> Bindings<'m, 'a> {
                 }
             "#});
         }
-        objects::interface(&self.mapper, &output)
+        objects::module(&self.mapper, &output)
     }
 
-    fn member(
-        &self,
-        receiver: &resolve::Interface<'a>,
-        usage: &MemberUse<'a>,
-        output: &mut Interface<'a>,
-        functions: &mut IndexSet<String>,
-    ) -> Result<(), String> {
+    fn member(&self, usage: &MemberUse<'a>, output: &mut Interface<'a>) -> Result<(), String> {
+        let receiver = output.idl;
         let attributes = &usage.extended_attributes;
         match &usage.member.kind {
             MemberKind::Constant { name, ty, value } => {
@@ -298,16 +283,8 @@ impl<'m, 'a> Bindings<'m, 'a> {
                     let custom = attributes
                         .contains("ImplementedAs")
                         .then(|| Path::new(format!("Implementation::{method}")));
-                    output.add_native(
-                        functions,
-                        &getter,
-                        attribute_getter(target, &getter, Getter::EventHandler),
-                    )?;
-                    output.add_native(
-                        functions,
-                        &setter,
-                        attribute_setter(target, &setter, Setter::EventHandler(custom)),
-                    )?;
+                    output.add_native(&getter, attribute_getter(target, &getter, Getter::EventHandler))?;
+                    output.add_native(&setter, attribute_setter(target, &setter, Setter::EventHandler(custom)))?;
                     output.properties.push(Property::Attribute {
                         is_static: *is_static,
                         exposure: Exposure::new(&receiver.extended_attributes, attributes)?,
@@ -323,7 +300,7 @@ impl<'m, 'a> Bindings<'m, 'a> {
                 } else {
                     Getter::Method(Path::new(format!("Implementation::{method}")), result)
                 };
-                output.add_native(functions, &getter, attribute_getter(target, &getter, implementation))?;
+                output.add_native(&getter, attribute_getter(target, &getter, implementation))?;
                 let setter = if attributes.contains("Replaceable") || attributes.contains("LegacyLenientSetter") {
                     if !*readonly || !target.is_instance() {
                         return Err(
@@ -344,7 +321,7 @@ impl<'m, 'a> Bindings<'m, 'a> {
                         return Err(format!("[{attribute}] takes no arguments"));
                     }
                     let setter = Ident::new(format!("{callback}_setter"));
-                    output.add_native(functions, &setter, attribute_setter(target, &setter, implementation))?;
+                    output.add_native(&setter, attribute_setter(target, &setter, implementation))?;
                     Some(setter)
                 } else if let Some(forward_id) = attributes.get("PutForwards") {
                     let ty = self.model.resolve_type(ty);
@@ -367,7 +344,6 @@ impl<'m, 'a> Bindings<'m, 'a> {
                     }
                     let setter = Ident::new(format!("{callback}_setter"));
                     output.add_native(
-                        functions,
                         &setter,
                         attribute_setter(target, &setter, Setter::PutForwards(forward_id.to_owned())),
                     )?;
@@ -388,7 +364,6 @@ impl<'m, 'a> Bindings<'m, 'a> {
                     let setter = Ident::new(format!("{callback}_setter"));
                     let path = Path::new(format!("Implementation::set_{}", stem(&method)));
                     output.add_native(
-                        functions,
                         &setter,
                         attribute_setter(
                             target,
@@ -412,7 +387,7 @@ impl<'m, 'a> Bindings<'m, 'a> {
                 });
             }
             MemberKind::Constructor { .. } | MemberKind::Operation { name: Some(_), .. } => {
-                self.operation(receiver, usage, output, functions)?;
+                self.operation(usage, output)?;
             }
             MemberKind::Stringifier
             | MemberKind::Maplike { .. }
@@ -449,14 +424,18 @@ impl<'m, 'a> Bindings<'m, 'a> {
 }
 
 impl Interface<'_> {
-    fn add_native(&mut self, functions: &mut IndexSet<String>, function: &Ident, source: Source) -> Result<(), String> {
-        if !functions.insert(function.to_string()) {
+    fn add_native(&mut self, function: &Ident, source: Source) -> Result<(), String> {
+        if !self.functions.insert(function.to_string()) {
             return Err(format!("overloaded or duplicate function {function}"));
         }
-        if functions.len() > 1 {
+        self.append_native(&source);
+        Ok(())
+    }
+
+    fn append_native(&mut self, source: &Source) {
+        if !self.natives.is_empty() {
             self.natives.newline();
         }
-        self.natives.append(&source);
-        Ok(())
+        self.natives.append(source);
     }
 }

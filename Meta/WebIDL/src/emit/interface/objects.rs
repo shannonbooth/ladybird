@@ -4,23 +4,23 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+use indexmap::IndexSet;
+
 use super::layout::{self, Layout};
 use super::properties::{Exposure, Site, define_the_attributes, define_the_operations};
 use crate::emit::overload::overload_resolution_algorithm;
 use crate::emit::{Arguments, Expr, Ident, Literal, Path, Source, Type, rust};
 use crate::inheritance::Inheritance;
+use crate::names::{implementation_path, wrapper_host_class};
 use crate::overloads::compute_the_effective_overload_set;
-use crate::syntax::Argument;
+use crate::resolve;
+use crate::syntax::{Argument, InterfaceKind};
 use crate::types::TypeMapper;
 
 pub struct Interface<'a> {
     pub module: Ident,
-    pub namespace: Option<Namespace>,
-    pub name: &'a str,
-    pub qualified_name: String,
-    pub implementation: Path,
-    pub id: u16,
-    pub wrapper: Ident,
+    pub idl: &'a resolve::Interface<'a>,
+    pub functions: IndexSet<String>,
     pub inheritance: Inheritance,
     pub layout: Layout,
     pub collections: Collections,
@@ -36,10 +36,6 @@ pub struct Collections {
     pub async_iterable: Source,
     pub unforgeable: Source,
     pub has_receiver: bool,
-}
-
-pub struct Namespace {
-    pub with_initializer: bool,
 }
 
 pub struct Constructor<'a> {
@@ -70,12 +66,13 @@ pub enum Property<'a> {
     },
 }
 
-pub(super) fn interface(mapper: &TypeMapper<'_, '_>, interface: &Interface<'_>) -> Result<Source, String> {
+pub(super) fn module(mapper: &TypeMapper<'_, '_>, interface: &Interface<'_>) -> Result<Source, String> {
     let module = &interface.module;
-    let name = Literal(interface.name);
-    let id = usize::from(interface.id);
-    let wrapper = &interface.wrapper;
-    let implementation = &interface.implementation;
+    let idl = interface.idl;
+    let name = Literal(idl.name);
+    let id = usize::from(idl.id.unwrap());
+    let wrapper = Ident::new(wrapper_host_class(idl.name));
+    let implementation = Path::new(implementation_path(idl.name, &idl.definition.source.path));
     let imports = rust! {r#"
         #[allow(unused_imports)]
         use libjs_rust::api::{ErrorKind, ErrorType, Gc, Object, Realm, ThrowCompletionOr, Value, Vm};
@@ -118,8 +115,8 @@ pub(super) fn interface(mapper: &TypeMapper<'_, '_>, interface: &Interface<'_>) 
         Source::default()
     };
 
-    if let Some(namespace) = &interface.namespace {
-        let initialize = create_a_namespace_object(interface, namespace, count);
+    if idl.kind == InterfaceKind::Namespace {
+        let initialize = create_a_namespace_object(interface, count);
         return Ok(rust! {r#"
             pub(crate) mod $module {
                 $imports
@@ -255,7 +252,7 @@ pub(super) fn interface(mapper: &TypeMapper<'_, '_>, interface: &Interface<'_>) 
 }
 
 fn receiver(interface: &Interface<'_>) -> Source {
-    let name = Ident::new(interface.name);
+    let name = Ident::new(interface.idl.name);
     let mut variants = rust!("$name(Ref<Implementation>),");
     let mut arms = rust!("Self::$name(object) => object,");
     let mut choices = rust! {r#"
@@ -309,7 +306,8 @@ fn receiver(interface: &Interface<'_>) -> Source {
 
 // https://webidl.spec.whatwg.org/#create-an-interface-prototype-object
 fn create_an_interface_prototype_object(interface: &Interface<'_>, parent: &Expr, constant_count: usize) -> Source {
-    let class_string = Literal(&interface.qualified_name);
+    let qualified_name = interface.idl.qualified_name();
+    let class_string = Literal(&qualified_name);
     let set_prototype = if interface.inheritance.error_prototype {
         rust!("prototype.set_prototype(vm, Some(realm.intrinsics().error_prototype(vm)));")
     } else {
@@ -326,7 +324,7 @@ fn create_an_interface_prototype_object(interface: &Interface<'_>, parent: &Expr
         let mut names = Source::default();
         for (name, exposure) in &interface.layout.unscopable {
             let id = Literal(name);
-            names.append(&exposure.guard(interface.name, name, rust!("unscopable_names.push($id);")));
+            names.append(&exposure.guard(interface.idl.name, name, rust!("unscopable_names.push($id);")));
         }
         unscopables = rust! {r#"
             let mut unscopable_names = Vec::new();
@@ -461,7 +459,7 @@ fn create_an_interface_object(
                 .map_err(|exception| exception.throw_in_current_realm(cx.vm()))
             "#});
         }
-        let dispatch = overload_resolution_algorithm(mapper.model, mapper, &parameters, interface.name, &calls)?;
+        let dispatch = overload_resolution_algorithm(mapper.model, mapper, &parameters, interface.idl.name, &calls)?;
         let initialize_event = if interface.layout.event.is_some() {
             rust! {r#"
                 let implementation: interface::Ref<Implementation> =
@@ -531,7 +529,7 @@ fn create_an_interface_object(
         Expr::new("vm"),
         Expr::new("realm"),
         Expr::new("constructor"),
-        Expr::new(format!("{:?}", interface.name)),
+        Expr::new(format!("{:?}", interface.idl.name)),
         Expr::new(length.to_string()),
         Expr::new("INTERFACE_NAME"),
         constructor_proto,
@@ -578,8 +576,8 @@ fn create_an_interface_object(
 }
 
 // https://webidl.spec.whatwg.org/#create-a-namespace-object
-fn create_a_namespace_object(interface: &Interface<'_>, namespace: &Namespace, constant_count: usize) -> Source {
-    let name = Literal(interface.name);
+fn create_a_namespace_object(interface: &Interface<'_>, constant_count: usize) -> Source {
+    let name = Literal(interface.idl.name);
     let attributes = define_the_attributes(interface, Site::Namespace);
     let operations = define_the_operations(interface, Site::Namespace);
     let constants = if constant_count > 0 {
@@ -587,7 +585,7 @@ fn create_a_namespace_object(interface: &Interface<'_>, namespace: &Namespace, c
     } else {
         Source::default()
     };
-    let initialize = if namespace.with_initializer {
+    let initialize = if interface.idl.extended_attributes.contains("WithInitializer") {
         rust!("CallContext::new(vm, realm).with_brand(|cx| Implementation::initialize(cx, object));")
     } else {
         Source::default()

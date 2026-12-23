@@ -191,7 +191,7 @@ pub(super) fn define_the_attributes(interface: &Interface<'_>, site: Site) -> So
             let arguments = Arguments::new(args);
             rust!("interface::define_attribute$arguments;")
         };
-        attributes.append(&exposure.guard(interface.name, name, definition));
+        attributes.append(&exposure.guard(interface.idl.name, name, definition));
 
         // FIXME:     8. If attr’s type is an observable array type with type argument T, then set target’s backing
         //               observable array exotic object for attr to the result of creating an observable array exotic
@@ -199,7 +199,7 @@ pub(super) fn define_the_attributes(interface: &Interface<'_>, site: Site) -> So
         //               value algorithm.
     }
 
-    if site == Site::Prototype && interface.name == "CSSStyleProperties" {
+    if site == Site::Prototype && interface.idl.name == "CSSStyleProperties" {
         attributes.append(&rust! {r#"
             Implementation::define_property_accessors(vm, realm, prototype, property_getter, property_setter);
         "#});
@@ -260,7 +260,7 @@ pub(super) fn define_the_operations(interface: &Interface<'_>, site: Site) -> So
             let arguments = Arguments::new(args);
             rust!("interface::define_operation$arguments;")
         };
-        operations.append(&exposure.guard(interface.name, name, definition));
+        operations.append(&exposure.guard(interface.idl.name, name, definition));
     }
     operations
 }
