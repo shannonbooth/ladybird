@@ -108,6 +108,9 @@ fn run() -> Result<(), String> {
             let mapper = &bindings.mapper;
             let usage = DefinitionUsage::collect(mapper)?;
             let mut shared = webidl::emit::registry::registry(&model)?;
+            shared["event_handler_attributes"] = webidl::emit::event_handlers::event_handler_attributes(&model)
+                .into_string()
+                .into();
             shared["reflected_attributes"] = bindings.reflected_attributes()?.into_string().into();
             shared["definitions"] = declarations::definitions(mapper, &usage)?.into_string().into();
             shared["cpp_interface_names"] = declarations::cpp_interface_names(mapper, &usage)?.into_string().into();

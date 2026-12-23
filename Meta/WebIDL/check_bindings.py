@@ -103,7 +103,9 @@ def shared_sources() -> dict[str, str]:
         "wrapper_in_realm",
         "serializable_dispatch",
         "reflected_attributes",
+        "event_handler_attributes",
         "wrapper_classes",
+        "interface_objects",
         "definitions",
     }
     if not isinstance(sources, dict) or sources.keys() != expected:
