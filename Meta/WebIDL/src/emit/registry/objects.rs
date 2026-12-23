@@ -111,11 +111,7 @@ fn interface_definition(interface: &Interface<'_>, constant: &Ident, module: &Id
     }
 
     let name = Literal(interface.name);
-    let qualified = match attributes.get("LegacyNamespace") {
-        Some(namespace) => format!("{namespace}.{}", interface.name),
-        None => interface.name.to_owned(),
-    };
-    let namespaced_name = Literal(&qualified);
+    let namespaced_name = Literal(&interface.qualified_name());
     let metadata = Ident::new(format!("{constant}_METADATA"));
     let prototype = Ident::new(format!("{constant}_PROTOTYPE_HOST_CLASS"));
     let constructor = Ident::new(format!("{constant}_CONSTRUCTOR_HOST_CLASS"));
