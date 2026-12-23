@@ -5,10 +5,14 @@
  */
 
 mod defaults;
+mod dictionaries;
+mod dictionary_to_js;
 mod enumerations;
 mod to_js;
 
 pub use defaults::empty_dictionary;
+pub use dictionaries::dictionary_from_js;
+pub use dictionary_to_js::dictionary_to_js;
 pub use enumerations::enumeration_conversions;
 pub use to_js::to_js;
 
