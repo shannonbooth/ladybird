@@ -31,8 +31,10 @@ order, mixins, inheritance, exposure and interface IDs. The
 [selection check](src/resolve/rust.rs) requires the receiver, its ancestors
 and descendants, and interface types used by the API to have Rust
 implementations. It follows typedefs, dictionary inheritance, callbacks,
-unions and generic arguments. A placeholder member or inconsistent overload
-group also defers the module.
+unions and generic arguments. Like Python, it registers a regular attribute
+or operation marked `[FIXME]` as an unimplemented property. Such a property
+requires no native method. For an overload group with implemented methods,
+only those methods participate in overload resolution.
 
 ```sh
 target/debug/webidl coverage > Build/webidl-coverage.json
@@ -40,9 +42,11 @@ target/debug/webidl types > Build/webidl-types.json
 target/debug/webidl usage > Build/webidl-usage.json
 ```
 
-At the current checkout, 309 of 514 Rust-marked modules qualify. For example,
-`AbortSignal` needs `EventTarget`, and `IntersectionObserver` needs `Element`
-through `IntersectionObserverInit.root`. The two
+At the current checkout, 330 of 514 Rust-marked modules qualify. The first
+blocker for 171 modules is a non-Rust dependency. For example, `AbortSignal`
+needs `EventTarget`, and `IntersectionObserver` needs `Element` through
+`IntersectionObserverInit.root`. Another 12 require the `WindowProxy` bridge.
+The last deferred module is `URLPattern`. Its two
 [URLPattern constructors](https://urlpattern.spec.whatwg.org/#urlpattern)
 disagree on the optionality of the first argument before the
 [distinguishing argument](https://webidl.spec.whatwg.org/#dfn-distinguishing-argument-index).
@@ -80,7 +84,10 @@ a native declaration and `target/debug/webidl assert-native-types` to inspect
 the compile-time checks. `--check-native-types` verifies the generated files,
 compiles the previews and checks the fields, variant payloads and conversion
 signatures used by the selected bindings. Storage, tracing and API
-implementations remain handwritten.
+implementations remain handwritten. The
+[anonymous union module](../../Libraries/LibWeb/Bindings/Rust/src/bindings/anonymous_unions.rs)
+re-exports native enums so that a union has the same Rust path wherever it
+appears. The original paths still work for Python and handwritten code.
 
 The [property comparison](compare_properties.py) checks installation order,
 names, lengths, exposure guards, receivers, direct getter layouts and native
@@ -141,10 +148,16 @@ nullable conversions, and each linked specialization. Indent nested steps by
 four spaces per level after `// ` or `// FIXME: `. The checker ignores wrapping
 within a step and verifies its nesting, order and text.
 
-Check unnumbered prose, tables and runtime behavior separately. Remaining
-gaps include observable-array accessors, async sequence overloads, named
-properties on globals and some union conversions, including nullable members,
-`undefined` inputs, callback interfaces, frozen arrays and bigint.
+Check unnumbered prose, tables and runtime behavior separately. No Rust
+receiver currently declares `[Global]` or an `ObservableArray` attribute.
+The [global](tests/global.rs) and [property](tests/properties.rs) fixtures
+exercise those branches. The live `adoptedStyleSheets` bindings still use
+their own storage to keep the document and its other wrapper worlds in sync.
+
+Remaining Web IDL gaps include async sequence overloads and some union
+conversions involving nullable members, callback interfaces, frozen arrays
+and bigint. A two-member union with `undefined` uses `MaybeUndefined`.
+Larger unions with an `undefined` member still need a conversion.
 
 ## Tests
 
