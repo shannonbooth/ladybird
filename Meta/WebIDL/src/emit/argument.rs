@@ -101,10 +101,10 @@ pub(super) fn conversion(
                     false,
                 )?);
             }
-            if name == "record" {
-                "conversions::record_from_js"
-            } else {
-                "conversions::sequence_from_js"
+            match name {
+                "record" => "conversions::record_from_js",
+                "FrozenArray" => "conversions::frozen_array_from_js",
+                _ => "conversions::sequence_from_js",
             }
             .to_owned()
         }
@@ -779,6 +779,13 @@ mod tests {
             .unwrap_err();
             assert!(error.contains("requires a non-nullable DOMString"), "{error}");
         }
+    }
+
+    #[test]
+    fn frozen_arrays_use_their_own_input_conversion() {
+        let output = emit("", "FrozenArray<long> values, sequence<FrozenArray<USVString>> groups").unwrap();
+        assert_eq!(output.matches("conversions::frozen_array_from_js").count(), 2);
+        assert_eq!(output.matches("conversions::sequence_from_js").count(), 1);
     }
 
     #[test]
