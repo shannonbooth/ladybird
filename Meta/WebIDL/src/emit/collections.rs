@@ -10,7 +10,7 @@ pub mod legacy;
 
 use super::argument::{Conversion, conversion};
 use super::{Arguments, Expr, Ident, Source, rust};
-use crate::syntax::{ExtendedAttributes, Type};
+use crate::syntax::{ExtendedAttributes, InterfaceKind, Type, TypeKind};
 use crate::types::TypeMapper;
 
 pub fn stringifier(method: &Ident, unforgeable: bool, target: &Expr) -> (Source, Source) {
@@ -46,6 +46,32 @@ pub fn stringifier(method: &Ident, unforgeable: bool, target: &Expr) -> (Source,
     (native, registration)
 }
 
+fn collection_value(mapper: &TypeMapper<'_, '_>, value: &Type) -> Result<Source, String> {
+    let interface = matches!(&value.kind, TypeKind::Named(name)
+        if mapper.model.interfaces.get(name.as_str()).is_some_and(|i| i.kind == InterfaceKind::Interface));
+    if value.nullable || !(value.is_named("DOMString") || interface) {
+        return Err("collection values must be non-nullable DOMString or interface types".into());
+    }
+    let Conversion { function, arguments } = conversion(
+        mapper,
+        value,
+        &ExtendedAttributes::default(),
+        "value",
+        &Ident::new("value"),
+    )?;
+    Ok(if value.is_named("DOMString") {
+        rust! {r#"
+            let converted = $function$arguments?;
+            Ok(Value::from_string(libjs_rust::api::PrimitiveString::create(vm, converted)))
+        "#}
+    } else {
+        rust! {r#"
+            $function$arguments?;
+            Ok(value)
+        "#}
+    })
+}
+
 pub fn maplike(
     mapper: &TypeMapper<'_, '_>,
     value: &Type,
@@ -70,18 +96,11 @@ pub fn maplike(
     "#};
     let mut native = Source::default();
     if set {
-        let Conversion { function, arguments } = conversion(
-            mapper,
-            value,
-            &ExtendedAttributes::default(),
-            "value",
-            &Ident::new("value"),
-        )?;
+        let convert = collection_value(mapper, value)?;
         native = rust! {r#"
             impl crate::bindings::maplike::MaplikeDeclaration for Implementation {
-                fn check_value(vm: &Vm, value: Value) -> ThrowCompletionOr<()> {
-                    $function$arguments?;
-                    Ok(())
+                fn convert_value(vm: &Vm, value: Value) -> ThrowCompletionOr<Value> {
+                    $convert
                 }
             }
         "#};
@@ -104,24 +123,7 @@ pub fn setlike(
     clear: bool,
     target: &Expr,
 ) -> Result<(Source, Source), String> {
-    let Conversion { function, arguments } = conversion(
-        mapper,
-        value,
-        &ExtendedAttributes::default(),
-        "value",
-        &Ident::new("value"),
-    )?;
-    let convert = if value.is_named("DOMString") {
-        rust! {r#"
-            let converted = $function$arguments?;
-            Ok(Value::from_string(libjs_rust::api::PrimitiveString::create(vm, converted)))
-        "#}
-    } else {
-        rust! {r#"
-            $function$arguments?;
-            Ok(value)
-        "#}
-    };
+    let convert = collection_value(mapper, value)?;
     let native = rust! {r#"
         impl crate::bindings::setlike::SetlikeDeclaration for Implementation {
             fn convert_value(vm: &Vm, value: Value) -> ThrowCompletionOr<Value> {
