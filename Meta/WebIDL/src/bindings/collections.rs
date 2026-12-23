@@ -99,6 +99,7 @@ impl<'a> Bindings<'_, 'a> {
                     )?
                 };
                 if !native.is_empty() {
+                    output.collections.converts_value = true;
                     append_native(output, &native);
                 }
                 output.collections.iterable = registration;
@@ -156,6 +157,7 @@ mod tests {
         assert!(!module.contains("MaplikeDeclaration"));
         let module = emit("readonly maplike<DOMString, unsigned long>;").unwrap();
         assert!(!module.contains("map_delete::<Implementation>"));
+        assert!(!module.contains("ThrowCompletionOr"));
         assert!(!module.contains("MaplikeDeclaration"));
         let error = emit("maplike<long, long>;").unwrap_err();
         assert!(error.contains("DOM/A.idl:1:"));
