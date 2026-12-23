@@ -68,7 +68,7 @@ impl Output {
             .filter(|interface| interface.implemented_in_rust())
         {
             match bindings.model.rust_binding(interface) {
-                Ok(()) => names.push(interface.name.to_owned()),
+                Ok(_) => names.push(interface.name.to_owned()),
                 Err(reason) => {
                     deferred.insert(interface.name.to_owned(), json!(reason));
                 }

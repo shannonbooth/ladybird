@@ -7,6 +7,8 @@
 mod references;
 mod rust;
 
+pub use rust::RustBinding;
+
 use indexmap::{IndexMap, IndexSet};
 
 use crate::input::SourceFile;

@@ -66,7 +66,7 @@ fn member_conversion(mapper: &TypeMapper<'_, '_>, ty: &Type) -> Result<Conversio
 }
 
 // https://webidl.spec.whatwg.org/#js-to-union
-pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type) -> Result<Source, String> {
+pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type, distinguishes_overloads: bool) -> Result<Source, String> {
     let RustType::Definition { path, borrows_vm } = mapper.rust_type(ty, UseSite::Conversion)? else {
         return Err("expected a union with its own enum".to_owned());
     };
@@ -232,6 +232,21 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type) -> Result<Source, S
             // 11. If V is an Object, then:
         "#});
     }
+    let get_method = if types.async_sequence_element.is_some() {
+        Expr::new("crate::bindings::async_sequence::Method::lookup(vm, v)?")
+    } else {
+        Expr::new("conversions::iterator_method(vm, v)?")
+    };
+    let get_method = if distinguishes_overloads {
+        rust! {r#"
+            let method = match method {
+                Some(method) => method,
+                None => $get_method,
+            };
+        "#}
+    } else {
+        rust!("let method = $get_method;")
+    };
     if let Some(element) = &types.async_sequence_element {
         let convert = async_sequence_converter(mapper, element, "value")?;
         objects.append(&rust! {r#"
@@ -243,10 +258,7 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type) -> Result<Source, S
             //             2. If asyncMethod is not undefined, return an IDL async sequence value with object set to V, method set to asyncMethod, and type set to "async".
             //             3. Let syncMethod be ? GetMethod(V, %Symbol.iterator%).
             //             4. If syncMethod is not undefined, return an IDL async sequence value with object set to V, method set to syncMethod, and type set to "sync".
-            let method = match method {
-                Some(method) => method,
-                None => crate::bindings::async_sequence::Method::lookup(vm, v)?,
-            };
+            $get_method
             if let Some(method) = method {
                 return Ok(Self::AsyncSequence(crate::bindings::async_sequence::AsyncSequence::from_method(v, method, $convert)));
             }
@@ -272,10 +284,7 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type) -> Result<Source, S
         objects.append(&rust! {r#"
             //     2. If types includes a sequence type, then
             //         1. Let method be ? GetMethod(V, %Symbol.iterator%).
-            let method = match method {
-                Some(method) => method,
-                None => conversions::iterator_method(vm, v)?,
-            };
+            $get_method
             //         2. If method is not undefined, return the result of creating a sequence of that type from V and method.
             if let Some(method) = method {
                 let sequence = conversions::sequence_from_iterable$arguments?;
@@ -294,10 +303,7 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type) -> Result<Source, S
         objects.append(&rust! {r#"
             //     3. If types includes a frozen array type, then
             //         1. Let method be ? GetMethod(V, %Symbol.iterator%).
-            let method = match method {
-                Some(method) => method,
-                None => conversions::iterator_method(vm, v)?,
-            };
+            $get_method
             //         2. If method is not undefined, return the result of creating a frozen array of that type from V and method.
             if let Some(method) = method {
                 let array = conversions::frozen_array_from_iterable$arguments?;
@@ -420,7 +426,7 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type) -> Result<Source, S
     let vm = Expr::new(if borrows_vm { "vm: &'vm Vm" } else { "vm: &Vm" });
     let mut output = Source::default();
     let mut link = rust!("// https://webidl.spec.whatwg.org/#js-to-union");
-    if iterable {
+    if iterable && distinguishes_overloads {
         let method = if types.async_sequence_element.is_some() {
             "crate::bindings::async_sequence::Method"
         } else {
@@ -525,7 +531,7 @@ mod tests {
         let DeclarationKind::Typedef(ty) = &model.definitions["Choice"].declaration.kind else {
             panic!()
         };
-        union_from_js(&TypeMapper::new(&model), ty).unwrap().into_string()
+        union_from_js(&TypeMapper::new(&model), ty, true).unwrap().into_string()
     }
 
     #[test]

@@ -393,9 +393,9 @@ pub fn validate_overloads(
     model: &Model<'_>,
     s: &[EffectiveOverloadItem<'_>],
     type_list_size: usize,
-) -> Result<(), String> {
+) -> Result<Vec<Type>, String> {
     let Some(i) = distinguishing_argument_index(model, s, type_list_size)? else {
-        return Ok(());
+        return Ok(Vec::new());
     };
     let items: Vec<_> = s.iter().filter(|item| item.types.len() == type_list_size).collect();
 
@@ -424,7 +424,7 @@ pub fn validate_overloads(
             }
         }
     }
-    Ok(())
+    Ok(types)
 }
 
 #[cfg(test)]
@@ -570,7 +570,9 @@ mod tests {
         );
         let model = Model::resolve(&modules).unwrap();
         let s = compute_the_effective_overload_set(&arguments(&model), 2);
-        assert_eq!(validate_overloads(&model, &s, 2), Ok(()));
+        let types = validate_overloads(&model, &s, 2).unwrap();
+        assert!(types[0].is_named("DOMString"));
+        assert!(types[1].is_named("long"));
     }
 
     #[test]
