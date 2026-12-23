@@ -5,6 +5,7 @@
  */
 
 mod bridges;
+mod callbacks;
 mod defaults;
 mod definitions;
 mod dictionaries;
@@ -49,7 +50,7 @@ pub fn declarations(model: &Model<'_>, mapper: &TypeMapper<'_, '_>) -> Result<In
             output.insert(path, named_definition(model, mapper, &usage, name)?.source);
         }
     }
-    for (path, definition) in variant_definitions(mapper, &usage)? {
+    for (path, definition) in additional_definitions(mapper, &usage)? {
         output.insert(path, definition.source);
     }
     Ok(output)
@@ -65,19 +66,19 @@ pub fn declaration(model: &Model<'_>, mapper: &TypeMapper<'_, '_>, name: &str) -
     }) {
         return Ok(named_definition(model, mapper, &usage, name)?.source);
     }
-    let mut variants = variant_definitions(mapper, &usage)?
+    let mut matches = additional_definitions(mapper, &usage)?
         .into_iter()
         .filter(|(path, _)| path == name || path.rsplit("::").next() == Some(name));
-    let Some((_, definition)) = variants.next() else {
+    let Some((_, definition)) = matches.next() else {
         return Err(format!("unknown native definition {name}"));
     };
-    if variants.next().is_some() {
+    if matches.next().is_some() {
         return Err(format!("ambiguous definition {name}, use its full Rust path"));
     }
     Ok(definition.source)
 }
 
-fn variant_definitions(
+fn additional_definitions(
     mapper: &TypeMapper<'_, '_>,
     usage: &DefinitionUsage,
 ) -> Result<IndexMap<String, NativeDefinition>, String> {
@@ -93,6 +94,13 @@ fn variant_definitions(
         let interface = &mapper.model.interfaces[name.as_str()];
         let path = definition_path(&format!("Any{name}"), &interface.definition.source.path);
         let definition = variants::family(mapper, &path, &name)?;
+        if definitions.insert(path.clone(), definition).is_some() {
+            return Err(format!("duplicate native definition {path}"));
+        }
+    }
+    for (name, ty) in &usage.callback_inputs {
+        let path = definition_path(name, &mapper.model.definitions[name.as_str()].source.path);
+        let definition = callbacks::callback(mapper, name, ty)?;
         if definitions.insert(path.clone(), definition).is_some() {
             return Err(format!("duplicate native definition {path}"));
         }
@@ -260,13 +268,18 @@ pub fn assert_native_types(mapper: &TypeMapper<'_, '_>, usage: &DefinitionUsage)
     for name in usage.dictionaries.keys().chain(usage.enumerations.keys()) {
         add(named_definition(mapper.model, mapper, usage, name)?);
     }
-    for definition in variant_definitions(mapper, usage)?.into_values() {
+    for definition in additional_definitions(mapper, usage)?.into_values() {
         add(definition);
     }
 
     Ok(rust! {r#"
         #[allow(dead_code)]
         mod checked_native_types {
+            #![allow(unused_imports)]
+
+            use libjs_rust::api::{ThrowCompletionOr, Value, Vm};
+            use crate::bindings::conversions;
+
             $checks
         }
     "#})
