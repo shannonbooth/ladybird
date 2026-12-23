@@ -7,4 +7,5 @@
 pub mod emit;
 pub mod input;
 pub mod parser;
+pub mod resolve;
 pub mod syntax;
