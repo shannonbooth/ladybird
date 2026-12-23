@@ -595,12 +595,12 @@ mod tests {
             ))
             .unwrap();
             let hook = module.split_once("fn web_rust_a_delete_value(").unwrap().1;
-            assert!(hook.contains(".map(libjs_rust::api::Value::from_bool)"));
+            assert!(hook.contains("result.or_throw(cx.vm())"));
             assert_eq!(module.contains("fn remove_item_function("), !operation.is_empty());
         }
         let module =
             emit("getter DOMString? getItem(DOMString key); deleter undefined removeItem(DOMString key);").unwrap();
-        assert!(module.contains(".map(|()| libjs_rust::api::Value::UNDEFINED)"));
+        assert!(module.contains(".map(|()| true)"));
     }
 
     #[test]

@@ -229,26 +229,18 @@ pub fn invoke_indexed_setter(module: &Ident, operation: &Setter, receiver: &Expr
             hooks.newline();
         }
         hooks.append(&rust! {r#"
-            /// # Safety
-            /// The caller passes a live wrapper of this interface and the raw bits of a live value.
-            pub(crate) unsafe extern "C" fn $hook(
-                wrapper: *mut core::ffi::c_void,
+            pub(crate) fn $hook(
+                vm: &Vm,
+                wrapper: Gc<Object>,
                 index: u32,
-                value: u64,
-            ) -> libjs_rust::api::RawNativeFunctionResult {
-                // SAFETY: The caller passes a live wrapper.
-                let (vm, realm, wrapper) = unsafe { interface::wrapper_entry_point_arguments(wrapper) };
-                // SAFETY: The caller passes the raw bits of a live value.
-                let v = unsafe { Value::from_raw(value) };
-                let steps = || -> ThrowCompletionOr<Value> {
-                    let implementation = $receiver;
-                    let cx = crate::bindings::CallContext::new(vm, realm);
-                    $conversion
-                    $call
-                    result.or_throw(cx.vm())?;
-                    Ok(Value::UNDEFINED)
-                };
-                libjs_rust::api::RawNativeFunctionResult::from_completion(steps())
+                v: Value,
+            ) -> ThrowCompletionOr<()> {
+                let implementation = $receiver;
+                let cx = crate::bindings::CallContext::new(vm, wrapper.shape().realm());
+                $conversion
+                $call
+                result.or_throw(cx.vm())?;
+                Ok(())
             }
         "#});
     }
@@ -289,28 +281,19 @@ pub fn invoke_named_setter(module: &Ident, operation: &Setter, receiver: &Expr) 
             hooks.newline();
         }
         hooks.append(&rust! {r#"
-            /// # Safety
-            /// The caller passes a live wrapper of this interface, a live fly string and a live value.
-            pub(crate) unsafe extern "C" fn $hook(
-                wrapper: *mut core::ffi::c_void,
-                name: usize,
-                value: u64,
-            ) -> libjs_rust::api::RawNativeFunctionResult {
-                // SAFETY: The caller passes a live wrapper.
-                let (vm, realm, wrapper) = unsafe { interface::wrapper_entry_point_arguments(wrapper) };
-                // SAFETY: The caller passes a live fly string.
-                let name = Utf16String::from(unsafe { Utf16FlyString::from_raw_borrowed(name) });
-                // SAFETY: The caller passes the raw bits of a live value.
-                let v = unsafe { Value::from_raw(value) };
+            pub(crate) fn $hook(
+                vm: &Vm,
+                wrapper: Gc<Object>,
+                name: &Utf16FlyString,
+                v: Value,
+            ) -> ThrowCompletionOr<()> {
+                let name = Utf16String::from(name);
                 let implementation = $receiver;
-                let cx = crate::bindings::CallContext::new(vm, realm);
-                let steps = || -> ThrowCompletionOr<Value> {
-                    $conversion
-                    $call
-                    result.or_throw(cx.vm())?;
-                    Ok(Value::UNDEFINED)
-                };
-                libjs_rust::api::RawNativeFunctionResult::from_completion(steps())
+                let cx = crate::bindings::CallContext::new(vm, wrapper.shape().realm());
+                $conversion
+                $call
+                result.or_throw(cx.vm())?;
+                Ok(())
             }
         "#});
     }
@@ -347,30 +330,22 @@ pub fn legacy_platform_object_delete(module: &Ident, operation: &Deleter, receiv
     let call = property_call(&method, &["name"], operation.ce_reactions);
 
     //     5. Return true.
-    // NB: The wrapper treats a false completion as failure and undefined as success.
     let outcome = if operation.returns_boolean {
-        Expr::new("libjs_rust::api::Value::from_bool")
+        Expr::new("result")
     } else {
-        Expr::new("|()| libjs_rust::api::Value::UNDEFINED")
+        Expr::new("result.map(|()| true)")
     };
     let deleter = rust! {r#"
-        /// # Safety
-        /// The caller passes a live wrapper of this interface and a live fly string.
-        pub(crate) unsafe extern "C" fn $hook(
-            wrapper: *mut core::ffi::c_void,
-            name: usize,
-        ) -> libjs_rust::api::RawNativeFunctionResult {
-            // SAFETY: The caller passes a live wrapper.
-            let (vm, realm, wrapper) = unsafe { interface::wrapper_entry_point_arguments(wrapper) };
-            // SAFETY: The caller passes a live fly string.
-            let name = Utf16String::from(unsafe { Utf16FlyString::from_raw_borrowed(name) });
+        pub(crate) fn $hook(
+            vm: &Vm,
+            wrapper: Gc<Object>,
+            name: &Utf16FlyString,
+        ) -> ThrowCompletionOr<bool> {
+            let name = Utf16String::from(name);
             let implementation = $receiver;
-            let cx = crate::bindings::CallContext::new(vm, realm);
+            let cx = crate::bindings::CallContext::new(vm, wrapper.shape().realm());
             $call
-            let result = result
-                .map($outcome)
-                .or_throw(cx.vm());
-            libjs_rust::api::RawNativeFunctionResult::from_completion(result)
+            $outcome.or_throw(cx.vm())
         }
     "#};
 
