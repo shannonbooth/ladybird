@@ -221,7 +221,7 @@ mod tests {
         assert!(operation.contains("7. If operation is declared with a [Default]"));
         assert!(!operation.contains("FIXME: 7."));
         assert!(operation.contains("let result = default_to_json(vm)?;"));
-        assert!(!operation.contains("8. Otherwise, set R"));
+        assert!(operation.contains("8. Otherwise, set R"));
         let x = body.find("super::base::x_getter(vm)?").unwrap();
         let guard = body.find("if interface::realm_is_secure_context(realm)").unwrap();
         let label = body.find("label_getter(vm)?").unwrap();
