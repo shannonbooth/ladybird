@@ -181,6 +181,27 @@ impl<T: Trace> Deref for Wrapped<T> {
 /// An object of the interface that `T` implements.
 pub(crate) type Ref<T> = Gc<EmbedderCell<Wrapped<T>>>;
 
+/// A base interface's receiver may be a subclass. Only expose the base implementation, never a wrappable Ref.
+pub(crate) struct Receiver<T: Interface>(Ref<T>);
+
+impl<T: Interface> Receiver<T> {
+    /// # Safety
+    /// The wrapper must hold a T or a subclass whose T starts at the same offset in the cell.
+    pub(crate) unsafe fn from_wrapper(wrapper: Gc<Object>) -> Self {
+        let cell = host_data_of(&wrapper).expect("a wrapper holds the cell of its object");
+        // SAFETY: The caller guarantees that the prefix through T has the layout of its cell.
+        Self(unsafe { Gc::from_non_null(cell.cast()) })
+    }
+}
+
+impl<T: Interface> Deref for Receiver<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.0
+    }
+}
+
 /// What the implementation of an interface that inherits from another implements, for the implementation of that
 /// interface: where an object of the interface keeps what it is as an object of the inherited interface. The
 /// attributes and operations of the inherited interface run on that.

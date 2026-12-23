@@ -158,53 +158,46 @@ pub(super) fn event_interface(event: &Event) -> Source {
     "#}
 }
 
-pub(super) fn direct_getters(interface: &Interface<'_>) -> Source {
-    let mut result = Source::default();
-    let mut getters = interface
-        .property_layouts()
-        .filter_map(|(name, layout)| layout.direct_getter.as_ref().map(|getter| (name, getter)))
-        .peekable();
-    if getters.peek().is_none() {
-        return result;
-    }
-
-    // NB: The fast path can use the same field offset on descendants only if each parent starts at offset zero.
-    if !interface.inheritance.descendants.is_empty() {
-        let mut imports = Source::default();
-        let mut checks = Source::default();
-        for (index, descendant) in interface.inheritance.descendants.iter().enumerate() {
-            let path = &descendant.implementation;
-            let name = &descendant.name;
-            imports.append(&rust!("use $path;"));
-            let parent = match descendant.intermediate_parents.first() {
-                Some(path) => path.as_str().rsplit("::").next().unwrap(),
-                None => "Implementation",
-            };
-            let check = Expr::new(format!("<{name} as Inherits<{parent}>>::PARENT_IS_AT_START"));
-            if index == 0 {
-                checks.append(&rust!("$check"));
-            } else {
-                checks.block(4, &rust!("&& $check"));
-            }
-            checks.block(
-                4,
-                &rust! {r#"
+pub(super) fn subclass_layout(interface: &Interface<'_>) -> Source {
+    let mut imports = Source::default();
+    let mut checks = Source::default();
+    for (index, descendant) in interface.inheritance.descendants.iter().enumerate() {
+        let path = &descendant.implementation;
+        let name = &descendant.name;
+        imports.append(&rust!("use $path;"));
+        let parent = match descendant.intermediate_parents.first() {
+            Some(path) => path.as_str().rsplit("::").next().unwrap(),
+            None => "Implementation",
+        };
+        let check = Expr::new(format!("<{name} as Inherits<{parent}>>::PARENT_IS_AT_START"));
+        if index == 0 {
+            checks.append(&rust!("$check"));
+        } else {
+            checks.block(4, &rust!("&& $check"));
+        }
+        checks.block(
+            4,
+            &rust! {r#"
                 && Wrapped::<$name>::IMPLEMENTATION_OFFSET_IN_CELL
                     == Wrapped::<Implementation>::IMPLEMENTATION_OFFSET_IN_CELL
             "#},
-            );
-        }
-        result.append(&rust! {r#"
+        );
+    }
+    rust! {r#"
             const SUBCLASSES_SHARE_LAYOUT: bool = {
                 use crate::bindings::interface::Inherits;
                 $imports
 
                 $checks
             };
-        "#});
-        result.newline();
-    }
+        "#}
+}
 
+pub(super) fn direct_getters(interface: &Interface<'_>) -> Source {
+    let mut result = Source::default();
+    let getters = interface
+        .property_layouts()
+        .filter_map(|(name, layout)| layout.direct_getter.as_ref().map(|getter| (name, getter)));
     let subclasses = if interface.inheritance.descendants.is_empty() {
         Expr::new("false")
     } else {
