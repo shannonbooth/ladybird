@@ -95,6 +95,7 @@ fn observable_arrays_keep_per_attribute_backing_lists_and_convert_before_replaci
         [ImplementedIn=Rust] interface Example {
             attribute Numbers values;
             readonly attribute ObservableArray<DOMString> labels;
+            attribute ObservableArray<(DOMString or undefined)> notes;
             [SecureContext] attribute ObservableArray<long?> extra;
         };"#,
     );
@@ -103,6 +104,7 @@ fn observable_arrays_keep_per_attribute_backing_lists_and_convert_before_replaci
     assert!(methods.contains("conversions::to_long(vm, value)"));
     assert!(methods.contains("conversions::to_dom_string(vm, value)"));
     assert!(methods.contains("conversions::nullable_from_js(value, false,"));
+    assert!(methods.contains("conversions::MaybeUndefined(idl_value).to_js(cx)"));
     assert!(!methods.contains("fn labels_setter("));
     assert!(!methods.contains("Implementation::values("));
     let (getter, setter) = methods.split_once("fn values_setter(").unwrap();

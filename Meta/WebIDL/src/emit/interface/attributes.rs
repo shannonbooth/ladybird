@@ -9,6 +9,7 @@ use crate::emit::Literal;
 use crate::emit::argument::{self, setter_value};
 use crate::emit::member::{Getter, Setter, attribute_getter, attribute_setter};
 use crate::names::implementation_path;
+use crate::types::UseSite;
 
 impl<'a> Bindings<'a> {
     pub(super) fn attribute(&self, usage: &MemberUse<'a>, output: &mut Interface<'a>) -> Result<(), String> {
@@ -154,13 +155,8 @@ impl<'a> Bindings<'a> {
     fn observable_array(&self, array: &Ident, name: &str, element: &Type) -> Result<Source, String> {
         let ty = self.model.resolve_type(element);
         let id = Literal(name);
-        let argument::Conversion { function, arguments } =
-            argument::conversion(&self.mapper, &ty, &ty.extended_attributes, name, &Ident::new("value"))?;
-        let from_js = if ty.nullable {
-            rust!("let idl_value = conversions::nullable_from_js(value, false, || $function$arguments)?;")
-        } else {
-            rust!("let idl_value = $function$arguments?;")
-        };
+        let native = crate::emit::Type::new(self.mapper.rust_type(&ty, UseSite::Conversion)?.declaration_type());
+        let from_js = argument::converted_value(&self.mapper, &ty, &ty.extended_attributes, name, "value", false)?;
         let to_js = crate::emit::declarations::to_js(&self.mapper, &ty, &Expr::new("idl_value"))?;
         Ok(rust! {r#"
             struct $array;
@@ -169,8 +165,8 @@ impl<'a> Bindings<'a> {
                 type Owner = Implementation;
                 const NAME: &'static str = $id;
 
-                fn convert(vm: &Vm, realm: Gc<Realm>, value: Value) -> ThrowCompletionOr<Value> {
-                    $from_js
+                fn convert<'vm>(vm: &'vm Vm, realm: Gc<Realm>, value: Value) -> ThrowCompletionOr<Value> {
+                    let idl_value: $native = $from_js?;
                     crate::bindings::world::with_call_context(vm, realm, |cx| {
                         $to_js
                     })
