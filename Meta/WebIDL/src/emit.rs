@@ -14,10 +14,9 @@ mod source;
 pub use source::{Arguments, Expr, Ident, Literal, Path, Source, Type};
 pub use webidl_template::rust;
 
-#[derive(Clone, Copy)]
 pub enum Return {
     Branded,
-    Nullable,
+    Custom(Source),
     Convert,
     Value,
     Undefined,
@@ -31,12 +30,7 @@ pub fn native_call(method: &Path, arguments: &[Expr], result: Return) -> (Source
     );
     let completion = match result {
         Return::Branded => rust!("Ok(cx.return_value(result))"),
-        Return::Nullable => rust! {r#"
-            match result {
-                Some(value) => value.to_js(cx),
-                None => Ok(Value::NULL),
-            }
-        "#},
+        Return::Custom(conversion) => conversion,
         Return::Convert => rust!("result.to_js(cx)"),
         Return::Value => rust!("Ok(result)"),
         Return::Undefined => {

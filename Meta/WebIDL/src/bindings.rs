@@ -117,17 +117,19 @@ impl<'m, 'a> Bindings<'m, 'a> {
         if ty.is_named("undefined") {
             return Ok(Return::Undefined);
         }
-        if ty.is_named("WindowProxy") || !matches!(ty.kind, TypeKind::Named(_)) {
-            return Err("special result conversion".into());
-        }
-        if self.mapper.brands(&ty) {
-            if !ty.nullable && (ty.is_named("any") || ty.is_named("object")) {
-                return Ok(Return::Branded);
+        if ty.is_named("any") || ty.is_named("object") {
+            if ty.nullable {
+                return Err("nullable branded result".into());
             }
-            return Err("branded result".into());
+            return Ok(Return::Branded);
+        }
+        if ty.nullable || ty.is_named("WindowProxy") || !matches!(ty.kind, TypeKind::Named(_)) {
+            imports.conversions = true;
+            let conversion = crate::emit::declarations::to_js(&self.mapper, &ty, &Expr::new("result"))?;
+            return Ok(Return::Custom(conversion));
         }
         imports.to_js = true;
-        Ok(if ty.nullable { Return::Nullable } else { Return::Convert })
+        Ok(Return::Convert)
     }
 
     fn arguments(
