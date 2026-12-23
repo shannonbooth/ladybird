@@ -145,9 +145,10 @@ class RegistryParityTests(unittest.TestCase):
         self.assertEqual(statics(reference.getvalue()), statics(wrappers))
 
     def test_partial_definitions_keep_each_requested_conversion_once(self) -> None:
+        root = Path(__file__).resolve().parents[3]
         generated = subprocess.check_output(
             ["cargo", "run", "--quiet", "--locked", "-p", "webidl", "--", "usage"],
-            cwd=Path(__file__).resolve().parents[3],
+            cwd=root,
         )
         usage = DefinitionUsage(self.context)
         reference = StringIO()
@@ -156,7 +157,15 @@ class RegistryParityTests(unittest.TestCase):
         assembled.write(self.registry["definitions"])
         rust_bindings.write_rust_definitions(assembled, self.context, usage, generated_usage=json.loads(generated))
 
+        module = root / "Libraries/LibWeb/Bindings/Rust/src/bindings/anonymous_unions.rs"
+        reexports = {
+            name: f"{path}::{name}"
+            for path, group in re.findall(r"pub\(crate\) use ([\w:]+)::([^;]+);", module.read_text(encoding="utf-8"))
+            for name in re.findall(r"\w+", group)
+        }
+
         def implementations(source: str) -> list[str]:
+            source = re.sub(r"crate::bindings::anonymous_unions::(\w+)", lambda m: reexports[m[1]], source)
             return [
                 line.strip().replace("conversions::", "")
                 for line in source.splitlines()
