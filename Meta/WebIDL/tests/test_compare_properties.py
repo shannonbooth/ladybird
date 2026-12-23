@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+
+# Copyright (c) 2026-present, the Ladybird developers.
+#
+# SPDX-License-Identifier: BSD-2-Clause
+
+import sys
+import tempfile
+import unittest
+
+from contextlib import redirect_stderr
+from contextlib import redirect_stdout
+from io import StringIO
+from pathlib import Path
+
+sys.path.append(str(Path(__file__).resolve().parents[1]))
+
+import compare_properties
+
+SOURCE = """
+pub(crate) mod sample {
+    use crate::sample::Sample as Implementation;
+    pub(crate) const INTERFACE_NAME: u16 = 15;
+
+    static CONSTANTS: [(&str, f64); 1] = [
+        ("INDEX", 2.0),
+    ];
+
+    fn this_implementation(vm: &Vm, name: &str, check_type: SecurityCheckType) {
+        this_object(vm, Implementation::wrapper_class(), Implementation::NAME, name, check_type)?;
+    }
+
+    fn item_function(vm: &Vm) {
+        let (implementation, cx) = this_implementation(vm, "item", SecurityCheckType::Method)?;
+        Implementation::item(&implementation, cx, idl_index)
+    }
+
+    pub(super) fn length_getter(vm: &Vm) {
+        let (implementation, cx) = this_implementation(vm, "length", SecurityCheckType::Getter)?;
+        Implementation::len(&implementation, cx)
+    }
+
+    pub(crate) fn initialize_prototype(vm: &Vm, realm: Gc<Realm>, prototype: Gc<Object>) {
+        define_attribute(vm, realm, prototype, "length", web_native!(length_getter), None);
+        if realm_is_window(realm) {
+            define_operation(vm, realm, prototype, "item", web_native!(item_function), 1);
+        }
+        define_indexed_properties_iterator(vm, realm, prototype);
+        define_to_string_tag(vm, prototype, "Namespace.Sample");
+    }
+
+    pub(crate) fn initialize_constructor(vm: &Vm, realm: Gc<Realm>, constructor: Gc<Object>) {
+        define_interface_object_properties(vm, realm, constructor, "Sample", 2, INTERFACE_NAME, None);
+    }
+}
+"""
+
+
+def fingerprint(source: str) -> dict[str, str]:
+    return compare_properties.fingerprint(compare_properties.modules(source)["sample"])
+
+
+class PropertyTests(unittest.TestCase):
+    def test_templates_may_change_layout_and_imports(self) -> None:
+        source = SOURCE.replace("define_operation(vm,", "interface::define_operation(\n                vm,")
+        source = source.replace("), 1);", "), 1,\n            ); // generated")
+        self.assertEqual(fingerprint(SOURCE), fingerprint(source))
+
+    def test_observable_changes_are_not_ignored(self) -> None:
+        mutations = [
+            ("Sample as Implementation", "Other as Implementation"),
+            ("u16 = 15", "u16 = 16"),
+            ('"INDEX", 2.0', '"INDEX", 1.0'),
+            ('"Namespace.Sample"', '"Sample"'),
+            ('"Namespace.Sample"', '"Namespace. Sample"'),
+            ("realm_is_window", "realm_is_secure_context"),
+            ("define_attribute(", "define_cached_attribute("),
+            ('prototype, "item"', 'constructor, "item"'),
+            ("item_function), 1", "item_function), 0"),
+            ('"Sample", 2', '"Sample", 3'),
+            ("length_getter), None", "length_getter), web_native!(item_function)"),
+            ("SecurityCheckType::Getter", "SecurityCheckType::Setter"),
+            ("this_object(vm,", "other_object(vm,"),
+            ("Implementation::item(&implementation, cx, idl_index)", "Implementation::item(cx, idl_index)"),
+            ("Implementation::len(", "Implementation::size("),
+        ]
+        for before, after in mutations:
+            with self.subTest(before=before):
+                changed = SOURCE.replace(before, after)
+                self.assertTrue(compare_properties.differences(fingerprint(SOURCE), fingerprint(changed)))
+
+    def test_installation_order_is_significant(self) -> None:
+        lines = SOURCE.splitlines()
+        first = next(i for i, line in enumerate(lines) if "define_indexed_properties_iterator" in line)
+        lines[first], lines[first + 1] = lines[first + 1], lines[first]
+        self.assertNotEqual(fingerprint(SOURCE), fingerprint("\n".join(lines)))
+
+    def test_descriptor_layout_and_field_are_compared_at_the_use_site(self) -> None:
+        field = "let field = Implementation::LENGTH_GETTER; assert!(matches!(field.kind, Uint32)); field"
+        inline = (
+            "{ static GETTER: Lazy = new(|| rust_direct_getter::<Implementation>(const { "
+            + field
+            + " }, false)); &*GETTER }"
+        )
+        python = SOURCE.replace("web_native!(length_getter)", f"|| (web_native!(length_getter), {inline})")
+        rust = python.replace(inline, "&*LENGTH_DIRECT_GETTER").replace(
+            "    pub(super) fn length_getter",
+            "    static LENGTH_DIRECT_GETTER: Lazy = new(|| {\n"
+            f"            let field = const {{ {field} }};\n"
+            "            interface::rust_direct_getter::<Implementation>(field, false)\n"
+            "        });\n"
+            "    pub(super) fn length_getter",
+        )
+        self.assertEqual(fingerprint(python), fingerprint(rust))
+        self.assertNotEqual(fingerprint(python), fingerprint(rust.replace("LENGTH_GETTER", "WIDTH_GETTER")))
+        with self.assertRaisesRegex(ValueError, "layout"):
+            fingerprint(rust.replace("field, false", "field, true"))
+
+    def test_overloads_compare_targets_per_argument_count(self) -> None:
+        functions = {
+            "call": """
+        match vm.argument_count().min(2) {
+            1 => one_steps(vm),
+            2 => two_steps(vm),
+            _ => unreachable!(),
+        }
+""",
+            "one_steps": "Implementation::one(&implementation, cx, idl_a)",
+            "two_steps": "Implementation::two(&implementation, cx, idl_a, Some(idl_b))",
+        }
+        reference = compare_properties.dispatch("call", functions)
+        inlined = functions["call"].replace("one_steps(vm)", functions["one_steps"])
+        self.assertEqual(reference, compare_properties.dispatch("call", {**functions, "call": inlined}))
+        functions["one_steps"], functions["two_steps"] = functions["two_steps"], functions["one_steps"]
+        self.assertNotEqual(reference, compare_properties.dispatch("call", functions))
+
+    def test_missing_modules_and_natives_are_reported(self) -> None:
+        with self.assertRaisesRegex(ValueError, "missing native function"):
+            fingerprint(SOURCE.replace("web_native!(item_function)", "web_native!(other_function)"))
+        with self.assertRaisesRegex(ValueError, "duplicate module"):
+            compare_properties.modules(SOURCE + SOURCE)
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            baseline = directory / "reference.txt"
+            baseline.write_text(SOURCE + SOURCE.replace("mod sample", "mod second"), encoding="utf-8")
+            (directory / "Sample.rs").write_text(SOURCE, encoding="utf-8")
+            errors = StringIO()
+            with redirect_stdout(StringIO()), redirect_stderr(errors):
+                self.assertEqual(compare_properties.compare(directory, baseline), 1)
+            self.assertIn("second: missing module", errors.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()
