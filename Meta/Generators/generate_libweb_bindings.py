@@ -90,13 +90,15 @@ def write_rust_bindings(
     interface_sets,
     module_overrides: Optional[dict[str, str]] = None,
     conversion_overrides: Optional[dict[str, str]] = None,
+    registry: Optional[dict[str, str]] = None,
 ) -> None:
+    registry = registry or {}
     rust_bindings.write_rust_bindings(
-        out, context, usage, interface_sets.intrinsics, module_overrides, conversion_overrides
+        out, context, usage, interface_sets.intrinsics, module_overrides, conversion_overrides, registry
     )
     values = rust_bindings.interface_name_values(interface_sets.intrinsics)
-    write_rust_interface_objects(out, context, interface_sets, values)
-    write_rust_wrapper_classes(out, context, interface_sets, values)
+    write_rust_interface_objects(out, context, interface_sets, values, registry.get("interface_objects"))
+    write_rust_wrapper_classes(out, context, interface_sets, values, registry.get("wrapper_classes"))
 
 
 def write_forward_header(out: TextIO, modules: List[Module], usage: DefinitionUsage) -> None:
