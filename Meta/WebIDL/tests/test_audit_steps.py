@@ -131,6 +131,13 @@ class AuditTests(unittest.TestCase):
             comments = ["5. Select.", *call, *malformed]
             self.assertEqual(audit_steps.collapse_overload_calls(steps, comments), comments)
 
+    def test_binding_audit_rejects_missing_interface_anchors(self) -> None:
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "Example.rs"
+            path.write_text("// https://webidl.spec.whatwg.org/#create-an-interface-object\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Example.rs: missing interface or namespace algorithm links"):
+                audit_steps.check_bindings(HTML, path.parent)
+
     def test_missing_algorithm(self) -> None:
         with self.assertRaises(ValueError):
             audit_steps.extract_steps(HTML, "missing")

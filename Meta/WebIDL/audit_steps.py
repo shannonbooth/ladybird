@@ -236,6 +236,51 @@ def check_comments(
     return valid
 
 
+def check_bindings(html: str, directory: Optional[Path]) -> None:
+    source = Path(__file__).resolve().parent / "src"
+    algorithms = {
+        "create-an-inheritance-stack": "resolve.rs",
+        "compute-the-effective-overload-set": "overloads.rs",
+        "dfn-distinguishable": "overloads.rs",
+        "dfn-overload-resolution-algorithm": "emit/overload.rs",
+        "js-to-dictionary": "emit/declarations/dictionaries.rs",
+        "dictionary-to-js": "emit/declarations/dictionary_to_js.rs",
+        "js-to-enumeration": "emit/declarations/enumerations.rs",
+        "dfn-attribute-getter": "emit/member.rs",
+        "dfn-attribute-setter": "emit/member.rs",
+        "dfn-create-operation-function": "emit/member.rs",
+        "create-an-interface-prototype-object": "emit/interface.rs",
+        "create-an-interface-object": "emit/interface.rs",
+        "create-a-namespace-object": "emit/interface.rs",
+    }
+    modules: dict[str, list[Path]] = {anchor: [] for anchor in algorithms}
+    if directory is not None:
+        for path in sorted(directory.glob("*.rs")):
+            anchors = set(
+                re.findall(r"// https://webidl\.spec\.whatwg\.org/#([\w-]+)", path.read_text(encoding="utf-8"))
+            )
+            if "create-a-namespace-object" not in anchors and not {
+                "create-an-interface-prototype-object",
+                "create-an-interface-object",
+            }.issubset(anchors):
+                raise ValueError(f"{path}: missing interface or namespace algorithm links")
+            for anchor in anchors & algorithms.keys():
+                modules[anchor].append(path)
+
+    nullable = {normalize(step) for name in ("js-to-nullable", "nullable-to-js") for step in extract_steps(html, name)}
+    overload = {normalize(step) for step in extract_steps(html, "dfn-overload-resolution-algorithm")}
+    for anchor, filename in algorithms.items():
+        steps = extract_steps(html, anchor)
+        paths = [source / filename, *modules[anchor]]
+        inlined = (
+            nullable | overload
+            if anchor in ("dfn-create-operation-function", "create-an-interface-object")
+            else nullable
+        )
+        if not check_comments(paths, anchor, steps, specialized=bool(modules[anchor]), inlined=inlined):
+            raise ValueError(f"Web IDL step comments differ for #{anchor}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("html", type=Path, help="Local copy of the rendered specification")
