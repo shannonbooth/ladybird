@@ -192,15 +192,18 @@ fn legacy_platform_object_info(
     if let Some(indexed) = indexed {
         flags.append(&rust!("supports_indexed_properties: true,"));
         hooks.append(&hook(indexed, "item_value"));
-        if interface.members.iter().any(|usage| {
-            matches!(
-                usage.member.kind,
-                MemberKind::Operation {
-                    special: Some(SpecialOperation::Setter),
-                    ..
-                }
-            ) && property_key(model, usage) == Some(PropertyKey::Indexed)
-        }) {
+        for usage in &interface.members {
+            let MemberKind::Operation {
+                name,
+                special: Some(SpecialOperation::Setter),
+                ..
+            } = &usage.member.kind
+            else {
+                continue;
+            };
+            if property_key(model, usage) != Some(PropertyKey::Indexed) {
+                continue;
+            }
             if has_descendants || chain.iter().any(|owner| !owner.implemented_in_rust()) {
                 return Err(format!(
                     "{} has an unsupported inherited indexed property setter",
@@ -208,8 +211,13 @@ fn legacy_platform_object_info(
                 ));
             }
             flags.append(&rust!("has_indexed_property_setter: true,"));
-            hooks.append(&hook(interface, "set_value_of_new_indexed_property"));
-            hooks.append(&hook(interface, "set_value_of_existing_indexed_property"));
+            if name.is_some() {
+                flags.append(&rust!("indexed_property_setter_has_identifier: true,"));
+                hooks.append(&hook(interface, "set_value_of_indexed_property"));
+            } else {
+                hooks.append(&hook(interface, "set_value_of_new_indexed_property"));
+                hooks.append(&hook(interface, "set_value_of_existing_indexed_property"));
+            }
         }
     }
 
@@ -272,4 +280,33 @@ fn legacy_platform_object_info(
         $flags
         $hooks
     "#})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::input::SourceFile;
+    use crate::resolve::Module;
+
+    #[test]
+    fn identified_indexed_setter_registers_one_hook() {
+        let modules = [Module::parse(SourceFile {
+            path: "DOM/A.idl".to_owned(),
+            text: "[ImplementedIn=Rust] interface A {
+                readonly attribute unsigned long length;
+                getter DOMString (unsigned long index);
+                setter undefined setItem(unsigned long index, DOMString value);
+            };"
+            .to_owned(),
+        })
+        .unwrap()];
+        let model = Model::resolve(&modules).unwrap();
+        let output = wrapper_classes(&model).unwrap().into_string();
+        assert!(output.contains("indexed_property_setter_has_identifier: true"));
+        assert!(
+            output.contains("set_value_of_indexed_property: Some(super::a::web_rust_a_set_value_of_indexed_property)")
+        );
+        assert!(!output.contains("set_value_of_new_indexed_property"));
+        assert!(!output.contains("set_value_of_existing_indexed_property"));
+    }
 }

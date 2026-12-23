@@ -244,24 +244,28 @@ pub fn invoke_indexed_setter(module: &Ident, operation: &Setter) -> Source {
     // 3. Let operation be the operation used to declare the indexed property setter.
     // NB: The wrapper passes a converted index and selects the hook according to whether the property exists.
     let mut hooks = Source::default();
-    for creating in [true, false] {
-        // 4. Let T be the type of the second argument of operation.
-        // 5. Let value be the result of converting V to an IDL value of type T.
-        let conversion = &operation.conversion;
+    // 4. Let T be the type of the second argument of operation.
+    // 5. Let value be the result of converting V to an IDL value of type T.
+    let conversion = &operation.conversion;
 
-        // 6. If operation was defined without an identifier, then:
+    // 6. If operation was defined without an identifier, then:
+    let names: &[&str] = if operation.method.is_none() {
         //     1. If creating is true, then perform the steps listed in the interface description to set the value of a
         //        new indexed property with index as the index and value as the value.
-        let method = if creating {
-            Ident::new("set_value_of_new_indexed_property")
         //     2. Otherwise, creating is false. Perform the steps listed in the interface description to set the value
         //        of an existing indexed property with index as the index and value as the value.
-        } else {
-            Ident::new("set_value_of_existing_indexed_property")
-        };
-        // FIXME: 7. Otherwise, operation was defined with an identifier. Perform the method steps of operation
-        //           with O as this and « index, value » as the argument values.
-        let hook = entry_point(module, method.as_str());
+        &[
+            "set_value_of_new_indexed_property",
+            "set_value_of_existing_indexed_property",
+        ]
+    // 7. Otherwise, operation was defined with an identifier. Perform the method steps of operation with O as this and
+    //    « index, value » as the argument values.
+    } else {
+        &["set_value_of_indexed_property"]
+    };
+    for &name in names {
+        let hook = entry_point(module, name);
+        let method = operation.method.clone().unwrap_or_else(|| Ident::new(name));
         let call = property_call(&method, &["index", "idl_value"], operation.ce_reactions);
         if !hooks.is_empty() {
             hooks.line(0);
