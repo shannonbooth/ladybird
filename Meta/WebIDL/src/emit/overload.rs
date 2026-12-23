@@ -40,7 +40,14 @@ pub fn overload_resolution_algorithm(
     if f.is_empty() || f.len() != calls.len() {
         return Err(format!("{name}: expected one call for each overload"));
     }
-    let s = compute_the_effective_overload_set(f, 0);
+    // NB: One argument beyond the longest fixed signature leaves only variadic candidates.
+    let first_variadic_only_arity = f
+        .iter()
+        .filter(|arguments| !arguments.last().is_some_and(|argument| argument.variadic))
+        .map(|arguments| arguments.len() + 1)
+        .max()
+        .unwrap_or(0);
+    let s = compute_the_effective_overload_set(f, first_variadic_only_arity);
 
     // 1. Let maxarg be the length of the longest type list of the entries in S.
     let maxarg = s.iter().map(|entry| entry.types.len()).max().unwrap();
@@ -663,12 +670,37 @@ mod tests {
     }
 
     #[test]
-    fn variadics_consume_all_arguments_after_the_selected_prefix() {
+    fn excess_arguments_exclude_the_longest_fixed_overload() {
         let output =
             emit("interface A { undefined f(long... values); undefined f(DOMString x, boolean y); };").unwrap();
-        assert!(output.contains("match vm.argument_count().min(2)"));
-        assert!(output.contains("for i in 0..vm.argument_count()"));
-        assert!(output.contains("idl_values.push(conversions::to_long(vm, v)?);"));
+        assert!(output.contains("match vm.argument_count().min(3)"));
+        let (shorter, excess) = output.split_once("3 => {").unwrap();
+        assert!(shorter.contains("invoke(1)"));
+        assert!(!excess.contains("invoke(1)"));
+        assert!(!excess.contains("let callable ="));
+        assert!(excess.contains("for i in 0..vm.argument_count()"));
+        assert!(excess.contains("idl_values.push(conversions::to_long(vm, v)?);"));
+        assert!(excess.contains("invoke(0)"));
+    }
+
+    #[test]
+    fn excess_arguments_still_distinguish_variadic_overloads() {
+        let output = emit(
+            "interface A {
+                undefined f(long x, boolean... flags);
+                undefined f(DOMString... strings);
+                undefined f(boolean x, long y);
+            };",
+        )
+        .unwrap();
+        let (shorter, excess) = output.split_once("3 => {").unwrap();
+        assert!(shorter.contains("invoke(2)"));
+        assert!(!excess.contains("invoke(2)"));
+        assert!(excess.contains("if v.is_number() { break 'resolve 0; }"));
+        assert!(excess.contains("for i in 1..vm.argument_count()"));
+        assert!(excess.contains("invoke(0)"));
+        assert!(excess.contains("for i in 0..vm.argument_count()"));
+        assert!(excess.contains("invoke(1)"));
     }
 
     #[test]
