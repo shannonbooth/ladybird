@@ -15,13 +15,30 @@ use crate::overloads::{
 };
 use crate::resolve::Model;
 use crate::syntax::{Argument, Type, TypeKind};
-use crate::types::TypeMapper;
+use crate::types::{RustType, TypeMapper, UseSite};
 
 fn member_types(ty: &Type) -> Vec<&Type> {
     match &ty.kind {
         TypeKind::Union(members) => members.iter().flat_map(member_types).collect(),
         _ => vec![ty],
     }
+}
+
+fn object_conversion(mapper: &TypeMapper<'_, '_>, parameter: &Argument) -> Result<Option<Expr>, String> {
+    let ty = mapper.model.resolve_type(&parameter.ty);
+    if parameter.optional
+        || ty.nullable
+        || !ty.extended_attributes.0.is_empty()
+        || !parameter.extended_attributes.0.is_empty()
+    {
+        return Ok(None);
+    }
+    Ok(match mapper.rust_type(&ty, UseSite::Conversion)? {
+        RustType::Exact(path) => Some(Expr::new(format!(
+            "crate::bindings::interface::implementation_if_wrapper::<{path}>(v.as_object())"
+        ))),
+        _ => None,
+    })
 }
 
 // https://webidl.spec.whatwg.org/#dfn-overload-resolution-algorithm
@@ -128,6 +145,7 @@ pub fn overload_resolution_algorithm(
         }
 
         let mut tests = Vec::new();
+        let mut selected = Vec::new();
         let mut fallback = Some(entries[0].callable);
 
         // 12. If i = d, then:
@@ -256,7 +274,10 @@ pub fn overload_resolution_algorithm(
                 objects.entry(callable).or_default().push(test);
             }
             for (callable, checks) in objects {
-                let check = if checks.len() == 1 {
+                let check = if let Some(conversion) = object_conversion(mapper, &f[callable][i])? {
+                    selected.push(callable);
+                    format!("let Some(selected) = {conversion}")
+                } else if checks.len() == 1 {
                     checks[0].clone()
                 } else {
                     format!("({})", checks.join(" || "))
@@ -524,7 +545,10 @@ pub fn overload_resolution_algorithm(
                 //            default value.
                 //         2. Otherwise, append to values the special value “missing”.
                 //     5. Otherwise, append to values the result of converting V to IDL type type.
-                let input = if Some(i) == d {
+                let input = if Some(i) == d && selected.contains(&callable) {
+                    // NB: Bind the parameter only after renaming any common prefix that used its name.
+                    ArgumentValue::Converted(Expr::new("selected"))
+                } else if Some(i) == d {
                     ArgumentValue::Distinguishing
                 } else {
                     ArgumentValue::Read
@@ -766,6 +790,44 @@ mod tests {
         assert!(samples.contains("invoke(1)"));
         assert!(samples.contains("} else {"));
         assert!(samples.contains("ErrorType::OverloadResolutionFailed"));
+    }
+
+    #[test]
+    fn a_required_leaf_interface_binds_the_checked_object() {
+        let output = emit(
+            "[ImplementedIn=Rust] interface Directory {};
+             interface A { undefined f(DOMString name); undefined f(Directory parent); };",
+        )
+        .unwrap();
+        assert!(output.contains("if v.is_object() && let Some(selected) = crate::bindings::interface::implementation_if_wrapper::<crate::dom::a::Directory>(v.as_object())"));
+        assert!(output.contains("let idl_parent = selected;"));
+        assert!(!output.contains("to_interface::"));
+        assert!(!output.contains("is_wrapper_of::"));
+    }
+
+    #[test]
+    fn retaining_a_checked_interface_does_not_shadow_the_prefix() {
+        let output = emit(
+            "[ImplementedIn=Rust] interface Directory {};
+             interface A { undefined f(long parent, DOMString name); undefined f(long count, Directory parent); };",
+        )
+        .unwrap();
+        let prefix = output.find("let idl_count = idl_parent;").unwrap();
+        let selected = output.find("let idl_parent = selected;").unwrap();
+        assert!(prefix < selected);
+    }
+
+    #[test]
+    fn a_nullable_interface_still_converts_null() {
+        let output = emit(
+            "[ImplementedIn=Rust] interface Directory {};
+             interface A { undefined f(DOMString name); undefined f(Directory? parent); };",
+        )
+        .unwrap();
+        assert!(!output.contains("implementation_if_wrapper"));
+        assert!(output.contains("is_wrapper_of::<crate::dom::a::Directory>"));
+        assert!(output.contains("|| v.is_nullish()"));
+        assert!(output.contains("to_interface::<crate::dom::a::Directory>"));
     }
 
     #[test]
