@@ -2498,6 +2498,7 @@ dependencies = [
  "libgfx_rust",
  "liburl_rust",
  "libweb_css_syntax",
+ "libweb_svg_parser",
  "libweb_test_allocations",
  "libwebcommon_rust",
  "serde_json",
@@ -2551,6 +2552,7 @@ dependencies = [
  "libweb_css_parser",
  "libweb_css_syntax",
  "libweb_html_tokenizer",
+ "libweb_svg_parser",
  "libweb_test_allocations",
  "libwebcommon_rust",
  "libxml_rust",
@@ -2567,6 +2569,15 @@ dependencies = [
  "cbindgen",
  "ladybird_build_support",
  "serde_json",
+]
+
+[[package]]
+name = "libweb_svg_parser"
+version = "0.1.0"
+dependencies = [
+ "ak",
+ "libgfx_rust",
+ "smallvec",
 ]
 
 [[package]]

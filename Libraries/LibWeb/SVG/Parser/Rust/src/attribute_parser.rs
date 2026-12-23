@@ -4,8 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use super::parser::{Input, Parser};
-use crate::css::ffi_support::FfiUtf16View;
+use super::parser::{Input, Parser, units_input};
 use libgfx_rust::{AffineTransform, multiply_affine};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -15,9 +14,9 @@ struct NumberPercentage {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Transform {
-    pub(super) kind: u8,
-    pub(super) values: [f32; 6],
+pub struct Transform {
+    pub kind: u8,
+    pub values: [f32; 6],
 }
 
 pub const TRANSFORM_TRANSLATE: u8 = 0;
@@ -27,6 +26,7 @@ pub const TRANSFORM_SKEW_X: u8 = 3;
 pub const TRANSFORM_SKEW_Y: u8 = 4;
 pub const TRANSFORM_MATRIX: u8 = 5;
 
+#[inline]
 fn parse_integer(input: Input<'_>) -> Option<i32> {
     let mut parser = Parser::new(input);
     parser.parse_whitespace();
@@ -35,6 +35,7 @@ fn parse_integer(input: Input<'_>) -> Option<i32> {
     parser.done().then_some(integer)
 }
 
+#[inline]
 fn parse_number_percentage(input: Input<'_>) -> Option<NumberPercentage> {
     let mut parser = Parser::new(input);
     parser.parse_whitespace();
@@ -48,6 +49,7 @@ fn parse_number_percentage(input: Input<'_>) -> Option<NumberPercentage> {
 }
 
 // https://svgwg.org/svg2-draft/types.html#syntax
+#[inline]
 fn parse_number(input: Input<'_>) -> Option<f32> {
     let mut parser = Parser::new(input);
     parser.parse_whitespace();
@@ -58,6 +60,7 @@ fn parse_number(input: Input<'_>) -> Option<f32> {
 
 // https://drafts.fxtf.org/filter-effects/#typedef-number-optional-number
 // <number-optional-number> = <number> <number>?
+#[inline]
 fn parse_number_optional_number(input: Input<'_>) -> Option<(f32, Option<f32>)> {
     let mut parser = Parser::new(input);
     parser.parse_whitespace();
@@ -242,7 +245,7 @@ fn transform_arguments(parser: &mut Parser<'_>, kind: u8) -> Option<[f32; 6]> {
     Some(values)
 }
 
-pub(super) fn animation_transform(kind: u8, input: &[u16]) -> Option<Transform> {
+pub fn animation_transform(kind: u8, input: &[u16]) -> Option<Transform> {
     let mut parser = Parser::new(Input::Utf16(input));
     parser.parse_whitespace();
     let values = transform_arguments(&mut parser, kind)?;
@@ -397,21 +400,9 @@ fn is_whitespace(unit: u16) -> bool {
     matches!(unit, 0x09 | 0x0a | 0x0c | 0x0d | 0x20)
 }
 
-/// The matrix [a b c d e f] that a transform list gives.
-#[derive(Clone, Copy)]
-#[repr(C)]
-pub struct FfiSvgTransformMatrix {
-    pub a: f32,
-    pub b: f32,
-    pub c: f32,
-    pub d: f32,
-    pub e: f32,
-    pub f: f32,
-}
-
 /// The matrix that the transform functions `transforms` multiply to.
 /// https://svgwg.org/svg2-draft/coords.html#TransformProperty
-pub(super) fn transform_matrix(transforms: impl IntoIterator<Item = Transform>) -> AffineTransform {
+pub fn transform_matrix(transforms: impl IntoIterator<Item = Transform>) -> AffineTransform {
     // NB: This rounds as AK::to_radians() does, which multiplies by pi before dividing by 180.
     let to_radians = |degrees: f32| degrees * core::f32::consts::PI / 180.0;
     transforms
@@ -437,36 +428,15 @@ pub(super) fn transform_matrix(transforms: impl IntoIterator<Item = Transform>) 
 }
 
 /// The matrix that the transform list of a ‘transform’ value gives, as SVG parses it.
-pub(crate) fn parse_svg_transform_matrix(input: ak::Utf16StringUnits<'_>) -> Option<AffineTransform> {
+#[inline]
+pub fn parse_svg_transform_matrix(input: ak::Utf16StringUnits<'_>) -> Option<AffineTransform> {
     parse_transform(units_input(input)).map(transform_matrix)
 }
 
-fn with_input<T>(input: FfiUtf16View<'_>, parse: impl FnOnce(Input<'_>) -> T) -> Option<T> {
-    Some(parse(super::path_parser::svg_input(input)?))
-}
-
 /// The value of an <integer>, as SVG parses it.
+#[inline]
 pub fn parse_svg_integer(input: &[u16]) -> Option<i32> {
     parse_integer(Input::Utf16(input))
-}
-
-/// Writes the matrix that the transform list of a ‘transform’ value gives into `matrix`, and returns whether the value
-/// is a valid transform list.
-#[unsafe(no_mangle)]
-pub extern "C" fn rust_parse_svg_transform_matrix(input: FfiUtf16View<'_>, matrix: &mut FfiSvgTransformMatrix) -> bool {
-    let Some(transform) = with_input(input, parse_transform).flatten().map(transform_matrix) else {
-        return false;
-    };
-    let [a, b, c, d, e, f] = transform.values;
-    *matrix = FfiSvgTransformMatrix { a, b, c, d, e, f };
-    true
-}
-
-fn units_input(input: ak::Utf16StringUnits<'_>) -> Input<'_> {
-    match input {
-        ak::Utf16StringUnits::Ascii(units) | ak::Utf16StringUnits::Latin1(units) => Input::Latin1(units),
-        ak::Utf16StringUnits::Utf16(units) => Input::Utf16(units),
-    }
 }
 
 /// The indices of the alignment and of the meet-or-slice keywords of a ‘preserveAspectRatio’ value, as SVG parses it.
@@ -490,16 +460,19 @@ pub fn parse_svg_view_box(input: ak::Utf16StringUnits<'_>) -> Option<[f64; 4]> {
 }
 
 /// The value of a <number>, as SVG parses it.
+#[inline]
 pub fn parse_svg_number(input: ak::Utf16StringUnits<'_>) -> Option<f32> {
     parse_number(units_input(input))
 }
 
 /// The first number of a <number-optional-number> and its second number, if it has one, as SVG parses them.
+#[inline]
 pub fn parse_svg_number_optional_number(input: ak::Utf16StringUnits<'_>) -> Option<(f32, Option<f32>)> {
     parse_number_optional_number(units_input(input))
 }
 
 /// The value of a <number> or <percentage>, and whether it is a percentage, as SVG parses it.
+#[inline]
 pub fn parse_svg_number_percentage(input: ak::Utf16StringUnits<'_>) -> Option<(f32, bool)> {
     parse_number_percentage(units_input(input)).map(|value| (value.value, value.is_percentage))
 }
@@ -543,7 +516,7 @@ fn trim_ascii_whitespace(mut units: &[u16]) -> &[u16] {
 /// all when it doesn't follow the grammar, names an attribute more than once, or holds an attribute value that doesn't
 /// parse.
 /// https://svgwg.org/svg2-draft/linking.html#SVGFragmentIdentifiersDefinitions
-pub(crate) fn parse_view_specification(fragment: &[u16]) -> Option<Option<[f64; 4]>> {
+pub fn parse_view_specification(fragment: &[u16]) -> Option<Option<[f64; 4]>> {
     // "SVGViewSpec ::= 'svgView(' SVGViewAttributes ')'"
     let prefix = b"svgView(";
     if fragment.len() <= prefix.len()
@@ -595,7 +568,7 @@ pub(crate) fn parse_view_specification(fragment: &[u16]) -> Option<Option<[f64; 
 }
 
 /// The length of a <clock-value> in milliseconds, as SVG parses it.
-pub(crate) fn parse_svg_clock_value_in_milliseconds(input: ak::Utf16StringUnits<'_>) -> Option<f64> {
+pub fn parse_svg_clock_value_in_milliseconds(input: ak::Utf16StringUnits<'_>) -> Option<f64> {
     parse_clock_value_in_milliseconds(units_input(input))
 }
 

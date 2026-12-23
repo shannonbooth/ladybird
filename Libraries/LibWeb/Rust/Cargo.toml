@@ -36,6 +36,7 @@ liburl_rust = { path = "../../LibURL/Rust", default-features = false }
 libxml_rust = { path = "../../LibXML/Rust" }
 libweb_css_parser = { path = "../CSS/Parser/Rust" }
 libweb_html_tokenizer = { path = "../HTML/Parser/Rust" }
+libweb_svg_parser = { path = "../SVG/Parser/Rust" }
 libwebcommon_rust = { path = "../../LibWebCommon/Rust" }
 rayon = "1.12"
 rustc-demangle = "0.1"

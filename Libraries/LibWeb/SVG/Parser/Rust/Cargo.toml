@@ -1,0 +1,16 @@
+[package]
+name = "libweb_svg_parser"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+ak = { path = "../../../../../AK/Rust" }
+libgfx_rust = { path = "../../../../LibGfx/Rust", default-features = false }
+smallvec = { version = "1.16.5", features = ["const_generics", "union"] }
+
+[dev-dependencies]
+libgfx_rust = { path = "../../../../LibGfx/Rust", default-features = false, features = ["link-harfbuzz"] }
+
+[lints]
+workspace = true

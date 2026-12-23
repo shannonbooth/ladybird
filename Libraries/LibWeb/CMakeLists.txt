@@ -729,6 +729,7 @@ test_rust_crate(MANIFEST_PATH Bindings/Rust/Cargo.toml CRATE_NAME libweb_binding
 test_rust_crate(MANIFEST_PATH CSS/Syntax/Rust/Cargo.toml CRATE_NAME libweb_css_syntax)
 test_rust_crate(MANIFEST_PATH CSS/Parser/Rust/Cargo.toml CRATE_NAME libweb_css_parser)
 test_rust_crate(MANIFEST_PATH Rust/Cargo.toml CRATE_NAME libweb_rust)
+test_rust_crate(MANIFEST_PATH SVG/Parser/Rust/Cargo.toml CRATE_NAME libweb_svg_parser)
 test_rust_crate(MANIFEST_PATH WebAudio/Rust/Cargo.toml CRATE_NAME libweb_webaudio)
 
 target_link_libraries(LibWeb PRIVATE libweb_bindings_rust)

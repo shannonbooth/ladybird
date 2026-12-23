@@ -64,6 +64,146 @@ impl CssPath {
         self.data().parsed.write_content_hash(hasher);
     }
 
+    /// https://drafts.csswg.org/css-shapes-1/#interpolating-shape
+    /// The commands and points of the shape() equivalent to this path, for interpolating it with a shape(). The first
+    /// command of the path becomes the initial <coordinate-pair> of the shape().
+    /// NB: Commands retain their absolute/relative interpretation, while all coordinates use scalar lengths,
+    ///     matching computed shape() points.
+    pub fn to_shape_commands(
+        &self,
+    ) -> Option<(
+        Vec<crate::css::style_value::ShapeCommand>,
+        Vec<crate::css::style_value::RetainedShapePoint>,
+    )> {
+        use crate::css::style_value::{
+            RetainedShapePoint, RetainedStyleValueData, ShapeCommand, ShapeCommandKind, ShapeControlPointAnchor,
+            StyleValueData,
+        };
+        use libweb_svg_parser::PathInstruction;
+        let length = |value: f32| StyleValueData::Length {
+            value: f64::from(value),
+            unit: crate::css::style_compute::px_length_unit(),
+        };
+        let value = |value: StyleValueData| RetainedStyleValueData::from_owned(value);
+        let point = |point: [f32; 2]| {
+            RetainedShapePoint::from_retained_values(value(length(point[0])), value(length(point[1])))
+        };
+        let zero = || value(StyleValueData::Percentage { value: 0.0 });
+        let instructions = self.parsed()?.instructions();
+        let mut commands = Vec::with_capacity(instructions.len());
+        let mut points = Vec::with_capacity(instructions.len());
+        for (index, instruction) in instructions.iter().enumerate() {
+            let (kind, absolute) = match *instruction {
+                PathInstruction::MoveTo {
+                    absolute,
+                    point: end_point,
+                } => {
+                    if index == 0 {
+                        // NB: The current point starts at the origin, so a relative first move is absolute too.
+                        points.push(point(end_point));
+                        commands.push(ShapeCommand::new(ShapeCommandKind::From, false));
+                        continue;
+                    }
+                    points.push(point(end_point));
+                    (ShapeCommandKind::Move, absolute)
+                }
+                _ if index == 0 => return None,
+                PathInstruction::ClosePath => (ShapeCommandKind::Close, true),
+                PathInstruction::LineTo {
+                    absolute,
+                    point: end_point,
+                } => {
+                    points.push(point(end_point));
+                    (ShapeCommandKind::Line, absolute)
+                }
+                PathInstruction::HorizontalLineTo { absolute, x } => {
+                    points.push(RetainedShapePoint::from_retained_values(value(length(x)), zero()));
+                    (ShapeCommandKind::HorizontalLine, absolute)
+                }
+                PathInstruction::VerticalLineTo { absolute, y } => {
+                    points.push(RetainedShapePoint::from_retained_values(zero(), value(length(y))));
+                    (ShapeCommandKind::VerticalLine, absolute)
+                }
+                PathInstruction::CurveTo { .. }
+                | PathInstruction::SmoothCurveTo { .. }
+                | PathInstruction::QuadraticBezierCurveTo { .. }
+                | PathInstruction::SmoothQuadraticBezierCurveTo { .. } => {
+                    let (kind, absolute, end_point, control_points) = match *instruction {
+                        PathInstruction::CurveTo {
+                            absolute,
+                            control_point_1,
+                            control_point_2,
+                            point,
+                        } => (
+                            ShapeCommandKind::Curve,
+                            absolute,
+                            point,
+                            vec![control_point_1, control_point_2],
+                        ),
+                        PathInstruction::QuadraticBezierCurveTo {
+                            absolute,
+                            control_point,
+                            point,
+                        } => (ShapeCommandKind::Curve, absolute, point, vec![control_point]),
+                        PathInstruction::SmoothCurveTo {
+                            absolute,
+                            control_point_2,
+                            point,
+                        } => (ShapeCommandKind::Smooth, absolute, point, vec![control_point_2]),
+                        PathInstruction::SmoothQuadraticBezierCurveTo { absolute, point } => {
+                            (ShapeCommandKind::Smooth, absolute, point, vec![])
+                        }
+                        _ => unreachable!(),
+                    };
+                    let mut command = ShapeCommand::new(kind, !absolute);
+                    points.push(point(end_point));
+                    for (control_index, control_point) in control_points.into_iter().enumerate() {
+                        // Absolute control points are positions in the reference box, and relative ones are relative to
+                        // the start of the segment.
+                        command.control_points[control_index] = if absolute {
+                            ShapeControlPointAnchor::Origin
+                        } else {
+                            ShapeControlPointAnchor::Start
+                        };
+                        command.control_point_count += 1;
+                        points.push(point(control_point));
+                    }
+                    commands.push(command);
+                    continue;
+                }
+                PathInstruction::EllipticalArc {
+                    absolute,
+                    radius,
+                    x_axis_rotation,
+                    large_arc,
+                    sweep,
+                    point: end_point,
+                } => {
+                    let mut command = ShapeCommand::new(ShapeCommandKind::Arc, !absolute);
+                    command.arc_clockwise = sweep;
+                    command.arc_large = large_arc;
+                    command.arc_has_rotation = x_axis_rotation != 0.0;
+                    points.push(point(end_point));
+                    points.push(RetainedShapePoint::from_retained_values(
+                        value(length(radius[0])),
+                        value(length(radius[1])),
+                    ));
+                    let rotation = || {
+                        value(StyleValueData::Angle {
+                            value: f64::from(x_axis_rotation),
+                            unit: 0,
+                        })
+                    };
+                    points.push(RetainedShapePoint::from_retained_values(rotation(), rotation()));
+                    commands.push(command);
+                    continue;
+                }
+            };
+            commands.push(ShapeCommand::new(kind, !absolute));
+        }
+        Some((commands, points))
+    }
+
     pub fn to_gfx_path(&self) -> libgfx_rust::path::Path {
         self.data().parsed.to_gfx_path()
     }

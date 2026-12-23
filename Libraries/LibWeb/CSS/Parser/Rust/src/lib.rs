@@ -11,7 +11,7 @@ mod css_test_stubs;
 pub mod css;
 pub mod heap_size;
 pub mod platform;
-pub mod svg;
+use libweb_svg_parser as svg;
 
 pub use css::declaration_block::DeclarationBlock as NativeDeclarationBlock;
 pub use css::media_list::MediaList as NativeMediaList;

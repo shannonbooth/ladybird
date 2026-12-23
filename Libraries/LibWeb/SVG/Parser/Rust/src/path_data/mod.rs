@@ -5,7 +5,7 @@
  */
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum PathInstruction {
+pub enum PathInstruction {
     MoveTo {
         absolute: bool,
         point: [f32; 2],

@@ -1463,10 +1463,8 @@ impl TransformAnimation {
     }
 }
 
-impl Transform {
-    pub(crate) fn style_value(self) -> StyleValueArc {
-        matrix_value(transform_matrix([self]))
-    }
+pub(crate) fn transform_style_value(transform: Transform) -> StyleValueArc {
+    matrix_value(transform_matrix([transform]))
 }
 
 // https://svgwg.org/specs/animations/#complexDistances
@@ -1549,10 +1547,7 @@ fn transform_keyframes(
     let offsets = (calc_mode(main_thread, element) == CalcMode::Paced)
         .then(|| paced_offsets(&values))
         .flatten();
-    let declarations = values
-        .iter()
-        .map(|&value| Some(matrix_value(transform_matrix([value]))))
-        .collect();
+    let declarations = values.iter().map(|&value| Some(transform_style_value(value))).collect();
     let frames = value_keyframes(main_thread, element, property_id::TRANSFORM, declarations, offsets);
     if frames.is_empty() {
         return None;

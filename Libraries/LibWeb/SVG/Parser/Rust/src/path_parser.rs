@@ -5,13 +5,10 @@
  */
 
 use super::marker::{MarkerVertex, SegmentDirection, bisecting_direction, line_direction, orient_subpath};
-use super::parser::Input;
+use super::parser::{Input, units_input};
 use super::path_data::{self, PathInstruction};
-use crate::css::css_tokenizer::TokenizerInput;
-use crate::css::ffi_support::FfiUtf16View;
 use libgfx_rust::path::{Path, elliptical_arc_tangent_angles};
 use libgfx_rust::{FloatPoint, FloatSize};
-use std::ffi::c_void;
 use std::fmt::Write;
 
 struct SerializedNumber(f32);
@@ -147,7 +144,12 @@ fn float_point([x, y]: [f32; 2]) -> FloatPoint {
 }
 
 impl ParsedPath {
-    pub(crate) fn normalize_for_serialization(&mut self) {
+    #[inline]
+    pub fn instructions(&self) -> &[PathInstruction] {
+        &self.instructions
+    }
+
+    pub fn normalize_for_serialization(&mut self) {
         let normalize = |values: &mut [f32]| {
             for value in values {
                 *value = if *value == 0.0 {
@@ -201,12 +203,13 @@ impl ParsedPath {
         }
     }
 
+    #[inline]
     pub fn is_empty(&self) -> bool {
         self.instructions.is_empty()
     }
 
     /// Hash the instructions consistently with `PartialEq`: zero of either sign hashes alike.
-    pub(crate) fn write_content_hash(&self, hasher: &mut impl std::hash::Hasher) {
+    pub fn write_content_hash(&self, hasher: &mut impl std::hash::Hasher) {
         fn write_values(hasher: &mut impl std::hash::Hasher, values: &[f32]) {
             for value in values {
                 hasher.write_u32(if *value == 0.0 { 0 } else { value.to_bits() });
@@ -730,145 +733,8 @@ impl ParsedPath {
         Some(path)
     }
 
-    /// https://drafts.csswg.org/css-shapes-1/#interpolating-shape
-    /// The commands and points of the shape() equivalent to this path, for interpolating it with a shape(). The first
-    /// command of the path becomes the initial <coordinate-pair> of the shape().
-    /// NB: Commands retain their absolute/relative interpretation, while all coordinates use scalar lengths,
-    ///     matching computed shape() points.
-    pub fn to_shape_commands(
-        &self,
-    ) -> Option<(
-        Vec<crate::css::style_value::ShapeCommand>,
-        Vec<crate::css::style_value::RetainedShapePoint>,
-    )> {
-        use crate::css::style_value::{
-            RetainedShapePoint, RetainedStyleValueData, ShapeCommand, ShapeCommandKind, ShapeControlPointAnchor,
-            StyleValueData,
-        };
-        let length = |value: f32| StyleValueData::Length {
-            value: f64::from(value),
-            unit: crate::css::style_compute::px_length_unit(),
-        };
-        let value = |value: StyleValueData| RetainedStyleValueData::from_owned(value);
-        let point = |point: [f32; 2]| {
-            RetainedShapePoint::from_retained_values(value(length(point[0])), value(length(point[1])))
-        };
-        let zero = || value(StyleValueData::Percentage { value: 0.0 });
-        let mut commands = Vec::with_capacity(self.instructions.len());
-        let mut points = Vec::with_capacity(self.instructions.len());
-        for (index, instruction) in self.instructions.iter().enumerate() {
-            let (kind, absolute) = match *instruction {
-                PathInstruction::MoveTo {
-                    absolute,
-                    point: end_point,
-                } => {
-                    if index == 0 {
-                        // NB: The current point starts at the origin, so a relative first move is absolute too.
-                        points.push(point(end_point));
-                        commands.push(ShapeCommand::new(ShapeCommandKind::From, false));
-                        continue;
-                    }
-                    points.push(point(end_point));
-                    (ShapeCommandKind::Move, absolute)
-                }
-                _ if index == 0 => return None,
-                PathInstruction::ClosePath => (ShapeCommandKind::Close, true),
-                PathInstruction::LineTo {
-                    absolute,
-                    point: end_point,
-                } => {
-                    points.push(point(end_point));
-                    (ShapeCommandKind::Line, absolute)
-                }
-                PathInstruction::HorizontalLineTo { absolute, x } => {
-                    points.push(RetainedShapePoint::from_retained_values(value(length(x)), zero()));
-                    (ShapeCommandKind::HorizontalLine, absolute)
-                }
-                PathInstruction::VerticalLineTo { absolute, y } => {
-                    points.push(RetainedShapePoint::from_retained_values(zero(), value(length(y))));
-                    (ShapeCommandKind::VerticalLine, absolute)
-                }
-                PathInstruction::CurveTo { .. }
-                | PathInstruction::SmoothCurveTo { .. }
-                | PathInstruction::QuadraticBezierCurveTo { .. }
-                | PathInstruction::SmoothQuadraticBezierCurveTo { .. } => {
-                    let (kind, absolute, end_point, control_points) = match *instruction {
-                        PathInstruction::CurveTo {
-                            absolute,
-                            control_point_1,
-                            control_point_2,
-                            point,
-                        } => (
-                            ShapeCommandKind::Curve,
-                            absolute,
-                            point,
-                            vec![control_point_1, control_point_2],
-                        ),
-                        PathInstruction::QuadraticBezierCurveTo {
-                            absolute,
-                            control_point,
-                            point,
-                        } => (ShapeCommandKind::Curve, absolute, point, vec![control_point]),
-                        PathInstruction::SmoothCurveTo {
-                            absolute,
-                            control_point_2,
-                            point,
-                        } => (ShapeCommandKind::Smooth, absolute, point, vec![control_point_2]),
-                        PathInstruction::SmoothQuadraticBezierCurveTo { absolute, point } => {
-                            (ShapeCommandKind::Smooth, absolute, point, vec![])
-                        }
-                        _ => unreachable!(),
-                    };
-                    let mut command = ShapeCommand::new(kind, !absolute);
-                    points.push(point(end_point));
-                    for (control_index, control_point) in control_points.into_iter().enumerate() {
-                        // Absolute control points are positions in the reference box, and relative ones are relative to
-                        // the start of the segment.
-                        command.control_points[control_index] = if absolute {
-                            ShapeControlPointAnchor::Origin
-                        } else {
-                            ShapeControlPointAnchor::Start
-                        };
-                        command.control_point_count += 1;
-                        points.push(point(control_point));
-                    }
-                    commands.push(command);
-                    continue;
-                }
-                PathInstruction::EllipticalArc {
-                    absolute,
-                    radius,
-                    x_axis_rotation,
-                    large_arc,
-                    sweep,
-                    point: end_point,
-                } => {
-                    let mut command = ShapeCommand::new(ShapeCommandKind::Arc, !absolute);
-                    command.arc_clockwise = sweep;
-                    command.arc_large = large_arc;
-                    command.arc_has_rotation = x_axis_rotation != 0.0;
-                    points.push(point(end_point));
-                    points.push(RetainedShapePoint::from_retained_values(
-                        value(length(radius[0])),
-                        value(length(radius[1])),
-                    ));
-                    let rotation = || {
-                        value(StyleValueData::Angle {
-                            value: f64::from(x_axis_rotation),
-                            unit: 0,
-                        })
-                    };
-                    points.push(RetainedShapePoint::from_retained_values(rotation(), rotation()));
-                    commands.push(command);
-                    continue;
-                }
-            };
-            commands.push(ShapeCommand::new(kind, !absolute));
-        }
-        Some((commands, points))
-    }
-
     /// Whether the path ends with a closepath command, which makes it a closed loop.
+    #[inline]
     pub fn ends_with_close_path(&self) -> bool {
         matches!(self.instructions.last(), Some(PathInstruction::ClosePath))
     }
@@ -880,7 +746,7 @@ impl ParsedPath {
         output
     }
 
-    pub(crate) fn serialize_utf16(&self) -> Vec<u16> {
+    pub fn serialize_utf16(&self) -> Vec<u16> {
         struct Utf16Output(Vec<u16>);
         impl Write for Utf16Output {
             fn write_str(&mut self, text: &str) -> std::fmt::Result {
@@ -1024,6 +890,10 @@ pub fn parse_utf16_path(input: &[u16], allow_error_recovery: bool) -> Option<Par
     parse_instructions(Input::Utf16(input), allow_error_recovery).map(|instructions| ParsedPath { instructions })
 }
 
+pub fn parse_path(input: ak::Utf16StringUnits<'_>, allow_error_recovery: bool) -> Option<ParsedPath> {
+    parse_instructions(units_input(input), allow_error_recovery).map(|instructions| ParsedPath { instructions })
+}
+
 fn parse_instructions(input: Input<'_>, allow_error_recovery: bool) -> Option<Vec<PathInstruction>> {
     match input {
         Input::Latin1(units) => path_data::parse::<_, true>(units, allow_error_recovery),
@@ -1031,37 +901,10 @@ fn parse_instructions(input: Input<'_>, allow_error_recovery: bool) -> Option<Ve
     }
 }
 
-/// The units of `view`, or none for a view that names both or neither kind of storage.
-pub fn svg_input(view: FfiUtf16View<'_>) -> Option<Input<'_>> {
-    Some(match view.units()? {
-        TokenizerInput::Latin1(units) => Input::Latin1(units),
-        TokenizerInput::Utf16(units) => Input::Utf16(units),
-    })
-}
-
 /// The path that the path data describes, as SVG parses it, with its error recovery: what parsing a string of path
 /// data gives Path2D's constructor, which is an empty path where the data describes none.
 pub fn gfx_path_from_path_data(input: ak::Utf16StringUnits<'_>) -> Path {
-    let input = match input {
-        ak::Utf16StringUnits::Ascii(units) | ak::Utf16StringUnits::Latin1(units) => Input::Latin1(units),
-        ak::Utf16StringUnits::Utf16(units) => Input::Utf16(units),
-    };
-    let instructions = parse_instructions(input, true).unwrap_or_default();
-    ParsedPath { instructions }.to_gfx_path()
-}
-
-/// Parse an SVG d attribute directly into the same value as CSS path(), with SVG error recovery.
-#[unsafe(no_mangle)]
-pub extern "C" fn rust_parse_svg_path_presentation_attribute(input: FfiUtf16View<'_>) -> *const c_void {
-    use crate::css::parser::positions_shapes_parser::path_value;
-    use crate::css::style_value_arc::StyleValueArc;
-
-    let value = svg_input(input)
-        .and_then(|input| parse_instructions(input, true))
-        .and_then(|instructions| path_value(ParsedPath { instructions }, 0));
-    value.map_or(std::ptr::null(), |value| {
-        StyleValueArc::into_raw(StyleValueArc::new(value)).cast()
-    })
+    parse_path(input, true).unwrap_or_default().to_gfx_path()
 }
 
 #[cfg(test)]
@@ -1074,7 +917,7 @@ mod tests {
             instructions: parse(input, false).unwrap(),
         };
         path.normalize_for_serialization();
-        let mut hasher = crate::css::style::fast_hash::fast_hasher();
+        let mut hasher = std::hash::DefaultHasher::new();
         path.write_content_hash(&mut hasher);
         hasher.finish()
     }

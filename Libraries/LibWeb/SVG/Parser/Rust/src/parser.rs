@@ -12,6 +12,14 @@ pub enum Input<'a> {
     Utf16(&'a [u16]),
 }
 
+#[inline]
+pub(crate) fn units_input(input: ak::Utf16StringUnits<'_>) -> Input<'_> {
+    match input {
+        ak::Utf16StringUnits::Ascii(units) | ak::Utf16StringUnits::Latin1(units) => Input::Latin1(units),
+        ak::Utf16StringUnits::Utf16(units) => Input::Utf16(units),
+    }
+}
+
 impl Input<'_> {
     fn len(self) -> usize {
         match self {
@@ -33,10 +41,6 @@ pub struct Parser<'a> {
     position: usize,
 }
 
-#[expect(
-    clippy::result_unit_err,
-    reason = "these productions distinguish only success and failure"
-)]
 impl<'a> Parser<'a> {
     pub fn new(input: Input<'a>) -> Self {
         Self { input, position: 0 }

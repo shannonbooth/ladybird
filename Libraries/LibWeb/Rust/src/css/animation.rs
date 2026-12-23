@@ -2667,12 +2667,12 @@ fn interpolate_basic_shape(
         (BASIC_SHAPE_PATH, BASIC_SHAPE_SHAPE) | (BASIC_SHAPE_SHAPE, BASIC_SHAPE_PATH)
     ) {
         let from_converted = if *from_kind == BASIC_SHAPE_PATH {
-            Some(from_path.parsed()?.to_shape_commands()?)
+            Some(from_path.to_shape_commands()?)
         } else {
             None
         };
         let to_converted = if *to_kind == BASIC_SHAPE_PATH {
-            Some(to_path.parsed()?.to_shape_commands()?)
+            Some(to_path.to_shape_commands()?)
         } else {
             None
         };
@@ -9881,7 +9881,7 @@ pub(crate) fn evaluate_prepared_animations(
                 sample.accumulated_iterations,
                 first_smil_transform,
             );
-            let value = sampled_transform.style_value();
+            let value = crate::svg::animation::transform_style_value(sampled_transform);
             let value = if set.has_additive_keyframe()
                 && let Some(base) = previous_value.or(underlying)
                 && let Some(sum) = composite_transform_list(&context, base, &value, FfiCompositeOperation::Add)

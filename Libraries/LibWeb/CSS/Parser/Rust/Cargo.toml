@@ -17,6 +17,7 @@ libcompress_rust = { path = "../../../../LibCompress/Rust" }
 libgfx_rust = { path = "../../../../LibGfx/Rust", default-features = false }
 liburl_rust = { path = "../../../../LibURL/Rust", default-features = false }
 libweb_css_syntax = { path = "../../Syntax/Rust" }
+libweb_svg_parser = { path = "../../../SVG/Parser/Rust" }
 libwebcommon_rust = { path = "../../../../LibWebCommon/Rust" }
 smallvec = { version = "1.16.5", features = ["const_generics", "union"] }
 

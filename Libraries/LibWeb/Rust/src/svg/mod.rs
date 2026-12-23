@@ -5,15 +5,13 @@
  */
 
 pub mod animation;
-mod attribute_parser;
 pub(crate) mod box_kinds;
 pub(crate) mod conditional_processing;
 pub(crate) mod filter;
 pub(crate) mod focus;
 pub(crate) mod geometry;
-pub(crate) use libweb_css_parser::svg::marker;
 pub(crate) mod paint_servers;
-use libweb_css_parser::svg::{parser, path_parser};
+mod parser_ffi;
 pub(crate) mod referrers;
 pub(crate) mod reflected_objects;
 pub(crate) mod resources;
@@ -26,6 +24,10 @@ pub(crate) mod svg_svg_element;
 pub(crate) mod text;
 pub(crate) mod use_element;
 pub(crate) mod view_box;
+
+use libweb_svg_parser::attribute_parser;
+pub(crate) use libweb_svg_parser::marker;
+use libweb_svg_parser::path_parser;
 
 pub use attribute_parser::{
     TRANSFORM_MATRIX, TRANSFORM_ROTATE, TRANSFORM_SCALE, TRANSFORM_SKEW_X, TRANSFORM_SKEW_Y, TRANSFORM_TRANSLATE,

@@ -154,6 +154,7 @@ IN_ONE_LIBRARY = {
 RENDER_STATE_CRATE = "Libraries/LibWeb/Rust"
 CSS_PARSER_CRATE = "Libraries/LibWeb/CSS/Parser/Rust"
 CSS_SYNTAX_CRATE = "Libraries/LibWeb/CSS/Syntax/Rust"
+SVG_PARSER_CRATE = "Libraries/LibWeb/SVG/Parser/Rust"
 WEB_AUDIO_CRATE = "Libraries/LibWeb/WebAudio/Rust"
 
 SCRATCH = "per-thread allocation pool; a thread without one only allocates more"
@@ -460,7 +461,7 @@ def main():
 
     render_state_failures = []
     render_state_present = set()
-    for crate in (RENDER_STATE_CRATE, CSS_PARSER_CRATE, CSS_SYNTAX_CRATE, WEB_AUDIO_CRATE):
+    for crate in (RENDER_STATE_CRATE, CSS_PARSER_CRATE, CSS_SYNTAX_CRATE, SVG_PARSER_CRATE, WEB_AUDIO_CRATE):
         for relative, number, name in state_in(root, root / crate / "src", every_thread_local=True):
             render_state_present.add(f"{relative}:{name}")
             if f"{relative}:{name}" not in RENDER_STATE_ALLOWED:

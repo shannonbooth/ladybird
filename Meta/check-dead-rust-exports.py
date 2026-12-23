@@ -32,6 +32,7 @@ LIBWEB_RUST_CRATES = frozenset(
         "libweb_css_parser",
         "libweb_css_syntax",
         "libweb_html_tokenizer",
+        "libweb_svg_parser",
         "libweb_webaudio",
         "libfetch_rust",
     }

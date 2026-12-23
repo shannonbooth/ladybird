@@ -22,7 +22,7 @@ import subprocess
 import sys
 
 LIBWEB = "Libraries/LibWeb/"
-ROOTS = ["Rust/src/css", "Rust/src/layout", "Rust/src/painting", "CSS/Parser/Rust/src", "CSS/Syntax/Rust/src"]
+ROOTS = ["Rust/src/css", "Rust/src/layout", "Rust/src/painting", "CSS/Parser/Rust/src", "CSS/Syntax/Rust/src", "SVG/Parser/Rust/src"]
 
 PATTERN = re.compile(
     r"as_ptr\([^()]*\)\s+as usize"

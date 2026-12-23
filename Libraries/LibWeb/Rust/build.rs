@@ -728,6 +728,8 @@ pub fn generate_ffi_headers(manifest_dir: &Path, out_dir: &Path) -> Result<(), B
     );
 
     // SVG parser header - namespace Web::SVG::RustFFI.
+    let svg_attributes = manifest_dir.join("../SVG/Parser/Rust/src/attribute_parser.rs");
+    rerun_if_changed_recursively(&svg_attributes);
     let mut svg_config = base_config.clone();
     svg_config.namespaces = Some(vec!["Web".to_string(), "SVG".to_string(), "RustFFI".to_string()]);
     svg_config.export.include = vec!["FfiUtf16View".to_string(), "FfiSvgTransformMatrix".to_string()];
@@ -736,8 +738,8 @@ pub fn generate_ffi_headers(manifest_dir: &Path, out_dir: &Path) -> Result<(), B
         svg_config,
         &[
             parser_dir.join("src/css/ffi_support.rs"),
-            manifest_dir.join("src/svg/attribute_parser.rs"),
-            parser_dir.join("src/svg/path_parser.rs"),
+            svg_attributes,
+            manifest_dir.join("src/svg/parser_ffi.rs"),
         ],
         out_dir,
         Path::new("SVG/ParserRustFFI.h"),

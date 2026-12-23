@@ -4,8 +4,11 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+pub mod attribute_parser;
 pub mod marker;
-pub mod parser;
+mod parser;
 mod path_data;
 pub mod path_parser;
+
+pub use path_data::PathInstruction;
 pub use path_parser::*;
