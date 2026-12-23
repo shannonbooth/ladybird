@@ -9,7 +9,7 @@ use super::{Arguments, Expr, Ident, Literal, Source, rust};
 use crate::names::{definition_path, local_name, module_name};
 use crate::overloads::{
     Category, Optionality, category, compute_the_effective_overload_set, distinguishing_argument_index,
-    includes_a_nullable_type,
+    includes_a_dictionary_type, includes_a_nullable_type,
 };
 use crate::resolve::Model;
 use crate::syntax::{Argument, Type, TypeKind};
@@ -152,11 +152,10 @@ pub fn overload_resolution_algorithm(
             //    at position i of its type list, a nullable type a dictionary type an annotated type whose inner type
             //    is one of the above types a union type or annotated union type that includes a nullable type or that
             //    has a dictionary type in its flattened members then remove from S all other entries.
-            // AD-HOC: Legacy dispatch only considers a dictionary when it is the entire argument type.
-            if let Some(index) = types.iter().position(|ty| {
-                includes_a_nullable_type(ty)
-                    || matches!(&ty.kind, TypeKind::Named(name) if model.dictionaries.contains_key(name.as_str()))
-            }) {
+            if let Some(index) = types
+                .iter()
+                .position(|ty| includes_a_nullable_type(ty) || includes_a_dictionary_type(model, ty))
+            {
                 let callable = entries[index].callable;
                 tests.append(&rust!("if v.is_nullish() { break 'resolve $callable; }"));
             }
@@ -268,8 +267,7 @@ pub fn overload_resolution_algorithm(
             //    above types an annotated type whose inner type is one of the above types a union type, nullable
             //    union type, or annotated union type that has one of the above types in its flattened member types
             //    then remove from S all other entries.
-            // AD-HOC: Legacy dispatch only tests object for callable values.
-            if let Some(callable) = find(|c| c == Object) {
+            if let Some(callable) = find(|c| matches!(c, CallbackFunction(_) | Object)) {
                 tests.append(&rust!("if v.is_function() { break 'resolve $callable; }"));
             }
 
@@ -327,10 +325,7 @@ pub fn overload_resolution_algorithm(
             //     nullable version of any of the above types an annotated type whose inner type is one of the above
             //     types a union type, nullable union type, or annotated union type that has one of the above types in
             //     its flattened member types then remove from S all other entries.
-            if let Some(&(callable, _, _)) = candidates.iter().find(|(_, ty, category)| {
-                *category == Some(Object)
-                    || matches!(&ty.kind, TypeKind::Named(name) if model.dictionaries.contains_key(name.as_str()))
-            }) {
+            if let Some(callable) = find(|c| matches!(c, DictionaryLike | Object)) {
                 tests.append(&rust!("if v.is_object() { break 'resolve $callable; }"));
             }
 
@@ -644,6 +639,34 @@ mod tests {
         .unwrap();
         assert!(output.find("v.is_undefined()").unwrap() < output.find("v.is_nullish()").unwrap());
         assert!(output.find("v.is_nullish()").unwrap() < output.find("v.is_object()").unwrap());
+    }
+
+    #[test]
+    fn dictionary_union_matches_null_before_string_fallback() {
+        let output = emit(
+            "dictionary Options {};
+             typedef (Options or long) Input;
+             interface A { undefined f(DOMString text); undefined f(Input input); };",
+        )
+        .unwrap();
+        assert!(output.contains("if v.is_nullish() { break 'resolve 1; }"));
+        assert!(output.contains("if v.is_object() { break 'resolve 1; }"));
+    }
+
+    #[test]
+    fn callable_precedes_dictionary_like_objects() {
+        for object in ["Options", "record<DOMString, long>", "Listener"] {
+            let output = emit(&format!(
+                "dictionary Options {{}};
+                 callback interface Listener {{ undefined handle(); }};
+                 callback Function = undefined ();
+                 interface A {{ undefined f({object} options); undefined f(Function callback); }};"
+            ))
+            .unwrap();
+            let callable = output.find("if v.is_function() { break 'resolve 1; }").unwrap();
+            let plain_object = output.find("if v.is_object() { break 'resolve 0; }").unwrap();
+            assert!(callable < plain_object);
+        }
     }
 
     #[test]

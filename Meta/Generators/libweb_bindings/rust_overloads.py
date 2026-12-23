@@ -8,8 +8,7 @@
 # The C++ bindings pass the effective overload set to WebIDL::resolve_overload() of
 # Libraries/LibWeb/WebIDL/OverloadResolution.cpp, which tests the argument at the distinguishing index against the
 # types of the overloads when it runs. The types are known here, so the Rust bindings get only the tests that can
-# select an overload, in the order of that function and with its results, including where it differs from the
-# algorithm. The steps below follow it one by one; a change to either has to be made to both.
+# select an overload.
 
 from dataclasses import dataclass
 from typing import Callable
@@ -23,6 +22,7 @@ from Generators.libweb_bindings.context import GenerationContext
 from Generators.libweb_bindings.overload_resolution import EffectiveOverloadItem
 from Generators.libweb_bindings.overload_resolution import Optionality
 from Generators.libweb_bindings.overload_resolution import compute_the_effective_overload_set
+from Generators.libweb_bindings.overload_resolution import distinguishability_category
 from Generators.libweb_bindings.overload_resolution import resolve_distinguishing_argument_index
 from Generators.libweb_bindings.rust_types import TYPED_ARRAY_NAMES
 from Generators.libweb_bindings.rust_types import UnsupportedByRustBindings
@@ -87,8 +87,9 @@ def type_or_flattened_member_matches(idl_type: IDLType, matches: Callable[[IDLTy
     return any(matches(member_type) for member_type in type_and_flattened_members(idl_type))
 
 
+# https://webidl.spec.whatwg.org/#dfn-overload-resolution-algorithm
 def overload_resolution_steps(context: GenerationContext) -> List[OverloadResolutionStep]:
-    """The sub-steps of step 12 of the algorithm that resolve_overload() runs, in its order."""
+    """The sub-steps of step 12 of overload resolution, in order."""
 
     def is_dictionary(idl_type: IDLType) -> bool:
         return is_plain(idl_type) and context.dictionary(idl_type) is not None
@@ -103,15 +104,6 @@ def overload_resolution_steps(context: GenerationContext) -> List[OverloadResolu
         return lambda idl_type: is_plain(idl_type) and idl_type.name == name
 
     is_object = is_named("object")
-
-    def nullable_or_dictionary(idl_type: IDLType) -> bool:
-        if idl_type.nullable or is_dictionary(idl_type):
-            return True
-        # NB: resolve_overload() asks whether the union is a dictionary for each of its members, where the algorithm
-        #     asks whether the member is one, so a dictionary inside a union does not match here.
-        if isinstance(idl_type, IDLUnionType):
-            return any(member_type.nullable for member_type in idl_type.flattened_member_types())
-        return False
 
     def when(matches: bool) -> Optional[str]:
         return ALWAYS if matches else NO_MATCH
@@ -162,10 +154,14 @@ def overload_resolution_steps(context: GenerationContext) -> List[OverloadResolu
             "value.is_undefined()",
             lambda _, optionality: when(optionality == Optionality.Optional),
         ),
+        # 3. Otherwise: if V is null or undefined, and there is an entry in S that has one of the following types
+        #    at position i of its type list, a nullable type a dictionary type an annotated type whose inner type
+        #    is one of the above types a union type or annotated union type that includes a nullable type or that
+        #    has a dictionary type in its flattened members then remove from S all other entries.
         OverloadResolutionStep(
             "The argument is null or undefined, and an overload takes a nullable type or a dictionary there.",
             "value.is_nullish()",
-            lambda idl_type, _: when(nullable_or_dictionary(idl_type)),
+            with_members(lambda idl_type: idl_type.includes_nullable_type() or is_dictionary(idl_type)),
         ),
         OverloadResolutionStep(
             "The argument is a platform object, and an overload takes object or an interface that it implements there.",
@@ -193,10 +189,15 @@ def overload_resolution_steps(context: GenerationContext) -> List[OverloadResolu
             "value.is_object() && value.as_object().downcast::<TypedArrayBase>().is_some()",
             typed_array_of_kind,
         ),
+        # 8. Otherwise: if IsCallable(V) is true, and there is an entry in S that has one of the following types
+        #    at position i of its type list, a callback function type object a nullable version of any of the
+        #    above types an annotated type whose inner type is one of the above types a union type, nullable
+        #    union type, or annotated union type that has one of the above types in its flattened member types
+        #    then remove from S all other entries.
         OverloadResolutionStep(
-            "The argument is callable, and an overload takes object there.",
+            "The argument is callable, and an overload takes a callback function or object there.",
             "value.is_function()",
-            with_members(is_object),
+            with_members(lambda idl_type: is_object(idl_type) or context.callback_function(idl_type) is not None),
         ),
         # 10. Otherwise: if V is an Object and there is an entry in S that has one of the following types at
         #     position i of its type list, a sequence type a nullable version of any of the above types an
@@ -210,10 +211,17 @@ def overload_resolution_steps(context: GenerationContext) -> List[OverloadResolu
             "value.is_object() && let Some(method) = iterator_method(vm, value)?",
             with_members(is_sequence),
         ),
+        # 11. Otherwise: if V is an Object and there is an entry in S that has one of the following types at
+        #     position i of its type list, a callback interface type a dictionary type a record type object a
+        #     nullable version of any of the above types an annotated type whose inner type is one of the above
+        #     types a union type, nullable union type, or annotated union type that has one of the above types in
+        #     its flattened member types then remove from S all other entries.
         OverloadResolutionStep(
-            "The argument is an object, and an overload takes a dictionary or object there.",
+            "The argument is an object, and an overload takes a dictionary-like type or object there.",
             "value.is_object()",
-            with_members(lambda idl_type: is_dictionary(idl_type) or is_object(idl_type)),
+            with_members(
+                lambda idl_type: distinguishability_category(idl_type, context) in ("DictionaryLike", "Object")
+            ),
         ),
         OverloadResolutionStep(
             "The argument is a Boolean, and an overload takes a boolean there.",
@@ -265,10 +273,10 @@ def check_type_at_distinguishing_index(idl_type: IDLType, context: GenerationCon
     for member_type in member_types:
         handled = (
             is_sequence(member_type)
+            or distinguishability_category(member_type, context) in ("DictionaryLike", "CallbackFunction")
             or is_plain(member_type)
             and (
-                context.dictionary(member_type) is not None
-                or context.enumeration(member_type) is not None
+                context.enumeration(member_type) is not None
                 or cpp_interface(member_type, context) is not None
                 or rust_interface(member_type, context) is not None
                 or member_type.name in STRING_TYPES | INTEGER_TYPES | FLOATING_POINT_TYPES | TYPED_ARRAY_NAMES
