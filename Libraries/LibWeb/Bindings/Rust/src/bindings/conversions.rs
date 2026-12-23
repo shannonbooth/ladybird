@@ -16,8 +16,8 @@ use std::collections::HashMap;
 
 use ak::{Utf16FlyString, Utf16String, Utf16StringUnits, convert_valid_utf16_to_utf8, utf8_length_from_valid_utf16};
 use libjs_rust::api::{
-    Array, ArrayBuffer, ArrayBufferOrder, ArrayBufferShared, DataView, ErrorKind, ErrorType, FunctionObject, Gc,
-    GcRefCell, IntegrityLevel, MarkedVec, Must, Object, PrimitiveString, Promise, PromiseCapability, PropertyKey,
+    Array, ArrayBuffer, ArrayBufferOrder, ArrayBufferShared, BigInt, DataView, ErrorKind, ErrorType, FunctionObject,
+    Gc, GcRefCell, IntegrityLevel, MarkedVec, Must, Object, PrimitiveString, Promise, PromiseCapability, PropertyKey,
     Realm, ThrowCompletionOr, Trace, TypedArrayBase, TypedArrayKind, Value, Vm, create_typed_array_on_buffer,
     get_iterator_from_method_impl, get_view_byte_length, host_class_of, host_data_of, is_typed_array_out_of_bounds,
     is_view_out_of_bounds, iterated_array_like_element, iterator_step_value, make_data_view_with_buffer_witness_record,
@@ -1023,6 +1023,27 @@ pub(crate) fn buffer_source_if(
     Ok(None)
 }
 
+// https://webidl.spec.whatwg.org/#js-to-buffer-source
+pub(crate) fn to_data_view(vm: &Vm, value: Value, rules: &BufferSourceRules) -> ThrowCompletionOr<Gc<DataView>> {
+    // 1. If V is not an Object, or V does not have a [[DataView]] internal slot, then throw a TypeError.
+    let Some(view) = value
+        .is_object()
+        .then(|| value.as_object().downcast::<DataView>())
+        .flatten()
+    else {
+        return vm.throw_completion(ErrorKind::TypeError, ErrorType::NotAnObjectOfType, &[&"DataView"]);
+    };
+
+    // 2. If the conversion is not to an IDL type associated with the [AllowShared] extended attribute, and
+    //    IsSharedArrayBuffer(V.[[ViewedArrayBuffer]]) is true, then throw a TypeError.
+    // 3. If the conversion is not to an IDL type associated with the [AllowResizable] extended attribute, and
+    //    IsFixedLengthArrayBuffer(V.[[ViewedArrayBuffer]]) is false, then throw a TypeError.
+    check_buffer_of_buffer_source(vm, &view.viewed_array_buffer(), "DataView", rules)?;
+
+    // 4. Return the IDL DataView value that is a reference to the same object as V.
+    Ok(view)
+}
+
 /// A JS value converted to an ArrayBufferView, with the steps of the conversion to a union type that apply to the
 /// types of the views, https://webidl.spec.whatwg.org/#js-union
 pub(crate) fn to_array_buffer_view(
@@ -1035,9 +1056,8 @@ pub(crate) fn to_array_buffer_view(
 
         // 8. If V is an Object and V has a [[DataView]] internal slot, then:
         //     1. If types includes DataView, then return the result of converting V to DataView.
-        if let Some(view) = object.downcast::<DataView>() {
-            check_buffer_of_buffer_source(vm, &view.viewed_array_buffer(), "DataView", rules)?;
-            return Ok(ArrayBufferView::DataView(view));
+        if object.is::<DataView>() {
+            return to_data_view(vm, value, rules).map(ArrayBufferView::DataView);
         }
 
         // 9. If V is an Object and V has a [[TypedArrayName]] internal slot, then:
@@ -1257,6 +1277,17 @@ impl FromJs for Utf16String {
 impl FromJs for UsvString {
     fn from_js(vm: &Vm, value: Value) -> ThrowCompletionOr<Self> {
         to_usv_string(vm, value)
+    }
+}
+
+impl FromJs for Gc<BigInt> {
+    // https://webidl.spec.whatwg.org/#js-to-bigint
+    fn from_js(vm: &Vm, value: Value) -> ThrowCompletionOr<Self> {
+        // 1. Let x be ? ToBigInt(V).
+        let x = value.to_bigint(vm)?;
+
+        // 2. Return the IDL bigint value that represents the same numeric value as x.
+        Ok(x)
     }
 }
 
@@ -1577,6 +1608,21 @@ impl ToJs for ByteString {
 impl From<ByteString> for Utf16String {
     fn from(string: ByteString) -> Self {
         string.string
+    }
+}
+
+impl ToJs for Gc<BigInt> {
+    // https://webidl.spec.whatwg.org/#bigint-to-js
+    fn to_js(self, _: &BrandedCallContext<'_>) -> ThrowCompletionOr<Value> {
+        // 1. Return the BigInt value that represents the same numeric value as the IDL bigint value.
+        Ok(Value::from_bigint(self))
+    }
+}
+
+impl ToJs for Gc<DataView> {
+    // https://webidl.spec.whatwg.org/#buffer-source-to-js
+    fn to_js(self, _: &BrandedCallContext<'_>) -> ThrowCompletionOr<Value> {
+        Ok(Value::from_object(self))
     }
 }
 

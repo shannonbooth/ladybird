@@ -688,21 +688,50 @@ impl ToJs for CallbackFunction {
     }
 }
 
+impl ToJs for CallbackInterface {
+    // https://webidl.spec.whatwg.org/#callback-interface-to-js
+    fn to_js(self, cx: &BrandedCallContext<'_>) -> ThrowCompletionOr<Value> {
+        let object = self.callback_object();
+        if is_of_another_world(cx.vm(), cx.realm(), object.shape().realm()) {
+            return Ok(Value::NULL);
+        }
+        Ok(Value::from_object(object))
+    }
+}
+
+impl<T> ToJs for TypedCallbackInterface<T> {
+    fn to_js(self, cx: &BrandedCallContext<'_>) -> ThrowCompletionOr<Value> {
+        self.callback.to_js(cx)
+    }
+}
+
+impl<T> ToJs for TypedCallbackFunction<T> {
+    fn to_js(self, cx: &BrandedCallContext<'_>) -> ThrowCompletionOr<Value> {
+        self.callback.to_js(cx)
+    }
+}
+
+impl ToJs for PromiseCallbackFunction {
+    fn to_js(self, cx: &BrandedCallContext<'_>) -> ThrowCompletionOr<Value> {
+        CallbackFunction(self.0).to_js(cx)
+    }
+}
+
 impl CallbackInterface {
     /// A new callback interface value of the object, with the callback context.
     pub(crate) fn create(vm: &Vm, object: Gc<Object>, callback_context: &CppEnvironmentSettingsObject) -> Self {
         Self(CallbackType::create(vm, object, callback_context))
     }
 
-    // https://webidl.spec.whatwg.org/#js-callback-interface
+    // https://webidl.spec.whatwg.org/#js-to-callback-interface
     pub(crate) fn from_js(vm: &Vm, value: Value) -> ThrowCompletionOr<Self> {
         // 1. If V is not an Object, then throw a TypeError.
         if !value.is_object() {
             return vm.throw_completion(ErrorKind::TypeError, ErrorType::NotAnObject, &[&value]);
         }
 
-        // 2. Return the IDL callback interface type value that represents a reference to V, with the incumbent realm
-        //    as the callback context.
+        // 2. Return the IDL callback interface type value that represents a reference to V, with the incumbent
+        //    settings object as the callback context.
         Ok(Self(CallbackType::create(
             vm,
             value.as_object(),
