@@ -53,26 +53,35 @@ pub fn overload_resolution_algorithm(
     // 3. Initialize argcount to be min(maxarg, n).
     // NB: Variadic arguments beyond maxarg have the same dispatch as maxarg and are converted in a loop.
     let count = Expr::new(format!("{n}.min({maxarg})"));
-    let mut arms = Source::default();
+    let mut dispatch = Source::default();
     let mut unmatched = rust!("_ => unreachable!(),");
-    for argcount in 0..=maxarg {
+    // NB: With a single signature the argument converters already handle missing and variadic values.
+    let first = if f.len() == 1 { maxarg } else { 0 };
+    for argcount in first..=maxarg {
         // 4. Remove from S all entries whose type list is not of length argcount.
         let entries: Vec<_> = s.iter().filter(|entry| entry.types.len() == argcount).collect();
 
         // 5. If S is empty, then throw a TypeError.
-        if entries.is_empty() {
+        if f.len() == 1 {
             let name = Literal(name);
             let required = s.iter().map(|entry| entry.types.len()).min().unwrap();
-            let error = if f.len() == 1 && required == 1 {
-                rust!("vm.throw_completion(ErrorKind::TypeError, ErrorType::BadArgCountOne, &[&$name])")
-            } else if f.len() == 1 {
-                rust!("vm.throw_completion(ErrorKind::TypeError, ErrorType::BadArgCountMany, &[&$name, &$required])")
-            } else {
-                rust!("vm.throw_completion(ErrorKind::TypeError, ErrorType::OverloadResolutionFailed, &[])")
-            };
+            if required == 1 {
+                dispatch.append(&rust! {r#"
+                    if vm.argument_count() < 1 {
+                        return vm.throw_completion(ErrorKind::TypeError, ErrorType::BadArgCountOne, &[&$name]);
+                    }
+                "#});
+            } else if required > 1 {
+                dispatch.append(&rust! {r#"
+                    if vm.argument_count() < $required {
+                        return vm.throw_completion(ErrorKind::TypeError, ErrorType::BadArgCountMany, &[&$name, &$required]);
+                    }
+                "#});
+            }
+        } else if entries.is_empty() {
             unmatched = rust! {r#"
                 _ => {
-                    $error
+                    vm.throw_completion(ErrorKind::TypeError, ErrorType::OverloadResolutionFailed, &[])
                 }
             "#};
             continue;
@@ -520,7 +529,11 @@ pub fn overload_resolution_algorithm(
                 }
             "#});
         }
-        arms.append(&rust! {r#"
+        if f.len() == 1 {
+            dispatch.append(&values);
+            return Ok(dispatch);
+        }
+        dispatch.append(&rust! {r#"
             $argcount => {
                 $values
             }
@@ -528,7 +541,7 @@ pub fn overload_resolution_algorithm(
     }
     Ok(rust! {r#"
         match $count {
-            $arms
+            $dispatch
             $unmatched
         }
     "#})

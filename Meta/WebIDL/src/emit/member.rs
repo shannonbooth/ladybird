@@ -213,7 +213,6 @@ pub fn create_operation_function(
     target: Target<'_>,
     function: &Ident,
     parameters: &[&[Argument]],
-    conversions: Source,
     operations: Vec<Operation>,
     promise: bool,
 ) -> Result<(Source, usize), String> {
@@ -322,14 +321,13 @@ pub fn create_operation_function(
         };
         calls.push(body);
     }
-    if let [call] = calls.as_slice() {
-        steps.append(&conversions);
-        steps.append(call);
-    } else {
-        let dispatch =
-            super::overload::overload_resolution_algorithm(mapper.model, mapper, parameters, target.name(), &calls)?;
-        steps.append(&dispatch);
-    }
+    steps.append(&super::overload::overload_resolution_algorithm(
+        mapper.model,
+        mapper,
+        parameters,
+        target.name(),
+        &calls,
+    )?);
 
     let exception = rust! {r#"
         // And then, if an exception E was thrown:
