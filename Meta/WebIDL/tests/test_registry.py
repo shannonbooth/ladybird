@@ -35,6 +35,7 @@ class RegistryTests(unittest.TestCase):
             "reflected_attributes",
         )
         registry = {name: f"// replacement {name}\n" for name in keys}
+        registry["usage"] = "{}"
         registry["definitions"] = "pub(crate) mod definitions { /* replacement definitions */ }\n"
         overrides = {"TextEncoder": "// replacement TextEncoder\n"}
         output = StringIO()
@@ -45,8 +46,9 @@ class RegistryTests(unittest.TestCase):
             output, self.context, self.usage, self.interfaces, module_overrides=overrides, registry=registry
         )
         source = output.getvalue()
-        for name, section in registry.items():
-            self.assertEqual(source.count(section), 1, name)
+        for name in keys:
+            self.assertEqual(source.count(registry[name]), 1, name)
+        self.assertIn("mod deferred_definitions {", source)
         self.assertIn("static CPP_WRAPPER_CLASSES:", source)
         self.assertIn("static EVENT_TARGET_METADATA:", source)
         self.assertNotIn("static TEXT_ENCODER_METADATA:", source)
