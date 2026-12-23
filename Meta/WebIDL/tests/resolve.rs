@@ -429,3 +429,25 @@ fn rust_bindings_require_a_complete_native_api() {
         assert!(error.contains(reason), "{name}: {error}");
     }
 }
+
+#[test]
+fn raw_js_results_only_skip_the_return_conversion() {
+    let modules = [module(
+        "Example/Test.idl",
+        "
+        interface External {};
+        [ImplementedIn=Rust] interface Ready {
+            [ReturnsJSValue] readonly attribute External? target;
+            [ReturnsJSValue] sequence<External> path();
+        };
+        [ImplementedIn=Rust] interface Writable { [ReturnsJSValue] attribute External target; };
+        [ImplementedIn=Rust] interface Consumer { [ReturnsJSValue] External inspect(External input); };
+        ",
+    )];
+    let model = Model::resolve(&modules).unwrap();
+    model.rust_binding(&model.interfaces["Ready"]).unwrap();
+    for name in ["Writable", "Consumer"] {
+        let error = model.rust_binding(&model.interfaces[name]).unwrap_err();
+        assert!(error.contains("External is not implemented in Rust"), "{error}");
+    }
+}

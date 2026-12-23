@@ -24,7 +24,6 @@ impl TypeMapper<'_, '_> {
 
     fn member_result(&self, usage: &MemberUse<'_>, ty: &Type) -> Result<RustType, String> {
         let attributes = &usage.extended_attributes;
-        let native = self.map(ty, UseSite::Result)?;
         let operation = matches!(usage.member.kind, MemberKind::Operation { .. });
         if attributes.contains("ReturnsValuesOfOtherWorlds") {
             if !operation || !ty.is_named("any") || attributes.contains("CreatesPromise") {
@@ -44,6 +43,6 @@ impl TypeMapper<'_, '_> {
                     if arguments.iter().any(|arg| self.brands(&arg.ty)));
             return Ok(RustType::Builtin(if branded { "Value<'w>" } else { "Value" }));
         }
-        Ok(native)
+        self.map(ty, UseSite::Result)
     }
 }
