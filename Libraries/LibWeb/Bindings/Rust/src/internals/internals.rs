@@ -38,7 +38,7 @@ use crate::bindings::global_object::{
     CppWindow, realm_window_associated_document, window_cell_of_global_object, window_from_global_object,
 };
 use crate::bindings::interface::{
-    Inherits, InterfaceCell, Ref, Wrappable, allocate, cell_from_abi, cell_into_abi, with_temporary_execution_context,
+    InterfaceCell, Receiver, Ref, Wrappable, allocate, cell_from_abi, cell_into_abi, with_temporary_execution_context,
     wrap,
 };
 use crate::bindings::promise::{promise_from_abi, promise_object};
@@ -50,7 +50,7 @@ use crate::css::font_computer::FontComputerRef;
 use crate::css::font_face::FontFace;
 use crate::dom::document::CppDocument;
 use crate::dom::event::AnyEvent;
-use crate::dom::html_collection::AnyHTMLCollection;
+use crate::dom::html_collection::HTMLCollection;
 use crate::dom::node_iterator::node_of_wrapper;
 use crate::dom::range::Range;
 use crate::geometry::dom_point_read_only::DOMPointReadOnly;
@@ -1754,14 +1754,9 @@ impl Internals {
     pub(crate) fn html_collection_has_valid_cache(
         &self,
         cx: &BrandedCallContext<'_>,
-        collection: AnyHTMLCollection,
+        collection: Receiver<HTMLCollection>,
     ) -> WebIdlResult<bool> {
-        let collection = match &collection {
-            AnyHTMLCollection::HTMLCollection(collection) => collection.collection(),
-            AnyHTMLCollection::HTMLFormControlsCollection(collection) => collection.parent().collection(),
-            AnyHTMLCollection::HTMLOptionsCollection(collection) => collection.parent().collection(),
-        };
-        Ok(has_valid_cache(cx, collection))
+        Ok(has_valid_cache(cx, collection.collection()))
     }
 
     pub(crate) fn create_internal_animation_timeline(

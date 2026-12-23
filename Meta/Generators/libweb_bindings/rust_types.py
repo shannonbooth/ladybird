@@ -706,7 +706,13 @@ def rust_interface_path(interface: Interface) -> str:
 
 def borrows_base(interface: Interface) -> bool:
     """Whether all arguments of this type need only the base implementation."""
-    return interface.name in ("DOMMatrixReadOnly", "FileSystemHandle")
+    return interface.name in (
+        "DOMMatrixReadOnly",
+        "DOMRectReadOnly",
+        "FileSystemHandle",
+        "HTMLCollection",
+        "SourceBuffer",
+    )
 
 
 def rust_any_interface_path(interface: Interface) -> str:

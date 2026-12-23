@@ -17,13 +17,6 @@ use crate::bindings::interface::{Ref, Wrappable, allocate};
 use crate::bindings::structured_data::{Serializable, SerializationReader, SerializationWriter};
 use crate::bindings::world::BrandedCallContext;
 
-/// An object of DOMRectReadOnly or of DOMRect, which inherits from it.
-#[derive(Clone, Copy, Trace)]
-pub(crate) enum AnyDOMRectReadOnly {
-    DOMRectReadOnly(Ref<DOMRectReadOnly>),
-    DOMRect(Ref<super::dom_rect::DOMRect>),
-}
-
 #[derive(Trace)]
 pub(crate) struct DOMRectReadOnly {
     #[gc(untraced)]

@@ -12,7 +12,7 @@ use libweb_rust::svg_animation;
 
 use crate::bindings::WebIdlResult;
 use crate::bindings::dom_node::DomNode;
-use crate::bindings::interface::{Ref, allocate, upcast, wrap};
+use crate::bindings::interface::{Receiver, Ref, allocate, upcast, wrap};
 use crate::bindings::world::BrandedCallContext;
 use crate::dom::node_list::NodeList;
 use crate::geometry::dictionaries::DOMMatrix2DInit;
@@ -21,7 +21,7 @@ use crate::geometry::dom_matrix_read_only::DOMMatrixReadOnly;
 use crate::geometry::dom_point::DOMPoint;
 use crate::geometry::dom_point_read_only::DOMPointReadOnly;
 use crate::geometry::dom_rect::DOMRect;
-use crate::geometry::dom_rect_read_only::AnyDOMRectReadOnly;
+use crate::geometry::dom_rect_read_only::DOMRectReadOnly;
 use crate::geometry::matrix::Matrix4;
 use crate::svg::reflection::reflected_object;
 use crate::svg::svg_angle::{self, SVGAngle};
@@ -124,7 +124,7 @@ pub(crate) fn set_current_scale(_: &DomNode, _: &BrandedCallContext<'_>, _: f32)
 pub(crate) fn get_intersection_list(
     _: &DomNode,
     cx: &BrandedCallContext<'_>,
-    _: AnyDOMRectReadOnly,
+    _: Receiver<DOMRectReadOnly>,
     _: Option<DomNode>,
 ) -> WebIdlResult<Ref<NodeList>> {
     // FIXME: Implement the intersection list.
@@ -135,7 +135,7 @@ pub(crate) fn get_intersection_list(
 pub(crate) fn get_enclosure_list(
     _: &DomNode,
     cx: &BrandedCallContext<'_>,
-    _: AnyDOMRectReadOnly,
+    _: Receiver<DOMRectReadOnly>,
     _: Option<DomNode>,
 ) -> WebIdlResult<Ref<NodeList>> {
     // FIXME: Implement the enclosure list.
@@ -147,7 +147,7 @@ pub(crate) fn check_intersection(
     _: &DomNode,
     _: &BrandedCallContext<'_>,
     _: DomNode,
-    _: AnyDOMRectReadOnly,
+    _: Receiver<DOMRectReadOnly>,
 ) -> WebIdlResult<bool> {
     // FIXME: Check whether the element intersects with the rectangle.
     Ok(false)
@@ -158,7 +158,7 @@ pub(crate) fn check_enclosure(
     _: &DomNode,
     _: &BrandedCallContext<'_>,
     _: DomNode,
-    _: AnyDOMRectReadOnly,
+    _: Receiver<DOMRectReadOnly>,
 ) -> WebIdlResult<bool> {
     // FIXME: Check whether the rectangle encloses the element.
     Ok(false)
