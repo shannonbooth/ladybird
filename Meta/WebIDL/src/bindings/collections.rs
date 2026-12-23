@@ -16,38 +16,97 @@ impl<'a> Bindings<'_, 'a> {
         functions: &mut IndexSet<String>,
     ) -> Result<(), String> {
         for usage in &receiver.members {
-            let attributes = &usage.extended_attributes;
-            match &usage.member.kind {
-                MemberKind::Stringifier | MemberKind::Attribute { stringifier: true, .. } => {
-                    let method = if let MemberKind::Attribute { name, .. } = &usage.member.kind {
-                        method_name(attributes, name)?
-                    } else {
-                        check_attributes(attributes, &["Exposed", "LegacyUnforgeable"])?;
-                        "to_string".to_owned()
-                    };
-                    if !functions.insert("to_string_function".to_owned()) {
-                        return Err(format!("{} has a duplicate toString function", receiver.name));
-                    }
-                    imports.to_js = true;
-                    output.collections.has_receiver = true;
-                    let unforgeable = attributes.contains("LegacyUnforgeable");
-                    let (native, registration) = collections::stringifier(&Ident::new(method), unforgeable);
-                    append_native(output, &native);
-                    let exposure = Exposure::new(&receiver.extended_attributes, attributes)?;
-                    let registration = exposure.guard(receiver.name, "toString", registration);
-                    if unforgeable {
-                        output.collections.unforgeable.append(&registration);
-                    } else {
-                        output.collections.stringifier = registration;
-                    }
+            self.collection_member(receiver, usage, output, imports, functions)
+                .map_err(|error| {
+                    let source = usage.origin.source;
+                    let span = usage.member.span;
+                    let location = source.location(span.start);
+                    format!(
+                        "{location}: {}: {error} in {}",
+                        receiver.name,
+                        &source.text[span.start..span.end]
+                    )
+                })?;
+        }
+        Ok(())
+    }
+
+    fn collection_member(
+        &self,
+        receiver: &resolve::Interface<'a>,
+        usage: &MemberUse<'a>,
+        output: &mut Interface<'a>,
+        imports: &mut Imports,
+        functions: &mut IndexSet<String>,
+    ) -> Result<(), String> {
+        let attributes = &usage.extended_attributes;
+        match &usage.member.kind {
+            MemberKind::Stringifier | MemberKind::Attribute { stringifier: true, .. } => {
+                let method = if let MemberKind::Attribute { name, .. } = &usage.member.kind {
+                    method_name(attributes, name)?
+                } else {
+                    check_attributes(attributes, &["Exposed", "LegacyUnforgeable"])?;
+                    "to_string".to_owned()
+                };
+                imports.to_js = true;
+                output.collections.has_receiver = true;
+                let unforgeable = attributes.contains("LegacyUnforgeable");
+                let (native, registration) = collections::stringifier(&Ident::new(method), unforgeable);
+                output.add_native(functions, &Ident::new("to_string_function"), native)?;
+                let exposure = Exposure::new(&receiver.extended_attributes, attributes)?;
+                let registration = exposure.guard(receiver.name, "toString", registration);
+                if unforgeable {
+                    output.collections.unforgeable.append(&registration);
+                } else {
+                    output.collections.stringifier = registration;
                 }
-                MemberKind::Maplike { .. }
-                | MemberKind::Setlike { .. }
-                | MemberKind::Iterable { .. }
-                | MemberKind::AsyncIterable { .. }
-                | MemberKind::Operation { special: Some(_), .. } => return Err("unsupported collection member".into()),
-                _ => {}
             }
+            MemberKind::Maplike {
+                value_type, readonly, ..
+            }
+            | MemberKind::Setlike { value_type, readonly } => {
+                check_attributes(attributes, &[])?;
+                if !output.collections.iterable.is_empty() {
+                    return Err("multiple collection declarations".into());
+                }
+                let writable = |name| {
+                    !readonly
+                        && !receiver.members.iter().any(|other| {
+                            matches!(&other.member.kind,
+                                MemberKind::Operation { name: Some(operation), is_static: false, .. }
+                                if operation == name)
+                        })
+                };
+                let value = self.model.resolve_type(value_type);
+                let (native, registration) = if let MemberKind::Maplike { key_type, .. } = &usage.member.kind {
+                    let key = self.model.resolve_type(key_type);
+                    if key.nullable || !(key.is_named("DOMString") || key.is_named("CSSOMString")) {
+                        return Err("maplike keys must be DOMString".into());
+                    }
+                    let set = writable("set");
+                    if set {
+                        imports.argument(&self.mapper, &value)?;
+                    }
+                    collections::maplike(&self.mapper, &value, set, writable("delete"), writable("clear"))?
+                } else {
+                    imports.argument(&self.mapper, &value)?;
+                    collections::setlike(
+                        &self.mapper,
+                        &value,
+                        writable("add"),
+                        writable("delete"),
+                        writable("clear"),
+                    )?
+                };
+                if !native.is_empty() {
+                    append_native(output, &native);
+                }
+                output.collections.iterable = registration;
+            }
+            MemberKind::Iterable { .. }
+            | MemberKind::AsyncIterable { .. }
+            | MemberKind::Operation { special: Some(_), .. } => return Err("unsupported collection member".into()),
+            _ => {}
         }
         Ok(())
     }
@@ -86,5 +145,31 @@ mod tests {
         assert!(module.contains("Implementation::to_string(&implementation, cx)"));
         assert!(module.contains("interface::realm_is_window(realm)"));
         assert!(emit("stringifier; stringifier;").unwrap_err().contains("duplicate"));
+    }
+
+    #[test]
+    fn writable_maplike_methods_respect_explicit_operations() {
+        let module = emit("maplike<DOMString, DOMString>; undefined set(DOMString key, DOMString value);").unwrap();
+        assert!(module.contains("maplike::define_maplike_properties("));
+        assert!(module.contains("map_delete::<Implementation>"));
+        assert!(!module.contains("map_set::<Implementation>"));
+        assert!(!module.contains("MaplikeDeclaration"));
+        let module = emit("readonly maplike<DOMString, unsigned long>;").unwrap();
+        assert!(!module.contains("map_delete::<Implementation>"));
+        assert!(!module.contains("MaplikeDeclaration"));
+        let error = emit("maplike<long, long>;").unwrap_err();
+        assert!(error.contains("DOM/A.idl:1:"));
+        assert!(error.contains("maplike keys must be DOMString in maplike<long, long>;"));
+    }
+
+    #[test]
+    fn setlike_checks_the_converted_value() {
+        let module = emit("setlike<DOMString>;").unwrap();
+        assert!(module.contains("SetlikeDeclaration for Implementation"));
+        assert!(module.contains("conversions::to_dom_string(vm, value)?"));
+        assert!(module.contains("PrimitiveString::create(vm, converted)"));
+        assert!(module.contains("set_add::<Implementation>"));
+        assert!(module.contains("set_delete::<Implementation>"));
+        assert!(module.contains("set_clear::<Implementation>"));
     }
 }
