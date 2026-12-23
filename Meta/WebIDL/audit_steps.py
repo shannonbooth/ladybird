@@ -159,14 +159,20 @@ def extract_steps(html: str, anchor: str) -> list[str]:
 def comment_blocks(source: str, anchor: str) -> Iterator[tuple[int, list[str]]]:
     link = re.compile(r"(\s*)// https?://[^\s#]+#" + re.escape(anchor))
     lines = source.splitlines()
+    end_of_function = 0
     for line_number, header in enumerate(lines, start=1):
+        # A template inside the implementing function can repeat its header and interpolate the entire body.
+        # Audit the template with the enclosing function and check the rendered instance separately.
+        if line_number <= end_of_function:
+            continue
         match = link.fullmatch(header)
         if not match:
             continue
         indent = match[1]
         comments = []
-        for line in lines[line_number:]:
+        for index, line in enumerate(lines[line_number:], start=line_number + 1):
             if line == indent + "}" or line.startswith(indent + "// https://"):
+                end_of_function = index - 1
                 break
             comment = line.lstrip()
             if not comment.startswith("//"):
@@ -179,7 +185,13 @@ def comment_blocks(source: str, anchor: str) -> Iterator[tuple[int, list[str]]]:
         yield line_number, [normalize(comment) for comment in comments]
 
 
-def check_comments(paths: list[Path], anchor: str, steps: list[str], specialized: bool = False) -> bool:
+def check_comments(
+    paths: list[Path],
+    anchor: str,
+    steps: list[str],
+    specialized: bool = False,
+    inlined: Optional[set[str]] = None,
+) -> bool:
     expected = [normalize(step) for step in steps]
     complete = False
     valid = True
@@ -192,6 +204,8 @@ def check_comments(paths: list[Path], anchor: str, steps: list[str], specialized
             if comments == expected:
                 complete = True
                 continue
+            if specialized and inlined:
+                comments = [step for step in comments if step in expected or step not in inlined]
             remaining = iter(expected)
             if specialized and comments and all(comment in remaining for comment in comments):
                 continue
@@ -212,12 +226,23 @@ def main() -> int:
     parser.add_argument(
         "--specialized", action="store_true", help="Allow ordered subsets alongside a complete implementation"
     )
+    parser.add_argument(
+        "--inlined",
+        action="append",
+        default=[],
+        metavar="ANCHOR",
+        help="Recognize verbatim steps of a nested algorithm in a specialization",
+    )
     args = parser.parse_args()
+    if args.inlined and not args.specialized:
+        parser.error("--inlined requires --specialized")
     anchor = args.anchor.removeprefix("#")
     try:
-        steps = extract_steps(args.html.read_text(encoding="utf-8"), anchor)
+        html = args.html.read_text(encoding="utf-8")
+        steps = extract_steps(html, anchor)
+        inlined = {normalize(step) for name in args.inlined for step in extract_steps(html, name.removeprefix("#"))}
         if args.check:
-            return 0 if check_comments(args.check, anchor, steps, args.specialized) else 1
+            return 0 if check_comments(args.check, anchor, steps, args.specialized, inlined) else 1
         print(*steps, sep="\n")
         return 0
     except (OSError, ValueError) as error:

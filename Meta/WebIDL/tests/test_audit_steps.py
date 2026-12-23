@@ -92,6 +92,28 @@ class AuditTests(unittest.TestCase):
             ["1. Let steps be:", "    1. Try.", "And then, if an exception E was thrown:", "    1. Throw."],
         )
 
+    def test_template_header_and_inlined_algorithm(self) -> None:
+        host = SOURCE.replace(
+            "pub fn operation() {",
+            """pub fn operation() {
+    // https://webidl.spec.whatwg.org/#operation
+    fn emitted() {
+        $body
+    }""",
+        )
+        self.assertEqual(
+            list(audit_steps.comment_blocks(SOURCE, "operation")), list(audit_steps.comment_blocks(host, "operation"))
+        )
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "fixture.rs"
+            steps = audit_steps.extract_steps(HTML, "operation")
+            path.write_text(
+                SOURCE + SOURCE.replace("// 3. Return x.", "// 1. Convert.\n    // 3. Return x."), encoding="utf-8"
+            )
+            self.assertTrue(audit_steps.check_comments([path], "operation", steps, True, {"1. Convert."}))
+            with redirect_stderr(io.StringIO()):
+                self.assertFalse(audit_steps.check_comments([path], "operation", steps, True, {"1. Convert!"}))
+
     def test_missing_algorithm(self) -> None:
         with self.assertRaises(ValueError):
             audit_steps.extract_steps(HTML, "missing")
