@@ -132,6 +132,8 @@ class PropertyTests(unittest.TestCase):
     type Receiver = interface::Receiver<Implementation>;
 """ + SOURCE[end:]
         self.assertEqual(fingerprint(python), fingerprint(rust))
+        wrapped = python.replace("::<crate::sample::Child>", "::<\n            crate::sample::Child,\n        >")
+        self.assertEqual(fingerprint(python), fingerprint(wrapped))
         self.assertNotEqual(fingerprint(python), fingerprint(rust.replace("Child", "Other")))
         with self.assertRaisesRegex(ValueError, "unchecked inherited receiver"):
             fingerprint(rust.replace("assert!", "debug_assert!"))

@@ -344,7 +344,7 @@ def fingerprint(body: str) -> dict[str, str]:
             raise ValueError("missing inherited receiver checks")
         result["receiver_of"] = str(sorted([implementation[1], *children]))
     if "receiver_of" in functions:
-        classes = re.findall(r"implementation_if::<([\w:]+)>\(object\)", functions["receiver_of"])
+        classes = re.findall(r"implementation_if::<([\w:]+)>\(object\)", normalized(functions["receiver_of"]))
         if not classes or classes[0] != "Implementation":
             raise ValueError("missing base receiver")
         result["receiver_of"] = str(sorted([implementation[1], *classes[1:]]))
