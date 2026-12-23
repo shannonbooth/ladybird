@@ -3,27 +3,12 @@ match vm.argument_count().min(2) {
         let v = vm.argument(0);
         let idl_prefix = conversions::to_long(vm, v)?;
         let v = vm.argument(1);
-        let mut method = None;
-        let callable = 'resolve: {
-            if v.is_object() {
-                method = conversions::iterator_method(vm, v)?;
-                if method.is_some() {
-                    break 'resolve 0;
-                }
-            }
-            1
-        };
-        match callable {
-            0 => {
-                let method = method.expect("sequence overload selected by GetMethod");
-                let idl_values = conversions::sequence_from_iterable(vm, v, method, Vec::new(), |value| conversions::to_long(vm, value))?;
-                Ok(idl_prefix + idl_values.iter().sum::<i32>())
-            }
-            1 => {
-                let idl_value = conversions::to_dom_string(vm, v)?;
-                Ok(idl_prefix + idl_value.len() as i32)
-            }
-            _ => unreachable!(),
+        if v.is_object() && let Some(method) = conversions::iterator_method(vm, v)? {
+            let idl_values = conversions::sequence_from_iterable(vm, v, method, Vec::new(), |value| conversions::to_long(vm, value))?;
+            Ok(idl_prefix + idl_values.iter().sum::<i32>())
+        } else {
+            let idl_value = conversions::to_dom_string(vm, v)?;
+            Ok(idl_prefix + idl_value.len() as i32)
         }
     }
     _ => {

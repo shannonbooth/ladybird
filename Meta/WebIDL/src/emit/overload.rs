@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+use indexmap::IndexMap;
+
 use super::argument::{ArgumentValue, argument, async_sequence_converter, converter, default_value};
 use super::{Arguments, Expr, Ident, Literal, Source, rust};
 use crate::names::{definition_path, local_name};
@@ -125,6 +127,9 @@ pub fn overload_resolution_algorithm(
             i += 1;
         }
 
+        let mut tests = Vec::new();
+        let mut fallback = Some(entries[0].callable);
+
         // 12. If i = d, then:
         if Some(i) == d {
             //     1. Let V be args[i].
@@ -145,7 +150,8 @@ pub fn overload_resolution_algorithm(
                     .iter()
                     .find_map(|&(callable, _, category)| category.is_some_and(test).then_some(callable))
             };
-            let mut tests = Source::default();
+            // NB: Specific object tests take precedence over other object matches.
+            let mut cases: IndexMap<usize, Vec<&str>> = IndexMap::new();
             let nullish = types
                 .iter()
                 .position(|ty| includes_a_nullable_type(ty) || includes_a_dictionary_type(model, ty))
@@ -153,13 +159,14 @@ pub fn overload_resolution_algorithm(
 
             //     2. If V is undefined, and there is an entry in S whose list of optionality values has “optional” at
             //        index i, then remove from S all other entries.
-            if let Some(entry) = entries
+            let optional = entries
                 .iter()
                 .find(|entry| entry.optionality_values[i] == Optionality::Optional)
-                && Some(entry.callable) != nullish
+                .map(|entry| entry.callable);
+            if let Some(callable) = optional
+                && optional != nullish
             {
-                let callable = entry.callable;
-                tests.append(&rust!("if v.is_undefined() { break 'resolve $callable; }"));
+                cases.entry(callable).or_default().push("v.is_undefined()");
             }
 
             //     3. Otherwise: if V is null or undefined, and there is an entry in S that has one of the following types
@@ -167,8 +174,15 @@ pub fn overload_resolution_algorithm(
             //        is one of the above types a union type or annotated union type that includes a nullable type or that
             //        has a dictionary type in its flattened members then remove from S all other entries.
             if let Some(callable) = nullish {
-                tests.append(&rust!("if v.is_nullish() { break 'resolve $callable; }"));
+                let test = if optional.is_some() && optional != nullish {
+                    "v.is_null()"
+                } else {
+                    "v.is_nullish()"
+                };
+                cases.entry(callable).or_default().push(test);
             }
+
+            let mut objects: IndexMap<usize, Vec<std::string::String>> = IndexMap::new();
 
             //     4. Otherwise: if V is a platform object, and there is an entry in S that has one of the following types
             //        at position i of its type list, an interface type that V implements object a nullable version of any
@@ -181,14 +195,9 @@ pub fn overload_resolution_algorithm(
                     && let Some(interface) = model.interfaces.get(name)
                 {
                     let path = definition_path(name, &interface.definition.source.path);
-                    let implements = Expr::new(format!(
-                        "libjs_rust::api::is_host_instance_of(&v.as_object(), <{path} as crate::bindings::interface::Interface>::wrapper_class())"
+                    objects.entry(callable).or_default().push(format!(
+                        "crate::bindings::interface::is_wrapper_of::<{path}>(&v.as_object())"
                     ));
-                    tests.append(&rust! {r#"
-                        if v.is_object() && $implements {
-                            break 'resolve $callable;
-                        }
-                    "#});
                 }
             }
 
@@ -198,11 +207,10 @@ pub fn overload_resolution_algorithm(
             //        the above types a union type, nullable union type, or annotated union type that has one of the above
             //        types in its flattened member types then remove from S all other entries.
             if let Some(callable) = find(|c| matches!(c, InterfaceLike("ArrayBuffer" | "SharedArrayBuffer"))) {
-                tests.append(&rust! {r#"
-                    if v.is_object() && v.as_object().downcast::<libjs_rust::api::ArrayBuffer>().is_some() {
-                        break 'resolve $callable;
-                    }
-                "#});
+                objects
+                    .entry(callable)
+                    .or_default()
+                    .push("v.as_object().is::<libjs_rust::api::ArrayBuffer>()".to_owned());
             }
 
             //     6. Otherwise: if V is an Object, V has a [[DataView]] internal slot, and there is an entry in S that
@@ -211,11 +219,10 @@ pub fn overload_resolution_algorithm(
             //        nullable union type, or annotated union type that has one of the above types in its flattened member
             //        types then remove from S all other entries.
             if let Some(callable) = find(|c| matches!(c, InterfaceLike("DataView"))) {
-                tests.append(&rust! {r#"
-                    if v.is_object() && v.as_object().downcast::<libjs_rust::api::DataView>().is_some() {
-                        break 'resolve $callable;
-                    }
-                "#});
+                objects
+                    .entry(callable)
+                    .or_default()
+                    .push("v.as_object().is::<libjs_rust::api::DataView>()".to_owned());
             }
 
             //     7. Otherwise: if V is an Object, V has a [[TypedArrayName]] internal slot, and there is an entry in S
@@ -224,36 +231,37 @@ pub fn overload_resolution_algorithm(
             //        the above types an annotated type whose inner type is one of the above types a union type, nullable
             //        union type, or annotated union type that has one of the above types in its flattened member types
             //        then remove from S all other entries.
-            if find(|c| c == Object).is_none() {
-                let mut kinds = Source::default();
-                let mut exhaustive = true;
-                for &name in crate::syntax::TYPED_ARRAY_TYPES {
-                    if let Some(&(callable, _, _)) = candidates
+            let mut kinds: IndexMap<usize, Vec<&str>> = IndexMap::new();
+            for &name in crate::syntax::TYPED_ARRAY_TYPES {
+                if let Some(&(callable, _, _)) = candidates
+                    .iter()
+                    .find(|(_, _, category)| *category == Some(InterfaceLike(name)))
+                {
+                    kinds.entry(callable).or_default().push(name);
+                }
+            }
+            for (callable, names) in kinds {
+                let test = if names.len() == crate::syntax::TYPED_ARRAY_TYPES.len() {
+                    "v.as_object().is::<libjs_rust::api::TypedArrayBase>()".to_owned()
+                } else {
+                    let kinds = names
                         .iter()
-                        .find(|(_, _, category)| *category == Some(InterfaceLike(name)))
-                    {
-                        let kind = Ident::new(name);
-                        kinds.append(&rust!(
-                            "libjs_rust::api::TypedArrayKind::$kind => break 'resolve $callable,"
-                        ));
-                    } else {
-                        exhaustive = false;
-                    }
-                }
-                if !kinds.is_empty() {
-                    if !exhaustive {
-                        kinds.append(&rust!("_ => {}"));
-                    }
-                    tests.append(&rust! {r#"
-                        if v.is_object()
-                            && let Some(array) = v.as_object().downcast::<libjs_rust::api::TypedArrayBase>()
-                        {
-                            match array.kind() {
-                                $kinds
-                            }
-                        }
-                    "#});
-                }
+                        .map(|name| format!("libjs_rust::api::TypedArrayKind::{name}"))
+                        .collect::<Vec<_>>()
+                        .join(" | ");
+                    format!(
+                        "v.as_object().downcast::<libjs_rust::api::TypedArrayBase>().is_some_and(|array| matches!(array.kind(), {kinds}))"
+                    )
+                };
+                objects.entry(callable).or_default().push(test);
+            }
+            for (callable, checks) in objects {
+                let check = if checks.len() == 1 {
+                    checks[0].clone()
+                } else {
+                    format!("({})", checks.join(" || "))
+                };
+                tests.push((callable, Expr::new(format!("v.is_object() && {check}"))));
             }
 
             //     8. Otherwise: if IsCallable(V) is true, and there is an entry in S that has one of the following types
@@ -261,9 +269,24 @@ pub fn overload_resolution_algorithm(
             //        above types an annotated type whose inner type is one of the above types a union type, nullable
             //        union type, or annotated union type that has one of the above types in its flattened member types
             //        then remove from S all other entries.
-            if let Some(callable) = find(|c| matches!(c, CallbackFunction(_))) {
-                tests.append(&rust!("if v.is_function() { break 'resolve $callable; }"));
+            let callback = find(|c| matches!(c, CallbackFunction(_)));
+            if let Some(callable) = callback {
+                tests.push((callable, Expr::new("v.is_function()")));
             }
+
+            let mut iterator = |callable: usize, eligible: &str, lookup: &str| {
+                method = Some(callable);
+                let parameter = &f[callable][i];
+                let ty = model.resolve_type(&parameter.ty);
+                let test = if parameter.optional || ty.nullable || matches!(ty.kind, TypeKind::Union(_)) {
+                    // NB: Another category can select this same argument even if GetMethod found nothing.
+                    values.append(&rust!("let mut method = None;"));
+                    format!("{eligible} && {{ method = {lookup}?; method.is_some() }}")
+                } else {
+                    format!("{eligible} && let Some(method) = {lookup}?")
+                };
+                tests.push((callable, Expr::new(test)));
+            };
 
             //     9. Otherwise: if V is an Object and there is an entry in S that has one of the following types
             //        at position i of its type list, an async sequence type a nullable version of any of the above
@@ -275,24 +298,19 @@ pub fn overload_resolution_algorithm(
             //        type, or annotated union type that has one of the above types in its flattened member types
             //        and after performing the following steps,
             if let Some(callable) = find(|c| c == AsyncSequence) {
-                method = Some(callable);
-                values.append(&rust!("let mut method = None;"));
                 let eligible = if find(|c| c == String).is_some() {
-                    Expr::new("v.is_object() && !v.as_object().is::<libjs_rust::api::StringObject>()")
+                    "v.is_object() && !v.as_object().is::<libjs_rust::api::StringObject>()"
                 } else {
-                    Expr::new("v.is_object()")
+                    "v.is_object()"
                 };
                 //         1. Let method be ? GetMethod(V, %Symbol.asyncIterator%).
                 //         2. If method is undefined, then set method to ? GetMethod(V, %Symbol.iterator%).
                 //     method is not undefined, then remove from S all other entries.
-                tests.append(&rust! {r#"
-                    if $eligible {
-                        method = crate::bindings::async_sequence::Method::lookup(vm, v)?;
-                        if method.is_some() {
-                            break 'resolve $callable;
-                        }
-                    }
-                "#});
+                iterator(
+                    callable,
+                    eligible,
+                    "crate::bindings::async_sequence::Method::lookup(vm, v)",
+                );
             }
 
             //     10. Otherwise: if V is an Object and there is an entry in S that has one of the following types at
@@ -302,19 +320,9 @@ pub fn overload_resolution_algorithm(
             //         performing the following steps,
             // AD-HOC: The distinguishability table also puts frozen arrays in the sequence-like category.
             if let Some(callable) = find(|c| c == SequenceLike) {
-                method = Some(callable);
-                values.append(&rust!("let mut method = None;"));
-
                 //         1. Let method be ? GetMethod(V, %Symbol.iterator%).
                 //     method is not undefined, then remove from S all other entries.
-                tests.append(&rust! {r#"
-                    if v.is_object() {
-                        method = conversions::iterator_method(vm, v)?;
-                        if method.is_some() {
-                            break 'resolve $callable;
-                        }
-                    }
-                "#});
+                iterator(callable, "v.is_object()", "conversions::iterator_method(vm, v)");
             }
 
             //     11. Otherwise: if V is an Object and there is an entry in S that has one of the following types at
@@ -322,8 +330,9 @@ pub fn overload_resolution_algorithm(
             //         nullable version of any of the above types an annotated type whose inner type is one of the above
             //         types a union type, nullable union type, or annotated union type that has one of the above types in
             //         its flattened member types then remove from S all other entries.
-            if let Some(callable) = find(|c| matches!(c, DictionaryLike | Object)) {
-                tests.append(&rust!("if v.is_object() { break 'resolve $callable; }"));
+            let object = find(|c| matches!(c, DictionaryLike | Object));
+            if let Some(callable) = object {
+                cases.entry(callable).or_default().push("v.is_object()");
             }
 
             //     12. Otherwise: if V is a Boolean and there is an entry in S that has one of the following types at
@@ -331,7 +340,7 @@ pub fn overload_resolution_algorithm(
             //         of the above types a union type, nullable union type, or annotated union type that has one of the
             //         above types in its flattened member types then remove from S all other entries.
             if let Some(callable) = find(|c| c == Boolean) {
-                tests.append(&rust!("if v.is_boolean() { break 'resolve $callable; }"));
+                cases.entry(callable).or_default().push("v.is_boolean()");
             }
 
             //     13. Otherwise: if V is a Number and there is an entry in S that has one of the following types at
@@ -339,7 +348,7 @@ pub fn overload_resolution_algorithm(
             //         type is one of the above types a union type, nullable union type, or annotated union type that has
             //         one of the above types in its flattened member types then remove from S all other entries.
             if let Some(callable) = find(|c| c == Numeric) {
-                tests.append(&rust!("if v.is_number() { break 'resolve $callable; }"));
+                cases.entry(callable).or_default().push("v.is_number()");
             }
 
             //     14. Otherwise: if V is a BigInt and there is an entry in S that has one of the following types at
@@ -347,51 +356,65 @@ pub fn overload_resolution_algorithm(
             //         the above types a union type, nullable union type, or annotated union type that has one of the
             //         above types in its flattened member types then remove from S all other entries.
             if let Some(callable) = find(|c| c == BigInt) {
-                tests.append(&rust!("if v.is_bigint() { break 'resolve $callable; }"));
+                cases.entry(callable).or_default().push("v.is_bigint()");
             }
 
             //     15. Otherwise: if there is an entry in S that has one of the following types at position i of its type
             //         list, a string type a nullable version of any of the above types an annotated type whose inner type
             //         is one of the above types a union type, nullable union type, or annotated union type that has one
             //         of the above types in its flattened member types then remove from S all other entries.
-            let fallback = if let Some(callable) = find(|c| c == String) {
-                rust!("$callable")
+            fallback = if let Some(callable) = find(|c| c == String) {
+                Some(callable)
             //     16. Otherwise: if there is an entry in S that has one of the following types at position i of its type
             //         list, a numeric type a nullable numeric type an annotated type whose inner type is one of the above
             //         types a union type, nullable union type, or annotated union type that has one of the above types in
             //         its flattened member types then remove from S all other entries.
             } else if let Some(callable) = find(|c| c == Numeric) {
-                rust!("$callable")
+                Some(callable)
             //     17. Otherwise: if there is an entry in S that has one of the following types at position i of its type
             //         list, boolean a nullable boolean an annotated type whose inner type is one of the above types a
             //         union type, nullable union type, or annotated union type that has one of the above types in its
             //         flattened member types then remove from S all other entries.
             } else if let Some(callable) = find(|c| c == Boolean) {
-                rust!("$callable")
+                Some(callable)
             //     18. Otherwise: if there is an entry in S that has one of the following types at position i of its type
             //         list, bigint a nullable bigint an annotated type whose inner type is one of the above types a union
             //         type, nullable union type, or annotated union type that has one of the above types in its flattened
             //         member types then remove from S all other entries.
             } else if let Some(callable) = find(|c| c == BigInt) {
-                rust!("$callable")
+                Some(callable)
             //     19. Otherwise: if there is an entry in S that has any at position i of its type list, then remove from
             //         S all other entries.
             } else if let Some((callable, _, _)) = candidates.iter().find(|(_, ty, _)| ty.is_named("any")) {
-                rust!("$callable")
+                Some(*callable)
             //     20. Otherwise: throw a TypeError.
             } else {
-                rust!("return vm.throw_completion(ErrorKind::TypeError, ErrorType::OverloadResolutionFailed, &[]);")
+                None
             };
-            values.append(&rust! {r#"
-                let callable = 'resolve: {
-                    $tests
-                    $fallback
-                };
-            "#});
+
+            // NB: Keep specific object matches ahead of competing callback or observable iterator checks.
+            let other_object = object.or(fallback);
+            if method.is_none() && (callback.is_none() || callback == other_object) {
+                tests.retain(|(callable, _)| Some(*callable) != other_object);
+            }
+            for (callable, conditions) in cases {
+                if Some(callable) == fallback {
+                    continue;
+                }
+                let condition = conditions.join(" || ");
+                // NB: Primitive checks are disjoint from all object checks.
+                if Some(callable) != object
+                    && let Some((_, test)) = tests.iter_mut().find(|(target, _)| *target == callable)
+                {
+                    *test = Expr::new(format!("{test} || {condition}"));
+                } else {
+                    tests.push((callable, Expr::new(condition)));
+                }
+            }
         }
 
         // 13. Let callable be the operation or extended attribute of the single entry in S.
-        let mut branches = Source::default();
+        let mut bodies = vec![Source::default(); f.len()];
         for entry in &entries {
             let callable = entry.callable;
             let parameters = f[callable];
@@ -440,9 +463,6 @@ pub fn overload_resolution_algorithm(
                         let method = if parameter.optional || ty.nullable {
                             Expr::new(r#"method.expect("sequence overload selected by GetMethod")"#)
                         } else {
-                            converted.append(&rust!(
-                                r#"let method = method.expect("sequence overload selected by GetMethod");"#
-                            ));
                             Expr::new("method")
                         };
                         if kind == "async_sequence" {
@@ -539,24 +559,27 @@ pub fn overload_resolution_algorithm(
             }
 
             // 17. Return the pair <callable, values>.
-            let call = &calls[callable];
-            if d.is_some() {
-                branches.append(&rust! {r#"
-                    $callable => {
-                        $converted
-                        $call
-                    }
-                "#});
-            } else {
-                values.append(&converted);
-                values.append(call);
-            }
+            converted.append(&calls[callable]);
+            bodies[callable] = converted;
         }
-        if d.is_some() {
+        let otherwise = match fallback {
+            Some(callable) => &bodies[callable],
+            None => &rust!("vm.throw_completion(ErrorKind::TypeError, ErrorType::OverloadResolutionFailed, &[])"),
+        };
+        if tests.is_empty() {
+            values.append(otherwise);
+        } else {
+            for (index, (callable, test)) in tests.into_iter().enumerate() {
+                if index == 0 {
+                    values.append(&rust!("if $test {"));
+                } else {
+                    values.append(&rust!("} else if $test {"));
+                }
+                values.block(4, &bodies[callable]);
+            }
             values.append(&rust! {r#"
-                match callable {
-                    $branches
-                    _ => unreachable!(),
+                } else {
+                    $otherwise
                 }
             "#});
         }
@@ -672,11 +695,13 @@ mod tests {
     #[test]
     fn bigint_matches_before_string_and_is_the_last_primitive_fallback() {
         let output = emit("interface A { undefined f(DOMString value); undefined f(bigint count); };").unwrap();
-        assert!(output.contains("if v.is_bigint() { break 'resolve 1; }"));
+        assert!(output.contains("if v.is_bigint() {"));
         assert!(output.contains("as conversions::FromJs>::from_js(vm, v)?"));
         let output = emit("interface A { undefined f(object value); undefined f(bigint count); };").unwrap();
-        let resolution = output.split_once("if v.is_bigint() { break 'resolve 1; }").unwrap().1;
-        assert!(resolution.trim_start().starts_with('1'));
+        assert!(!output.contains("v.is_bigint()"));
+        let (object, fallback) = output.split_once("} else {").unwrap();
+        assert!(object.contains("if v.is_object() {"));
+        assert!(fallback.contains("let idl_count ="));
     }
 
     #[test]
@@ -693,7 +718,9 @@ mod tests {
         assert_eq!(output.matches("iterator_method").count(), 1);
         assert_eq!(output.matches("vm.argument(1)").count(), 1);
         assert!(output.find("to_dom_string").unwrap() < output.find("vm.argument(1)").unwrap());
-        assert!(output.contains("method = conversions::iterator_method(vm, v)?;"));
+        assert!(output.contains("if v.is_object() && let Some(method) = conversions::iterator_method(vm, v)? {"));
+        assert!(output.contains("} else if v.is_nullish() || v.is_object() {"));
+        assert!(!output.contains("method.expect"));
         assert!(output.contains("let idl_values = conversions::sequence_from_iterable("));
         assert!(!output.contains("sequence_from_js("));
         assert!(output.contains("let idl_source = idl_input;"));
@@ -723,7 +750,7 @@ mod tests {
         .unwrap();
         assert!(output.contains("match vm.argument_count().min(2)"));
         assert!(output.find("match vm.argument_count()").unwrap() < output.find("vm.argument(0)").unwrap());
-        assert!(output.contains("if v.is_boolean() { break 'resolve 0; }"));
+        assert!(output.contains("if v.is_boolean() {"));
         assert!(output.contains("let idl_count = 3_i32;"));
         assert!(output.contains("let idl_count = if v.is_undefined()"));
     }
@@ -732,12 +759,51 @@ mod tests {
     fn distinguishes_typed_arrays_by_kind() {
         let output =
             emit("interface A { undefined f(Uint8Array bytes); undefined f(Float32Array samples); };").unwrap();
-        assert!(output.contains("TypedArrayKind::Uint8Array => break 'resolve 0"));
-        assert!(output.contains("TypedArrayKind::Float32Array => break 'resolve 1"));
+        let (bytes, samples) = output.split_once("} else if ").unwrap();
+        assert!(bytes.contains("TypedArrayKind::Uint8Array"));
+        assert!(bytes.contains("invoke(0)"));
+        assert!(samples.contains("TypedArrayKind::Float32Array"));
+        assert!(samples.contains("invoke(1)"));
+        assert!(samples.contains("} else {"));
+        assert!(samples.contains("ErrorType::OverloadResolutionFailed"));
     }
 
     #[test]
-    fn object_overloads_need_only_one_object_check() {
+    fn all_typed_array_kinds_use_one_test() {
+        let types = crate::syntax::TYPED_ARRAY_TYPES.join(" or ");
+        let output = emit(&format!(
+            "typedef (DataView or {types}) ArrayBufferView;
+             interface A {{ undefined f(ArrayBufferView view); undefined f(DOMString label); }};"
+        ))
+        .unwrap();
+        assert_eq!(output.matches("is::<libjs_rust::api::TypedArrayBase>()").count(), 1);
+        assert!(!output.contains("TypedArrayKind::"));
+        assert_eq!(output.matches("invoke(0)").count(), 1);
+    }
+
+    #[test]
+    fn keeps_an_interface_check_only_when_another_object_match_can_win() {
+        let output = emit(
+            "[ImplementedIn=Rust] interface Widget {};
+             typedef (Widget or DOMString) Input;
+             interface A { undefined f(Input value); undefined f(boolean flag); };",
+        )
+        .unwrap();
+        assert!(!output.contains("is_wrapper_of"));
+        assert_eq!(output.matches("invoke(0)").count(), 1);
+
+        let output = emit(
+            "[ImplementedIn=Rust] interface Widget {};
+             typedef (Widget or DOMString) Input;
+             dictionary Options { required long id; };
+             interface A { undefined f(Input value); undefined f(Options options); };",
+        )
+        .unwrap();
+        assert!(output.find("is_wrapper_of").unwrap() < output.find("v.is_nullish()").unwrap());
+    }
+
+    #[test]
+    fn excludes_the_object_test_when_it_would_choose_the_fallback() {
         let output = emit(
             "typedef (object or DOMString) AlgorithmIdentifier;
              interface A {
@@ -746,17 +812,13 @@ mod tests {
              };",
         )
         .unwrap();
-        let resolution = output
-            .split_once("let callable =")
-            .unwrap()
-            .1
-            .split_once("match callable")
-            .unwrap()
-            .0;
-        assert_eq!(resolution.matches("break 'resolve").count(), 3);
-        assert!(resolution.contains("if v.is_nullish() { break 'resolve 0; }"));
-        assert!(resolution.contains("if v.is_object() { break 'resolve 1; }"));
-        assert!(resolution.contains("if v.is_number() { break 'resolve 0; }"));
+        assert!(output.contains("if v.is_nullish() || v.is_number() {"));
+        assert!(!output.contains("v.is_object()"));
+        assert!(!output.contains("match callable"));
+        assert!(!output.contains("break 'resolve"));
+        let (length, algorithm) = output.split_once("} else {").unwrap();
+        assert!(length.contains("let idl_length = "));
+        assert!(algorithm.contains("let idl_algorithm = "));
     }
 
     #[test]
@@ -766,8 +828,9 @@ mod tests {
              interface A { undefined f(optional DOMString text); undefined f(Options options); };",
         )
         .unwrap();
-        assert!(output.find("v.is_undefined()").unwrap() < output.find("v.is_nullish()").unwrap());
-        assert!(output.find("v.is_nullish()").unwrap() < output.find("v.is_object()").unwrap());
+        assert!(output.contains("if v.is_null() || v.is_object() {"));
+        assert!(output.contains("let idl_text = if v.is_undefined()"));
+        assert!(!output.contains("if v.is_nullish()"));
     }
 
     #[test]
@@ -778,8 +841,8 @@ mod tests {
              interface A { undefined f(DOMString text); undefined f(Input input); };",
         )
         .unwrap();
-        assert!(output.contains("if v.is_nullish() { break 'resolve 1; }"));
-        assert!(output.contains("if v.is_object() { break 'resolve 1; }"));
+        assert!(output.contains("if v.is_nullish() || v.is_object() || v.is_number() {"));
+        assert_eq!(output.matches("invoke(1)").count(), 1);
     }
 
     #[test]
@@ -792,8 +855,8 @@ mod tests {
                  interface A {{ undefined f({object} options); undefined f(Function callback); }};"
             ))
             .unwrap();
-            let callable = output.find("if v.is_function() { break 'resolve 1; }").unwrap();
-            let plain_object = output.find("if v.is_object() { break 'resolve 0; }").unwrap();
+            let callable = output.find("if v.is_function() {").unwrap();
+            let plain_object = output.find("v.is_object() {").unwrap();
             assert!(callable < plain_object);
         }
     }
@@ -825,7 +888,7 @@ mod tests {
         let (shorter, excess) = output.split_once("3 => {").unwrap();
         assert!(shorter.contains("invoke(2)"));
         assert!(!excess.contains("invoke(2)"));
-        assert!(excess.contains("if v.is_number() { break 'resolve 0; }"));
+        assert!(excess.contains("if v.is_number() {"));
         assert!(excess.contains("for i in 1..vm.argument_count()"));
         assert!(excess.contains("invoke(0)"));
         assert!(excess.contains("idl_strings.push(conversions::to_dom_string(vm, v)?);"));
