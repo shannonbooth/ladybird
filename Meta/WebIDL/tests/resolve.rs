@@ -198,6 +198,69 @@ fn dictionary_defaults_depend_on_required_members_and_following_arguments() {
 }
 
 #[test]
+fn union_members_must_remain_distinguishable_after_expanding_typedefs() {
+    let prefix = "
+        interface Base {};
+        interface Child : Base {};
+        dictionary Options {};
+        callback interface Handler { undefined notify(); };
+        typedef (boolean or DOMString) Scalar;
+        typedef long? Number;
+        typedef any Anything;
+        typedef Promise<long> Pending;
+    ";
+    for ty in [
+        "(double or float)",
+        "(Base or Child)",
+        "(Scalar or (boolean or long))",
+        "(Anything or long)",
+        "(Pending or long)",
+        "(Number or DOMString?)",
+        "(Number or Options)",
+        "(Options or Handler)",
+        "(Handler or undefined)",
+        "(FrozenArray<long> or async_sequence<long>)",
+    ] {
+        let modules = [module("test.idl", &format!("{prefix} typedef {ty} Choice;"))];
+        let error = Model::resolve(&modules).unwrap_err();
+        assert!(error.contains("union members must be distinguishable"), "{ty}: {error}");
+    }
+    let modules = [module("test.idl", &format!("{prefix} typedef (Scalar? or bigint or long or undefined) Choice;"))];
+    Model::resolve(&modules).unwrap();
+}
+
+#[test]
+fn nullable_types_cannot_hide_invalid_inner_types_in_aliases() {
+    let prefix = "
+        dictionary Options {};
+        typedef (boolean or long?) Scalar;
+        typedef (DOMString or Options) Choice;
+        typedef long? Number;
+        typedef any Anything;
+        typedef Promise<long> Pending;
+    ";
+    for ty in ["Scalar?", "Choice?", "Number?", "Anything?", "Pending?", "(Options? or long)"] {
+        let modules = [module("test.idl", &format!("{prefix} typedef {ty} Invalid;"))];
+        let error = Model::resolve(&modules).unwrap_err();
+        assert!(error.contains("nullable"), "{ty}: {error}");
+    }
+}
+
+#[test]
+fn async_sequences_are_not_attribute_or_constant_types() {
+    for member in [
+        "attribute async_sequence<long> values;",
+        "readonly attribute Stream? values;",
+        "static attribute Stream values;",
+        "const Stream INVALID = 1;",
+    ] {
+        let modules = [module("test.idl", &format!("typedef async_sequence<long> Stream; interface Example {{ {member} }};"))];
+        let error = Model::resolve(&modules).unwrap_err();
+        assert!(error.contains("async_sequence"), "{member}: {error}");
+    }
+}
+
+#[test]
 fn operation_arguments_cannot_hide_a_nullable_dictionary_behind_a_typedef() {
     for ty in ["Options?", "Alias?", "NullableOptions"] {
         let modules = [module(
