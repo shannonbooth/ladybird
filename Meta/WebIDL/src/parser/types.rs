@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use super::{ParseError, Parser};
+use super::{Kind, ParseError, Parser};
 use crate::syntax::{ExtendedAttributes, Type, TypeKind};
 
 impl Parser<'_> {
@@ -91,6 +91,7 @@ impl Parser<'_> {
                 self.expect(">")?;
                 TypeKind::Parameterized { name, parameters }
             }
+            _ if self.token.kind == Kind::NamedType => TypeKind::Named(self.advance()?.to_owned()),
             _ => TypeKind::Named(self.primitive_type_or_identifier()?),
         };
         let nullable = self.consume("?")?;
@@ -128,6 +129,8 @@ impl Parser<'_> {
             if self.consume("long")? { "long long" } else { "long" }
         } else if unsigned {
             return Err(self.error("expected short or long after unsigned"));
+        } else if self.token.kind == Kind::PrimitiveType {
+            return Ok(self.advance()?.to_owned());
         } else {
             return self.identifier();
         };

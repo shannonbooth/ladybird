@@ -253,7 +253,11 @@ impl<'a> Parser<'a> {
         if self.token.text == "attribute" || inherit || stringifier || (is_static && readonly) {
             self.expect("attribute")?;
             let ty = self.type_with_extended_attributes()?;
-            let name = self.identifier()?;
+            let name = if self.consume("required")? {
+                "required".into()
+            } else {
+                self.identifier()?
+            };
             return Ok(MemberKind::Attribute {
                 name,
                 ty,
@@ -325,6 +329,8 @@ impl<'a> Parser<'a> {
         let return_type = self.ty()?;
         let name = if special.is_some() && self.token.text == "(" {
             None
+        } else if self.consume("includes")? {
+            Some("includes".into())
         } else {
             Some(self.identifier()?)
         };
@@ -407,7 +413,11 @@ impl<'a> Parser<'a> {
         }
         let ty = self.ty()?;
         let variadic = !optional && self.consume("...")?;
-        let name = self.identifier()?;
+        let name = if self.token.kind == Kind::ArgumentNameKeyword {
+            self.advance()?.to_owned()
+        } else {
+            self.identifier()?
+        };
         let default_value = if optional { self.default_value()? } else { None };
         Ok(Argument {
             span: self.span_from(start),
@@ -492,7 +502,7 @@ impl<'a> Parser<'a> {
             self.arguments()?;
         } else if self.consume("(")? {
             loop {
-                if !matches!(self.token.kind, Kind::Identifier | Kind::Number) {
+                if !self.token.kind.is_word() && self.token.kind != Kind::Number {
                     return Err(self.error("expected a name or number in extended attribute list"));
                 }
                 self.advance()?;
@@ -501,7 +511,7 @@ impl<'a> Parser<'a> {
                 }
             }
             self.expect(")")?;
-        } else if self.token.kind == Kind::Identifier {
+        } else if self.token.kind.is_word() {
             self.advance()?;
             // NB: The enctype attribute's default is a MIME type.
             if self.consume("/")? {
