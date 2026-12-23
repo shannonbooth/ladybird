@@ -68,6 +68,9 @@ impl TypeMapper<'_, '_> {
                 ..
             } => {
                 let resolved = self.model.resolve_type(ty);
+                if resolved.observable_array_element().is_some() {
+                    return Ok(json!({"kind": "observable array", "name": name}));
+                }
                 if resolved.is_event_handler() {
                     let setter = attributes.contains("ImplementedAs").then_some("Value<'w>");
                     return Ok(json!({"kind": "event handler", "name": name, "setter": setter}));
