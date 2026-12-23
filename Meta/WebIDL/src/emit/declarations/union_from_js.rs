@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use crate::emit::argument::{Conversion, conversion, converted_value, converter};
+use crate::emit::argument::{Conversion, async_sequence_converter, conversion, converted_value, converter};
 use crate::emit::{Arguments, Expr, Ident, Path, Source, rust};
 use crate::names::{definition_path, implementation_path};
 use crate::syntax::Type;
@@ -223,22 +223,44 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type) -> Result<Source, S
         "#});
     }
     //     2. If types includes object, then return the IDL value that is a reference to the object V.
-    if types.sequence_element.is_some()
-        || dictionary.is_some()
-        || types.record.is_some()
-        || types.callback_interface.is_some()
-        || types.object
+    let iterable = types.async_sequence_element.is_some()
+        || types.sequence_element.is_some()
+        || types.frozen_array_element.is_some();
+    if iterable || dictionary.is_some() || types.record.is_some() || types.callback_interface.is_some() || types.object
     {
         objects.append(&rust! {r#"
             // 11. If V is an Object, then:
         "#});
     }
-    // FIXME:     1. If types includes an async sequence type, then
-    // FIXME:         1. If types does not include a string type or V does not have a [[StringData]] internal slot, then
-    // FIXME:             1. Let asyncMethod be ? GetMethod(V, %Symbol.asyncIterator%).
-    // FIXME:             2. If asyncMethod is not undefined, return an IDL async sequence value with object set to V, method set to asyncMethod, and type set to "async".
-    // FIXME:             3. Let syncMethod be ? GetMethod(V, %Symbol.iterator%).
-    // FIXME:             4. If syncMethod is not undefined, return an IDL async sequence value with object set to V, method set to syncMethod, and type set to "sync".
+    if let Some(element) = &types.async_sequence_element {
+        let convert = async_sequence_converter(mapper, element, "value")?;
+        objects.append(&rust! {r#"
+            //     1. If types includes an async sequence type, then
+            //         1. If types does not include a string type or V does not have a [[StringData]] internal slot, then
+        "#});
+        let lookup = rust! {r#"
+            //             1. Let asyncMethod be ? GetMethod(V, %Symbol.asyncIterator%).
+            //             2. If asyncMethod is not undefined, return an IDL async sequence value with object set to V, method set to asyncMethod, and type set to "async".
+            //             3. Let syncMethod be ? GetMethod(V, %Symbol.iterator%).
+            //             4. If syncMethod is not undefined, return an IDL async sequence value with object set to V, method set to syncMethod, and type set to "sync".
+            let method = match method {
+                Some(method) => method,
+                None => crate::bindings::async_sequence::Method::lookup(vm, v)?,
+            };
+            if let Some(method) = method {
+                return Ok(Self::AsyncSequence(crate::bindings::async_sequence::AsyncSequence::from_method(v, method, $convert)));
+            }
+        "#};
+        if types.string.is_some() {
+            objects.append(&rust! {r#"
+                if !v.as_object().is::<libjs_rust::api::StringObject>() {
+                    $lookup
+                }
+            "#});
+        } else {
+            objects.append(&lookup);
+        }
+    }
     if let Some(element) = &types.sequence_element {
         let storage = if mapper.holds_cells(element) {
             Expr::new("MarkedVec::new(vm)")
@@ -250,16 +272,39 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type) -> Result<Source, S
         objects.append(&rust! {r#"
             //     2. If types includes a sequence type, then
             //         1. Let method be ? GetMethod(V, %Symbol.iterator%).
+            let method = match method {
+                Some(method) => method,
+                None => conversions::iterator_method(vm, v)?,
+            };
             //         2. If method is not undefined, return the result of creating a sequence of that type from V and method.
-            if let Some(method) = conversions::iterator_method(vm, v)? {
+            if let Some(method) = method {
                 let sequence = conversions::sequence_from_iterable$arguments?;
                 return Ok(Self::Sequence(sequence));
             }
         "#});
     }
-    // FIXME:     3. If types includes a frozen array type, then
-    // FIXME:         1. Let method be ? GetMethod(V, %Symbol.iterator%).
-    // FIXME:         2. If method is not undefined, return the result of creating a frozen array of that type from V and method.
+    if let Some(element) = &types.frozen_array_element {
+        let storage = if mapper.holds_cells(element) {
+            Expr::new("MarkedVec::new(vm)")
+        } else {
+            Expr::new("Vec::new()")
+        };
+        let convert = converter(mapper, element, "value", "value", true, false)?;
+        let arguments = Arguments::new([Expr::new("vm"), Expr::new("v"), Expr::new("method"), storage, convert]);
+        objects.append(&rust! {r#"
+            //     3. If types includes a frozen array type, then
+            //         1. Let method be ? GetMethod(V, %Symbol.iterator%).
+            let method = match method {
+                Some(method) => method,
+                None => conversions::iterator_method(vm, v)?,
+            };
+            //         2. If method is not undefined, return the result of creating a frozen array of that type from V and method.
+            if let Some(method) = method {
+                let array = conversions::frozen_array_from_iterable$arguments?;
+                return Ok(Self::FrozenArray(array));
+            }
+        "#});
+    }
     if let Some(result) = dictionary {
         objects.append(&rust! {r#"
             //     4. If types includes a dictionary type, then return the result of converting V to that dictionary type.
@@ -367,43 +412,78 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type) -> Result<Source, S
         "#});
     }
 
-    if types.requires_identifier() {
-        if borrows_vm {
-            return Err(format!("{path}: a rooted union cannot require an argument identifier"));
+    let implementation = if borrows_vm {
+        Expr::new(format!("impl<'vm> {path}<'vm>"))
+    } else {
+        Expr::new(format!("impl {path}"))
+    };
+    let vm = Expr::new(if borrows_vm { "vm: &'vm Vm" } else { "vm: &Vm" });
+    let mut output = Source::default();
+    let mut link = rust!("// https://webidl.spec.whatwg.org/#js-to-union");
+    if iterable {
+        let method = if types.async_sequence_element.is_some() {
+            "crate::bindings::async_sequence::Method"
+        } else {
+            "libjs_rust::api::Gc<libjs_rust::api::FunctionObject>"
+        };
+        let mut parameters = vec![
+            vm.clone(),
+            Expr::new("v: Value"),
+            Expr::new(format!("method: Option<Option<{method}>>")),
+        ];
+        let mut arguments = vec![Expr::new("vm"), Expr::new("v"), Expr::new("None")];
+        if types.requires_identifier() {
+            parameters.push(Expr::new("identifier: &str"));
+            arguments.push(Expr::new("identifier"));
         }
-        Ok(rust! {r#"
-            impl $path {
-                // https://webidl.spec.whatwg.org/#js-to-union
-                pub(crate) fn from_js_with_identifier(vm: &Vm, v: Value, identifier: &str) -> ThrowCompletionOr<Self> {
+        let parameters = Arguments::new(parameters);
+        output.append(&rust! {r#"
+            $implementation {
+                $link
+                pub(crate) fn from_js_with_method$parameters -> ThrowCompletionOr<Self> {
                     $steps
                 }
             }
-        "#})
+        "#});
+        let arguments = Arguments::new(arguments);
+        steps = rust!("Self::from_js_with_method$arguments");
+        link = Source::default();
+    }
+    if types.requires_identifier() {
+        output.append(&rust! {r#"
+            $implementation {
+                $link
+                pub(crate) fn from_js_with_identifier($vm, v: Value, identifier: &str) -> ThrowCompletionOr<Self> {
+                    $steps
+                }
+            }
+        "#});
     } else if borrows_vm {
-        Ok(rust! {r#"
-            impl<'vm> $path<'vm> {
-                // https://webidl.spec.whatwg.org/#js-to-union
-                pub(crate) fn from_js(vm: &'vm Vm, v: Value) -> ThrowCompletionOr<Self> {
+        output.append(&rust! {r#"
+            $implementation {
+                $link
+                pub(crate) fn from_js($vm, v: Value) -> ThrowCompletionOr<Self> {
                     $steps
                 }
             }
-        "#})
+        "#});
     } else {
         let includes_undefined = if types.undefined {
             rust!("const INCLUDES_UNDEFINED: bool = true;")
         } else {
             Source::default()
         };
-        Ok(rust! {r#"
+        output.append(&rust! {r#"
             impl conversions::FromJs for $path {
                 $includes_undefined
-                // https://webidl.spec.whatwg.org/#js-to-union
+                $link
                 fn from_js(vm: &Vm, v: Value) -> ThrowCompletionOr<Self> {
                     $steps
                 }
             }
-        "#})
+        "#});
     }
+    Ok(output)
 }
 
 // https://webidl.spec.whatwg.org/#js-to-bigint-or-numeric
@@ -518,6 +598,44 @@ mod tests {
         let listener = source.find("Self::Listener(").unwrap();
         assert!(view < listener);
         assert!(!source.contains("TypedArrayBase"));
+    }
+
+    #[test]
+    fn async_sequences_prefer_iterables_but_leave_boxed_strings_alone() {
+        let source = emit("typedef (async_sequence<long> or DOMString) Choice;");
+        let guard = source
+            .find("if !v.as_object().is::<libjs_rust::api::StringObject>()")
+            .unwrap();
+        let lookup = source.find("Method::lookup(vm, v)").unwrap();
+        let sequence = source.find("Self::AsyncSequence(").unwrap();
+        let string = source.find("Self::DOMString(").unwrap();
+        assert!(guard < lookup && lookup < sequence && sequence < string);
+        assert!(source.contains("AsyncSequence::from_method(v, method,"));
+        assert!(!emit("typedef (async_sequence<long> or boolean) Choice;").contains("StringObject"));
+    }
+
+    #[test]
+    fn iterable_members_reuse_both_successful_and_missing_overload_lookups() {
+        for (member, lookup, conversion) in [
+            ("sequence<long>", "iterator_method(vm, v)", "sequence_from_iterable"),
+            (
+                "FrozenArray<long>",
+                "iterator_method(vm, v)",
+                "frozen_array_from_iterable",
+            ),
+            (
+                "async_sequence<long>",
+                "Method::lookup(vm, v)",
+                "AsyncSequence::from_method",
+            ),
+        ] {
+            let source = emit(&format!("typedef ({member} or DOMString) Choice;"));
+            assert!(source.contains("fn from_js_with_method("));
+            assert!(source.contains("Some(method) => method,"));
+            assert!(source.contains("Self::from_js_with_method(vm, v, None)"));
+            assert_eq!(source.matches(lookup).count(), 1);
+            assert!(source.contains(conversion));
+        }
     }
 
     #[test]
