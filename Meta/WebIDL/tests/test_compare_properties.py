@@ -121,7 +121,7 @@ class PropertyTests(unittest.TestCase):
             "call": """
         match vm.argument_count().min(2) {
             1 => one_steps(vm),
-            2 => two_steps(vm),
+            2 => two_steps(vm, method),
             _ => unreachable!(),
         }
 """,
@@ -129,6 +129,7 @@ class PropertyTests(unittest.TestCase):
             "two_steps": "Implementation::two(&implementation, cx, idl_a, Some(idl_b))",
         }
         reference = compare_properties.dispatch("call", functions)
+        self.assertIn("Implementation::two(", reference)
         inlined = functions["call"].replace("one_steps(vm)", functions["one_steps"])
         self.assertEqual(reference, compare_properties.dispatch("call", {**functions, "call": inlined}))
         functions["one_steps"], functions["two_steps"] = functions["two_steps"], functions["one_steps"]
