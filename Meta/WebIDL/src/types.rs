@@ -58,6 +58,11 @@ impl<'m, 'a> TypeMapper<'m, 'a> {
 }
 
 impl Type {
+    pub fn is_event_handler(&self) -> bool {
+        matches!(&self.kind, TypeKind::Named(name) if matches!(name.as_str(),
+            "EventHandlerNonNull" | "OnErrorEventHandlerNonNull" | "OnBeforeUnloadEventHandlerNonNull"))
+    }
+
     pub fn is_named(&self, expected: &str) -> bool {
         matches!(&self.kind, TypeKind::Named(name) if name == expected)
     }

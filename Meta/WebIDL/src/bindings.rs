@@ -8,7 +8,7 @@ use indexmap::IndexSet;
 
 use crate::emit::argument::{argument, setter_value};
 use crate::emit::interface::{Constructor, Interface, Property};
-use crate::emit::member::{attribute_getter, attribute_setter, create_operation_function};
+use crate::emit::member::{Getter, Setter, attribute_getter, attribute_setter, create_operation_function};
 use crate::emit::{Expr, Ident, Literal, Path, Return, Source, rust};
 use crate::names::{implementation_path, local_name, module_name, rust_identifier, wrapper_host_class};
 use crate::overloads::compute_the_effective_overload_set;
@@ -294,9 +294,27 @@ impl<'m, 'a> Bindings<'m, 'a> {
                 let method = method_name(attributes, name)?;
                 let identifier = rust_identifier(name);
                 let getter = Ident::new(format!("{}_getter", stem(&identifier)));
+                if self.model.resolve_type(ty).is_event_handler() {
+                    if *readonly || !name.starts_with("on") {
+                        return Err("invalid event handler attribute".into());
+                    }
+                    check_attributes(attributes, &["ImplementedAs"])?;
+                    let setter = Ident::new(format!("{}_setter", stem(&identifier)));
+                    let custom = attributes
+                        .contains("ImplementedAs")
+                        .then(|| Path::new(format!("Implementation::{method}")));
+                    add_native(&getter, attribute_getter(name, &getter, Getter::EventHandler))?;
+                    add_native(&setter, attribute_setter(name, &setter, Setter::EventHandler(custom)))?;
+                    output.properties.push(Property::Attribute {
+                        name,
+                        getter,
+                        setter: Some(setter),
+                    });
+                    return Ok(());
+                }
                 let result = self.result(receiver, usage, ty, imports)?;
                 let path = Path::new(format!("Implementation::{method}"));
-                add_native(&getter, attribute_getter(name, &getter, &path, result))?;
+                add_native(&getter, attribute_getter(name, &getter, Getter::Method(path, result)))?;
                 let setter = if *readonly {
                     None
                 } else {
@@ -315,7 +333,10 @@ impl<'m, 'a> Bindings<'m, 'a> {
                     let conversion = setter_value(self.model, &self.mapper, ty, attributes, name)?;
                     let setter = Ident::new(format!("{}_setter", stem(&identifier)));
                     let path = Path::new(format!("Implementation::set_{}", stem(&method)));
-                    add_native(&setter, attribute_setter(name, &setter, &path, &conversion))?;
+                    add_native(
+                        &setter,
+                        attribute_setter(name, &setter, Setter::Method(path, conversion)),
+                    )?;
                     Some(setter)
                 };
                 output.properties.push(Property::Attribute { name, getter, setter });

@@ -63,14 +63,7 @@ impl TypeMapper<'_, '_> {
                 ..
             } => {
                 let resolved = self.model.resolve_type(ty);
-                if [
-                    "EventHandlerNonNull",
-                    "OnErrorEventHandlerNonNull",
-                    "OnBeforeUnloadEventHandlerNonNull",
-                ]
-                .iter()
-                .any(|name| resolved.is_named(name))
-                {
+                if resolved.is_event_handler() {
                     let setter = attributes.contains("ImplementedAs").then_some("Value<'w>");
                     return Ok(json!({"kind": "event handler", "name": name, "setter": setter}));
                 }
