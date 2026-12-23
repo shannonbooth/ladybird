@@ -9,13 +9,11 @@ use crate::names::{definition_path, enumeration_variant};
 use crate::resolve::Model;
 use crate::syntax::DeclarationKind;
 
-pub fn enumeration_conversions(
-    model: &Model<'_>,
-    name: &str,
-    from_js: bool,
-    to_js: bool,
-) -> Result<Source, String> {
-    let definition = model.definitions.get(name).ok_or_else(|| format!("unknown enumeration {name}"))?;
+pub fn enumeration_conversions(model: &Model<'_>, name: &str, from_js: bool, to_js: bool) -> Result<Source, String> {
+    let definition = model
+        .definitions
+        .get(name)
+        .ok_or_else(|| format!("unknown enumeration {name}"))?;
     let DeclarationKind::Enumeration(values) = &definition.declaration.kind else {
         return Err(format!("{name} is not an enumeration"));
     };
@@ -29,7 +27,9 @@ pub fn enumeration_conversions(
         let literal = Literal(value);
         literals.append(&rust!("$literal,"));
         indices.append(&rust!("$index => Self::$variant,"));
-        variants.append(&rust!("Self::$variant => const { conversions::EnumerationValue::new($literal) },"));
+        variants.append(&rust!(
+            "Self::$variant => const { conversions::EnumerationValue::new($literal) },"
+        ));
     }
 
     let mut output = Source::default();
@@ -81,9 +81,12 @@ mod tests {
         let modules = [Module::parse(SourceFile {
             path: "Example/Fixture.idl".to_owned(),
             text: r#"enum Mode { "fast-mode", "" };"#.to_owned(),
-        }).unwrap()];
+        })
+        .unwrap()];
         let model = Model::resolve(&modules).unwrap();
-        let source = enumeration_conversions(&model, "Mode", true, true).unwrap().into_string();
+        let source = enumeration_conversions(&model, "Mode", true, true)
+            .unwrap()
+            .into_string();
         assert!(source.contains("0 => Self::FastMode,\n            1 => Self::Empty,"));
         assert!(source.contains(r#"Self::FastMode => const { conversions::EnumerationValue::new("fast-mode") },"#));
         assert!(source.contains(r#"Self::Empty => const { conversions::EnumerationValue::new("") },"#));
