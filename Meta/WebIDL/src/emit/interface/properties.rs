@@ -240,6 +240,12 @@ pub(super) fn registrations(interface: &Interface<'_>, site: Site) -> Registrati
         }
     }
 
+    if site == Site::Prototype && interface.name == "CSSStyleProperties" {
+        attributes.append(&rust! {r#"
+            Implementation::define_property_accessors(vm, realm, prototype, property_getter, property_setter);
+        "#});
+    }
+
     // NB: Record an operation once, and only if all of its overloads are marked [FIXME].
     for name in unimplemented {
         if operation_names.insert(name) {
