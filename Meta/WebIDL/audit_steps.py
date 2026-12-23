@@ -223,7 +223,7 @@ def specialized_steps(anchor: str, steps: list[str], code: str) -> list[str]:
 
     if anchor == "dfn-create-operation-function":
         # The receiver and argument conversions are shared. Each arm runs the full method steps.
-        calls = max(1, len(re.findall(r"\bImplementation::(?:r#)?\w+\s*\(", code)))
+        calls = max(1, len(re.findall(r"\bImplementation::(?!this_implementation\b)(?:r#)?\w+\s*\(", code)))
         body = sections["2.1"]
         split = body.index(sections["2.1.6"][0])
         return body[:split] + body[split:] * calls + sections["exception"]
