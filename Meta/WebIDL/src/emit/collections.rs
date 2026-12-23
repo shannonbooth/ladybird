@@ -65,7 +65,7 @@ pub fn maplike(
             web_native!(crate::bindings::maplike::map_iterator_values::<Implementation>),
             web_native!(crate::bindings::maplike::map_for_each::<Implementation>),
             web_native!(crate::bindings::maplike::map_get::<Implementation>),
-            web_native!(<Implementation as crate::bindings::maplike::Maplike>::has),
+            web_native!(crate::bindings::maplike::map_has::<Implementation>),
         );
     "#};
     let mut native = Source::default();
