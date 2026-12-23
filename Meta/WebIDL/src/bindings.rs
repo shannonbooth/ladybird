@@ -109,10 +109,14 @@ impl<'m, 'a> Bindings<'m, 'a> {
         let native = self.mapper.result(receiver, usage)?;
         let ty = self.model.resolve_type(ty);
         if matches!(&ty.kind, TypeKind::Parameterized { name, .. } if name == "Promise") {
-            if ty.nullable || !matches!(usage.member.kind, MemberKind::Operation { .. }) {
-                return Err("promise getter or nullable promise".into());
+            if ty.nullable {
+                return Err("nullable promise".into());
             }
-            return Ok(Return::Branded);
+            if usage.extended_attributes.contains("CreatesPromise") {
+                imports.to_js = true;
+                return Ok(Return::CreatesPromise);
+            }
+            return Ok(Return::Promise);
         }
         if usage.extended_attributes.contains("ReturnsJSValue") {
             return Ok(if matches!(native, crate::types::RustType::Builtin("Value<'w>")) {
@@ -398,6 +402,7 @@ impl<'m, 'a> Bindings<'m, 'a> {
                     &[
                         "ImplementedAs",
                         "SameObject",
+                        "CreatesPromise",
                         "NewObject",
                         "ReturnsJSValue",
                         "SecureContext",
