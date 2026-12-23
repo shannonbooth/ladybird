@@ -60,6 +60,26 @@ use crate::html::{cross_origin, exception_reporting};
 /// What an implementation can tell the bindings about its objects, as a C++ implementation object does by overriding
 /// the virtual functions of Web::Bindings::Wrappable.
 pub(crate) trait Wrappable {
+    fn set_an_indexed_value(
+        _vm: &Vm,
+        _array: Gc<libjs_rust::api::HostArray>,
+        _attribute: &str,
+        _value: Value,
+        _index: u32,
+    ) -> ThrowCompletionOr<()> {
+        Ok(())
+    }
+
+    fn delete_an_indexed_value(
+        _vm: &Vm,
+        _array: Gc<libjs_rust::api::HostArray>,
+        _attribute: &str,
+        _value: Value,
+        _index: u32,
+    ) -> ThrowCompletionOr<()> {
+        Ok(())
+    }
+
     /// The realm of the relevant global object of the object, which the wrapper of the object in the main world is
     /// created in, as Wrappable::relevant_global_impl() decides for a C++ implementation object. Without one, the
     /// wrapper is created in the realm that first asks for it.

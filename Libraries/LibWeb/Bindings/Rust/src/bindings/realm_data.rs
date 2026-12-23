@@ -162,6 +162,7 @@ pub(crate) struct RealmData {
     #[gc(untraced)]
     pub(crate) page_access_active: Cell<bool>,
     pub(crate) extension_request_sites: Cell<Option<Gc<WeakMap>>>,
+    pub(crate) backing_arrays: GcRefCell<Vec<crate::webidl::observable_array::BackingArrays>>,
     /// The arrays of the realm that view the adoptedStyleSheets of the main world, keyed by its array, if the realm is
     /// of a world that read such an array, see crate::dom::adopted_style_sheets.
     pub(crate) adopted_style_sheets_views: Cell<Option<Gc<WeakMap>>>,
