@@ -191,6 +191,13 @@ def is_distinguishable_from(
     left_category = distinguishability_category(left, context)
     right_category = distinguishability_category(right, context)
 
+    # c. A callback function that does not have [LegacyTreatNonObjectAsNull] extended attribute is
+    #    distinguishable from a type in the dictionary-like category.
+    if {left_category, right_category} == {"CallbackFunction", "DictionaryLike"}:
+        callback = context.callback_function(left if left_category == "CallbackFunction" else right)
+        assert callback is not None
+        return "LegacyTreatNonObjectAsNull" not in callback.extended_attributes
+
     if left_category == "InterfaceLike" and right_category == "InterfaceLike":
         # The two identified interface-like types are not the same, and
         # FIXME: no single platform object implements both interface-like types.
@@ -339,7 +346,12 @@ def distinguishability_category(idl_type: IDLType, context: GenerationContext) -
         return "Symbol"
     if context.callback_function(idl_type) is not None:
         return "CallbackFunction"
-    if context.dictionary(idl_type) is not None or idl_type.name == "record":
+    interface = context.interfaces.get(idl_type.name)
+    if (
+        context.dictionary(idl_type) is not None
+        or idl_type.name == "record"
+        or (interface and interface.is_callback_interface)
+    ):
         return "DictionaryLike"
     if isinstance(idl_type, IDLParameterizedType) and idl_type.name in ("sequence", "FrozenArray"):
         return "SequenceLike"
