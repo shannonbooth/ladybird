@@ -55,6 +55,7 @@ pub struct DefinitionUsage {
     pub enumerations: IndexMap<String, ConversionDirections>,
     pub unions: IndexMap<String, UnionUse>,
     pub polymorphic_inputs: IndexSet<String>,
+    pub callback_inputs: IndexMap<String, Type>,
     pub cpp_interfaces_named_by_rust: IndexSet<String>,
     pub rust_interfaces_named_by_cpp: IndexSet<String>,
 }
@@ -116,7 +117,24 @@ impl DefinitionUsage {
         let model = mapper.model;
         match &ty.kind {
             TypeKind::Named(name) => {
-                if let Some(interface) = model.interfaces.get(name.as_str()) {
+                if directions.from_js
+                    && model.definitions.get(name.as_str()).is_some_and(|definition| {
+                        matches!(
+                            definition.declaration.kind,
+                            DeclarationKind::Callback { .. }
+                                | DeclarationKind::Interface {
+                                    kind: InterfaceKind::CallbackInterface,
+                                    ..
+                                }
+                        )
+                    })
+                {
+                    self.callback_inputs.entry(name.clone()).or_insert_with(|| {
+                        let mut callback = ty.clone();
+                        callback.nullable = false;
+                        callback
+                    });
+                } else if let Some(interface) = model.interfaces.get(name.as_str()) {
                     if interface.implemented_in_rust() {
                         if directions.from_js && model.descendants.contains_key(name.as_str()) {
                             self.polymorphic_inputs.insert(name.clone());
