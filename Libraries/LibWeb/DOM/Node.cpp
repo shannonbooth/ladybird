@@ -2120,6 +2120,17 @@ void Node::publish_dom_paint_facts()
     mark_box(marks);
 }
 
+void RustFFI::web_dom_set_needs_layout_update(Node* node, LayoutUpdateReason reason)
+{
+    node->set_needs_layout_update([&] {
+        switch (reason) {
+        case LayoutUpdateReason::CanvasWidthOrHeightChange:
+            return SetNeedsLayoutReason::HTMLCanvasElementWidthOrHeightChange;
+        }
+        VERIFY_NOT_REACHED();
+    }());
+}
+
 void RustFFI::web_dom_set_needs_layout_tree_update(Node* node)
 {
     node->set_needs_layout_tree_update(true, SetNeedsLayoutTreeUpdateReason::StyleChange);
