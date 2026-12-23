@@ -9,7 +9,6 @@ import unittest
 
 from io import StringIO
 from pathlib import Path
-from unittest.mock import patch
 
 sys.path.append(str(Path(__file__).resolve().parents[1]))
 
@@ -37,11 +36,15 @@ class RegistryTests(unittest.TestCase):
             "event_handler_attributes",
         )
         registry = {name: f"// replacement {name}\n" for name in keys}
+        registry["definitions"] = "pub(crate) mod definitions { /* replacement definitions */ }\n"
+        overrides = {"TextEncoder": "// replacement TextEncoder\n"}
         output = StringIO()
-        with patch.object(rust_bindings, "write_rust_definitions") as definitions:
-            rust_bindings.check_rust_bindings(self.context, self.usage, self.interfaces.intrinsics, registry=registry)
-            write_rust_bindings(output, self.context, self.usage, self.interfaces, registry=registry)
-            definitions.assert_not_called()
+        rust_bindings.check_rust_bindings(
+            self.context, self.usage, self.interfaces.intrinsics, module_overrides=overrides, registry=registry
+        )
+        write_rust_bindings(
+            output, self.context, self.usage, self.interfaces, module_overrides=overrides, registry=registry
+        )
         source = output.getvalue()
         for name, section in registry.items():
             self.assertEqual(source.count(section), 1, name)
@@ -49,6 +52,9 @@ class RegistryTests(unittest.TestCase):
         self.assertIn("static EVENT_TARGET_METADATA:", source)
         self.assertNotIn("static TEXT_ENCODER_METADATA:", source)
         self.assertNotIn("static TEXT_ENCODER_WRAPPER_HOST_CLASS:", source)
+        self.assertEqual(source.count("static TEXT_ENCODER_STREAM_WRAPPER_HOST_CLASS:"), 1)
+        self.assertEqual(source.count("static HTML_FORM_CONTROLS_COLLECTION_WRAPPER_HOST_CLASS:"), 1)
+        self.assertIn("mod cpp_interface_names {", source)
 
     def test_a_conversion_cannot_be_owned_twice(self) -> None:
         with self.assertRaisesRegex(ValueError, "individual conversions"):
