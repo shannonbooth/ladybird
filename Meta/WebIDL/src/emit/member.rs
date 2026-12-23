@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use super::{Expr, Ident, Literal, Path, Return, Source, native_call, rust};
+use super::{Expr, Ident, Literal, Path, Return, Source, Target, native_call, rust};
 use crate::overloads::compute_the_effective_overload_set;
 use crate::syntax::Argument;
 
@@ -19,12 +19,13 @@ pub enum Setter {
 }
 
 // https://webidl.spec.whatwg.org/#dfn-attribute-getter
-pub fn attribute_getter(name: &str, getter: &Ident, implementation: Getter) -> Source {
+pub fn attribute_getter(target: Target<'_>, getter: &Ident, implementation: Getter) -> Source {
+    let name = target.name();
     let id = Literal(name);
     let event_handler = matches!(implementation, Getter::EventHandler);
     let (context, call, conversion) = match implementation {
         Getter::Method(method, result) => {
-            let (call, conversion) = native_call(&method, &[], result);
+            let (call, conversion) = native_call(target, &method, &[], result);
             (Expr::new("cx"), call, conversion)
         }
         Getter::EventHandler => {
@@ -38,24 +39,32 @@ pub fn attribute_getter(name: &str, getter: &Ident, implementation: Getter) -> S
     };
 
     // 1. Let steps be the following series of steps:
-    let receiver = rust! {r#"
+    let mut receiver = rust! {r#"
         // 1. Try running the following steps:
         //     1. Let idlObject be null.
         //     2. If target is an interface, and attribute is a regular attribute:
-        //         1. Let jsValue be the this value, if it is not null or undefined, or realm’s global object
-        //            otherwise. (This will subsequently cause a TypeError in a few steps, if the global
-        //            object does not implement target and [LegacyLenientThis] is not specified.)
-        //         2. If jsValue is a platform object, then perform a security check, passing jsValue,
-        //            attribute’s identifier, and "getter".
-        //         3. If jsValue does not implement target, then:
-        // FIXME:             1. If attribute was specified with the [LegacyLenientThis] extended attribute,
-        //                       then return undefined.
-        //             2. Otherwise, throw a TypeError.
-        // FIXME:         4. If attribute’s type is an observable array type, then return jsValue’s backing
-        //                   observable array exotic object for attribute.
-        //         5. Set idlObject to the IDL interface type value that represents a reference to jsValue.
-        let (implementation, $context) = this_implementation(vm, $id, SecurityCheckType::Getter)?;
     "#};
+    if target.is_instance() {
+        receiver.append(&rust! {r#"
+            //         1. Let jsValue be the this value, if it is not null or undefined, or realm’s global object
+            //            otherwise. (This will subsequently cause a TypeError in a few steps, if the global
+            //            object does not implement target and [LegacyLenientThis] is not specified.)
+            //         2. If jsValue is a platform object, then perform a security check, passing jsValue,
+            //            attribute’s identifier, and "getter".
+            //         3. If jsValue does not implement target, then:
+            // FIXME:             1. If attribute was specified with the [LegacyLenientThis] extended attribute,
+            //                       then return undefined.
+            //             2. Otherwise, throw a TypeError.
+            // FIXME:         4. If attribute’s type is an observable array type, then return jsValue’s backing
+            //                   observable array exotic object for attribute.
+            //         5. Set idlObject to the IDL interface type value that represents a reference to jsValue.
+            let (implementation, $context) = this_implementation(vm, $id, SecurityCheckType::Getter)?;
+        "#});
+    } else {
+        receiver.append(&rust! {r#"
+            let cx = CallContext::new(vm, vm.current_realm().expect("a native function runs in a realm"));
+        "#});
+    }
     let body = rust! {r#"
         // 3. Let R be the result of running the getter steps of attribute with idlObject as this.
         $call
@@ -95,7 +104,7 @@ pub fn attribute_getter(name: &str, getter: &Ident, implementation: Getter) -> S
 
 // https://webidl.spec.whatwg.org/#dfn-create-operation-function
 pub fn create_operation_function(
-    name: &str,
+    target: Target<'_>,
     function: &Ident,
     method: &Path,
     parameters: &[Argument],
@@ -104,16 +113,17 @@ pub fn create_operation_function(
     result: Return,
 ) -> (Source, usize) {
     // 1. Let id be op’s identifier.
-    let id = Literal(name);
-    let (call, conversion) = native_call(method, arguments, result);
+    let id = Literal(target.name());
+    let (call, conversion) = native_call(target, method, arguments, result);
 
     // 2. Let steps be the following series of steps, given function argument values args:
-    let steps = rust! {r#"
-        // https://webidl.spec.whatwg.org/#dfn-create-operation-function
-        fn $function(vm: &Vm) -> ThrowCompletionOr<Value> {
-            // 1. Try running the following steps:
-            //     1. Let idlObject be null.
-            //     2. If target is an interface, and op is not a static operation:
+    let mut receiver = rust! {r#"
+        // 1. Try running the following steps:
+        //     1. Let idlObject be null.
+        //     2. If target is an interface, and op is not a static operation:
+    "#};
+    let context = if target.is_instance() {
+        receiver.append(&rust! {r#"
             //         1. Let jsValue be the this value, if it is not null or undefined, or realm’s global object
             //            otherwise. (This will subsequently cause a TypeError in a few steps, if the global
             //            object does not implement target.)
@@ -122,6 +132,18 @@ pub fn create_operation_function(
             //         3. If jsValue does not implement the interface target, throw a TypeError.
             //         4. Set idlObject to the IDL interface type value that represents a reference to jsValue.
             let (implementation, cx) = this_implementation(vm, $id, SecurityCheckType::Method)?;
+        "#});
+        Source::default()
+    } else {
+        receiver.append(&rust! {r#"
+            let realm = vm.current_realm().expect("a native function runs in a realm");
+        "#});
+        rust!("let cx = CallContext::new(vm, realm);")
+    };
+    let steps = rust! {r#"
+        // https://webidl.spec.whatwg.org/#dfn-create-operation-function
+        fn $function(vm: &Vm) -> ThrowCompletionOr<Value> {
+            $receiver
 
             // 3. Let n be the size of args.
             // 4. Compute the effective overload set for regular operations (if op is a regular operation) or for
@@ -130,6 +152,7 @@ pub fn create_operation_function(
             // 5. Let <operation, values> be the result of passing S and args to the overload resolution
             //    algorithm.
             $conversions
+            $context
 
             cx.with_brand(|cx| {
                 // 6. Let R be null.
