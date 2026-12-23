@@ -357,6 +357,7 @@ impl<'m, 'a> Bindings<'m, 'a> {
                         "Clamp",
                         "EnforceRange",
                         "LegacyNullToEmptyString",
+                        "CEReactions",
                     ],
                 )?;
                 let target = member_target(receiver, attributes, name, *is_static);
@@ -466,6 +467,7 @@ impl<'m, 'a> Bindings<'m, 'a> {
                                 method: path,
                                 conversion,
                                 brand,
+                                ce_reactions: attributes.contains("CEReactions"),
                             },
                         ),
                     )?;
