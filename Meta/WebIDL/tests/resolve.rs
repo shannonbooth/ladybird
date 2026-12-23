@@ -184,7 +184,7 @@ fn rust_bindings_require_a_complete_native_api() {
         dictionary Tree { sequence<Tree> children; Alias item; };
         dictionary Options : Tree { sequence<(long or External)> values; };
         callback Handler = undefined(Options options);
-        [ImplementedIn=Rust] interface Complete { constructor(Tree tree); };
+        [ImplementedIn=Rust] interface Complete { constructor(optional Tree tree = {}); };
         [ImplementedIn=Rust] interface Incomplete { undefined listen(Handler handler); };
         [ImplementedIn=Rust] interface Placeholder { [FIXME] undefined later(); };
         [ImplementedIn=Rust] interface Consumer { undefined inspect(Base base); };

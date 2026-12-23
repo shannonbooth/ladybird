@@ -88,7 +88,7 @@ mod tests {
             path: "Example/Fixture.idl".to_owned(),
             text: r#"
                 enum Mode { "first", "last" };
-                dictionary Options { Mode mode; };
+                dictionary Options { required Mode mode; };
                 typedef (Options or DOMString) Input;
                 [ImplementedIn=Rust] interface Sink {
                     undefined consume(Input value);

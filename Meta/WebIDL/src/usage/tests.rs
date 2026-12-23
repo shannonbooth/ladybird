@@ -32,7 +32,7 @@ fn directions_merge_across_inheritance_and_recursive_fields() {
         dictionary Base { Kind kind; };
         dictionary Tree : Base { sequence<Tree> children; };
         [ImplementedIn=Rust] interface Sink {
-            undefined consume(Tree input);
+            undefined consume(optional Tree input = {});
             readonly attribute Tree output;
         };
     "#,
@@ -71,7 +71,7 @@ fn skipped_bindings_do_not_contribute_conversions() {
             "Rust/Thing.idl",
             "[ImplementedIn=Rust] interface Thing { readonly attribute Widget widget; undefined run(Options options); };",
         ),
-        ("Rust/Options.idl", "dictionary Options {};"),
+        ("Rust/Options.idl", "dictionary Options { required long id; };"),
     ]);
     assert!(usage.dictionaries.is_empty());
 }

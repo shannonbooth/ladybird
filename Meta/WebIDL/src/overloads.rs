@@ -509,7 +509,7 @@ mod tests {
             interface Child : Parent {};
             interface Grandchild : Child {};
             interface Sibling : Parent {};
-            dictionary D {};
+            dictionary D { required long id; };
             enum E { "value" };
             callback interface Handler { undefined call(); };
             callback Callback = undefined();

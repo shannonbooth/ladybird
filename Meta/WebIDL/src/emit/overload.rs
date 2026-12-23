@@ -577,7 +577,7 @@ mod tests {
     #[test]
     fn converts_the_common_prefix_once_before_lookup() {
         let output = emit(
-            "dictionary Options {};
+            "dictionary Options { required long id; };
              interface A {
                  undefined f(DOMString input, sequence<long> values);
                  undefined f(DOMString source, Options options);
@@ -633,7 +633,7 @@ mod tests {
     #[test]
     fn checks_optional_before_nullable_then_object() {
         let output = emit(
-            "dictionary Options {};
+            "dictionary Options { required long id; };
              interface A { undefined f(optional DOMString text); undefined f(Options options); };",
         )
         .unwrap();
@@ -644,7 +644,7 @@ mod tests {
     #[test]
     fn dictionary_union_matches_null_before_string_fallback() {
         let output = emit(
-            "dictionary Options {};
+            "dictionary Options { required long id; };
              typedef (Options or long) Input;
              interface A { undefined f(DOMString text); undefined f(Input input); };",
         )
@@ -657,7 +657,7 @@ mod tests {
     fn callable_precedes_dictionary_like_objects() {
         for object in ["Options", "record<DOMString, long>", "Listener"] {
             let output = emit(&format!(
-                "dictionary Options {{}};
+                "dictionary Options {{ required long id; }};
                  callback interface Listener {{ undefined handle(); }};
                  callback Function = undefined ();
                  interface A {{ undefined f({object} options); undefined f(Function callback); }};"
