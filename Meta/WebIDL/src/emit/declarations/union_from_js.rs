@@ -361,13 +361,16 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type, distinguishes_overl
         if types.requires_identifier() {
             arguments = Arguments::new([Expr::new("vm"), Expr::new("v"), Expr::new("identifier")]);
         }
-        steps.append(&rust! {r#"
-            // 13. If V is a Number, then:
-            if v.is_number() {
-                //     1. If types includes a numeric type, then return the result of converting V to that numeric type.
-                return Ok(Self::$variant($function$arguments?));
-            }
-        "#});
+        // NB: With no intervening alternative, step 17 performs the same conversion.
+        if types.string.is_some() || types.enumeration.is_some() || types.bigint {
+            steps.append(&rust! {r#"
+                // 13. If V is a Number, then:
+                if v.is_number() {
+                    //     1. If types includes a numeric type, then return the result of converting V to that numeric type.
+                    return Ok(Self::$variant($function$arguments?));
+                }
+            "#});
+        }
         Some(rust!("Ok(Self::$variant($function$arguments?))"))
     } else {
         None
@@ -581,6 +584,14 @@ mod tests {
         let null = source.find("return Ok(Self::Null)").unwrap();
         let boolean = source.find("if v.is_boolean()").unwrap();
         assert!(undefined < null && null < boolean);
+    }
+
+    #[test]
+    fn numeric_fallback_needs_no_duplicate_number_conversion() {
+        let source = emit("typedef (unsigned long or sequence<unsigned long>) Choice;");
+        assert!(!source.contains("v.is_number()"));
+        assert_eq!(source.matches("Self::UnsignedLong(").count(), 1);
+        assert!(source.contains("// 17. If types includes a numeric type"));
     }
 
     #[test]
