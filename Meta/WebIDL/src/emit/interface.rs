@@ -88,6 +88,9 @@ impl<'a> Bindings<'a> {
             }
             return Ok(Return::Promise);
         }
+        if usage.extended_attributes.contains("ReturnsValuesOfOtherWorlds") {
+            return Ok(Return::ValueOfOtherWorlds);
+        }
         if usage.extended_attributes.contains("ReturnsJSValue") {
             return Ok(if matches!(native, crate::types::RustType::Builtin("Value<'w>")) {
                 Return::Branded

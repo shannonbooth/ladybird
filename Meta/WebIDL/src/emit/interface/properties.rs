@@ -218,6 +218,7 @@ pub(super) fn define_the_operations(interface: &Interface<'_>, site: Site) -> So
             name,
             is_static,
             function,
+            returns_values_of_other_worlds,
             length,
             exposure,
         } = property
@@ -230,7 +231,11 @@ pub(super) fn define_the_operations(interface: &Interface<'_>, site: Site) -> So
 
         //     1. If op is not exposed in realm, then continue.
         //     2. Let method be the result of creating an operation function given op, definition, and realm.
-        let method = Expr::new(format!("web_native!({function})"));
+        let method = if *returns_values_of_other_worlds {
+            Expr::new(format!("libjs_rust::api::raw_native!({function})"))
+        } else {
+            Expr::new(format!("web_native!({function})"))
+        };
 
         //     3. Let modifiable be false if op is unforgeable and true otherwise.
         //     4. Let desc be the PropertyDescriptor{[[Value]]: method, [[Writable]]: modifiable, [[Enumerable]]: true,

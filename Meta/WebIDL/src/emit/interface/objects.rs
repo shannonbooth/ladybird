@@ -59,6 +59,7 @@ pub enum Property<'a> {
     },
     Operation {
         is_static: bool,
+        returns_values_of_other_worlds: bool,
         exposure: Exposure,
         name: &'a str,
         function: Ident,
