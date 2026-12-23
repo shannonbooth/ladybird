@@ -157,12 +157,12 @@ fn rust_bindings_require_a_complete_native_api() {
     )];
     let model = Model::resolve(&modules).unwrap();
     model.rust_binding(&model.interfaces["Complete"]).unwrap();
+    model.rust_binding(&model.interfaces["Placeholder"]).unwrap();
     for (name, reason) in [
         ("External", "External is not implemented in Rust"),
         ("Base", "ExternalChild is not implemented in Rust"),
         ("Child", "External is not implemented in Rust"),
         ("Incomplete", "Options.values: External is not implemented in Rust"),
-        ("Placeholder", "unimplemented member of Placeholder"),
         ("Consumer", "ExternalChild is not implemented in Rust"),
     ] {
         let error = model.rust_binding(&model.interfaces[name]).unwrap_err();

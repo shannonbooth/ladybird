@@ -52,3 +52,36 @@ fn unforgeable_members_check_exposure_and_install_operations_before_attributes()
     assert!(branches[3].contains(r#"define_unforgeable_operation(vm, realm, prototype, "toString""#));
     assert!(!prototype.contains("define_unforgeable_"));
 }
+
+#[test]
+fn placeholders_keep_their_property_slots_and_need_no_native_types() {
+    let source = emit(
+        "Example",
+        "
+        [ImplementedIn=Rust] interface Example {
+            [FIXME] readonly attribute Unknown first;
+            readonly attribute long second;
+            [FIXME] Unknown later(Unknown value);
+            [FIXME] Unknown later();
+            [FIXME] Unknown supported(Unknown value);
+            undefined supported();
+        };
+    ",
+    );
+    let first = source
+        .find(r#"define_unimplemented_property(vm, prototype, "first")"#)
+        .unwrap();
+    let second = source
+        .find(r#"define_attribute(vm, realm, prototype, "second""#)
+        .unwrap();
+    let supported = source
+        .find(r#"define_operation(vm, realm, prototype, "supported""#)
+        .unwrap();
+    let later = source
+        .find(r#"define_unimplemented_property(vm, prototype, "later")"#)
+        .unwrap();
+    assert!(first < second && second < supported && supported < later);
+    assert_eq!(source.matches("define_unimplemented_property(").count(), 2);
+    assert!(!source.contains("Unknown"));
+    assert!(!source.contains("Implementation::later"));
+}

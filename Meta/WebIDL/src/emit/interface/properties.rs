@@ -5,7 +5,7 @@
  */
 
 use super::{Interface, Property};
-use crate::emit::{Arguments, Expr, Ident, Source, rust};
+use crate::emit::{Arguments, Expr, Ident, Literal, Source, rust};
 use crate::syntax::ExtendedAttributes;
 
 #[derive(Default)]
@@ -131,6 +131,13 @@ pub(super) fn define_the_attributes(interface: &Interface<'_>, site: Site) -> So
 
     // 1. For each attribute attr of attributes:
     for property in &interface.properties {
+        if let Property::UnimplementedAttribute { name } = property {
+            if matches!(site, Site::Prototype | Site::Global) {
+                let name = Literal(name);
+                attributes.append(&rust!("interface::define_unimplemented_property(vm, $target, $name);"));
+            }
+            continue;
+        }
         if let Property::ReflectedAttribute { number } = property {
             if site == Site::Prototype {
                 attributes.append(&rust! {r#"
@@ -221,9 +228,17 @@ pub(super) fn define_the_attributes(interface: &Interface<'_>, site: Site) -> So
 pub(super) fn define_the_operations(interface: &Interface<'_>, site: Site) -> Source {
     let target = site.target();
     let mut operations = Source::default();
+    let mut unimplemented = Source::default();
 
     // 1. For each operation op of operations:
     for property in &interface.properties {
+        if let Property::UnimplementedOperation { name } = property {
+            if matches!(site, Site::Prototype | Site::Global) {
+                let name = Literal(name);
+                unimplemented.append(&rust!("interface::define_unimplemented_property(vm, $target, $name);"));
+            }
+            continue;
+        }
         let Property::Operation {
             name,
             is_static,
@@ -277,6 +292,7 @@ pub(super) fn define_the_operations(interface: &Interface<'_>, site: Site) -> So
         };
         operations.append(&exposure.guard(interface.idl.name, name, definition));
     }
+    operations.append(&unimplemented);
     operations
 }
 

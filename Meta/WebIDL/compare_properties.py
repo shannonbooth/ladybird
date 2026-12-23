@@ -82,7 +82,12 @@ def property_order(interface: Interface) -> dict[str, list[str]]:
     operations = interface.regular_operations
     if any(isinstance(op, NamedSpecial) for op in operations):
         interface.regular_operations = [op for op in operations if not isinstance(op, NamedSpecial)]
-        names = [op.name for op in operations if "LegacyUnforgeable" not in op.extended_attributes]
+        names = [
+            op.name
+            for op in operations
+            if "LegacyUnforgeable" not in op.extended_attributes and "FIXME" not in op.extended_attributes
+        ]
+        names.extend(op.name for op in operations if "FIXME" in op.extended_attributes and op.name not in names)
         if interface.stringifier and "LegacyUnforgeable" not in interface.stringifier.extended_attributes:
             names.append("toString")
         order["initialize_prototype"] = names
@@ -103,10 +108,14 @@ def ordered_registrations(source: str, identifiers: list[str]) -> str:
     """Reorder only the Python baseline. The Rust output must match every call in the specified order."""
     calls = list(
         re.finditer(
-            r'define_(?:operation|unforgeable_operation|unforgeable_attribute)\(vm,realm,prototype,(?:INTERFACE_NAME,)?"(\w+)",[^;]*\);',
+            r"define_(?:(?:operation|unforgeable_operation|unforgeable_attribute)\(vm,realm,prototype,(?:INTERFACE_NAME,)?"
+            r'|unimplemented_property\(vm,prototype,)"(\w+)"(?:,[^;]*)?\);',
             source,
         )
     )
+    calls = [
+        call for call in calls if not call[0].startswith("define_unimplemented_property") or call[1] in identifiers
+    ]
     by_name = {call[1]: call[0] for call in calls}
     block = "".join(by_name.values())
     if len(by_name) != len(calls) or by_name.keys() != set(identifiers) or block not in source:
