@@ -4,12 +4,12 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use super::argument::{argument, converter, default_value};
+use super::argument::{argument, async_sequence_converter, converter, default_value};
 use super::{Arguments, Expr, Ident, Literal, Source, rust};
 use crate::names::{definition_path, local_name};
 use crate::overloads::{
     Category, Optionality, category, compute_the_effective_overload_set, distinguishing_argument_index,
-    includes_a_dictionary_type, includes_a_nullable_type,
+    includes_a_dictionary_type, includes_a_nullable_type, includes_undefined,
 };
 use crate::resolve::Model;
 use crate::syntax::{Argument, Type, TypeKind};
@@ -273,20 +273,34 @@ pub fn overload_resolution_algorithm(
                 tests.append(&rust!("if v.is_function() { break 'resolve $callable; }"));
             }
 
-            // FIXME:     9. Otherwise: if V is an Object and there is an entry in S that has one of the following types
-            //               at position i of its type list, an async sequence type a nullable version of any of the above
-            //               types an annotated type whose inner type is one of the above types a union type, nullable
-            //               union type, or annotated union type that has one of the above types in its flattened member
-            //               types and the following are not all true, V has a [[StringData]] internal slot S has one of
-            //               the following types at position i of its type list, a string type a nullable version of a
-            //               string type an annotated type whose inner type is a string type a union type, nullable union
-            //               type, or annotated union type that has one of the above types in its flattened member types
-            //               and after performing the following steps,
-            // FIXME:         1. Let method be ? GetMethod(V, %Symbol.asyncIterator%).
-            // FIXME:         2. If method is undefined, then set method to ? GetMethod(V, %Symbol.iterator%).
-            //     method is not undefined, then remove from S all other entries.
-            if find(|c| c == AsyncSequence).is_some() {
-                return Err(format!("{name}: async sequence overloads are unsupported"));
+            //     9. Otherwise: if V is an Object and there is an entry in S that has one of the following types
+            //        at position i of its type list, an async sequence type a nullable version of any of the above
+            //        types an annotated type whose inner type is one of the above types a union type, nullable
+            //        union type, or annotated union type that has one of the above types in its flattened member
+            //        types and the following are not all true, V has a [[StringData]] internal slot S has one of
+            //        the following types at position i of its type list, a string type a nullable version of a
+            //        string type an annotated type whose inner type is a string type a union type, nullable union
+            //        type, or annotated union type that has one of the above types in its flattened member types
+            //        and after performing the following steps,
+            if let Some(callable) = find(|c| c == AsyncSequence) {
+                method = Some(callable);
+                values.append(&rust!("let mut method = None;"));
+                let eligible = if find(|c| c == String).is_some() {
+                    Expr::new("v.is_object() && !v.as_object().is::<libjs_rust::api::StringObject>()")
+                } else {
+                    Expr::new("v.is_object()")
+                };
+                //         1. Let method be ? GetMethod(V, %Symbol.asyncIterator%).
+                //         2. If method is undefined, then set method to ? GetMethod(V, %Symbol.iterator%).
+                //     method is not undefined, then remove from S all other entries.
+                tests.append(&rust! {r#"
+                    if $eligible {
+                        method = crate::bindings::async_sequence::Method::lookup(vm, v)?;
+                        if method.is_some() {
+                            break 'resolve $callable;
+                        }
+                    }
+                "#});
             }
 
             //     10. Otherwise: if V is an Object and there is an entry in S that has one of the following types at
@@ -294,19 +308,8 @@ pub fn overload_resolution_algorithm(
             //         annotated type whose inner type is one of the above types a union type, nullable union type, or
             //         annotated union type that has one of the above types in its flattened member types and after
             //         performing the following steps,
-            if let Some(&(callable, ty, _)) = candidates
-                .iter()
-                .find(|(_, ty, _)| matches!(&ty.kind, TypeKind::Parameterized {name,..} if name == "sequence"))
-            {
-                if !matches!(
-                    &f[callable][i].ty.kind,
-                    TypeKind::Parameterized { .. } | TypeKind::Named(_)
-                ) || ty.nullable
-                    || f[callable][i].optional
-                    || f[callable][i].variadic
-                {
-                    return Err(format!("{name}: expected a required sequence at argument index {i}"));
-                }
+            // AD-HOC: The distinguishability table also puts frozen arrays in the sequence-like category.
+            if let Some(callable) = find(|c| c == SequenceLike) {
                 method = Some(callable);
                 values.append(&rust!("let mut method = None;"));
 
@@ -426,43 +429,68 @@ pub fn overload_resolution_algorithm(
                 let ty = model.resolve_type(entry.types[i]);
 
                 //     3. Assert: T is a sequence type.
-                let TypeKind::Parameterized {
-                    name: kind,
-                    parameters: types,
-                } = &ty.kind
-                else {
-                    return Err(format!("{name}: sequence inside union requires a union conversion"));
-                };
-                assert_eq!(kind, "sequence");
+                // AD-HOC: Step 12 also selects async sequences, nullable types and unions.
+                let parameter = &parameters[i];
 
                 //     4. Append to values the result of creating a sequence of type T from V and method.
-                let local = Ident::new(local_name(&parameters[i].name));
-                let storage = if mapper.holds_cells(&ty) {
-                    "libjs_rust::api::MarkedVec::new(vm)"
-                } else {
-                    "Vec::new()"
+                let mut value = match &ty.kind {
+                    TypeKind::Union(_) => {
+                        let path = mapper.union_path(&ty)?;
+                        // NB: Some(None) preserves a lookup that found no method.
+                        let mut args = vec![Expr::new("vm"), Expr::new("v"), Expr::new("Some(method)")];
+                        if mapper.classify_union(&ty)?.requires_identifier() {
+                            args.push(Expr::new(format!("{:?}", parameter.name)));
+                        }
+                        format!("{path}::from_js_with_method{}?", Arguments::new(args).inline())
+                    }
+                    TypeKind::Parameterized { name: kind, parameters } => {
+                        let element = &parameters[0];
+                        let method = if parameter.optional || ty.nullable {
+                            Expr::new(r#"method.expect("sequence overload selected by GetMethod")"#)
+                        } else {
+                            converted.append(&rust!(
+                                r#"let method = method.expect("sequence overload selected by GetMethod");"#
+                            ));
+                            Expr::new("method")
+                        };
+                        if kind == "async_sequence" {
+                            let convert = async_sequence_converter(mapper, element, &parameter.name)?;
+                            format!(
+                                "crate::bindings::async_sequence::AsyncSequence::from_method(v, {method}, {convert})"
+                            )
+                        } else {
+                            let function = if kind == "FrozenArray" {
+                                "frozen_array_from_iterable"
+                            } else {
+                                "sequence_from_iterable"
+                            };
+                            let storage = if mapper.holds_cells(element) {
+                                "libjs_rust::api::MarkedVec::new(vm)"
+                            } else {
+                                "Vec::new()"
+                            };
+                            let convert =
+                                converter(mapper, element, &parameter.name, "value", mapper.brands(&ty), false)?;
+                            format!("conversions::{function}(vm, v, {method}, {storage}, {convert})?")
+                        }
+                    }
+                    _ => unreachable!("sequence overload has a sequence-like member"),
                 };
-                let args = Arguments::new([
-                    Expr::new("vm"),
-                    Expr::new("v"),
-                    Expr::new("method"),
-                    Expr::new(storage),
-                    converter(
-                        mapper,
-                        &types[0],
-                        &parameters[i].name,
-                        "value",
-                        mapper.brands(&ty),
-                        false,
-                    )?,
-                ]);
-                converted.append(&rust! {r#"
-                    let method = method.expect("sequence overload selected by GetMethod");
-                    let $local = conversions::sequence_from_iterable$args?;
-                "#});
+                if ty.nullable {
+                    let test = if includes_undefined(&ty) {
+                        "is_null"
+                    } else {
+                        "is_nullish"
+                    };
+                    value = format!("if v.{test}() {{ None }} else {{ Some({value}) }}");
+                }
+                converted.append(&argument(model, mapper, parameter, i, Some(Expr::new(value)))?);
 
                 //     5. Set i to i + 1.
                 i += 1;
+                if parameter.variadic {
+                    i = argcount;
+                }
             }
 
             // 15. While i < argcount:
@@ -572,6 +600,70 @@ mod tests {
             .collect();
         let calls: Vec<_> = (0..f.len()).map(|index| rust!("invoke($index)")).collect();
         Ok(overload_resolution_algorithm(&model, &TypeMapper::new(&model), &f, "f", &calls)?.into_string())
+    }
+
+    #[test]
+    fn async_sequences_exclude_boxed_strings_only_with_a_string_candidate() {
+        let output =
+            emit("interface A { undefined f(async_sequence<long> items); undefined f(DOMString label); };").unwrap();
+        let guard = output
+            .find("!v.as_object().is::<libjs_rust::api::StringObject>()")
+            .unwrap();
+        let lookup = output.find("async_sequence::Method::lookup(vm, v)").unwrap();
+        assert!(guard < lookup);
+        assert_eq!(output.matches("Method::lookup").count(), 1);
+        assert!(output.contains("AsyncSequence::from_method(v, method, |vm, value|"));
+        assert!(!output.contains("AsyncSequence::from_js("));
+
+        let output =
+            emit("interface A { undefined f(async_sequence<long> items); undefined f(boolean flag); };").unwrap();
+        assert!(!output.contains("StringObject"));
+        assert!(output.contains("Method::lookup(vm, v)"));
+    }
+
+    #[test]
+    fn unions_reuse_both_successful_and_missing_iterator_lookups() {
+        for (sequence, lookup) in [
+            ("sequence<long>", "iterator_method(vm, v)"),
+            ("FrozenArray<long>", "iterator_method(vm, v)"),
+            ("async_sequence<long>", "Method::lookup(vm, v)"),
+        ] {
+            let output = emit(&format!(
+                "typedef ({sequence} or DOMString) Input;
+                 interface A {{ undefined f(Input value); undefined f(boolean flag); }};"
+            ))
+            .unwrap();
+            assert_eq!(output.matches(lookup).count(), 1);
+            assert!(output.contains("Input::from_js_with_method(vm, v, Some(method))?"));
+            assert!(!output.contains("Input as conversions::FromJs"));
+        }
+    }
+
+    #[test]
+    fn optional_and_nullable_iterables_keep_their_native_wrappers() {
+        let output =
+            emit("interface A { undefined f(optional FrozenArray<long>? items); undefined f(boolean flag); };")
+                .unwrap();
+        assert!(output.contains("let idl_items = if v.is_undefined()"));
+        assert!(output.contains("Some(if v.is_nullish() { None } else { Some(conversions::frozen_array_from_iterable"));
+        assert!(!output.contains("frozen_array_from_js"));
+        let output =
+            emit("interface A { undefined f(optional sequence<long> items = []); undefined f(boolean flag); };")
+                .unwrap();
+        assert!(output.contains("Vec::new()"));
+        assert!(output.contains("sequence_from_iterable"));
+    }
+
+    #[test]
+    fn variadic_iterables_reuse_only_the_first_method() {
+        let output =
+            emit("interface A { undefined f(sequence<long>... items); undefined f(boolean flag, long tail); };")
+                .unwrap();
+        let first = output
+            .find("idl_items.push(conversions::sequence_from_iterable(vm, v, method")
+            .unwrap();
+        let rest = output[first..].find("for i in 1..vm.argument_count()").unwrap();
+        assert!(output[first + rest..].contains("idl_items.push(conversions::sequence_from_js(vm, v,"));
     }
 
     #[test]
