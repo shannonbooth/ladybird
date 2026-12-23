@@ -1,0 +1,175 @@
+/*
+ * Copyright (c) 2026-present, the Ladybird developers.
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+use super::*;
+
+#[test]
+fn declaration_and_member_spans_are_byte_ranges() {
+    let source = r#"// α
+        [Exposed=(Window, Worker), ImplementedIn=Rust] interface Example : Parent {
+            /* β */ readonly attribute [FlyString] DOMString label;
+            [ImplementedAs=add] undefined append(DOMString... items);
+        }; // γ
+        Example includes More;
+    "#;
+    let declarations = parse(source).unwrap();
+    let text = |span: Span| &source[span.start..span.end];
+    let example = &declarations[0];
+    assert!(text(example.span).starts_with("[Exposed"));
+    assert!(text(example.span).ends_with("};"));
+    assert_eq!(example.extended_attributes.get("Exposed"), Some("(Window, Worker)"));
+    assert_eq!(example.extended_attributes.get("ImplementedIn"), Some("Rust"));
+
+    let DeclarationKind::Interface { parent, members, .. } = &example.kind else {
+        panic!()
+    };
+    assert_eq!(parent.as_deref(), Some("Parent"));
+    assert_eq!(text(members[0].span), "readonly attribute [FlyString] DOMString label;");
+    let MemberKind::Attribute { ty, readonly: true, .. } = &members[0].kind else {
+        panic!()
+    };
+    assert_eq!(text(ty.span), "[FlyString] DOMString");
+    assert!(ty.extended_attributes.contains("FlyString"));
+    assert_eq!(members[1].extended_attributes.get("ImplementedAs"), Some("add"));
+    let MemberKind::Operation { arguments, .. } = &members[1].kind else {
+        panic!()
+    };
+    assert!(arguments[0].variadic);
+    assert_eq!(text(arguments[0].span), "DOMString... items");
+    assert_eq!(text(declarations[1].span), "Example includes More;");
+    assert!(matches!(&declarations[1].kind, DeclarationKind::Includes { mixin } if mixin == "More"));
+}
+
+#[test]
+fn preserves_nested_type_attributes_and_defaults() {
+    let source = r#"
+        typedef sequence<([AllowShared] ArrayBuffer or DOMString)?> Values;
+        partial dictionary Example {
+            required [EnforceRange] unsigned long long _namespace;
+            unrestricted double scale = -3.4e+38;
+            unsigned long mask = 0xFF;
+            Values items = [];
+        };
+        callback Handler = Promise<undefined> (
+            optional [Clamp] unsigned short number = 0,
+            optional DOMString separators = "// ;,)]",
+            optional Example options = {},
+        );
+    "#;
+    let declarations = parse(source).unwrap();
+    let DeclarationKind::Typedef(ty) = &declarations[0].kind else {
+        panic!()
+    };
+    let TypeKind::Parameterized { name, parameters } = &ty.kind else {
+        panic!()
+    };
+    assert_eq!(name, "sequence");
+    let TypeKind::Union(types) = &parameters[0].kind else {
+        panic!()
+    };
+    assert!(parameters[0].nullable);
+    assert!(types[0].extended_attributes.contains("AllowShared"));
+    assert!(!types[1].extended_attributes.contains("AllowShared"));
+
+    assert!(declarations[1].partial);
+    let DeclarationKind::Dictionary { members, .. } = &declarations[1].kind else {
+        panic!()
+    };
+    assert_eq!(members[0].name, "namespace");
+    assert!(members[0].required);
+    assert!(members[0].extended_attributes.contains("EnforceRange"));
+    assert!(matches!(&members[0].ty.kind, TypeKind::Named(name) if name == "unsigned long long"));
+    assert_eq!(members[1].default_value.as_deref(), Some("-3.4e+38"));
+    assert_eq!(members[2].default_value.as_deref(), Some("0xFF"));
+    assert_eq!(members[3].default_value.as_deref(), Some("[]"));
+
+    let DeclarationKind::Callback { arguments, .. } = &declarations[2].kind else {
+        panic!()
+    };
+    assert!(arguments[0].optional);
+    assert!(arguments[0].extended_attributes.contains("Clamp"));
+    assert_eq!(arguments[1].default_value.as_deref(), Some(r#""// ;,)]""#));
+    assert_eq!(arguments[2].default_value.as_deref(), Some("{}"));
+}
+
+#[test]
+fn interface_members_keep_their_declaration_kind() {
+    let source = r#"
+        [LegacyFactoryFunction=Image(optional unsigned long width, optional unsigned long height)]
+        interface Example {
+            constructor();
+            stringifier attribute DOMString name;
+            getter DOMString? (unsigned long index);
+            async iterable<DOMString, Item>(optional Options options = {});
+        };
+        partial interface mixin Extra { const unsigned short MASK = 0x30; };
+        namespace Helper { readonly attribute boolean enabled; };
+        enum State { "on", "off", };
+    "#;
+    let declarations = parse(source).unwrap();
+    assert_eq!(
+        declarations[0].extended_attributes.get("LegacyFactoryFunction"),
+        Some("Image(optional unsigned long width, optional unsigned long height)")
+    );
+    let DeclarationKind::Interface { members, .. } = &declarations[0].kind else {
+        panic!()
+    };
+    assert!(matches!(members[0].kind, MemberKind::Constructor { .. }));
+    assert!(matches!(
+        members[1].kind,
+        MemberKind::Attribute { stringifier: true, .. }
+    ));
+    assert!(matches!(
+        members[2].kind,
+        MemberKind::Operation {
+            name: None,
+            special: Some(SpecialOperation::Getter),
+            ..
+        }
+    ));
+    assert!(matches!(
+        members[3].kind,
+        MemberKind::AsyncIterable { key_type: Some(_), .. }
+    ));
+    assert!(declarations[1].partial);
+    assert!(matches!(
+        declarations[1].kind,
+        DeclarationKind::Interface {
+            kind: InterfaceKind::Mixin,
+            ..
+        }
+    ));
+    assert!(matches!(
+        declarations[2].kind,
+        DeclarationKind::Interface {
+            kind: InterfaceKind::Namespace,
+            ..
+        }
+    ));
+    assert!(matches!(&declarations[3].kind, DeclarationKind::Enumeration(values) if values == &["on", "off"]));
+}
+
+#[test]
+fn reports_invalid_token_offsets() {
+    for test in [
+        "[^Unsure] interface A {};",
+        "[Clamp, ^Clamp] typedef long A;",
+        "[Exposed=(Window,^)] interface A {};",
+        "dictionary A { required long value ^= 1; };",
+        "dictionary A { double value = ^-3e; };",
+        "enum A { ^\"unterminated };",
+        "interface A { ^/* unterminated",
+        "interface A { getter DOMString (^short index); };",
+        "typedef (DOMString ^) A;",
+        "interface A { undefined f(any... items^, any another); };",
+        "interface A { setlike<DOMString^, long>; };",
+        "interface A { constructor(); }^",
+    ] {
+        let offset = test.find('^').unwrap();
+        let error = parse(&test.replace('^', "")).unwrap_err();
+        assert_eq!(error.offset, offset, "{test}: {error}");
+    }
+}
