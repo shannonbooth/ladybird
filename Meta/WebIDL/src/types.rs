@@ -156,6 +156,12 @@ impl TypeMapper<'_, '_> {
                     UseSite::Result => "Promise<'w>",
                     UseSite::Conversion => "WebIdlPromise",
                 }),
+                ("async_sequence", [element]) => {
+                    if self.borrows_vm(element) {
+                        return Err("async_sequence elements cannot borrow the VM across iterations".to_owned());
+                    }
+                    RustType::AsyncSequence(Box::new(self.map(element, UseSite::Conversion)?))
+                }
                 ("sequence" | "FrozenArray", [element]) => {
                     let inner = self.element_site(ty, site);
                     RustType::Sequence {
@@ -203,6 +209,7 @@ impl TypeMapper<'_, '_> {
             return Ok(RustType::Builtin(native));
         }
         match name {
+            "bigint" => return Ok(RustType::Builtin("libjs_rust::api::Gc<libjs_rust::api::BigInt>")),
             "any" | "object" => {
                 return Ok(RustType::Builtin(match site {
                     UseSite::Conversion if name == "object" => "Gc<Object>",

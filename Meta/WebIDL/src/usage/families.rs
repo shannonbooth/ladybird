@@ -15,7 +15,9 @@ fn collect_paths(native: &RustType, paths: &mut IndexSet<String>) {
         RustType::Polymorphic(path) => {
             paths.insert(path.clone());
         }
-        RustType::Optional(element) | RustType::Sequence { element, .. } => collect_paths(element, paths),
+        RustType::Optional(element) | RustType::AsyncSequence(element) | RustType::Sequence { element, .. } => {
+            collect_paths(element, paths)
+        }
         RustType::Pair(key, value) => {
             collect_paths(key, paths);
             collect_paths(value, paths);

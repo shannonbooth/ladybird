@@ -88,6 +88,49 @@ fn parameter_presence_and_script_value_storage() {
 }
 
 #[test]
+fn bigint_and_async_sequences_are_gc_values() {
+    let modules = [module(
+        "interface Sink {
+            undefined consume(sequence<bigint> numbers, async_sequence<any> stream,
+                async_sequence<Promise<long>> promises, sequence<async_sequence<long>> streams);
+        };",
+    )];
+    let model = Model::resolve(&modules).unwrap();
+    let mapper = TypeMapper::new(&model);
+    let MemberKind::Operation { arguments, .. } = &model.interfaces["Sink"].members[0].member.kind else {
+        panic!()
+    };
+    let native = |index: usize| mapper.parameter(&arguments[index]).unwrap().declaration_type();
+    assert_eq!(
+        native(0),
+        "libjs_rust::api::MarkedVec<'vm, libjs_rust::api::Gc<libjs_rust::api::BigInt>>"
+    );
+    assert_eq!(
+        native(1),
+        "crate::bindings::async_sequence::AsyncSequence<libjs_rust::api::Value>"
+    );
+    assert_eq!(
+        native(2),
+        "crate::bindings::async_sequence::AsyncSequence<crate::bindings::promise::WebIdlPromise>"
+    );
+    assert_eq!(
+        native(3),
+        "libjs_rust::api::MarkedVec<'vm, crate::bindings::async_sequence::AsyncSequence<i32>>"
+    );
+}
+
+#[test]
+fn async_sequences_cannot_retain_an_iteration_vm_borrow() {
+    let modules = [module(
+        "dictionary Options { async_sequence<sequence<object>> nested; };",
+    )];
+    let model = Model::resolve(&modules).unwrap();
+    let ty = &model.dictionaries["Options"].members[0].1.ty;
+    let error = TypeMapper::new(&model).definition_member(ty, true).unwrap_err();
+    assert!(error.contains("borrow the VM"), "{error}");
+}
+
+#[test]
 fn dictionary_roots_survive_nesting_and_inheritance() {
     let modules = [module(
         "
