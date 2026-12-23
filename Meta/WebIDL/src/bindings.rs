@@ -349,6 +349,8 @@ impl<'m, 'a> Bindings<'m, 'a> {
                         "Experimental",
                         "Exposed",
                         "NavigatorCompatibilityMode",
+                        "AttributeCallbackName",
+                        "PutForwards",
                         "Clamp",
                         "EnforceRange",
                         "LegacyNullToEmptyString",
@@ -360,7 +362,15 @@ impl<'m, 'a> Bindings<'m, 'a> {
                     return Err("writable static attribute".into());
                 }
                 let identifier = rust_identifier(name);
-                let getter = Ident::new(format!("{}_getter", stem(&identifier)));
+                let callback = attributes
+                    .get("AttributeCallbackName")
+                    .unwrap_or_else(|| stem(&identifier));
+                if !callback.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+                    || !callback.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+                {
+                    return Err(format!("invalid attribute callback name {callback:?}"));
+                }
+                let getter = Ident::new(format!("{callback}_getter"));
                 if self.model.resolve_type(ty).is_event_handler() {
                     if *readonly || !name.starts_with("on") {
                         return Err("invalid event handler attribute".into());
@@ -369,7 +379,7 @@ impl<'m, 'a> Bindings<'m, 'a> {
                         attributes,
                         &["ImplementedAs", "SecureContext", "Experimental", "Exposed"],
                     )?;
-                    let setter = Ident::new(format!("{}_setter", stem(&identifier)));
+                    let setter = Ident::new(format!("{callback}_setter"));
                     let custom = attributes
                         .contains("ImplementedAs")
                         .then(|| Path::new(format!("Implementation::{method}")));
@@ -387,7 +397,33 @@ impl<'m, 'a> Bindings<'m, 'a> {
                 let result = self.result(receiver, usage, ty, imports)?;
                 let path = Path::new(format!("Implementation::{method}"));
                 add_native(&getter, attribute_getter(target, &getter, Getter::Method(path, result)))?;
-                let setter = if *readonly {
+                let setter = if let Some(forward_id) = attributes.get("PutForwards") {
+                    let ty = self.model.resolve_type(ty);
+                    let TypeKind::Named(target_name) = &ty.kind else {
+                        return Err("expected interface type for [PutForwards]".into());
+                    };
+                    let Some(forward) = self.model.interfaces.get(target_name.as_str()) else {
+                        return Err(format!("unknown [PutForwards] interface {target_name}"));
+                    };
+                    if !*readonly
+                        || !target.is_instance()
+                        || !self.model.inheritance_stack(forward).iter().any(|base| {
+                            base.members.iter().any(|usage| {
+                                matches!(&usage.member.kind,
+                            MemberKind::Attribute {name, is_static: false, ..} if name == forward_id)
+                            })
+                        })
+                    {
+                        return Err(format!("invalid [PutForwards] target {target_name}.{forward_id}"));
+                    }
+                    imports.errors = true;
+                    let setter = Ident::new(format!("{callback}_setter"));
+                    add_native(
+                        &setter,
+                        attribute_setter(target, &setter, Setter::PutForwards(forward_id.to_owned())),
+                    )?;
+                    Some(setter)
+                } else if *readonly {
                     None
                 } else {
                     self.mapper.setter(ty)?;
@@ -396,7 +432,7 @@ impl<'m, 'a> Bindings<'m, 'a> {
                     }
                     imports.argument(&self.mapper, ty)?;
                     let conversion = setter_value(self.model, &self.mapper, ty, attributes, name)?;
-                    let setter = Ident::new(format!("{}_setter", stem(&identifier)));
+                    let setter = Ident::new(format!("{callback}_setter"));
                     let path = Path::new(format!("Implementation::set_{}", stem(&method)));
                     add_native(
                         &setter,
