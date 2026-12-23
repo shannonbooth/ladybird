@@ -4,14 +4,19 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use super::{Interface, Model};
-use crate::syntax::{DeclarationKind, InterfaceKind, MemberKind, Type, TypeKind};
 use std::collections::HashSet;
+
+use indexmap::IndexMap;
+
+use super::{Interface, Model};
+use crate::overloads::{compute_the_effective_overload_set, validate_overloads};
+use crate::syntax::{Argument, DeclarationKind, InterfaceKind, MemberKind, Type, TypeKind};
 
 impl Model<'_> {
     pub fn rust_binding(&self, interface: &Interface<'_>) -> Result<(), String> {
         self.rust_family(interface)?;
         let mut visited = HashSet::new();
+        let mut groups = IndexMap::new();
         for usage in &interface.members {
             let member = usage.member;
             let location = || usage.origin.source.location(member.span.start);
@@ -22,6 +27,24 @@ impl Model<'_> {
                 .kind
                 .check_types(|ty| self.check_rust_type(ty, &mut visited))
                 .map_err(|error| format!("{}: {error}", location()))?;
+            if let Some((key, arguments)) = member.kind.overload() {
+                groups.entry(key).or_insert_with(Vec::new).push(arguments);
+            }
+        }
+        for (key, group) in groups {
+            if group.len() <= 1 {
+                continue;
+            }
+            let s = compute_the_effective_overload_set(&group, 0);
+            for size in 0..=s.iter().map(|entry| entry.types.len()).max().unwrap() {
+                validate_overloads(self, &s, size).map_err(|error| {
+                    let name = key.name.unwrap_or(interface.name);
+                    format!(
+                        "{}: {name} with {size} arguments: {error}",
+                        interface.definition.location()
+                    )
+                })?;
+            }
         }
         Ok(())
     }
@@ -101,7 +124,39 @@ impl Model<'_> {
     }
 }
 
+#[derive(PartialEq, Eq, Hash)]
+pub(crate) struct OverloadKey<'a> {
+    pub name: Option<&'a str>,
+    pub is_static: bool,
+}
+
 impl MemberKind {
+    pub(crate) fn overload(&self) -> Option<(OverloadKey<'_>, &[Argument])> {
+        match self {
+            Self::Constructor { arguments } => Some((
+                OverloadKey {
+                    name: None,
+                    is_static: false,
+                },
+                arguments,
+            )),
+            Self::Operation {
+                name: Some(name),
+                special: None,
+                is_static,
+                arguments,
+                ..
+            } => Some((
+                OverloadKey {
+                    name: Some(name),
+                    is_static: *is_static,
+                },
+                arguments,
+            )),
+            _ => None,
+        }
+    }
+
     pub(super) fn check_types(&self, mut check: impl FnMut(&Type) -> Result<(), String>) -> Result<(), String> {
         let arguments = match self {
             Self::Constant { ty, .. } | Self::Attribute { ty, .. } => return check(ty),
