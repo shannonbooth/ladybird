@@ -348,11 +348,11 @@ impl<'a> Interface<'a> {
     fn check_member_names(&self) -> Result<(), String> {
         let mut names = IndexMap::<&str, &MemberUse<'_>>::new();
         for usage in &self.members {
-            let name = match &usage.member.kind {
-                MemberKind::Constant { name, .. }
-                | MemberKind::Attribute { name, .. }
-                | MemberKind::Operation { name: Some(name), .. } => name,
-                _ => continue,
+            let (MemberKind::Constant { name, .. }
+            | MemberKind::Attribute { name, .. }
+            | MemberKind::Operation { name: Some(name), .. }) = &usage.member.kind
+            else {
+                continue;
             };
             let Some(first) = names.get(name.as_str()) else {
                 names.insert(name, usage);
