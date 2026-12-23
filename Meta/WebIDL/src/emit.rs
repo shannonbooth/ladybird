@@ -7,6 +7,7 @@
 pub mod argument;
 pub mod collections;
 pub mod declarations;
+pub mod event_handlers;
 pub mod interface;
 pub mod member;
 pub mod overload;
