@@ -7,6 +7,7 @@
 """Compare the property installations and native dispatch emitted by both generators."""
 
 import argparse
+import json
 import re
 import sys
 
@@ -18,6 +19,7 @@ from baseline import load_context
 from Generators.generate_libweb_bindings import write_rust_bindings
 from Generators.libweb_bindings.intrinsics import collect_interface_sets
 from Generators.libweb_bindings.rust_usage import DefinitionUsage
+from Utils.utils import title_case_to_snake_case
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -216,9 +218,15 @@ def differences(expected: dict[str, str], actual: dict[str, str]) -> list[str]:
 
 
 def compare(directory: Path, baseline: Optional[Path] = None) -> int:
-    if (directory / "modules").is_dir():
-        directory = directory / "modules"
     expected = modules(baseline.read_text(encoding="utf-8") if baseline else baseline_source())
+    if (directory / "modules").is_dir():
+        manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
+        selected = {title_case_to_snake_case(name) for name in manifest["modules"]}
+        deferred = {title_case_to_snake_case(name) for name in manifest["deferred"]}
+        if selected & deferred or selected | deferred != expected.keys():
+            raise ValueError("Selected and deferred interfaces do not match the baseline")
+        expected = {name: expected[name] for name in selected}
+        directory = directory / "modules"
     actual = modules("\n".join(path.read_text(encoding="utf-8") for path in sorted(directory.glob("*.rs"))))
     failures = 0
     for name in sorted(expected.keys() | actual.keys()):

@@ -56,10 +56,6 @@ class CheckBindingsTests(unittest.TestCase):
     def test_unrequested_or_missing_conversions_are_errors(self) -> None:
         with self.assertRaisesRegex(ValueError, "No conversion requested for Missing"):
             rust_bindings.write_rust_definitions(StringIO(), self.context, self.usage, {"Missing": "invalid"})
-        with patch.object(check_bindings.subprocess, "run") as run:
-            run.return_value.stdout = "{}"
-            with self.assertRaisesRegex(ValueError, "differ from the requested"):
-                check_bindings.conversion_overrides(self.usage)
 
     def test_both_renders_replace_only_the_selected_module(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -101,12 +97,6 @@ class CheckBindingsTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "TextEncoder has"):
                         check_bindings.check_manifest(path, self.context, self.interface_sets, selection)
 
-    def test_shared_sources_must_account_for_every_requested_section(self) -> None:
-        with patch.object(check_bindings.subprocess, "run") as run:
-            run.return_value.stdout = '{"cpp_interface_names": "partial"}'
-            with self.assertRaisesRegex(ValueError, "differ from the requested set"):
-                check_bindings.shared_sources()
-
     def test_full_build_rejects_an_incomplete_selection_or_shared_table(self) -> None:
         names = [
             module.interface.name
@@ -121,24 +111,13 @@ class CheckBindingsTests(unittest.TestCase):
                 check_bindings.full_sources(directory, self.context)
             (directory / "modules").mkdir()
             (directory / "modules" / "manifest.json").write_text(json.dumps(dict.fromkeys(names)), encoding="utf-8")
-            manifest.write_text(json.dumps({"modules": names, "shared": {}}), encoding="utf-8")
+            for deferred in ({names[-1]: ""}, {"Unknown": "deferred"}, {names[0]: "also selected"}):
+                manifest.write_text(json.dumps({"modules": names, "deferred": deferred}), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "every Rust interface"):
+                    check_bindings.full_sources(directory, self.context)
+            manifest.write_text(json.dumps({"modules": names, "deferred": {}, "shared": {}}), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "unexpected shared"):
                 check_bindings.full_sources(directory, self.context)
-
-    def test_available_modules_must_match_the_coverage_report(self) -> None:
-        coverage = {"TextEncoder": {"emittable": True}, "Event": {"emittable": False}}
-
-        def generate(command, **kwargs):
-            if command[-1] == "coverage":
-                return check_bindings.subprocess.CompletedProcess(command, 0, stdout=json.dumps(coverage))
-            self.assertEqual(command[command.index("--output-dir") + 2 :], ["TextEncoder"])
-            output = Path(command[command.index("--output-dir") + 1])
-            (output / "manifest.json").write_text("{}", encoding="utf-8")
-            return check_bindings.subprocess.CompletedProcess(command, 0)
-
-        with patch.object(check_bindings.subprocess, "run", side_effect=generate):
-            with self.assertRaisesRegex(ValueError, "manifest does not match the coverage report"):
-                check_bindings.check_available_modules(False)
 
     def test_native_checks_use_the_declared_files_and_reject_stale_output(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
