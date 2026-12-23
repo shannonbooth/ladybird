@@ -161,13 +161,22 @@ def descriptor(source: str, implementation: str, subclasses: str) -> str:
     kinds = re.search(r"matches!\(field.kind, ([^)]*)\)", source)
     if not field or not kinds or "rust_direct_getter::<Implementation>" not in source:
         raise ValueError(f"unrecognized direct getter for {implementation}")
-    if "SUBCLASSES_SHARE_LAYOUT" in source:
+    shared_layout = "SUBCLASSES_SHARE_LAYOUT" in source
+    if shared_layout:
         source = subclasses
     parents = []
     for child, parent in re.findall(r"<([\w:]+) as Inherits<([\w:]+)>>::PARENT_IS_AT_START", source):
         parent = implementation if parent == "Implementation" else parent
         parents.append((child.split("::")[-1], parent.split("::")[-1]))
-    if parents and (source.count("&&") != len(parents) - 1 or "||" in source.split("PARENT_IS_AT_START", 1)[1]):
+    if shared_layout:
+        offsets = re.findall(
+            r"&&\s*Wrapped::<(\w+)>::IMPLEMENTATION_OFFSET_IN_CELL\s*==\s*Wrapped::<Implementation>::IMPLEMENTATION_OFFSET_IN_CELL",
+            source,
+        )
+        if offsets != [child for child, _ in parents]:
+            raise ValueError(f"unrecognized direct getter offsets for {implementation}")
+    expected_checks = len(parents) * (2 if shared_layout else 1)
+    if parents and (source.count("&&") != expected_checks - 1 or "||" in source.split("PARENT_IS_AT_START", 1)[1]):
         raise ValueError(f"unrecognized direct getter conditions for {implementation}")
     if not parents and not re.search(r",\s*false\)", source):
         raise ValueError(f"unrecognized direct getter layout for {implementation}")

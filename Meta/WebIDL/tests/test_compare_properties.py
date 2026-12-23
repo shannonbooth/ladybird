@@ -162,6 +162,20 @@ class PropertyTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "layout"):
             fingerprint(rust.replace("field, false", "field, true"))
 
+    def test_shared_layout_checks_each_descendant_cell_offset(self) -> None:
+        field = "let field = Implementation::LENGTH_GETTER; assert!(matches!(field.kind, Uint32));"
+        getter = field + " rust_direct_getter::<Implementation>(field, SUBCLASSES_SHARE_LAYOUT)"
+        parent = "<Child as Inherits<Implementation>>::PARENT_IS_AT_START"
+        layout = parent + " && Wrapped::<Child>::IMPLEMENTATION_OFFSET_IN_CELL\n == Wrapped::<Implementation>::IMPLEMENTATION_OFFSET_IN_CELL"
+        inline = getter.replace("SUBCLASSES_SHARE_LAYOUT", parent)
+        self.assertEqual(
+            compare_properties.descriptor(getter, "Sample", layout),
+            compare_properties.descriptor(inline, "Sample", ""),
+        )
+        for invalid in [parent, layout.replace("Wrapped::<Child>", "Wrapped::<Other>"), layout.replace("==", "!=")]:
+            with self.assertRaisesRegex(ValueError, "offsets"):
+                compare_properties.descriptor(getter, "Sample", invalid)
+
     def test_overloads_compare_targets_per_argument_count(self) -> None:
         functions = {
             "call": """
