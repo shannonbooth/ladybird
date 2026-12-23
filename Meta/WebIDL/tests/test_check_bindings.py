@@ -106,6 +106,24 @@ class CheckBindingsTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "differ from the requested set"):
                 check_bindings.shared_sources()
 
+    def test_full_build_rejects_an_incomplete_selection_or_shared_table(self) -> None:
+        names = [
+            module.interface.name
+            for module in self.context.modules
+            if module.interface is not None and check_bindings.rust_types.is_implemented_in_rust(module.interface)
+        ]
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            manifest = directory / "manifest.json"
+            manifest.write_text(json.dumps({"modules": names[:-1]}), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "every Rust interface"):
+                check_bindings.full_sources(directory, self.context)
+            (directory / "modules").mkdir()
+            (directory / "modules" / "manifest.json").write_text(json.dumps(dict.fromkeys(names)), encoding="utf-8")
+            manifest.write_text(json.dumps({"modules": names, "shared": {}}), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "unexpected shared"):
+                check_bindings.full_sources(directory, self.context)
+
     def test_available_modules_must_match_the_coverage_report(self) -> None:
         coverage = {"TextEncoder": {"emittable": True}, "Event": {"emittable": False}}
 
