@@ -96,6 +96,7 @@ impl JSHostClass {
     ) -> Self {
         Self {
             kind,
+            embedder_id: 0,
             flags,
             name: name.as_ptr().cast(),
             name_length: name.len(),
