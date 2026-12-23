@@ -50,7 +50,7 @@ fn direct_getter(model: &Model<'_>, ty: &Type, name: &str, field: &str) -> Resul
             "short" => "Int16",
             "long" => "Int32",
             "float" => "Float32",
-            "double" => "Float64",
+            "double" | "unrestricted double" => "Float64",
             _ => return Err(format!("unsupported [DirectGetter] result {ty} on {name}")),
         },
         _ => return Err(format!("unsupported [DirectGetter] result on {name}")),
@@ -279,6 +279,19 @@ mod tests {
 
         let stream = emit("TransformStream");
         assert_eq!(stream.matches("interface::define_cached_attribute(").count(), 2);
+    }
+
+    #[test]
+    fn unrestricted_doubles_use_the_float64_descriptor() {
+        let modules = [Module::parse(SourceFile {
+            path: "Test/Example.idl".into(),
+            text: "[ImplementedIn=Rust] interface Example { [DirectGetter] attribute unrestricted double x; };".into(),
+        })
+        .unwrap()];
+        let model = Model::resolve(&modules).unwrap();
+        let module = Bindings::new(&model).interface("Example").unwrap().into_string();
+        assert!(module.contains("matches!(field.kind, Float64)"));
+        assert!(module.contains("web_native!(x_setter)"));
     }
 
     #[test]
