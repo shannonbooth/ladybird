@@ -180,6 +180,12 @@ class RegistryParityTests(unittest.TestCase):
 
         def implementations(source: str) -> list[str]:
             source = re.sub(r"crate::bindings::anonymous_unions::(\w+)", lambda m: reexports[m[1]], source)
+            # Rust shares of_wrapper between FromJs and union conversions. Python inlines it.
+            wrappers = re.findall(r"^    impl ([\w:]+) \{\n        fn of_wrapper\(", source, re.MULTILINE)
+            self.assertEqual(len(wrappers), len(set(wrappers)))
+            for wrapper in wrappers:
+                self.assertIn(f"impl conversions::FromJs for {wrapper} {{", source)
+            source = re.sub(r"^    impl [\w:]+ \{\n(?=        fn of_wrapper\()", "", source, flags=re.MULTILINE)
             return [
                 line.strip().replace("conversions::", "")
                 for line in source.splitlines()
