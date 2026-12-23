@@ -51,6 +51,7 @@ pub(crate) struct ScrollTimelineOptions {
 }
 
 // https://drafts.csswg.org/scroll-animations-1/#scrolltimeline
+#[repr(C)]
 pub(crate) struct ScrollTimeline {
     timeline: AnimationTimeline,
 }
@@ -63,6 +64,8 @@ unsafe impl Trace for ScrollTimeline {
 }
 
 impl Inherits<AnimationTimeline> for ScrollTimeline {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, timeline) == 0;
+
     fn parent(&self) -> &AnimationTimeline {
         &self.timeline
     }

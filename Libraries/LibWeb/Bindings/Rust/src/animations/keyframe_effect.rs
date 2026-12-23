@@ -839,6 +839,7 @@ pub(crate) enum KeyframesArgument<'w> {
 }
 
 // https://www.w3.org/TR/web-animations-1/#the-keyframeeffect-interface
+#[repr(C)]
 pub(crate) struct KeyframeEffect {
     effect: AnimationEffect,
     // https://www.w3.org/TR/web-animations-1/#keyframe
@@ -853,6 +854,8 @@ unsafe impl Trace for KeyframeEffect {
 }
 
 impl Inherits<AnimationEffect> for KeyframeEffect {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, effect) == 0;
+
     fn parent(&self) -> &AnimationEffect {
         &self.effect
     }

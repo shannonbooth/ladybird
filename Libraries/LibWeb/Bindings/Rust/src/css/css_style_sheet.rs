@@ -64,6 +64,7 @@ pub(crate) struct CSSStyleSheetInit {
 }
 
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct CSSStyleSheet {
     style_sheet: StyleSheet,
     /// The object itself, which its rules refer to.
@@ -93,6 +94,8 @@ impl Wrappable for CSSStyleSheet {
 }
 
 impl Inherits<StyleSheet> for CSSStyleSheet {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, style_sheet) == 0;
+
     fn parent(&self) -> &StyleSheet {
         &self.style_sheet
     }

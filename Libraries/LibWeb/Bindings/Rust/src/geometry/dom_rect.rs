@@ -15,6 +15,7 @@ use crate::bindings::structured_data::{Serializable, SerializationReader, Serial
 use crate::bindings::world::BrandedCallContext;
 
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct DOMRect {
     rect: DOMRectReadOnly,
 }
@@ -22,6 +23,8 @@ pub(crate) struct DOMRect {
 impl Wrappable for DOMRect {}
 
 impl Inherits<DOMRectReadOnly> for DOMRect {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, rect) == 0;
+
     fn parent(&self) -> &DOMRectReadOnly {
         &self.rect
     }

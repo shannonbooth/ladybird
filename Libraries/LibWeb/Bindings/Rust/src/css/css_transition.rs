@@ -21,6 +21,7 @@ use crate::bindings::interface::{Inherits, Ref, Wrappable, allocate};
 use crate::bindings::world::BrandedCallContext;
 
 // https://drafts.csswg.org/css-transitions-2/#the-CSSTransition-interface
+#[repr(C)]
 pub(crate) struct CSSTransition {
     animation: Animation,
 }
@@ -33,6 +34,8 @@ unsafe impl Trace for CSSTransition {
 }
 
 impl Inherits<Animation> for CSSTransition {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, animation) == 0;
+
     fn parent(&self) -> &Animation {
         &self.animation
     }

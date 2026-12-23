@@ -228,6 +228,7 @@ fn grid_track_size_list(property: &Property, values: &[RetainedStyleValue]) -> O
 
 // https://drafts.css-houdini.org/css-typed-om-1/#stylepropertymap
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct StylePropertyMap {
     read_only: StylePropertyMapReadOnly,
 }
@@ -235,6 +236,8 @@ pub(crate) struct StylePropertyMap {
 impl Wrappable for StylePropertyMap {}
 
 impl Inherits<StylePropertyMapReadOnly> for StylePropertyMap {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, read_only) == 0;
+
     fn parent(&self) -> &StylePropertyMapReadOnly {
         &self.read_only
     }

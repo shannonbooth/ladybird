@@ -118,6 +118,7 @@ impl CSSPropertyAccessor {
 }
 
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct CSSStyleProperties {
     pub(crate) declaration: CSSStyleDeclaration,
 }
@@ -125,6 +126,8 @@ pub(crate) struct CSSStyleProperties {
 impl_declaration_wrappable!(CSSStyleProperties);
 
 impl Inherits<CSSStyleDeclaration> for CSSStyleProperties {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, declaration) == 0;
+
     fn parent(&self) -> &CSSStyleDeclaration {
         &self.declaration
     }

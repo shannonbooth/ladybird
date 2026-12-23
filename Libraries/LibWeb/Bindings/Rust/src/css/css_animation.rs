@@ -20,6 +20,7 @@ use crate::bindings::interface::{Inherits, Ref, Wrappable, allocate};
 use crate::bindings::world::BrandedCallContext;
 
 // https://drafts.csswg.org/css-animations-2/#cssanimation
+#[repr(C)]
 pub(crate) struct CSSAnimation {
     animation: Animation,
 }
@@ -32,6 +33,8 @@ unsafe impl Trace for CSSAnimation {
 }
 
 impl Inherits<Animation> for CSSAnimation {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, animation) == 0;
+
     fn parent(&self) -> &Animation {
         &self.animation
     }

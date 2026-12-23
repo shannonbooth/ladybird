@@ -18,6 +18,7 @@ use crate::bindings::WebIdlResult;
 use crate::bindings::interface::{Inherits, Ref, Wrappable};
 use crate::bindings::world::BrandedCallContext;
 
+#[repr(C)]
 pub(crate) struct InternalAnimationTimeline {
     timeline: AnimationTimeline,
 }
@@ -30,6 +31,8 @@ unsafe impl Trace for InternalAnimationTimeline {
 }
 
 impl Inherits<AnimationTimeline> for InternalAnimationTimeline {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, timeline) == 0;
+
     fn parent(&self) -> &AnimationTimeline {
         &self.timeline
     }

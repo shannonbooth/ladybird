@@ -20,6 +20,7 @@ use crate::bindings::structured_data::{Serializable, SerializationReader, Serial
 use crate::bindings::world::BrandedCallContext;
 
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct DOMMatrix {
     matrix: DOMMatrixReadOnly,
 }
@@ -27,6 +28,8 @@ pub(crate) struct DOMMatrix {
 impl Wrappable for DOMMatrix {}
 
 impl Inherits<DOMMatrixReadOnly> for DOMMatrix {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, matrix) == 0;
+
     fn parent(&self) -> &DOMMatrixReadOnly {
         &self.matrix
     }

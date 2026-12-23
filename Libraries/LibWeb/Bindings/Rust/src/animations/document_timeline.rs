@@ -29,6 +29,7 @@ pub(crate) fn document_of_realm(realm: Gc<Realm>) -> NonNull<c_void> {
 }
 
 // https://drafts.csswg.org/web-animations-1/#the-documenttimeline-interface
+#[repr(C)]
 pub(crate) struct DocumentTimeline {
     timeline: AnimationTimeline,
 }
@@ -41,6 +42,8 @@ unsafe impl Trace for DocumentTimeline {
 }
 
 impl Inherits<AnimationTimeline> for DocumentTimeline {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, timeline) == 0;
+
     fn parent(&self) -> &AnimationTimeline {
         &self.timeline
     }
