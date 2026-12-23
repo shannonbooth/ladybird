@@ -46,14 +46,9 @@ pub(crate) fn entry_point(module: &Ident, hook: &str) -> Ident {
 pub fn legacy_platform_object_get_own_property(
     module: &Ident,
     properties: &LegacyProperties,
-    has_descendants: bool,
+    receiver: &Expr,
 ) -> Source {
     let mut hooks = Source::default();
-    let receiver = if has_descendants {
-        Expr::new("receiver_of(wrapper)")
-    } else {
-        Expr::new("interface::implementation_of::<Implementation>(wrapper)")
-    };
 
     // 1. If O supports indexed properties and P is an array index, then:
     if let Some(operation) = &properties.indexed {
@@ -180,14 +175,9 @@ pub fn legacy_platform_object_get_own_property(
     hooks
 }
 
-pub fn supported_property_names(module: &Ident, has_descendants: bool) -> Source {
+pub fn supported_property_names(module: &Ident, receiver: &Expr) -> Source {
     let names = entry_point(module, "supported_property_names");
     let supported = entry_point(module, "is_supported_property_name");
-    let receiver = if has_descendants {
-        Expr::new("receiver_of(wrapper)")
-    } else {
-        Expr::new("interface::implementation_of::<Implementation>(wrapper)")
-    };
     rust! {r#"
         /// # Safety
         /// The wrapper must be live and append must accept names and take ownership of each string.
@@ -227,7 +217,7 @@ pub fn supported_property_names(module: &Ident, has_descendants: bool) -> Source
 }
 
 // https://webidl.spec.whatwg.org/#invoke-indexed-setter
-pub fn invoke_indexed_setter(module: &Ident, operation: &Setter) -> Source {
+pub fn invoke_indexed_setter(module: &Ident, operation: &Setter, receiver: &Expr) -> Source {
     // 1. Let index be the result of calling ? ToUint32(P).
     // 2. Let creating be true if index is not a supported property index, and false otherwise.
     // 3. Let operation be the operation used to declare the indexed property setter.
@@ -272,7 +262,7 @@ pub fn invoke_indexed_setter(module: &Ident, operation: &Setter) -> Source {
                 // SAFETY: The caller passes the raw bits of a live value.
                 let v = unsafe { Value::from_raw(value) };
                 let steps = || -> ThrowCompletionOr<Value> {
-                    let implementation = interface::implementation_of::<Implementation>(wrapper);
+                    let implementation = $receiver;
                     let cx = crate::bindings::CallContext::new(vm, realm);
                     $conversion
                     $call
@@ -287,7 +277,7 @@ pub fn invoke_indexed_setter(module: &Ident, operation: &Setter) -> Source {
 }
 
 // https://webidl.spec.whatwg.org/#invoke-named-setter
-pub fn invoke_named_setter(module: &Ident, operation: &Setter) -> Source {
+pub fn invoke_named_setter(module: &Ident, operation: &Setter, receiver: &Expr) -> Source {
     // 1. Let creating be true if P is not a supported property name, and false otherwise.
     // 2. Let operation be the operation used to declare the named property setter.
     // NB: The wrapper selects the hook according to whether the property exists.
@@ -333,7 +323,7 @@ pub fn invoke_named_setter(module: &Ident, operation: &Setter) -> Source {
                 let name = Utf16String::from(unsafe { Utf16FlyString::from_raw_borrowed(name) });
                 // SAFETY: The caller passes the raw bits of a live value.
                 let v = unsafe { Value::from_raw(value) };
-                let implementation = interface::implementation_of::<Implementation>(wrapper);
+                let implementation = $receiver;
                 let cx = crate::bindings::CallContext::new(vm, realm);
                 let steps = || -> ThrowCompletionOr<Value> {
                     $conversion
@@ -349,7 +339,7 @@ pub fn invoke_named_setter(module: &Ident, operation: &Setter) -> Source {
 }
 
 // https://webidl.spec.whatwg.org/#legacy-platform-object-delete
-pub fn legacy_platform_object_delete(module: &Ident, operation: &Deleter) -> Source {
+pub fn legacy_platform_object_delete(module: &Ident, operation: &Deleter, receiver: &Expr) -> Source {
     // 1. If O supports indexed properties and P is an array index, then:
     //     1. Let index be the result of calling ! ToUint32(P).
     //     2. If index is not a supported property index, then return true.
@@ -395,7 +385,7 @@ pub fn legacy_platform_object_delete(module: &Ident, operation: &Deleter) -> Sou
             let (vm, realm, wrapper) = unsafe { interface::wrapper_entry_point_arguments(wrapper) };
             // SAFETY: The caller passes a live fly string.
             let name = Utf16String::from(unsafe { Utf16FlyString::from_raw_borrowed(name) });
-            let implementation = interface::implementation_of::<Implementation>(wrapper);
+            let implementation = $receiver;
             let cx = crate::bindings::CallContext::new(vm, realm);
             $call
             let result = result

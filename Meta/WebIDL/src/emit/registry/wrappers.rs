@@ -12,14 +12,14 @@ use crate::names::{module_name, wrapper_host_class};
 use crate::resolve::{Interface, Model};
 use crate::syntax::{InterfaceKind, MemberKind, SpecialOperation};
 
-pub(super) fn wrapper_classes(model: &Model<'_>) -> Result<Source, String> {
+pub(super) fn wrapper_classes(model: &Model<'_>) -> Source {
     let mut classes = Source::default();
     for interface in model
         .interfaces
         .values()
         .filter(|interface| interface.kind == InterfaceKind::Interface && model.rust_binding(interface).is_ok())
     {
-        classes.block(4, &wrapper_class(model, interface)?);
+        classes.block(4, &wrapper_class(model, interface));
         classes.newline();
         if let Some(iterator) = iterator_prototype(interface) {
             let stem = module_name(interface.name).to_ascii_uppercase();
@@ -45,10 +45,10 @@ pub(super) fn wrapper_classes(model: &Model<'_>) -> Result<Source, String> {
             classes.newline();
         }
     }
-    Ok(classes)
+    classes
 }
 
-fn wrapper_class(model: &Model<'_>, interface: &Interface<'_>) -> Result<Source, String> {
+fn wrapper_class(model: &Model<'_>, interface: &Interface<'_>) -> Source {
     let name = Literal(interface.name);
     let class = Ident::new(wrapper_host_class(interface.name));
     let parent = match interface.parent {
@@ -125,19 +125,19 @@ fn wrapper_class(model: &Model<'_>, interface: &Interface<'_>) -> Result<Source,
         $flags
     "#};
     if indexed.is_none() && named.is_none() {
-        return Ok(rust! {r#"
+        return rust! {r#"
             pub(crate) static $class: JSHostClass = JSHostClass::new(
                 $arguments
             );
-        "#});
+        "#};
     }
 
     let info = Ident::new(format!(
         "{}_WRAPPER_LEGACY_PLATFORM_OBJECT_INFO",
         module_name(interface.name).to_ascii_uppercase()
     ));
-    let fields = legacy_platform_object_info(model, &chain, indexed, named)?;
-    Ok(rust! {r#"
+    let fields = legacy_platform_object_info(model, &chain, indexed, named);
+    rust! {r#"
         static $info: LegacyPlatformObjectInfo = LegacyPlatformObjectInfo {
             $fields
             ..LegacyPlatformObjectInfo::NONE
@@ -149,7 +149,7 @@ fn wrapper_class(model: &Model<'_>, interface: &Interface<'_>) -> Result<Source,
                 $arguments
             )
         };
-    "#})
+    "#}
 }
 
 fn hook(owner: &Interface<'_>, name: &str) -> Source {
@@ -165,16 +165,15 @@ fn legacy_platform_object_info(
     chain: &[&Interface<'_>],
     indexed: Option<&Interface<'_>>,
     named: Option<&Interface<'_>>,
-) -> Result<Source, String> {
+) -> Source {
     let interface = chain[0];
     let mut flags = Source::default();
     let mut hooks = Source::default();
-    let has_descendants = model.descendants.contains_key(interface.name);
 
     if let Some(indexed) = indexed {
         flags.append(&rust!("supports_indexed_properties: true,"));
         hooks.append(&hook(indexed, "item_value"));
-        for usage in &interface.members {
+        for usage in &indexed.members {
             let MemberKind::Operation {
                 name,
                 special: Some(SpecialOperation::Setter),
@@ -186,19 +185,13 @@ fn legacy_platform_object_info(
             if property_key(model, usage) != Some(PropertyKey::Indexed) {
                 continue;
             }
-            if has_descendants {
-                return Err(format!(
-                    "{} has an unsupported inherited indexed property setter",
-                    interface.name
-                ));
-            }
             flags.append(&rust!("has_indexed_property_setter: true,"));
             if name.is_some() {
                 flags.append(&rust!("indexed_property_setter_has_identifier: true,"));
-                hooks.append(&hook(interface, "set_value_of_indexed_property"));
+                hooks.append(&hook(indexed, "set_value_of_indexed_property"));
             } else {
-                hooks.append(&hook(interface, "set_value_of_new_indexed_property"));
-                hooks.append(&hook(interface, "set_value_of_existing_indexed_property"));
+                hooks.append(&hook(indexed, "set_value_of_new_indexed_property"));
+                hooks.append(&hook(indexed, "set_value_of_existing_indexed_property"));
             }
         }
     }
@@ -231,12 +224,6 @@ fn legacy_platform_object_info(
             if *special == SpecialOperation::Getter || property_key(model, usage) != Some(PropertyKey::Named) {
                 continue;
             }
-            if has_descendants {
-                return Err(format!(
-                    "{} has an unsupported inherited named property setter or deleter",
-                    interface.name
-                ));
-            }
             if *special == SpecialOperation::Setter {
                 flags.append(&rust!("has_named_property_setter: true,"));
                 if name.is_some() {
@@ -258,10 +245,10 @@ fn legacy_platform_object_info(
         hooks.append(&hook(named, "is_supported_property_name"));
     }
 
-    Ok(rust! {r#"
+    rust! {r#"
         $flags
         $hooks
-    "#})
+    "#}
 }
 
 #[cfg(test)]
@@ -286,7 +273,7 @@ mod tests {
         })
         .unwrap()];
         let model = Model::resolve(&modules).unwrap();
-        let output = wrapper_classes(&model).unwrap().into_string();
+        let output = wrapper_classes(&model).into_string();
         assert!(!output.contains("EXTERNAL_WRAPPER_HOST_CLASS"));
         assert!(!output.contains("DEFERRED_WRAPPER_HOST_CLASS"));
         assert!(output.contains("Some(&super::wrapper_classes::BASE_WRAPPER_HOST_CLASS)"));
@@ -314,12 +301,79 @@ mod tests {
         })
         .unwrap()];
         let model = Model::resolve(&modules).unwrap();
-        let output = wrapper_classes(&model).unwrap().into_string();
+        let output = wrapper_classes(&model).into_string();
         assert!(output.contains("indexed_property_setter_has_identifier: true"));
         assert!(
             output.contains("set_value_of_indexed_property: Some(super::a::web_rust_a_set_value_of_indexed_property)")
         );
         assert!(!output.contains("set_value_of_new_indexed_property"));
         assert!(!output.contains("set_value_of_existing_indexed_property"));
+    }
+
+    #[test]
+    fn inherited_setters_and_deleters_recover_the_declaring_interface() {
+        use crate::emit::interface::Bindings;
+
+        for (members, hooks) in [
+            (
+                "readonly attribute unsigned long length;
+                 getter DOMString? item(unsigned long index);
+                 setter undefined setItem(unsigned long index, DOMString value);
+                 getter DOMString? getItem(DOMString name);
+                 setter undefined setNamedItem(DOMString name, DOMString value);
+                 deleter boolean removeItem(DOMString name);",
+                &[
+                    "set_value_of_indexed_property",
+                    "set_value_of_named_property",
+                    "delete_value",
+                ][..],
+            ),
+            (
+                "getter DOMString (DOMString name);
+                 setter undefined (DOMString name, DOMString value);
+                 deleter undefined (DOMString name);",
+                &[
+                    "set_value_of_new_named_property",
+                    "set_value_of_existing_named_property",
+                    "delete_value",
+                ][..],
+            ),
+            (
+                "readonly attribute unsigned long length;
+                 getter DOMString? (unsigned long index);
+                 setter undefined (unsigned long index, DOMString value);",
+                &[
+                    "set_value_of_new_indexed_property",
+                    "set_value_of_existing_indexed_property",
+                ][..],
+            ),
+        ] {
+            let modules = [Module::parse(SourceFile {
+                path: "Example/Collection.idl".to_owned(),
+                text: format!(
+                    "[ImplementedIn=Rust] interface Collection {{ {members} }};
+                    [ImplementedIn=Rust] interface Derived : Collection {{}};
+                    [ImplementedIn=Rust] interface Leaf : Derived {{}};"
+                ),
+            })
+            .unwrap()];
+            let model = Model::resolve(&modules).unwrap();
+            let module = Bindings::new(&model).interface("Collection").unwrap().into_string();
+            assert!(module.contains("fn receiver_of("));
+            assert!(module.contains("Receiver::Leaf(object)"));
+            let classes = wrapper_classes(&model).into_string();
+            for hook in hooks {
+                let name = format!("web_rust_collection_{hook}");
+                let body = module
+                    .split_once(&format!("fn {name}("))
+                    .unwrap()
+                    .1
+                    .split_once("\n    }")
+                    .unwrap()
+                    .0;
+                assert!(body.contains("let implementation = receiver_of(wrapper);"));
+                assert_eq!(classes.matches(&format!("super::collection::{name}")).count(), 3);
+            }
+        }
     }
 }

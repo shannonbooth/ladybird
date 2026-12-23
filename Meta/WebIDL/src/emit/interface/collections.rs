@@ -73,22 +73,31 @@ impl<'a> Bindings<'a> {
             async_iterator,
         } = declarations;
         let indexed_property_getter = properties.indexed.is_some();
-        let has_descendants = !output.inheritance.descendants.is_empty();
+        let implementation = if output.inheritance.descendants.is_empty() {
+            Expr::new("interface::implementation_of::<Implementation>(wrapper)")
+        } else {
+            output.collections.has_receiver |= indexed_property_getter || properties.named.is_some();
+            Expr::new("receiver_of(wrapper)")
+        };
         if indexed_property_getter || properties.named.is_some() {
-            let getter = legacy::legacy_platform_object_get_own_property(&output.module, &properties, has_descendants);
+            let getter = legacy::legacy_platform_object_get_own_property(&output.module, &properties, &implementation);
             output.append_native(&getter);
         }
         if properties.named.is_some() {
-            output.append_native(&legacy::supported_property_names(&output.module, has_descendants));
+            output.append_native(&legacy::supported_property_names(&output.module, &implementation));
         }
         if let Some(setter) = &properties.indexed_setter {
-            output.append_native(&legacy::invoke_indexed_setter(&output.module, setter));
+            output.append_native(&legacy::invoke_indexed_setter(&output.module, setter, &implementation));
         }
         if let Some(setter) = &properties.named_setter {
-            output.append_native(&legacy::invoke_named_setter(&output.module, setter));
+            output.append_native(&legacy::invoke_named_setter(&output.module, setter, &implementation));
         }
         if let Some(deleter) = &properties.deleter {
-            output.append_native(&legacy::legacy_platform_object_delete(&output.module, deleter));
+            output.append_native(&legacy::legacy_platform_object_delete(
+                &output.module,
+                deleter,
+                &implementation,
+            ));
         }
         if iterator == Some(IteratorKind::Value) && !indexed_property_getter {
             return Err(format!(
