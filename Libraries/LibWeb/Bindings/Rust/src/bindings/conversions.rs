@@ -1243,6 +1243,8 @@ pub(crate) fn record_from_js<K: RecordKey, V, R: RecordStorage<K, V>>(
 /// The types of the IDL definitions that a JS value converts to, with the conversions that the generated bindings
 /// write for them.
 pub(crate) trait FromJs: Sized {
+    const INCLUDES_UNDEFINED: bool = false;
+
     fn from_js(vm: &Vm, value: Value) -> ThrowCompletionOr<Self>;
 }
 
@@ -1280,9 +1282,27 @@ impl<K: FromJs + RecordKey, V: FromJs> FromJs for Record<K, V> {
     }
 }
 
+#[repr(transparent)]
+pub(crate) struct MaybeUndefined<T>(pub(crate) Option<T>);
+
+impl<T: FromJs> FromJs for MaybeUndefined<T> {
+    const INCLUDES_UNDEFINED: bool = true;
+
+    // https://webidl.spec.whatwg.org/#js-to-union
+    fn from_js(vm: &Vm, value: Value) -> ThrowCompletionOr<Self> {
+        // 1. If the union type includes undefined and V is undefined, then return the unique undefined value.
+        if value.is_undefined() {
+            return Ok(Self(None));
+        }
+
+        // NB: There is only one remaining member type.
+        T::from_js(vm, value).map(|value| Self(Some(value)))
+    }
+}
+
 impl<T: FromJs> FromJs for Option<T> {
     fn from_js(vm: &Vm, value: Value) -> ThrowCompletionOr<Self> {
-        nullable_from_js(value, || T::from_js(vm, value))
+        nullable_from_js(value, T::INCLUDES_UNDEFINED, || T::from_js(vm, value))
     }
 }
 
@@ -1296,13 +1316,18 @@ impl<T: FromJs> FromJs for Vec<T> {
 // https://webidl.spec.whatwg.org/#js-to-nullable
 pub(crate) fn nullable_from_js<T>(
     value: Value,
+    includes_undefined: bool,
     convert: impl FnOnce() -> ThrowCompletionOr<T>,
 ) -> ThrowCompletionOr<Option<T>> {
     // 1. If V is not an Object, and the conversion to an IDL value is being performed due to V being assigned to an
     //    attribute whose type is a nullable callback function that is annotated with [LegacyTreatNonObjectAsNull],
     //    then return the IDL nullable type T? value null.
     // NB: Event handler setters handle this case before ordinary nullable conversion.
-    // FIXME: 2. Otherwise, if V is undefined, and T includes undefined, return the unique undefined value.
+    // 2. Otherwise, if V is undefined, and T includes undefined, return the unique undefined value.
+    if value.is_undefined() && includes_undefined {
+        return convert().map(Some);
+    }
+
     // 3. Otherwise, if V is null or undefined, then return the IDL nullable type T? value null.
     if value.is_nullish() {
         return Ok(None);
@@ -1365,6 +1390,16 @@ impl<T: ToJs> ToJs for Option<T> {
 
         // 2. Otherwise, the JavaScript value is the result of converting the IDL nullable type value to the inner IDL type T.
         value.to_js(cx)
+    }
+}
+
+impl<T: ToJs> ToJs for MaybeUndefined<T> {
+    // https://webidl.spec.whatwg.org/#union-to-js
+    fn to_js(self, cx: &BrandedCallContext<'_>) -> ThrowCompletionOr<Value> {
+        match self.0 {
+            None => Ok(Value::UNDEFINED),
+            Some(value) => value.to_js(cx),
+        }
     }
 }
 

@@ -14,9 +14,7 @@ fn uses_to_js(mapper: &TypeMapper<'_, '_>, ty: &Type) -> bool {
         TypeKind::Named(name) => {
             !mapper.model.dictionaries.contains_key(name.as_str()) || !mapper.dictionary_borrows_vm(name)
         }
-        TypeKind::Union(members) => {
-            !matches!(members.as_slice(), [a, b] if a.is_named("undefined") || b.is_named("undefined"))
-        }
+        TypeKind::Union(_) => ty.member_or_undefined().is_none(),
         TypeKind::Parameterized { name, parameters } if name == "sequence" => uses_to_js(mapper, &parameters[0]),
         TypeKind::Parameterized { name, .. } => !matches!(name.as_str(), "FrozenArray" | "record"),
     }
@@ -38,24 +36,20 @@ pub fn to_js(mapper: &TypeMapper<'_, '_>, ty: &Type, value: &Expr) -> Result<Sou
         "#});
     }
 
-    match &ty.kind {
-        TypeKind::Named(_) => Ok(rust!("$value.to_js(cx)")),
-        TypeKind::Union(members) => {
-            let other = if members[0].is_named("undefined") {
-                &members[1]
-            } else {
-                &members[0]
-            };
-            let conversion = to_js(mapper, other, &Expr::new("value"))?;
-            Ok(rust! {r#"
-                match $value {
-                    None => Ok(libjs_rust::api::Value::UNDEFINED),
-                    Some(value) => {
-                        $conversion
-                    }
-                }
-            "#})
+    if let Some(other) = ty.member_or_undefined() {
+        if uses_to_js(mapper, other) {
+            return Ok(rust!("conversions::MaybeUndefined($value).to_js(cx)"));
         }
+        let conversion = to_js(mapper, other, &Expr::new("value"))?;
+        return Ok(rust! {r#"
+            conversions::MaybeUndefined($value.map(|value| {
+                $conversion
+            }).transpose()?).to_js(cx)
+        "#});
+    }
+
+    match &ty.kind {
+        TypeKind::Named(_) | TypeKind::Union(_) => Ok(rust!("$value.to_js(cx)")),
         TypeKind::Parameterized { name, parameters } if name == "record" => {
             let item = &parameters[1];
             if mapper.holds_cells(item) {
@@ -118,11 +112,17 @@ mod tests {
     use crate::syntax::MemberKind;
 
     #[test]
-    fn records_use_object_conversion_and_sequences_use_array_conversion() {
+    fn conversion_types_preserve_distinct_javascript_values_with_the_same_storage() {
         let modules = [Module::parse(SourceFile {
             path: "Example/Fixture.idl".to_owned(),
-            text: "interface Source { record<ByteString, USVString> headers(); sequence<USVString> names(); };"
-                .to_owned(),
+            text: "interface Source {
+                record<ByteString, USVString> headers();
+                sequence<USVString> names();
+                (DOMString or undefined) stack();
+                DOMString? label();
+                record<USVString, (USVString or undefined)> groups();
+            };"
+            .to_owned(),
         })
         .unwrap()];
         let model = Model::resolve(&modules).unwrap();
@@ -136,6 +136,9 @@ mod tests {
         };
         assert_eq!(convert(0).trim(), "conversions::Record(result).to_js(cx)");
         assert_eq!(convert(1).trim(), "result.to_js(cx)");
+        assert_eq!(convert(2).trim(), "conversions::MaybeUndefined(result).to_js(cx)");
+        assert_eq!(convert(3).trim(), "result.to_js(cx)");
+        assert!(convert(4).contains("conversions::MaybeUndefined(item).to_js(cx)"));
     }
 
     #[test]

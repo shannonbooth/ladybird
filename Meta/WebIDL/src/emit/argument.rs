@@ -269,10 +269,23 @@ pub(super) fn converted_value(
     {
         return Ok(Expr::new(format!("conversions::FromJs::from_js(vm, {name})")));
     }
+    let unannotated = attributes.0.is_empty() && ty.extended_attributes.0.is_empty();
+    if let Some(other) = ty.member_or_undefined()
+        && unannotated
+        && uses_from_js(mapper, other)
+    {
+        let unwrap = if ty.nullable {
+            "|value: Option<_>| value.map(|conversions::MaybeUndefined(value)| value)"
+        } else {
+            "|conversions::MaybeUndefined(value)| value"
+        };
+        return Ok(Expr::new(format!(
+            "conversions::FromJs::from_js(vm, {name}).map({unwrap})"
+        )));
+    }
     let mut expression = if let TypeKind::Parameterized { name: kind, parameters } = &ty.kind
         && kind == "record"
-        && attributes.0.is_empty()
-        && ty.extended_attributes.0.is_empty()
+        && unannotated
         && !mapper.holds_cells(ty)
         && parameters.iter().all(|parameter| uses_from_js(mapper, parameter))
     {
@@ -291,7 +304,7 @@ pub(super) fn converted_value(
         expression.push_str(".map(crate::bindings::world::StoredPromise::from)");
     }
     if ty.nullable {
-        expression = format!("conversions::nullable_from_js({name}, || {expression})");
+        expression = format!("conversions::nullable_from_js({name}, false, || {expression})");
     }
     Ok(Expr::new(expression))
 }
@@ -684,7 +697,7 @@ mod tests {
         .unwrap();
         assert!(source.contains("1_u32"));
         assert!(source.contains("crate::encoding::codec::Kind::AB"));
-        assert!(source.contains("Some(conversions::nullable_from_js(v, || conversions::to_long(vm, v))?)"));
+        assert!(source.contains("Some(conversions::nullable_from_js(v, false, || conversions::to_long(vm, v))?)"));
         assert!(source.contains("conversions::FromJs::from_js(vm, v)?"));
     }
 
@@ -781,6 +794,18 @@ mod tests {
             source.contains("let idl_items = conversions::sequence_from_js(vm, v, libjs_rust::api::MarkedVec::new(vm)")
         );
         assert!(source.contains("conversions::to_unsigned_long_clamping(vm, value)"));
+    }
+
+    #[test]
+    fn undefined_union_inputs_retain_nullability() {
+        let source = emit(
+            "",
+            "(DOMString or undefined) label, (undefined or USVString)? name, DOMString? nullable",
+        )
+        .unwrap();
+        assert!(source.contains("map(|conversions::MaybeUndefined(value)| value)?"));
+        assert!(source.contains("map(|value: Option<_>| value.map(|conversions::MaybeUndefined(value)| value))?"));
+        assert!(source.contains("let idl_nullable = conversions::FromJs::from_js(vm, v)?"));
     }
 
     #[test]
