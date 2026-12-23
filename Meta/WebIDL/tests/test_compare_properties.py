@@ -63,6 +63,22 @@ def fingerprint(source: str) -> dict[str, str]:
 
 
 class PropertyTests(unittest.TestCase):
+    def test_constructor_entry_point_selects_the_compared_callback(self) -> None:
+        module = SOURCE.replace("    static CONSTANTS", """
+    fn construct(vm: &Vm, new_target: Gc<Object>) {
+        Implementation::create(cx)
+    }
+
+    crate::bindings::world_boundary::web_constructor!(construct);
+
+    static CONSTANTS""")
+        for change in (
+            module.replace("web_constructor!(construct);", ""),
+            module.replace("web_constructor!(construct);", "web_constructor!(item_function);"),
+            module.replace("Implementation::create", "Implementation::other"),
+        ):
+            self.assertNotEqual(fingerprint(module), fingerprint(change))
+
     def test_constant_tables_preserve_guard_order_and_signatures(self) -> None:
         start = SOURCE.index("        define_attribute(")
         end = SOURCE.index("        define_indexed_properties_iterator(")
