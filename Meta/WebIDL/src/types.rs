@@ -71,7 +71,7 @@ impl Type {
             && (a.is_named("undefined") ^ b.is_named("undefined"))
             && members
                 .iter()
-                .all(|member| !member.nullable && !matches!(member.kind, TypeKind::Union(_)))
+                .all(|member| !member.nullable && matches!(member.kind, TypeKind::Named(_)))
         {
             return Some(if a.is_named("undefined") { b } else { a });
         }
