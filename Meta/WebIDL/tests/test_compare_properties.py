@@ -63,6 +63,26 @@ def fingerprint(source: str) -> dict[str, str]:
 
 
 class PropertyTests(unittest.TestCase):
+    def test_descriptor_aliases_preserve_the_security_check_identifier(self) -> None:
+        start = SOURCE.index("    pub(super) fn length_getter")
+        end = SOURCE.index("    pub(crate) fn initialize_prototype")
+        shared = SOURCE[:start] + """
+    pub(super) fn shared_length_getter(vm: &Vm, identifier: &str) {
+        let (implementation, cx) = Implementation::this_implementation(vm, identifier, SecurityCheckType::Getter)?;
+        Implementation::len(&implementation, cx)
+    }
+
+    pub(super) fn length_getter(vm: &Vm) {
+        shared_length_getter(vm, "length")
+    }
+""" + SOURCE[end:]
+        self.assertEqual(fingerprint(SOURCE), fingerprint(shared))
+        for change in (
+            shared.replace('getter(vm, "length")', 'getter(vm, "other")'),
+            shared.replace("Implementation::len", "Implementation::other"),
+        ):
+            self.assertNotEqual(fingerprint(SOURCE), fingerprint(change))
+
     def test_constructor_entry_point_selects_the_compared_callback(self) -> None:
         module = SOURCE.replace("    static CONSTANTS", """
     fn construct(vm: &Vm, new_target: Gc<Object>) {

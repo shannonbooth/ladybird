@@ -18,6 +18,46 @@ fn emit(members: &str) -> Result<String, String> {
 }
 
 #[test]
+fn descriptor_aliases_share_accessors_but_keep_their_own_security_identifiers() {
+    let modules = [Module::parse(SourceFile {
+        path: "Example/Control.idl".to_owned(),
+        text: r#"
+            typedef DOMString CSSOMString;
+            [ImplementedIn=Rust] interface Control {
+                [AttributeCallbackName=width, ImplementedAs=font_width] attribute CSSOMString fontWidth;
+                [AttributeCallbackName=stretch, ImplementedAs=font_width] attribute CSSOMString fontStretch;
+                [AttributeCallbackName=dashed, ImplementedAs=font_width] attribute CSSOMString font-width;
+                [LegacyNullToEmptyString, AttributeCallbackName=size, ImplementedAs=font_size] attribute CSSOMString fontSize;
+                [AttributeCallbackName=size_dashed, ImplementedAs=font_size] attribute CSSOMString font-size;
+            };
+        "#.to_owned(),
+    }).unwrap()];
+    let model = Model::resolve(&modules).unwrap();
+    let source = Bindings::new(&model).interface("Control").unwrap().into_string();
+    assert_eq!(source.matches("Implementation::font_width(").count(), 1);
+    assert_eq!(source.matches("Implementation::set_font_width(").count(), 1);
+    for (callback, name) in [
+        ("width", "fontWidth"),
+        ("stretch", "fontStretch"),
+        ("dashed", "font-width"),
+    ] {
+        for kind in ["getter", "setter"] {
+            assert!(source.contains(&format!("web_native!({callback}_{kind})")));
+            let body = source.split_once(&format!("fn {callback}_{kind}(")).unwrap().1;
+            let body = body.split_once('}').unwrap().0;
+            assert!(body.contains(&format!("shared_font_width_{kind}(vm, {name:?})")));
+        }
+    }
+    for kind in ["Getter", "Setter"] {
+        assert!(source.contains(&format!(
+            "this_implementation(vm, identifier, SecurityCheckType::{kind})"
+        )));
+    }
+    assert_eq!(source.matches("Implementation::set_font_size(").count(), 2);
+    assert_eq!(source.matches("to_dom_string_treating_null_as_empty(").count(), 1);
+}
+
+#[test]
 fn frozen_array_attributes_return_the_array_held_by_the_implementation() {
     let source = emit("[SameObject] readonly attribute FrozenArray<long> items;").unwrap();
     assert!(source.contains("let result: crate::bindings::conversions::FrozenArray"));

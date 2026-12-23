@@ -7,9 +7,51 @@
 use super::*;
 use crate::emit::Literal;
 use crate::emit::argument::{self, setter_value};
-use crate::emit::member::{Getter, Setter, attribute_getter, attribute_setter};
+use crate::emit::member::{Accessor, Getter, Setter, attribute_getter, attribute_setter};
 use crate::names::implementation_path;
 use crate::types::UseSite;
+
+fn first_descriptor_alias<'a>(receiver: &resolve::Interface<'a>, usage: &MemberUse<'_>) -> Option<&'a str> {
+    let attributes = &usage.extended_attributes;
+    attributes.get("AttributeCallbackName")?;
+    let method = attributes.get("ImplementedAs")?;
+    let mut first = None;
+    let mut count = 0;
+    for member in receiver
+        .members
+        .iter()
+        .filter(|member| member.extended_attributes.get("ImplementedAs") == Some(method))
+    {
+        let MemberKind::Attribute {
+            name,
+            ty,
+            readonly: false,
+            inherit: false,
+            is_static: false,
+            stringifier: false,
+        } = &member.member.kind
+        else {
+            return None;
+        };
+        let other = &member.extended_attributes;
+        if !ty.is_named("CSSOMString")
+            || ty.nullable
+            || !ty.extended_attributes.0.is_empty()
+            || !other.contains("AttributeCallbackName")
+            || other.contains("LegacyNullToEmptyString") != attributes.contains("LegacyNullToEmptyString")
+            || check_attributes(
+                other,
+                &["AttributeCallbackName", "ImplementedAs", "LegacyNullToEmptyString"],
+            )
+            .is_err()
+        {
+            return None;
+        }
+        first.get_or_insert(name.as_str());
+        count += 1;
+    }
+    first.filter(|_| count > 1)
+}
 
 impl<'a> Bindings<'a> {
     pub(super) fn attribute(&self, usage: &MemberUse<'a>, output: &mut Interface<'a>) -> Result<(), String> {
@@ -138,13 +180,40 @@ impl<'a> Bindings<'a> {
             };
             (get, self.setter(usage, target, &method)?)
         };
-        output.add_native(&getter, attribute_getter(target, &getter, get))?;
-        let setter = if let Some(set) = set {
+        let setter = if let Some(first) = first_descriptor_alias(receiver, usage) {
+            let shared_getter = Ident::new(format!("shared_{}_getter", stem(&method)));
+            let shared_setter = Ident::new(format!("shared_{}_setter", stem(&method)));
+            if first == name {
+                let set = set.expect("CSS descriptors have setters");
+                let get = attribute_getter(target, Accessor::Shared(&shared_getter), get);
+                let set = attribute_setter(target, Accessor::Shared(&shared_setter), set);
+                output.add_native(&shared_getter, get)?;
+                output.add_native(&shared_setter, set)?;
+            }
+            let id = Literal(name);
             let setter = Ident::new(format!("{callback}_setter"));
-            output.add_native(&setter, attribute_setter(target, &setter, set))?;
+            let get = rust! {r#"
+                pub(super) fn $getter(vm: &Vm) -> ThrowCompletionOr<Value> {
+                    $shared_getter(vm, $id)
+                }
+            "#};
+            let set = rust! {r#"
+                fn $setter(vm: &Vm) -> ThrowCompletionOr<Value> {
+                    $shared_setter(vm, $id)
+                }
+            "#};
+            output.add_native(&getter, get)?;
+            output.add_native(&setter, set)?;
             Some(setter)
         } else {
-            None
+            output.add_native(&getter, attribute_getter(target, Accessor::Named(&getter), get))?;
+            if let Some(set) = set {
+                let setter = Ident::new(format!("{callback}_setter"));
+                output.add_native(&setter, attribute_setter(target, Accessor::Named(&setter), set))?;
+                Some(setter)
+            } else {
+                None
+            }
         };
         output.properties.push(Property::Attribute {
             is_static: *is_static,
