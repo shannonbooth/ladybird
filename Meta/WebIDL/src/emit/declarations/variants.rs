@@ -168,6 +168,32 @@ mod tests {
     }
 
     #[test]
+    fn undefined_does_not_change_a_collection_members_storage() {
+        let modules = [Module::parse(SourceFile {
+            path: "Example/Sink.idl".to_owned(),
+            text: "
+                typedef (sequence<bigint> or undefined) Numbers;
+                typedef (undefined or FrozenArray<long>) Values;
+                [ImplementedIn=Rust] interface Sink { Numbers convert(Values values); };
+            "
+            .to_owned(),
+        })
+        .unwrap()];
+        let model = Model::resolve(&modules).unwrap();
+        let mapper = TypeMapper::new(&model);
+        let numbers = declaration(&model, &mapper, "Numbers").unwrap();
+        assert!(numbers.as_str().contains("enum Numbers<'vm>"));
+        assert!(numbers.as_str().contains("Sequence(libjs_rust::api::MarkedVec<'vm,"));
+        assert!(numbers.as_str().contains("Undefined,"));
+        let values = declaration(&model, &mapper, "Values").unwrap();
+        assert!(
+            values
+                .as_str()
+                .contains("FrozenArray(crate::bindings::conversions::FrozenArray)")
+        );
+    }
+
+    #[test]
     fn union_declarations_keep_sequence_roots_and_output_only_buffers() {
         let modules = [Module::parse(SourceFile {
             path: "Example/Sink.idl".to_owned(),
