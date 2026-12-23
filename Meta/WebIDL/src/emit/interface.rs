@@ -18,6 +18,7 @@ pub struct Interface<'a> {
     pub module: Ident,
     pub namespace: Option<Namespace>,
     pub name: &'a str,
+    pub qualified_name: String,
     pub implementation: Path,
     pub id: u16,
     pub wrapper: Ident,
@@ -352,7 +353,7 @@ fn receiver(interface: &Interface<'_>) -> Source {
 
 // https://webidl.spec.whatwg.org/#create-an-interface-prototype-object
 fn create_an_interface_prototype_object(interface: &Interface<'_>, parent: &Expr, constant_count: usize) -> Source {
-    let name = Literal(interface.name);
+    let class_string = Literal(&interface.qualified_name);
     let set_prototype = if interface.inheritance.error_prototype {
         rust!("prototype.set_prototype(vm, Some(realm.intrinsics().error_prototype(vm)));")
     } else {
@@ -423,7 +424,7 @@ fn create_an_interface_prototype_object(interface: &Interface<'_>, parent: &Expr
 
             // 13. Define the constants of interface on interfaceProtoObj given realm.
             $constants
-            interface::define_to_string_tag(vm, prototype, $name);
+            interface::define_to_string_tag(vm, prototype, $class_string);
 
             // 14. If the [LegacyNoInterfaceObject] extended attribute was not specified on interface, then:
             //     1. Let constructor be the interface object of interface in realm.
@@ -672,6 +673,7 @@ mod tests {
             module: Ident::new("example"),
             namespace: None,
             name: "Example",
+            qualified_name: "Example".into(),
             implementation: Path::new("crate::example::Example"),
             id: 17,
             wrapper: Ident::new("EXAMPLE"),
@@ -695,6 +697,24 @@ mod tests {
         assert!(!module.contains("interface_object_construct_steps"));
         assert!(!module.contains("this_implementation"));
         assert!(!module.contains("web_native"));
+    }
+
+    #[test]
+    fn legacy_namespace_is_part_of_the_interface_prototype_class_string() {
+        use crate::bindings::Bindings;
+        use crate::input::SourceFile;
+        use crate::resolve::{Model, Module};
+
+        let modules = [Module::parse(SourceFile {
+            path: "Example/Item.idl".into(),
+            text: "[ImplementedIn=Rust, Exposed=*, LegacyNamespace=Example] interface Item {};".into(),
+        })
+        .unwrap()];
+        let model = Model::resolve(&modules).unwrap();
+        let item = Bindings::new(&model).interface("Item").unwrap();
+        let module = interface(&item).into_string();
+        assert!(module.contains(r#"define_to_string_tag(vm, prototype, "Example.Item")"#));
+        assert!(module.contains("pub(crate) mod item {"));
     }
 
     #[test]

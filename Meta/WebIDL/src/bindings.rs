@@ -267,6 +267,7 @@ impl<'m, 'a> Bindings<'m, 'a> {
             .map_err(|error| format!("{location}: {name}: {error}"))?;
         let mut output = Interface {
             name: receiver.name,
+            qualified_name: receiver.qualified_name(),
             namespace: (receiver.kind == InterfaceKind::Namespace).then_some(Namespace {
                 with_initializer: receiver.extended_attributes.contains("WithInitializer"),
             }),

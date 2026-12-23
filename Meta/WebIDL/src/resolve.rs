@@ -60,6 +60,22 @@ pub struct Interface<'a> {
 }
 
 impl Interface<'_> {
+    // https://webidl.spec.whatwg.org/#qualified-name
+    pub fn qualified_name(&self) -> String {
+        // 1. Let identifier be the identifier of interface.
+        let identifier = self.name;
+
+        // 2. If interface has a [LegacyNamespace] extended attribute, then:
+        //     1. Let namespace be the identifier argument of the [LegacyNamespace] extended attribute.
+        if let Some(namespace) = self.extended_attributes.get("LegacyNamespace") {
+            // 2. Return the concatenation of « namespace, identifier » with separator U+002E (.).
+            return format!("{namespace}.{identifier}");
+        }
+
+        // 3. Return identifier.
+        identifier.to_owned()
+    }
+
     pub fn implemented_in_rust(&self) -> bool {
         self.extended_attributes.get("ImplementedIn") == Some("Rust")
     }
