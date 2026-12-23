@@ -1,0 +1,275 @@
+/*
+ * Copyright (c) 2026-present, the Ladybird developers.
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+use super::{IteratorPrototype, iterator_prototype};
+use crate::bindings::collections::{PropertyKey, property_key};
+use crate::emit::collections::legacy::entry_point;
+use crate::emit::{Arguments, Expr, Ident, Literal, Path, Source, rust};
+use crate::names::{module_name, wrapper_host_class};
+use crate::resolve::{Interface, Model};
+use crate::syntax::{InterfaceKind, MemberKind, SpecialOperation};
+
+pub(super) fn wrapper_classes(model: &Model<'_>) -> Result<Source, String> {
+    let mut classes = Source::default();
+    for interface in model.interfaces.values() {
+        if !interface.implemented_in_rust() || interface.kind == InterfaceKind::Namespace {
+            continue;
+        }
+        classes.block(4, &wrapper_class(model, interface)?);
+        classes.line(0);
+        if let Some(iterator) = iterator_prototype(interface) {
+            let stem = module_name(interface.name).to_ascii_uppercase();
+            let (class, name) = match iterator {
+                IteratorPrototype::Pair => (
+                    format!("{stem}_ITERATOR_HOST_CLASS"),
+                    format!("{}Iterator", interface.name),
+                ),
+                IteratorPrototype::Async => (
+                    format!("{stem}_ASYNC_ITERATOR_HOST_CLASS"),
+                    format!("{}AsyncIterator", interface.name),
+                ),
+            };
+            let class = Ident::new(class);
+            let name = Literal(&name);
+            classes.block(
+                4,
+                &rust! {r#"
+                pub(crate) static $class: JSHostClass =
+                    JSHostClass::new(JS_HOST_CLASS_OBJECT, $name, None, core::ptr::null(), 0);
+            "#},
+            );
+            classes.line(0);
+        }
+    }
+    Ok(classes)
+}
+
+fn wrapper_class(model: &Model<'_>, interface: &Interface<'_>) -> Result<Source, String> {
+    let name = Literal(interface.name);
+    let class = Ident::new(wrapper_host_class(interface.name));
+    let parent = match interface.parent {
+        Some(parent) => {
+            let parent = &model.interfaces[parent];
+            let implemented_name = parent.extended_attributes.get("ImplementedAs").unwrap_or(parent.name);
+            Path::new(format!(
+                "super::wrapper_classes::{}",
+                wrapper_host_class(implemented_name)
+            ))
+        }
+        None => Path::new("crate::bindings::wrapper::web_bindings_rust_interface_wrapper_host_class"),
+    };
+
+    let chain = model.inheritance_stack(interface);
+    let has_cpp_ancestor = chain.iter().any(|ancestor| !ancestor.implemented_in_rust());
+    let owner = |key| {
+        chain.iter().copied().find(|ancestor| {
+            ancestor.members.iter().any(|usage| {
+                matches!(
+                    usage.member.kind,
+                    MemberKind::Operation {
+                        special: Some(SpecialOperation::Getter),
+                        ..
+                    }
+                ) && property_key(model, usage) == Some(key)
+            })
+        })
+    };
+    let indexed = owner(PropertyKey::Indexed);
+    let named = owner(PropertyKey::Named);
+    if has_cpp_ancestor && (named.is_some() || indexed.is_some_and(|owner| owner.name != interface.name)) {
+        return Err(format!(
+            "{} inherits unsupported C++ legacy property hooks",
+            interface.name
+        ));
+    }
+
+    let (hooks, flags) = if named.is_some() {
+        let hooks = if indexed.is_some() {
+            "web_bindings_indexed_legacy_platform_object_hooks"
+        } else {
+            "web_bindings_legacy_platform_object_hooks"
+        };
+        let flags = if interface.name == "HTMLAllCollection" {
+            rust! {r#"
+                PLATFORM_OBJECT_HOST_CLASS_FLAGS
+                    | JS_HOST_CLASS_NOT_CACHEABLE_FOR_PROPERTY_ABSENCE
+                    | JS_HOST_CLASS_IS_HTMLDDA,
+            "#}
+        } else {
+            rust!("PLATFORM_OBJECT_HOST_CLASS_FLAGS | JS_HOST_CLASS_NOT_CACHEABLE_FOR_PROPERTY_ABSENCE,")
+        };
+        (hooks, flags)
+    } else if indexed.is_some() {
+        (
+            "web_bindings_indexed_legacy_platform_object_hooks",
+            rust!("PLATFORM_OBJECT_HOST_CLASS_FLAGS | JS_HOST_CLASS_NOT_CACHEABLE_FOR_INDEXED_PROPERTY_ABSENCE,"),
+        )
+    } else if has_cpp_ancestor {
+        (
+            "web_bindings_platform_object_hooks",
+            rust!("PLATFORM_OBJECT_HOST_CLASS_FLAGS,"),
+        )
+    } else if interface.name == "Location" {
+        (
+            "web_html_location_wrapper_hooks",
+            rust! {r#"
+                PLATFORM_OBJECT_HOST_CLASS_FLAGS
+                    | JS_HOST_CLASS_MAY_INTERFERE_WITH_INDEXED_PROPERTY_ACCESS
+                    | JS_HOST_CLASS_NOT_CACHEABLE_ACROSS_REALMS
+                    | JS_HOST_CLASS_NOT_CACHEABLE_FOR_PROPERTY_ABSENCE,
+            "#},
+        )
+    } else {
+        // https://webidl.spec.whatwg.org/#js-DOMException-specialness
+        let hooks = if chain.iter().any(|ancestor| ancestor.name == "DOMException") {
+            "web_bindings_dom_exception_wrapper_hooks"
+        } else {
+            "web_bindings_platform_object_hooks"
+        };
+        (
+            hooks,
+            rust!("JS_HOST_CLASS_IS_PLATFORM_OBJECT | JS_HOST_CLASS_REQUIRES_SLOW_ADD_OWN_PROPERTY,"),
+        )
+    };
+    let hooks = Ident::new(hooks);
+    let arguments = rust! {r#"
+        JS_HOST_CLASS_OBJECT,
+        $name,
+        Some(&$parent),
+        (&raw const $hooks).cast(),
+        $flags
+    "#};
+    if indexed.is_none() && named.is_none() {
+        return Ok(rust! {r#"
+            pub(crate) static $class: JSHostClass = JSHostClass::new(
+                $arguments
+            );
+        "#});
+    }
+
+    let info = Ident::new(format!(
+        "{}_WRAPPER_LEGACY_PLATFORM_OBJECT_INFO",
+        module_name(interface.name).to_ascii_uppercase()
+    ));
+    let fields = legacy_platform_object_info(model, &chain, indexed, named)?;
+    Ok(rust! {r#"
+        static $info: LegacyPlatformObjectInfo = LegacyPlatformObjectInfo {
+            $fields
+            ..LegacyPlatformObjectInfo::NONE
+        };
+
+        pub(crate) static $class: JSHostClass = JSHostClass {
+            user_data: (&raw const $info).cast(),
+            ..JSHostClass::new(
+                $arguments
+            )
+        };
+    "#})
+}
+
+fn hook(owner: &Interface<'_>, name: &str) -> Source {
+    let module = Ident::new(module_name(owner.name));
+    let entry = entry_point(&module, name);
+    let field = Ident::new(name);
+    let callback = Arguments::new([Expr::new(format!("super::{module}::{entry}"))]);
+    rust!("$field: Some$callback,")
+}
+
+fn legacy_platform_object_info(
+    model: &Model<'_>,
+    chain: &[&Interface<'_>],
+    indexed: Option<&Interface<'_>>,
+    named: Option<&Interface<'_>>,
+) -> Result<Source, String> {
+    let interface = chain[0];
+    let mut flags = Source::default();
+    let mut hooks = Source::default();
+    let has_descendants = model.descendants.contains_key(interface.name);
+
+    if let Some(indexed) = indexed {
+        flags.append(&rust!("supports_indexed_properties: true,"));
+        hooks.append(&hook(indexed, "item_value"));
+        if interface.members.iter().any(|usage| {
+            matches!(
+                usage.member.kind,
+                MemberKind::Operation {
+                    special: Some(SpecialOperation::Setter),
+                    ..
+                }
+            ) && property_key(model, usage) == Some(PropertyKey::Indexed)
+        }) {
+            if has_descendants || chain.iter().any(|owner| !owner.implemented_in_rust()) {
+                return Err(format!(
+                    "{} has an unsupported inherited indexed property setter",
+                    interface.name
+                ));
+            }
+            flags.append(&rust!("has_indexed_property_setter: true,"));
+            hooks.append(&hook(interface, "set_value_of_new_indexed_property"));
+            hooks.append(&hook(interface, "set_value_of_existing_indexed_property"));
+        }
+    }
+
+    if let Some(named) = named {
+        flags.append(&rust!("supports_named_properties: true,"));
+        hooks.append(&hook(named, "named_item_value"));
+        if chain
+            .iter()
+            .any(|owner| owner.extended_attributes.contains("LegacyUnenumerableNamedProperties"))
+        {
+            flags.append(&rust!(
+                "has_legacy_unenumerable_named_properties_interface_extended_attribute: true,"
+            ));
+        }
+        if interface.extended_attributes.contains("LegacyOverrideBuiltIns") {
+            flags.append(&rust!(
+                "has_legacy_override_built_ins_interface_extended_attribute: true,"
+            ));
+        }
+        for usage in &named.members {
+            let MemberKind::Operation {
+                name,
+                special: Some(special),
+                ..
+            } = &usage.member.kind
+            else {
+                continue;
+            };
+            if *special == SpecialOperation::Getter || property_key(model, usage) != Some(PropertyKey::Named) {
+                continue;
+            }
+            if has_descendants {
+                return Err(format!(
+                    "{} has an unsupported inherited named property setter or deleter",
+                    interface.name
+                ));
+            }
+            if *special == SpecialOperation::Setter {
+                flags.append(&rust!("has_named_property_setter: true,"));
+                if name.is_some() {
+                    flags.append(&rust!("named_property_setter_has_identifier: true,"));
+                    hooks.append(&hook(named, "set_value_of_named_property"));
+                } else {
+                    hooks.append(&hook(named, "set_value_of_new_named_property"));
+                    hooks.append(&hook(named, "set_value_of_existing_named_property"));
+                }
+            } else {
+                flags.append(&rust!("has_named_property_deleter: true,"));
+                if name.is_some() {
+                    flags.append(&rust!("named_property_deleter_has_identifier: true,"));
+                }
+                hooks.append(&hook(named, "delete_value"));
+            }
+        }
+        hooks.append(&hook(named, "supported_property_names"));
+        hooks.append(&hook(named, "is_supported_property_name"));
+    }
+
+    Ok(rust! {r#"
+        $flags
+        $hooks
+    "#})
+}
