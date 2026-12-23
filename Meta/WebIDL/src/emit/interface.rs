@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+use std::collections::HashSet;
+
 use super::{Arguments, Expr, Ident, Literal, Path, Source, rust};
 
 pub struct Interface<'a> {
@@ -27,6 +29,16 @@ pub struct Constructor {
 }
 
 pub enum Property<'a> {
+    Constant {
+        name: &'a str,
+        value: i128,
+    },
+    UnimplementedAttribute {
+        name: &'a str,
+    },
+    UnimplementedOperation {
+        name: &'a str,
+    },
     Attribute {
         name: &'a str,
         getter: Ident,
@@ -53,13 +65,37 @@ pub fn interface(interface: &Interface<'_>) -> Source {
         None => Expr::new("None"),
     };
 
-    let result_types = if interface.properties.is_empty() && interface.constructor.is_none() {
+    let mut constants = Source::default();
+    let mut count = 0;
+    for property in &interface.properties {
+        if let Property::Constant { name, value } = property {
+            let name = Literal(name);
+            let value = Expr::new(format!("{value}.0"));
+            constants.append(&rust!("($name, $value),"));
+            count += 1;
+        }
+    }
+    let constants = if count > 0 {
+        rust! {r#"
+            static CONSTANTS: [(&str, f64); $count] = [
+                $constants
+            ];
+        "#}
+    } else {
+        Source::default()
+    };
+
+    let has_receiver = interface
+        .properties
+        .iter()
+        .any(|property| matches!(property, Property::Attribute { .. } | Property::Operation { .. }));
+    let result_types = if !has_receiver && interface.constructor.is_none() {
         Source::default()
     } else {
         rust!("use libjs_rust::api::{ThrowCompletionOr, Value};")
     };
-    let prototype = create_an_interface_prototype_object(interface, &parent);
-    let (receiver_imports, methods) = if interface.properties.is_empty() {
+    let prototype = create_an_interface_prototype_object(interface, &parent, count);
+    let (receiver_imports, methods) = if !has_receiver {
         (Source::default(), prototype)
     } else {
         let imports = rust! {r#"
@@ -90,7 +126,7 @@ pub fn interface(interface: &Interface<'_>) -> Source {
         (imports, receiver)
     };
 
-    let object = create_an_interface_object(interface, &parent);
+    let object = create_an_interface_object(interface, &parent, count);
     rust! {r#"
         pub(crate) mod $module {
             use libjs_rust::api::{EmbedderClass, Gc, JSHostClass, Object, Realm, Vm};
@@ -103,6 +139,7 @@ pub fn interface(interface: &Interface<'_>) -> Source {
 
             pub(crate) const INTERFACE_NAME: u16 = $id;
             static CELL_CLASS: EmbedderClass<Wrapped<Implementation>> = cell_class($name);
+            $constants
 
             impl Interface for Implementation {
                 const CELL_CLASS: &'static EmbedderClass<Wrapped<Self>> = &CELL_CLASS;
@@ -122,12 +159,22 @@ pub fn interface(interface: &Interface<'_>) -> Source {
 }
 
 // https://webidl.spec.whatwg.org/#create-an-interface-prototype-object
-fn create_an_interface_prototype_object(interface: &Interface<'_>, parent: &Expr) -> Source {
+fn create_an_interface_prototype_object(interface: &Interface<'_>, parent: &Expr, constant_count: usize) -> Source {
     let name = Literal(interface.name);
     let mut attributes = Source::default();
     let mut operations = Source::default();
+    let mut operation_names = HashSet::new();
+    let mut unimplemented = Vec::new();
     for property in &interface.properties {
         match property {
+            Property::Constant { .. } => {}
+            Property::UnimplementedAttribute { name } => {
+                let name = Literal(name);
+                attributes.append(&rust!(
+                    "interface::define_unimplemented_property(vm, prototype, $name);"
+                ));
+            }
+            Property::UnimplementedOperation { name } => unimplemented.push(*name),
             Property::Attribute { name, getter, setter } => {
                 let setter = match setter {
                     Some(setter) => Expr::new(format!("web_native!({setter})")),
@@ -144,6 +191,7 @@ fn create_an_interface_prototype_object(interface: &Interface<'_>, parent: &Expr
                 attributes.append(&rust!("interface::define_attribute$arguments;"));
             }
             Property::Operation { name, function, length } => {
+                operation_names.insert(*name);
                 let arguments = Arguments::new([
                     Expr::new("vm"),
                     Expr::new("realm"),
@@ -156,6 +204,21 @@ fn create_an_interface_prototype_object(interface: &Interface<'_>, parent: &Expr
             }
         }
     }
+
+    // NB: Record an operation once, and only if all of its overloads are marked [FIXME].
+    for name in unimplemented {
+        if operation_names.insert(name) {
+            let name = Literal(name);
+            operations.append(&rust!(
+                "interface::define_unimplemented_property(vm, prototype, $name);"
+            ));
+        }
+    }
+    let constants = if constant_count > 0 {
+        rust!("interface::define_constants(vm, prototype, &CONSTANTS);")
+    } else {
+        Source::default()
+    };
 
     rust! {r#"
         // https://webidl.spec.whatwg.org/#create-an-interface-prototype-object
@@ -202,7 +265,8 @@ fn create_an_interface_prototype_object(interface: &Interface<'_>, parent: &Expr
             // FIXME:     3. Define the iteration methods of interface on interfaceProtoObj given realm.
             // FIXME:     4. Define the asynchronous iteration methods of interface on interfaceProtoObj given realm.
 
-            // FIXME: 13. Define the constants of interface on interfaceProtoObj given realm.
+            // 13. Define the constants of interface on interfaceProtoObj given realm.
+            $constants
             interface::define_to_string_tag(vm, prototype, $name);
 
             // 14. If the [LegacyNoInterfaceObject] extended attribute was not specified on interface, then:
@@ -217,7 +281,7 @@ fn create_an_interface_prototype_object(interface: &Interface<'_>, parent: &Expr
 }
 
 // https://webidl.spec.whatwg.org/#create-an-interface-object
-fn create_an_interface_object(interface: &Interface<'_>, parent: &Expr) -> Source {
+fn create_an_interface_object(interface: &Interface<'_>, parent: &Expr, constant_count: usize) -> Source {
     // 1. Let steps be I’s overridden constructor steps if they exist, or the following steps otherwise:
     let steps = if let Some(constructor) = &interface.constructor {
         let method = &constructor.method;
@@ -316,6 +380,12 @@ fn create_an_interface_object(interface: &Interface<'_>, parent: &Expr) -> Sourc
         Expr::new("INTERFACE_NAME"),
         constructor_proto,
     ]);
+    let constants = if constant_count > 0 {
+        rust!("interface::define_constants(vm, constructor, &CONSTANTS);")
+    } else {
+        Source::default()
+    };
+
     rust! {r#"
         $steps
         // https://webidl.spec.whatwg.org/#create-an-interface-object
@@ -336,7 +406,8 @@ fn create_an_interface_object(interface: &Interface<'_>, parent: &Expr) -> Sourc
             //     [[Writable]]: false, [[Enumerable]]: false, [[Configurable]]: false}).
             interface::define_interface_object_properties$arguments;
 
-            // FIXME: 13. Define the constants of interface I on F given realm.
+            // 13. Define the constants of interface I on F given realm.
+            $constants
             // FIXME: 14. Define the static attributes of interface I on F given realm.
             // FIXME: 15. Define the static operations of interface I on F given realm.
             // 16. Return F.
@@ -414,6 +485,63 @@ mod tests {
         assert!(module.contains("fn interface_object_construct_steps("));
         assert!(module.contains("Implementation::construct(cx)"));
         assert!(!module.contains("AD-HOC:"));
+    }
+
+    #[test]
+    fn constants_share_one_table_and_need_no_receiver() {
+        let mut input = example();
+        input.properties = vec![
+            Property::Constant {
+                name: "FIRST",
+                value: -1,
+            },
+            Property::Constant {
+                name: "SECOND",
+                value: 255,
+            },
+        ];
+        let module = interface(&input).into_string();
+        assert_eq!(module.matches("static CONSTANTS: [(&str, f64); 2]").count(), 1);
+        assert!(module.contains(r#"("FIRST", -1.0),"#));
+        assert!(module.contains(r#"("SECOND", 255.0),"#));
+        assert!(module.contains("interface::define_constants(vm, prototype, &CONSTANTS);"));
+        assert!(module.contains("interface::define_constants(vm, constructor, &CONSTANTS);"));
+        assert!(!module.contains("this_implementation"));
+        assert!(!module.contains("web_native"));
+    }
+
+    #[test]
+    fn unimplemented_attributes_keep_their_slot_and_only_missing_operations_are_recorded() {
+        let mut input = example();
+        input.properties = vec![
+            Property::UnimplementedOperation { name: "missing" },
+            Property::UnimplementedOperation { name: "run" },
+            Property::UnimplementedAttribute { name: "first" },
+            Property::Attribute {
+                name: "second",
+                getter: Ident::new("second_getter"),
+                setter: None,
+            },
+            Property::UnimplementedOperation { name: "missing" },
+            Property::Operation {
+                name: "run",
+                function: Ident::new("run"),
+                length: 1,
+            },
+            Property::Constant { name: "END", value: 0 },
+        ];
+        let module = interface(&input).into_string();
+        assert_eq!(module.matches("define_unimplemented_property").count(), 2);
+        let first = module
+            .find(r#"define_unimplemented_property(vm, prototype, "first")"#)
+            .unwrap();
+        let second = module.find("define_attribute(").unwrap();
+        let run = module.find("define_operation(").unwrap();
+        let missing = module
+            .find(r#"define_unimplemented_property(vm, prototype, "missing")"#)
+            .unwrap();
+        let constants = module.find("define_constants(vm, prototype,").unwrap();
+        assert!(first < second && second < run && run < missing && missing < constants);
     }
 
     #[test]
