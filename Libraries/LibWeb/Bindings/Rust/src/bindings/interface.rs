@@ -182,15 +182,22 @@ impl<T: Trace> Deref for Wrapped<T> {
 pub(crate) type Ref<T> = Gc<EmbedderCell<Wrapped<T>>>;
 
 /// A base interface's receiver may be a subclass. Only expose the base implementation, never a wrappable Ref.
-pub(crate) struct Receiver<T: Interface>(Ref<T>);
+#[repr(transparent)]
+pub(crate) struct Receiver<T: Interface> {
+    cell: Gc<CellHeader>,
+    implementation: core::marker::PhantomData<T>,
+}
 
 impl<T: Interface> Receiver<T> {
     /// # Safety
     /// The wrapper must hold a T or a subclass whose T starts at the same offset in the cell.
     pub(crate) unsafe fn from_wrapper(wrapper: Gc<Object>) -> Self {
         let cell = host_data_of(&wrapper).expect("a wrapper holds the cell of its object");
-        // SAFETY: The caller guarantees that the prefix through T has the layout of its cell.
-        Self(unsafe { Gc::from_non_null(cell.cast()) })
+        Self {
+            // SAFETY: The wrapper holds a live cell, possibly of a subclass.
+            cell: unsafe { Gc::from_non_null(cell.cast()) },
+            implementation: core::marker::PhantomData,
+        }
     }
 }
 
@@ -198,7 +205,9 @@ impl<T: Interface> Deref for Receiver<T> {
     type Target = T;
 
     fn deref(&self) -> &T {
-        &self.0
+        let cell = self.cell.as_ptr();
+        // SAFETY: from_wrapper requires a T at this offset even when the cell belongs to a subclass.
+        unsafe { &*cell.byte_add(Wrapped::<T>::IMPLEMENTATION_OFFSET_IN_CELL).cast::<T>() }
     }
 }
 
