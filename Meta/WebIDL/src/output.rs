@@ -86,6 +86,23 @@ impl Output {
             output.files.insert(file, contents);
         }
 
+        let mut native = serde_json::Map::new();
+        for (path, declaration) in declarations::declarations(bindings.model, &bindings.mapper)? {
+            let (module, _) = path
+                .rsplit_once("::")
+                .ok_or_else(|| format!("unqualified type {path}"))?;
+            let module = module
+                .strip_prefix("crate::")
+                .ok_or_else(|| format!("external type {path}"))?;
+            let file = format!("native/{}.rs", module.replace("::", "/"));
+            native.insert(path, json!(file));
+            let source = output.files.entry(file).or_default();
+            if !source.is_empty() {
+                source.push('\n');
+            }
+            source.push_str(declaration.as_str());
+        }
+
         let mut inputs = vec!["idl_files.cmake"];
         for module in modules {
             inputs.push(match module.source.path.as_str() {
@@ -93,7 +110,7 @@ impl Output {
                 path => path,
             });
         }
-        output.add_manifest(json!({"inputs": inputs, "modules": names, "shared": shared}))?;
+        output.add_manifest(json!({"inputs": inputs, "modules": names, "shared": shared, "native": native}))?;
         Ok(output)
     }
 

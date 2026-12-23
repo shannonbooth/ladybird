@@ -156,6 +156,14 @@ fn full_generation_publishes_all_groups_only_after_validation() {
     for path in manifest["shared"].as_object().unwrap().values() {
         assert!(directory.join(path.as_str().unwrap()).is_file());
     }
+    let result = manifest["native"]["crate::encoding::text_encoder::TextEncoderEncodeIntoResult"]
+        .as_str()
+        .unwrap();
+    let declaration = fs::read_to_string(directory.join(result)).unwrap();
+    assert!(declaration.contains("struct TextEncoderEncodeIntoResult"));
+    for file in manifest["native"].as_object().unwrap().values() {
+        assert!(directory.join(file.as_str().unwrap()).is_file());
+    }
     let encoder = modules.join("TextEncoder.rs");
     let stamp = fs::metadata(&encoder).unwrap().modified().unwrap();
     let removed = modules.join("TextDecoder.rs");
