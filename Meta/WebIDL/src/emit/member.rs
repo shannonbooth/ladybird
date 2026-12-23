@@ -336,9 +336,10 @@ pub fn create_operation_function(
 pub fn attribute_setter(target: Target<'_>, setter: &Ident, implementation: Setter) -> Source {
     let name = target.name();
     let id = Literal(name);
-    // FIXME: 1. If target is a namespace:
-    // FIXME:     1. Assert: attribute is read only.
-    // FIXME:     2. Return undefined.
+    // 1. If target is a namespace:
+    //     1. Assert: attribute is read only.
+    //     2. Return undefined.
+    // NB: The caller rejects writable namespace attributes and installs only the getter.
     // 2. If attribute is read only and does not have a [LegacyLenientSetter], [PutForwards] or [Replaceable]
     //    extended attribute, return undefined; there is no attribute setter function.
     // 3. Assert: attribute’s type is not a promise type.
