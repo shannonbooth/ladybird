@@ -14,7 +14,7 @@ use libjs_rust::api::{Gc, Realm, Trace, Value};
 use crate::bindings::async_iterable::{AsyncIterable, END_OF_ITERATION, pair_iteration_result};
 use crate::bindings::conversions::{ToJs, UsvString, sequence_to_js};
 use crate::bindings::global_object::relevant_global_object;
-use crate::bindings::interface::{Wrappable, allocate, inherits};
+use crate::bindings::interface::{Receiver, Wrappable, allocate, inherits};
 use crate::bindings::structured_data::{Serializable, SerializationReader, SerializationWriter};
 use crate::bindings::world::{self, BrandedCallContext, StoredPromise};
 use crate::bindings::{Exception, WebIdlResult};
@@ -23,7 +23,7 @@ use crate::file_system::entry::{
     remove_child_entry,
 };
 use crate::file_system::file_system_file_handle::FileSystemFileHandle;
-use crate::file_system::file_system_handle::{AnyFileSystemHandle, FileSystemHandle, QueuedLocator};
+use crate::file_system::file_system_handle::{FileSystemHandle, QueuedLocator};
 use crate::file_system::file_system_queue::{enqueue_steps, exception_for};
 
 /// The dictionary FileSystemGetFileOptions of FileSystem/FileSystemDirectoryHandle.idl, whose members the bindings
@@ -318,7 +318,7 @@ impl FileSystemDirectoryHandle {
     pub(crate) fn resolve<'w>(
         &self,
         cx: &mut BrandedCallContext<'w>,
-        possible_descendant: AnyFileSystemHandle,
+        possible_descendant: Receiver<FileSystemHandle>,
     ) -> WebIdlResult<world::Promise<'w>> {
         // The resolve(possibleDescendant) method steps are to return the result of resolving possibleDescendant's
         // locator relative to this's locator.

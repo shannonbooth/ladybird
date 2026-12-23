@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+mod borrowed;
+
 use crate::emit::{Ident, Literal, Path, Source, rust};
 use crate::names::{definition_path, implementation_path};
 use crate::types::TypeMapper;
@@ -20,6 +22,9 @@ pub fn polymorphic_from_js(mapper: &TypeMapper<'_, '_>, name: &str) -> Result<So
         .ok_or_else(|| format!("{name} has no derived interfaces"))?;
     let file = &interface.definition.source.path;
     let base = Path::new(implementation_path(name, file));
+    if crate::types::borrows_base(name) {
+        return borrowed::layout(mapper, &base, descendants);
+    }
     let any = Path::new(definition_path(&format!("Any{name}"), file));
     let has_wrapper_conversion = matches!(name, "AbstractRange" | "DOMException")
         || model

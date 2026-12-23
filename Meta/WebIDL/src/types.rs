@@ -22,6 +22,11 @@ use storage::{is_promise, is_script_value, stored_collection};
 pub use union_members::UnionMembers;
 use unions::Unions;
 
+// These arguments only expose the base. Returning the object to JS requires its concrete interface.
+pub(crate) fn borrows_base(name: &str) -> bool {
+    matches!(name, "DOMMatrixReadOnly" | "FileSystemHandle")
+}
+
 pub struct TypeMapper<'m, 'a> {
     pub(crate) model: &'m Model<'a>,
     unions: Unions<'a>,
@@ -295,7 +300,9 @@ impl TypeMapper<'_, '_> {
                                 | "FileSystemEntry"
                                 | "BaseAudioContext"
                         ));
-                if polymorphic {
+                if polymorphic && borrows_base(name) {
+                    Ok(RustType::Receiver(definition_path(name, path)))
+                } else if polymorphic {
                     Ok(RustType::Polymorphic(definition_path(&format!("Any{name}"), path)))
                 } else {
                     Ok(RustType::Exact(definition_path(name, path)))

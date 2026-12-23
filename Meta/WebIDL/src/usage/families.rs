@@ -65,6 +65,7 @@ impl DefinitionUsage {
         }
 
         let mut families = self.polymorphic_inputs.clone();
+        families.retain(|name| !crate::types::borrows_base(name));
         for interface in model
             .interfaces
             .values()

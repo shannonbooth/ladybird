@@ -11,11 +11,11 @@ use libjs_rust::api::{GcRefCell, Trace, Vm};
 use libweb_rust::typed_om::{NumericValue, RetainedStyleValue, TransformFunction, transformation_style_value};
 
 use super::css_transform_component::{AnyCSSTransformComponent, CSSTransformComponent, Is2D, create_dom_matrix};
-use crate::bindings::interface::{Inherits, Ref, Wrappable, allocate, inherits};
+use crate::bindings::interface::{Inherits, Receiver, Ref, Wrappable, allocate, inherits};
 use crate::bindings::world::BrandedCallContext;
 use crate::bindings::{Exception, WebIdlResult};
 use crate::geometry::dom_matrix::DOMMatrix;
-use crate::geometry::dom_matrix_read_only::{AnyDOMMatrixReadOnly, DOMMatrixReadOnly};
+use crate::geometry::dom_matrix_read_only::DOMMatrixReadOnly;
 use crate::geometry::matrix::{ColumnMajor, Matrix4};
 
 // https://drafts.css-houdini.org/css-typed-om-1/#dictdef-cssmatrixcomponentoptions
@@ -48,7 +48,7 @@ impl CSSMatrixComponent {
     // https://drafts.css-houdini.org/css-typed-om-1/#dom-cssmatrixcomponent-cssmatrixcomponent
     pub(crate) fn construct(
         cx: &BrandedCallContext<'_>,
-        matrix: AnyDOMMatrixReadOnly,
+        matrix: Receiver<DOMMatrixReadOnly>,
         options: CSSMatrixComponentOptions,
     ) -> WebIdlResult<Ref<Self>> {
         // The CSSMatrixComponent(matrix, options) constructor must, when invoked, perform the following steps:
