@@ -84,7 +84,8 @@ impl<'a> Unions<'a> {
         }
         for interface in model.interfaces.values() {
             for usage in &interface.members {
-                let mut record = |ty: &Type| unions.record(&model.resolve_type(ty), usage.origin);
+                let owner = model.definitions[usage.origin.declaration.name.as_str()];
+                let mut record = |ty: &Type| unions.record(&model.resolve_type(ty), owner);
                 match &usage.member.kind {
                     MemberKind::Attribute { ty, .. } => record(ty),
                     MemberKind::Operation {
@@ -109,7 +110,8 @@ impl<'a> Unions<'a> {
         }
         for dictionary in model.dictionaries.values() {
             for &(origin, member) in &dictionary.members {
-                unions.record(&model.resolve_type(&member.ty), origin);
+                let owner = model.definitions[origin.declaration.name.as_str()];
+                unions.record(&model.resolve_type(&member.ty), owner);
             }
         }
         unions
@@ -310,6 +312,26 @@ mod tests {
             "crate::test::shared::LongOrUnsignedShortSequence"
         );
         assert_eq!(mapper.union_variant(&mapper.union_members(ty)[1]).unwrap(), "Sequence");
+    }
+
+    #[test]
+    fn partial_members_use_the_primary_interface_module() {
+        let modules = [
+            module("DOM/Element.idl", "interface Element {};"),
+            module(
+                "CSS/CSS.idl",
+                "partial interface Element { attribute (boolean or DOMString) value; };",
+            ),
+        ];
+        let model = Model::resolve(&modules).unwrap();
+        let mapper = TypeMapper::new(&model);
+        let MemberKind::Attribute { ty, .. } = &model.interfaces["Element"].members[0].member.kind else {
+            panic!()
+        };
+        assert_eq!(
+            mapper.union_path(ty).unwrap(),
+            "crate::dom::element::BooleanOrDOMString"
+        );
     }
 
     #[test]
