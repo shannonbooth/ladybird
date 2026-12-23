@@ -125,6 +125,24 @@ impl TypeMapper<'_, '_> {
         self.map(&self.model.resolve_type(ty), site)
     }
 
+    pub fn definition_member(&self, ty: &Type, from_js: bool) -> Result<RustType, String> {
+        let ty = self.model.resolve_type(ty);
+        let mut native = self.map(&ty, UseSite::DictionaryMember)?;
+        if !from_js {
+            let storage = match &mut native {
+                RustType::Optional(inner) => inner.as_mut(),
+                value => value,
+            };
+            // Output-only definitions retain the script value and mark sequences during ToJs.
+            if ty.is_named("ArrayBuffer") {
+                *storage = RustType::Builtin("StoredValue");
+            } else if let RustType::Sequence { rooted, .. } = storage {
+                *rooted = false;
+            }
+        }
+        Ok(native)
+    }
+
     fn map(&self, ty: &Type, site: UseSite) -> Result<RustType, String> {
         for attribute in &ty.extended_attributes.0 {
             match attribute.name.as_str() {

@@ -28,14 +28,16 @@ pub use to_js::to_js;
 pub use union_from_js::union_from_js;
 pub use union_to_js::union_to_js;
 
-use super::{Ident, Source, Type, rust};
+use super::{Ident, Path, Source, Type, rust};
 use crate::names::{definition_path, enumeration_variant, rust_identifier};
 use crate::resolve::Model;
 use crate::syntax::DeclarationKind;
-use crate::types::{TypeMapper, UseSite};
+use crate::types::TypeMapper;
+use crate::usage::DefinitionUsage;
 use indexmap::{IndexMap, IndexSet};
 
 pub fn declarations(model: &Model<'_>, mapper: &TypeMapper<'_, '_>) -> Result<IndexMap<String, Source>, String> {
+    let usage = DefinitionUsage::collect(mapper)?;
     let mut output = IndexMap::new();
     for (&name, definition) in &model.definitions {
         if matches!(
@@ -43,20 +45,36 @@ pub fn declarations(model: &Model<'_>, mapper: &TypeMapper<'_, '_>) -> Result<In
             DeclarationKind::Enumeration(_) | DeclarationKind::Dictionary { .. }
         ) {
             let path = definition_path(name, &definition.source.path);
-            output.insert(path, declaration(model, mapper, name)?);
+            output.insert(path, named_definition(model, mapper, &usage, name)?.source);
         }
     }
     Ok(output)
 }
 
 pub fn declaration(model: &Model<'_>, mapper: &TypeMapper<'_, '_>, name: &str) -> Result<Source, String> {
+    let usage = DefinitionUsage::collect(mapper)?;
+    Ok(named_definition(model, mapper, &usage, name)?.source)
+}
+
+struct NativeDefinition {
+    source: Source,
+    check: Source,
+}
+
+fn named_definition(
+    model: &Model<'_>,
+    mapper: &TypeMapper<'_, '_>,
+    usage: &DefinitionUsage,
+    name: &str,
+) -> Result<NativeDefinition, String> {
     let definition = model
         .definitions
         .get(name)
         .ok_or_else(|| format!("unknown definition {name}"))?;
+    let path = Path::new(definition_path(name, &definition.source.path));
     let result = match &definition.declaration.kind {
-        DeclarationKind::Enumeration(values) => enumeration(name, values),
-        DeclarationKind::Dictionary { .. } => dictionary(model, mapper, name),
+        DeclarationKind::Enumeration(values) => enumeration(&path, name, values),
+        DeclarationKind::Dictionary { .. } => dictionary(mapper, usage, &path, name),
         _ => return Err(format!("{name} is neither a dictionary nor an enumeration")),
     };
     result.map_err(|error| {
@@ -65,7 +83,8 @@ pub fn declaration(model: &Model<'_>, mapper: &TypeMapper<'_, '_>, name: &str) -
     })
 }
 
-fn enumeration(name: &str, values: &[String]) -> Result<Source, String> {
+fn enumeration(path: &Path, name: &str, values: &[String]) -> Result<NativeDefinition, String> {
+    let mut arms = Source::default();
     let name = Ident::new(name);
     let mut variants = Source::default();
     let mut seen = IndexSet::new();
@@ -76,26 +95,50 @@ fn enumeration(name: &str, values: &[String]) -> Result<Source, String> {
         }
         let variant = Ident::new(variant);
         variants.append(&rust!("$variant,"));
+        arms.append(&rust!("$path::$variant => $name::$variant,"));
     }
-    Ok(rust! {r#"
+    let spelling = if seen.iter().any(|name| name.trim_start_matches('_').contains('_')) {
+        rust!(r#"#[allow(non_camel_case_types, reason = "IDL enumeration spelling")]"#)
+    } else {
+        Source::default()
+    };
+    let source = rust! {r#"
+        $spelling
         #[derive(Clone, Copy, Debug, Eq, PartialEq)]
         pub(crate) enum $name {
             $variants
         }
-    "#})
+    "#};
+    let check = rust! {r#"
+        fn check(value: $path) -> $name {
+            match value {
+                $arms
+            }
+        }
+    "#};
+    Ok(NativeDefinition { source, check })
 }
 
-fn dictionary(model: &Model<'_>, mapper: &TypeMapper<'_, '_>, name: &str) -> Result<Source, String> {
+fn dictionary(
+    mapper: &TypeMapper<'_, '_>,
+    usage: &DefinitionUsage,
+    path: &Path,
+    name: &str,
+) -> Result<NativeDefinition, String> {
+    let model = mapper.model;
+    let input = |name: &str| usage.dictionaries.get(name).is_none_or(|directions| directions.from_js);
     let dictionary = &model.dictionaries[name];
     let mut fields = Source::default();
+    let mut bindings = Source::default();
     let mut seen = IndexSet::new();
     if let Some(parent) = dictionary.parent {
         let mut path = definition_path(parent, &model.definitions[parent].source.path);
-        if mapper.dictionary_borrows_vm(parent) {
+        if input(parent) && mapper.dictionary_borrows_vm(parent) {
             path.push_str("<'vm>");
         }
         let ty = Type::new(path);
         fields.append(&rust!("pub(crate) parent: $ty,"));
+        bindings.append(&rust!("parent,"));
         seen.insert("parent".to_owned());
     }
     for (origin, member) in &dictionary.members {
@@ -103,27 +146,79 @@ fn dictionary(model: &Model<'_>, mapper: &TypeMapper<'_, '_>, name: &str) -> Res
         if !seen.insert(identifier.clone()) {
             return Err(format!("duplicate Rust field {identifier}"));
         }
-        let mut native = mapper
-            .rust_type(&member.ty, UseSite::DictionaryMember)
-            .map_err(|error| {
-                let location = origin.source.location(member.span.start);
-                format!("{location}: {}: {error}", member.name)
-            })?;
+        let mut native = mapper.definition_member(&member.ty, input(name)).map_err(|error| {
+            let location = origin.source.location(member.span.start);
+            format!("{location}: {}: {error}", member.name)
+        })?;
         if !member.required && member.default_value.is_none() {
             native = native.optional();
         }
         let name = Ident::new(identifier);
         let ty = Type::new(native.declaration_type());
         fields.append(&rust!("pub(crate) $name: $ty,"));
+        bindings.append(&rust!("$name,"));
     }
-    let ty = if mapper.dictionary_borrows_vm(name) {
+    let borrowed = input(name) && mapper.dictionary_borrows_vm(name);
+    let ty = with_lifetime(name, borrowed);
+    let source = rust! {r#"
+        pub(crate) struct $ty {
+            $fields
+        }
+    "#};
+    let name = Ident::new(name);
+    let body = rust! {r#"
+        let $path {
+            $bindings
+        } = value;
+        $name {
+            $bindings
+        }
+    "#};
+    let check = check_function(path, &ty, borrowed, &body);
+    Ok(NativeDefinition { source, check })
+}
+
+fn with_lifetime(name: &str, borrowed: bool) -> Type {
+    if borrowed {
         Type::new(format!("{name}<'vm>"))
     } else {
         Type::new(name)
-    };
+    }
+}
+
+fn check_function(path: &Path, target: &Type, borrowed: bool, body: &Source) -> Source {
+    if borrowed {
+        rust! {r#"
+            fn check<'vm>(value: $path<'vm>) -> $target {
+                $body
+            }
+        "#}
+    } else {
+        rust! {r#"
+            fn check(value: $path) -> $target {
+                $body
+            }
+        "#}
+    }
+}
+
+pub fn assert_native_types(mapper: &TypeMapper<'_, '_>, usage: &DefinitionUsage) -> Result<Source, String> {
+    let mut checks = Source::default();
+    for name in usage.dictionaries.keys().chain(usage.enumerations.keys()) {
+        let NativeDefinition { source, check } = named_definition(mapper.model, mapper, usage, name)?;
+        checks.append(&rust! {r#"
+            const _: () = {
+                $source
+
+                $check
+            };
+        "#});
+    }
+
     Ok(rust! {r#"
-        pub(crate) struct $ty {
-            $fields
+        #[allow(dead_code)]
+        mod checked_native_types {
+            $checks
         }
     "#})
 }
@@ -177,6 +272,24 @@ mod tests {
 }
 "#
         );
+    }
+
+    #[test]
+    fn output_only_objects_are_rooted_at_conversion() {
+        let output = emit(
+            r#"
+            [ImplementedIn=Rust] interface Range {};
+            dictionary Hit { sequence<Range> ranges; ArrayBuffer data; };
+            [ImplementedIn=Rust] interface Source { sequence<Hit> hits(); };
+        "#,
+        )
+        .unwrap();
+        let source = output["crate::example::fixture::Hit"].as_str();
+        assert!(
+            source.contains("ranges: Option<Vec<crate::bindings::interface::Ref<crate::example::fixture::Range>>>")
+        );
+        assert!(source.contains("data: Option<crate::bindings::world::StoredValue>"));
+        assert!(!source.contains("'vm"));
     }
 
     #[test]
