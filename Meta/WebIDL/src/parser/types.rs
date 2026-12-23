@@ -21,6 +21,7 @@ impl Parser<'_> {
     pub(super) fn type_with_extended_attributes(&mut self) -> Result<Type, ParseError> {
         let start = self.token.start;
         let extended_attributes = self.extended_attributes()?;
+        super::check_attributes(&extended_attributes, "type", super::TYPE_ATTRIBUTES)?;
         let mut ty = self.ty()?;
         ty.span.start = start;
         ty.extended_attributes = extended_attributes;
@@ -72,6 +73,7 @@ impl Parser<'_> {
         }
         let start = self.token.start;
         let extended_attributes = self.extended_attributes()?;
+        super::check_attributes(&extended_attributes, "type", super::TYPE_ATTRIBUTES)?;
         let mut ty = self.distinguishable_type()?;
         ty.span.start = start;
         ty.extended_attributes = extended_attributes;

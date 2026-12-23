@@ -475,3 +475,15 @@ fn raw_js_results_only_skip_the_return_conversion() {
         assert!(error.contains("External is not implemented in Rust"), "{error}");
     }
 }
+
+#[test]
+fn legacy_callback_conversion_requires_a_supported_handler() {
+    let modules = [module(
+        "test.idl",
+        "[LegacyTreatNonObjectAsNull] callback Fn = undefined();
+         [ImplementedIn=Rust] interface X { undefined run(Fn? handler); };",
+    )];
+    let model = Model::resolve(&modules).unwrap();
+    let error = model.rust_binding(&model.interfaces["X"]).unwrap_err();
+    assert!(error.contains("[LegacyTreatNonObjectAsNull] callback Fn"), "{error}");
+}
