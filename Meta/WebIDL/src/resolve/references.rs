@@ -60,18 +60,7 @@ impl Model<'_> {
                 }
                 return Ok(());
             }
-            TypeKind::Union(parameters) => parameters,
-            TypeKind::Parameterized { name, parameters } => {
-                let arity = match name.as_str() {
-                    "record" => 2,
-                    "async_sequence" | "sequence" | "Promise" | "FrozenArray" | "ObservableArray" => 1,
-                    _ => return Err((ty.span.start, format!("unknown generic type {name}"))),
-                };
-                if parameters.len() != arity {
-                    return Err((ty.span.start, format!("expected {arity} type argument(s) for {name}")));
-                }
-                parameters
-            }
+            TypeKind::Union(parameters) | TypeKind::Parameterized { parameters, .. } => parameters,
         };
         for parameter in parameters {
             self.check_type(parameter)?;

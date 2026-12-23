@@ -126,11 +126,6 @@ fn unknown_types_are_diagnosed_at_their_use_site() {
             "interface mixin M {}; dictionary D { M value; };",
             "M does not name a type",
         ),
-        (
-            "interface X { iterable<record<DOMString>>; };",
-            "expected 2 type argument(s) for record",
-        ),
-        ("interface X { attribute Foo<long> x; };", "unknown generic type Foo"),
     ] {
         let modules = [module("bad.idl", source)];
         let error = Model::resolve(&modules).unwrap_err();
