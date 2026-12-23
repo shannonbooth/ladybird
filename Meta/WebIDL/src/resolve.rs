@@ -280,6 +280,7 @@ impl<'a> Model<'a> {
         model.check_inheritance()?;
         let mut descendants = IndexMap::<_, Vec<_>>::new();
         for interface in model.interfaces.values() {
+            model.check_collection_names(interface)?;
             for ancestor in model.inheritance_stack(interface).into_iter().skip(1) {
                 descendants.entry(ancestor.name).or_default().push(interface.name);
             }
@@ -336,6 +337,47 @@ impl<'a> Model<'a> {
         Ok(())
     }
 
+    fn check_collection_names(&self, interface: &Interface<'_>) -> Result<(), String> {
+        for usage in &interface.members {
+            let (reserved, overridable): (&[&str], &[&str]) = match usage.member.kind {
+                MemberKind::Iterable { .. } => (&["entries", "forEach", "keys", "values"], &[]),
+                MemberKind::AsyncIterable { .. } => (&["entries", "keys", "values"], &[]),
+                MemberKind::Maplike { readonly, .. } => (
+                    &["entries", "forEach", "get", "has", "keys", "size", "values"],
+                    if readonly { &[] } else { &["clear", "delete", "set"] },
+                ),
+                MemberKind::Setlike { readonly, .. } => (
+                    &["entries", "forEach", "has", "keys", "size", "values"],
+                    if readonly { &[] } else { &["add", "clear", "delete"] },
+                ),
+                _ => continue,
+            };
+            for base in self.inheritance_stack(interface) {
+                for other in &base.members {
+                    let (name, operation) = match &other.member.kind {
+                        MemberKind::Attribute { name, .. } | MemberKind::Constant { name, .. } => (name, false),
+                        MemberKind::Operation {
+                            name: Some(name),
+                            is_static: false,
+                            ..
+                        } => (name, true),
+                        _ => continue,
+                    };
+                    if reserved.contains(&name.as_str()) || (!operation && overridable.contains(&name.as_str())) {
+                        return Err(format!(
+                            "{}: {}.{name} conflicts with the collection declaration on {} at {}",
+                            other.origin.source.location(other.member.span.start),
+                            base.name,
+                            interface.name,
+                            usage.origin.source.location(usage.member.span.start)
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn check_inheritance(&self) -> Result<(), String> {
         for (&name, definition) in &self.definitions {
             let mut current = name;
@@ -353,7 +395,20 @@ impl<'a> Model<'a> {
                 };
                 match (self.interfaces.get(current), self.interfaces.get(parent)) {
                     (Some(child), Some(base)) if child.kind == base.kind => (),
-                    (None, None) if self.dictionaries.contains_key(parent) => (),
+                    (None, None) if self.dictionaries.contains_key(parent) => {
+                        let inherited = &self.dictionaries[parent].members;
+                        for (origin, field) in &self.dictionaries[name].members {
+                            if let Ok(index) = inherited.binary_search_by(|(_, member)| member.name.cmp(&field.name)) {
+                                let (ancestor, original) = inherited[index];
+                                return Err(format!(
+                                    "{}: duplicate member {name}.{}, inherited from {parent} at {}",
+                                    origin.source.location(field.span.start),
+                                    field.name,
+                                    ancestor.source.location(original.span.start)
+                                ));
+                            }
+                        }
+                    }
                     _ => {
                         return Err(format!(
                             "{}: {current} cannot inherit from {parent} defined at {}",
@@ -408,6 +463,20 @@ impl<'a> Interface<'a> {
             else {
                 continue;
             };
+            let reserved = match usage.member.kind {
+                MemberKind::Constant { .. } => matches!(name.as_str(), "prototype" | "length" | "name"),
+                MemberKind::Attribute { is_static: true, .. } | MemberKind::Operation { is_static: true, .. } => {
+                    name == "prototype"
+                }
+                _ => false,
+            };
+            if reserved {
+                return Err(format!(
+                    "{}: reserved member name {}.{name}",
+                    usage.origin.source.location(usage.member.span.start),
+                    self.name
+                ));
+            }
             let Some(first) = names.get(name.as_str()) else {
                 names.insert(name, usage);
                 continue;

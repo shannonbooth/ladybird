@@ -97,6 +97,30 @@ fn alias_resolution_keeps_use_site_information() {
 fn reports_invalid_relationships() {
     for (text, message) in [
         ("interface X {}; interface X {};", "duplicate definition"),
+        ("interface X { static undefined prototype(); };", "reserved member"),
+        ("interface X { static attribute long prototype; };", "reserved member"),
+        ("interface X { const long length = 1; };", "reserved member"),
+        (
+            "interface X { undefined forEach(); iterable<long>; };",
+            "conflicts with",
+        ),
+        (
+            "interface X { async iterable<long>; attribute long keys; };",
+            "conflicts with",
+        ),
+        (
+            "interface X { readonly maplike<DOMString, long>; long get(); };",
+            "conflicts with",
+        ),
+        ("interface X { attribute long add; setlike<long>; };", "conflicts with"),
+        (
+            "interface X : Y { iterable<long>; }; interface Y { long keys(); };",
+            "conflicts with",
+        ),
+        (
+            "dictionary A { long x; }; dictionary B : A {}; dictionary C : B { double x; };",
+            "duplicate member C.x",
+        ),
         ("interface X : Y {}; interface Y : X {};", "inheritance cycle"),
         ("dictionary A : B {}; dictionary B : A {};", "inheritance cycle"),
         ("typedef sequence<A> B; typedef (B or double) A;", "recursive typedef"),
