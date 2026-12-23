@@ -6,7 +6,7 @@
 
 use super::{Exposure, Interface, MemberUse};
 use crate::emit::{Arguments, Expr, Ident, Path, Source, rust};
-use crate::names::{implementation_path, module_name};
+use crate::names::{implementation_path, module_name, wrapper_host_class};
 use crate::resolve::{self, Model};
 use crate::syntax::{InterfaceKind, MemberKind, Type, TypeKind};
 
@@ -184,17 +184,18 @@ pub(super) fn subclass_layout(interface: &Interface<'_>) -> Source {
         );
     }
     rust! {r#"
-            const SUBCLASSES_SHARE_LAYOUT: bool = {
-                use crate::bindings::interface::Inherits;
-                $imports
+        const SUBCLASSES_SHARE_LAYOUT: bool = {
+            use crate::bindings::interface::Inherits;
+            $imports
 
-                $checks
-            };
-        "#}
+            $checks
+        };
+    "#}
 }
 
 pub(super) fn direct_getters(interface: &Interface<'_>) -> Source {
     let mut result = Source::default();
+    let wrapper = Ident::new(wrapper_host_class(interface.idl.name));
     let getters = interface
         .property_layouts()
         .filter_map(|(name, layout)| layout.direct_getter.as_ref().map(|getter| (name, getter)));
@@ -212,16 +213,16 @@ pub(super) fn direct_getters(interface: &Interface<'_>) -> Source {
             Expr::new(format!("{message:?}")),
         ]);
         result.append(&rust! {r#"
-            static $descriptor: std::sync::LazyLock<libjs_rust::api::DirectGetter> =
-                std::sync::LazyLock::new(|| {
-                    let field = const {
-                        use libweb_rust::dom::direct_getters::FieldKind::*;
-                        let field = Implementation::$field;
-                        assert!$assertion;
-                        field
-                    };
-                    interface::rust_direct_getter::<Implementation>(field, $subclasses)
-                });
+            static $descriptor: libjs_rust::api::DirectGetter = {
+                use libweb_rust::dom::direct_getters::FieldKind::*;
+                let field = Implementation::$field;
+                assert!$assertion;
+                interface::rust_direct_getter_for_class::<Implementation>(
+                    &super::wrapper_classes::$wrapper,
+                    field,
+                    $subclasses,
+                )
+            };
         "#});
     }
     result
@@ -268,7 +269,10 @@ mod tests {
         assert!(event.contains("== Wrapped::<Implementation>::IMPLEMENTATION_OFFSET_IN_CELL"));
         assert_eq!(event.matches("const SUBCLASSES_SHARE_LAYOUT:").count(), 1);
         assert!(event.contains("fn define_unforgeable_members("));
-        assert!(event.contains("Some(&*IS_TRUSTED_DIRECT_GETTER)"));
+        assert!(event.contains("Some(&IS_TRUSTED_DIRECT_GETTER)"));
+        assert!(event.contains("static IS_TRUSTED_DIRECT_GETTER: libjs_rust::api::DirectGetter = {"));
+        assert!(event.contains("&super::wrapper_classes::EVENT_WRAPPER_HOST_CLASS,"));
+        assert!(!event.contains("LazyLock"));
         let prototype = event.split_once("fn initialize_prototype(").unwrap().1;
         assert!(!prototype.contains("isTrusted"));
 
@@ -307,7 +311,7 @@ mod tests {
         let module = Bindings::new(&model).interface("Example").unwrap().into_string();
         assert!(module.contains("let field = Implementation::HAS_CHILD_NODES_GETTER;"));
         assert!(module.contains("interface::define_direct_getter_operation("));
-        assert!(module.contains("&*HAS_CHILD_NODES_DIRECT_GETTER"));
+        assert!(module.contains("&HAS_CHILD_NODES_DIRECT_GETTER"));
     }
 
     #[test]

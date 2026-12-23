@@ -230,13 +230,13 @@ pub(super) fn define_the_attributes(interface: &Interface<'_>, site: Site) -> So
         let mut definition = if site == Site::Unforgeable {
             args.extend([getter, setter, Expr::new(layout.cached_attribute.to_string())]);
             args.push(match direct {
-                Some(direct) => Expr::new(format!("Some(&*{})", direct.descriptor)),
+                Some(direct) => Expr::new(format!("Some(&{})", direct.descriptor)),
                 None => Expr::new("None"),
             });
             let arguments = Arguments::new(args);
             rust!("crate::bindings::intrinsics::define_unforgeable_attribute$arguments;")
         } else if let Some(direct) = direct {
-            args.extend([Expr::new(format!("|| ({getter}, &*{})", direct.descriptor)), setter]);
+            args.extend([Expr::new(format!("|| ({getter}, &{})", direct.descriptor)), setter]);
             let arguments = Arguments::new(args);
             rust!("interface::define_direct_getter_attribute$arguments;")
         } else if matches!(site, Site::Prototype | Site::Global) && layout.cached_accessor {
@@ -333,7 +333,7 @@ pub(super) fn define_the_operations(interface: &Interface<'_>, site: Site) -> So
         } else if site == Site::Prototype
             && let Some(direct) = layout.direct_getter.as_ref()
         {
-            args.push(Expr::new(format!("&*{}", direct.descriptor)));
+            args.push(Expr::new(format!("&{}", direct.descriptor)));
             let arguments = Arguments::new(args);
             rust!("interface::define_direct_getter_operation$arguments;")
         } else {

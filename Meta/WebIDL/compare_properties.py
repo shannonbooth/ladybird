@@ -160,7 +160,16 @@ def normalized(source: str) -> str:
 def descriptor(source: str, implementation: str, subclasses: str) -> str:
     field = re.search(r"let field = Implementation::(\w+);", source)
     kinds = re.search(r"matches!\(field.kind, ([^)]*)\)", source)
-    if not field or not kinds or "rust_direct_getter::<Implementation>" not in source:
+    if "rust_direct_getter_for_class" in source:
+        wrapper = title_case_to_snake_case(implementation.split("::")[-1]).upper() + "_WRAPPER_HOST_CLASS"
+        if not re.search(
+            rf"rust_direct_getter_for_class::<Implementation>\(\s*&super::wrapper_classes::{wrapper},\s*field,",
+            source,
+        ):
+            raise ValueError(f"unrecognized direct getter class for {implementation}")
+    elif "rust_direct_getter::<Implementation>" not in source:
+        raise ValueError(f"unrecognized direct getter for {implementation}")
+    if not field or not kinds:
         raise ValueError(f"unrecognized direct getter for {implementation}")
     shared_layout = "SUBCLASSES_SHARE_LAYOUT" in source
     if shared_layout:
@@ -179,7 +188,7 @@ def descriptor(source: str, implementation: str, subclasses: str) -> str:
     expected_checks = len(parents) * (2 if shared_layout else 1)
     if parents and (source.count("&&") != expected_checks - 1 or "||" in source.split("PARENT_IS_AT_START", 1)[1]):
         raise ValueError(f"unrecognized direct getter conditions for {implementation}")
-    if not parents and not re.search(r",\s*false\)", source):
+    if not parents and not re.search(r",\s*false,?\s*\)", source):
         raise ValueError(f"unrecognized direct getter layout for {implementation}")
     return f"DirectGetter({field[1]}, {kinds[1]}, {parents})"
 
@@ -223,10 +232,10 @@ def expand_property_tables(source: str) -> str:
 
 
 def installations(body: str, functions: dict[str, str], implementation: str) -> dict[str, str]:
-    # The old generator places a lazy static inline. The new one hoists it and shares the subclass layout check.
+    # Python places a lazy static inline. Rust hoists a static descriptor and shares the subclass layout check.
     descriptors = {}
     subclasses = re.search(r"const SUBCLASSES_SHARE_LAYOUT: bool = \{(.*?)\n    \};", body, re.DOTALL)
-    for match in re.finditer(r"static (\w+_DIRECT_GETTER): .*?\n +\}\);", body, re.DOTALL):
+    for match in re.finditer(r"static (\w+_DIRECT_GETTER): (?:libjs_rust::api::)?DirectGetter = \{.*?\n    \};", body, re.DOTALL):
         descriptors[match[1]] = descriptor(match[0], implementation, subclasses[1] if subclasses else "")
     result = {}
     for name in INSTALLERS & functions.keys():
@@ -237,7 +246,7 @@ def installations(body: str, functions: dict[str, str], implementation: str) -> 
             source,
             flags=re.DOTALL,
         )
-        source = re.sub(r"&\*(\w+_DIRECT_GETTER)\b", lambda m: descriptors[m[1]], source)
+        source = re.sub(r"&(\w+_DIRECT_GETTER)\b", lambda m: descriptors[m[1]], source)
         # rustfmt wraps long getter tuples in a block.
         result[name] = re.sub(r"\|\|\{(\(web_native!\([^{}]+\))\}", r"||\1", expand_property_tables(normalized(source)))
     constants = re.search(r"static CONSTANTS: .*?\]\s*=\s*\[.*?\];", body, re.DOTALL)

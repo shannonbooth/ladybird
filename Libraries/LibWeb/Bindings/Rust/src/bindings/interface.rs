@@ -1119,12 +1119,21 @@ pub(crate) fn wrappable_direct_getter(class: &'static JSHostClass, field: Field)
 }
 
 /// `subclasses` requires that every interface that inherits from this one keeps it at its start.
-pub(crate) fn rust_direct_getter<T: Interface>(mut field: Field, subclasses: bool) -> DirectGetter {
+pub(crate) fn rust_direct_getter<T: Interface>(field: Field, subclasses: bool) -> DirectGetter {
+    rust_direct_getter_for_class::<T>(T::wrapper_class(), field, subclasses)
+}
+
+pub(crate) const fn rust_direct_getter_for_class<T: Interface>(
+    class: &'static JSHostClass,
+    mut field: Field,
+    subclasses: bool,
+) -> DirectGetter {
     let offset = Wrapped::<T>::IMPLEMENTATION_OFFSET_IN_CELL + field.offset as usize;
-    field.offset = u32::try_from(offset).expect("a field offset fits in u32");
+    assert!(offset <= u32::MAX as usize, "a field offset fits in u32");
+    field.offset = offset as u32;
     DirectGetter {
         wrapper_implementation: JS_HOST_OBJECT_HOST_DATA_OFFSET as u32,
-        class: DirectGetterClass::for_host(core::ptr::from_ref(T::wrapper_class()).cast(), subclasses),
+        class: DirectGetterClass::for_host(core::ptr::from_ref(class).cast(), subclasses),
         field,
         wrappers: WRAPPERS,
         receiver_wrapper: Some(direct_getters::RUST_MAIN_WORLD_WRAPPER_OFFSET as u32),

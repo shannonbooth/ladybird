@@ -224,18 +224,22 @@ class PropertyTests(unittest.TestCase):
             + " }, false)); &*GETTER }"
         )
         python = SOURCE.replace("web_native!(length_getter)", f"|| (web_native!(length_getter), {inline})")
-        rust = python.replace(inline, "&*LENGTH_DIRECT_GETTER").replace(
+        rust = python.replace(inline, "&LENGTH_DIRECT_GETTER").replace(
             "    pub(super) fn length_getter",
-            "    static LENGTH_DIRECT_GETTER: Lazy = new(|| {\n"
-            f"            let field = const {{ {field} }};\n"
-            "            interface::rust_direct_getter::<Implementation>(field, false)\n"
-            "        });\n"
+            "    static LENGTH_DIRECT_GETTER: libjs_rust::api::DirectGetter = {\n"
+            f"        {field.removesuffix(' field')}\n"
+            "        interface::rust_direct_getter_for_class::<Implementation>(\n"
+            "            &super::wrapper_classes::SAMPLE_WRAPPER_HOST_CLASS, field, false,\n"
+            "        )\n"
+            "    };\n"
             "    pub(super) fn length_getter",
         )
         self.assertEqual(fingerprint(python), fingerprint(rust))
         self.assertNotEqual(fingerprint(python), fingerprint(rust.replace("LENGTH_GETTER", "WIDTH_GETTER")))
         with self.assertRaisesRegex(ValueError, "layout"):
             fingerprint(rust.replace("field, false", "field, true"))
+        with self.assertRaisesRegex(ValueError, "class"):
+            fingerprint(rust.replace("SAMPLE_WRAPPER_HOST_CLASS", "OTHER_WRAPPER_HOST_CLASS"))
 
     def test_shared_layout_checks_each_descendant_cell_offset(self) -> None:
         field = "let field = Implementation::LENGTH_GETTER; assert!(matches!(field.kind, Uint32));"
