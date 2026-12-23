@@ -16,7 +16,7 @@ use crate::bindings::WebIdlResult;
 use crate::bindings::conversions::{ByteString, FrozenArray};
 use crate::bindings::cpp_cell::{LentCppCell, cpp_class};
 use crate::bindings::environment_settings_object::{CppEnvironmentSettingsObject, relevant_settings_object};
-use crate::bindings::interface::{Inherits, Ref, Wrappable, allocate};
+use crate::bindings::interface::{Inherits, Wrappable, allocate};
 use crate::bindings::lent_string::LentUtf16FlyString;
 use crate::bindings::world::BrandedCallContext;
 use crate::fetch::infrastructure::fetch_timing_info::CppFetchTimingInfo;
