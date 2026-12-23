@@ -298,6 +298,18 @@ fn tokenization_uses_the_longest_match() {
 }
 
 #[test]
+fn enumeration_values_are_distinct_case_sensitive_strings() {
+    parse(r#"enum Choice { "on", "ON", "", };"#).unwrap();
+    for duplicate in ["on", ""] {
+        let source = format!(r#"enum Choice {{ "{duplicate}", "off", "{duplicate}" }};"#);
+        let error = parse(&source).unwrap_err();
+        assert_eq!(error.offset, source.rfind(&format!(r#""{duplicate}""#)).unwrap());
+        assert!(error.message.contains("duplicate enumeration value"));
+        assert!(error.message.contains("Choice"));
+    }
+}
+
+#[test]
 fn reports_invalid_token_offsets() {
     for test in [
         "[^Unsure] interface A {};",

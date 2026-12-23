@@ -12,6 +12,8 @@ mod types;
 
 use std::fmt;
 
+use indexmap::IndexSet;
+
 use crate::syntax::{
     Argument, Declaration, DeclarationKind, DictionaryMember, ExtendedAttribute, ExtendedAttributes, InterfaceKind,
     Member, Span,
@@ -166,19 +168,23 @@ impl<'a> Parser<'a> {
         self.expect("enum")?;
         let name = self.identifier()?;
         self.expect("{")?;
-        let mut values = Vec::new();
+        let mut values = IndexSet::new();
         loop {
             if self.token.kind != Kind::String {
                 return Err(self.error("expected enumeration value"));
             }
-            let value = self.advance()?;
-            values.push(value[1..value.len() - 1].to_owned());
+            let literal = self.token.text;
+            let value = &literal[1..literal.len() - 1];
+            if !values.insert(value.to_owned()) {
+                return Err(self.error(format!("duplicate enumeration value {literal} in {name}")));
+            }
+            self.advance()?;
             if !self.consume(",")? || self.token.text == "}" {
                 break;
             }
         }
         self.expect("}")?;
-        Ok((name, DeclarationKind::Enumeration(values)))
+        Ok((name, DeclarationKind::Enumeration(values.into_iter().collect())))
     }
 
     // https://webidl.spec.whatwg.org/#prod-CallbackRestOrInterface
