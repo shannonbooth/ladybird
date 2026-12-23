@@ -11,6 +11,7 @@ import sys
 from io import StringIO
 from pathlib import Path
 from typing import List
+from typing import Optional
 from typing import Set
 from typing import TextIO
 
@@ -82,8 +83,14 @@ def write_common_enumerations_header(out: TextIO, module: Module) -> None:
     out.write("} // namespace Web::Bindings\n")
 
 
-def write_rust_bindings(out: TextIO, context: GenerationContext, usage: DefinitionUsage, interface_sets) -> None:
-    rust_bindings.write_rust_bindings(out, context, usage, interface_sets.intrinsics)
+def write_rust_bindings(
+    out: TextIO,
+    context: GenerationContext,
+    usage: DefinitionUsage,
+    interface_sets,
+    module_overrides: Optional[dict[str, str]] = None,
+) -> None:
+    rust_bindings.write_rust_bindings(out, context, usage, interface_sets.intrinsics, module_overrides)
     values = rust_bindings.interface_name_values(interface_sets.intrinsics)
     write_rust_interface_objects(out, context, interface_sets, values)
     write_rust_wrapper_classes(out, context, interface_sets, values)
