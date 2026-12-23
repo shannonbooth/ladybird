@@ -481,7 +481,7 @@ impl HostObject {
     /// # Safety
     ///
     /// `table` must be of kind JS_HOST_CLASS_OBJECT, and `wrappable` and `host_data` must be absent or live cells of
-    /// the VM's heap.
+    /// the VM's heap. The cells must have the types required by the host class.
     pub unsafe fn create(
         vm: &Vm,
         realm: Gc<Realm>,
@@ -751,7 +751,7 @@ pub fn wrappable_of(object: &Object) -> Option<NonNull<c_void>> {
 ///
 /// # Safety
 ///
-/// `host_data` must be absent or a live cell of the VM's heap.
+/// `host_data` must be absent or a live cell of the VM's heap of the type required by the host class.
 pub unsafe fn set_host_data(object: &Object, host_data: Option<NonNull<c_void>>) {
     let slot = host_data_slot_of(object).expect("only host objects have host data");
     // SAFETY: The caller passes an absent or live cell, which the slot then keeps alive.

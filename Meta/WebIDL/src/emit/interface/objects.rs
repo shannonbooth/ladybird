@@ -128,7 +128,7 @@ pub(super) fn module(mapper: &TypeMapper<'_, '_>, interface: &Interface<'_>) -> 
     };
 
     let unforgeable_members = match &interface.inheritance.unforgeable_members {
-        Some(id) => rust!("const UNFORGEABLE_MEMBERS_INTERFACE: Option<u16> = Some($id);"),
+        Some(id) => rust!("const UNFORGEABLE: Option<u16> = Some($id);"),
         None => Source::default(),
     };
 
@@ -301,24 +301,18 @@ pub(super) fn module(mapper: &TypeMapper<'_, '_>, interface: &Interface<'_>) -> 
     Ok(rust! {r#"
         pub(crate) mod $module {
             $imports
-            use libjs_rust::api::{EmbedderClass, JSHostClass};
             #[allow(unused_imports)]
-            use crate::bindings::interface::{self, Interface, Ref, SecurityCheckType, Wrapped, cell_class, this_object};
+            use crate::bindings::interface::{self, Interface, Ref, SecurityCheckType, Wrapped, this_object};
             use $implementation as Implementation;
 
             pub(crate) const INTERFACE_NAME: u16 = $id;
-            static CELL_CLASS: EmbedderClass<Wrapped<Implementation>> = cell_class($name);
             $constants
 
-            impl Interface for Implementation {
-                const CELL_CLASS: &'static EmbedderClass<Wrapped<Self>> = &CELL_CLASS;
-                const INTERFACE_NAME: u16 = INTERFACE_NAME;
-                const NAME: &'static str = $name;
+            impl interface::Registered for Implementation {
+                const CLASS: &'static interface::WrapperClass<Self> = &super::wrapper_classes::$wrapper;
+                const ID: u16 = INTERFACE_NAME;
+                const IDL_NAME: &'static str = $name;
                 $unforgeable_members
-
-                fn wrapper_class() -> &'static JSHostClass {
-                    &super::wrapper_classes::$wrapper
-                }
             }
 
             $methods

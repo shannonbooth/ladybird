@@ -282,8 +282,35 @@ pub(crate) fn upcast<T: Interface + InlineParent<P>, P: Interface>(object: Ref<T
     unsafe { Gc::from_non_null(object.as_non_null().cast()) }
 }
 
+pub(crate) struct WrapperClass<T: Wrappable + Trace + 'static> {
+    host: JSHostClass,
+    cell: EmbedderClass<Wrapped<T>>,
+}
+
+impl<T: Wrappable + Trace + 'static> WrapperClass<T> {
+    pub(crate) const fn new(name: &'static str, host: JSHostClass) -> Self {
+        assert!(host.kind == libjs_rust::api::JS_HOST_CLASS_OBJECT);
+        Self {
+            host,
+            cell: cell_class(name),
+        }
+    }
+
+    pub(crate) const fn host_class(&'static self) -> &'static JSHostClass {
+        &self.host
+    }
+}
+
+pub(crate) trait Registered: Wrappable + Trace + Sized + 'static {
+    #[cfg(web_idl_bindings)]
+    const CLASS: &'static WrapperClass<Self>;
+    const ID: u16;
+    const IDL_NAME: &'static str;
+    const UNFORGEABLE: Option<u16> = None;
+}
+
 /// An implementation of an interface, as the generated bindings of the interface describe it.
-pub(crate) trait Interface: Wrappable + Trace + Sized + 'static {
+pub(crate) trait Interface: Registered {
     /// The class of the cells of the objects of the interface.
     const CELL_CLASS: &'static EmbedderClass<Wrapped<Self>>;
     /// Web::Bindings::InterfaceName of the interface.
@@ -295,6 +322,23 @@ pub(crate) trait Interface: Wrappable + Trace + Sized + 'static {
 
     /// The class of the wrappers of the objects of the interface.
     fn wrapper_class() -> &'static JSHostClass;
+}
+
+impl<T: Registered> Interface for T {
+    #[cfg(web_idl_bindings)]
+    const CELL_CLASS: &'static EmbedderClass<Wrapped<Self>> = &T::CLASS.cell;
+    #[cfg(not(web_idl_bindings))]
+    const CELL_CLASS: &'static EmbedderClass<Wrapped<Self>> = &EmbedderClass::new("");
+    const INTERFACE_NAME: u16 = T::ID;
+    const NAME: &'static str = T::IDL_NAME;
+    const UNFORGEABLE_MEMBERS_INTERFACE: Option<u16> = T::UNFORGEABLE;
+
+    fn wrapper_class() -> &'static JSHostClass {
+        #[cfg(web_idl_bindings)]
+        return T::CLASS.host_class();
+        #[cfg(not(web_idl_bindings))]
+        unreachable!("an interface has no wrappers without its bindings")
+    }
 }
 
 impl<T: Interface> EmbedderValue for Wrapped<T> {
@@ -366,14 +410,9 @@ unsafe extern "C" fn finalize_object<T: Wrappable + Trace + 'static>(cell: *mut 
 /// object, but the implementations still name each other's objects. This stands in for the bindings of every
 /// interface so that they compile.
 #[cfg(not(web_idl_bindings))]
-impl<T: Wrappable + Trace + Sized + 'static> Interface for T {
-    const CELL_CLASS: &'static EmbedderClass<Wrapped<Self>> = &EmbedderClass::new("");
-    const INTERFACE_NAME: u16 = 0;
-    const NAME: &'static str = "";
-
-    fn wrapper_class() -> &'static JSHostClass {
-        unreachable!("an interface has no wrappers without its bindings")
-    }
+impl<T: Wrappable + Trace + Sized + 'static> Registered for T {
+    const ID: u16 = 0;
+    const IDL_NAME: &'static str = "";
 }
 
 /// A new object of the interface, built as Heap::allocate() builds a cell.

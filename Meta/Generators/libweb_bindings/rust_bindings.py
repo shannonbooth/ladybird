@@ -369,7 +369,9 @@ def write_rust_wrapper_host_class(
     wrapper_class, iterator_class, async_iterator_class = rust_wrapper_class_names(interface)
     parent = context.interfaces.get(interface.parent_name)
     parent_host_class = (
-        f"&{wrapper_class_path(parent)}"
+        f"{wrapper_class_path(parent)}.host_class()"
+        if parent is not None and is_implemented_in_rust(parent)
+        else f"&{wrapper_class_path(parent)}"
         if parent is not None
         else "&crate::bindings::wrapper::web_bindings_rust_interface_wrapper_host_class"
     )
@@ -538,6 +540,7 @@ def write_rust_wrapper_host_class(
         info_fields,
         flags,
         documentation,
+        implementation=rust_interface_path(interface),
         wrapper_id=f"ids::{rust_module_name(interface).upper()}" if indexed else None,
     )
     if rust_members(interface).pair_iterator is not None:
@@ -568,6 +571,7 @@ def write_rust_host_class(
     flags: str,
     documentation: str,
     wrapper_id: Optional[str] = None,
+    implementation: Optional[str] = None,
 ) -> None:
     """A static host class of kind JS_HOST_CLASS_OBJECT, whose user data is its LegacyPlatformObjectInfo if it has one."""
     parent = f"Some({parent})" if parent is not None else "None"
@@ -588,7 +592,11 @@ def write_rust_host_class(
         fields += f"    user_data: (&raw const {info}).cast(),\n"
     if fields:
         initializer = f"JSHostClass {{\n{fields}    ..{initializer}\n}}"
-    out.write(f"{documentation}pub(crate) static {name}: JSHostClass = {initializer};\n\n")
+    ty = "JSHostClass"
+    if implementation is not None:
+        ty = f"WrapperClass<{implementation}>"
+        initializer = f'WrapperClass::new("{interface.name}", {initializer})'
+    out.write(f"{documentation}pub(crate) static {name}: {ty} = {initializer};\n\n")
 
 
 def unforgeable_members_interface_name(interface: Interface, context: GenerationContext) -> Optional[str]:
@@ -1305,7 +1313,7 @@ RUST_BINDINGS_IMPORTS = """    #![allow(unused_imports)]
         window_proxy_cell, window_proxy_from_object, window_proxy_to_js,
     };
     use crate::bindings::interface::{
-        Inherits, Interface, Ref, Wrapped, cell_class, construct_arguments, construct_cpp_wrapper, construct_wrapper, create_dictionary_object,
+        Inherits, Interface, Ref, Wrapped, construct_arguments, construct_cpp_wrapper, construct_wrapper, create_dictionary_object,
         define_attribute, define_cached_attribute, define_constants, define_direct_getter_attribute,
         rust_direct_getter,
         define_indexed_properties_iterator, define_unforgeable_operation,
@@ -1651,18 +1659,12 @@ def write_rust_interface(
     /// Web::Bindings::InterfaceName::{interface.name}.
     pub(crate) const INTERFACE_NAME: u16 = {interface_name_value};
 
-    /// The class of the cells of the objects of the interface.
-    static CELL_CLASS: EmbedderClass<Wrapped<Implementation>> = cell_class("{interface.name}");
+    impl crate::bindings::interface::Registered for Implementation {{
+        const CLASS: &'static crate::bindings::interface::WrapperClass<Self> = &{wrapper_class_path(interface)};
+        const ID: u16 = INTERFACE_NAME;
+        const IDL_NAME: &'static str = "{interface.namespaced_name}";
+        const UNFORGEABLE: Option<u16> = {unforgeable_members_interface};
 
-    impl Interface for Implementation {{
-        const CELL_CLASS: &'static EmbedderClass<Wrapped<Self>> = &CELL_CLASS;
-        const INTERFACE_NAME: u16 = INTERFACE_NAME;
-        const NAME: &'static str = "{interface.namespaced_name}";
-        const UNFORGEABLE_MEMBERS_INTERFACE: Option<u16> = {unforgeable_members_interface};
-
-        fn wrapper_class() -> &'static JSHostClass {{
-            &{wrapper_class_path(interface)}
-        }}
     }}
 
 """

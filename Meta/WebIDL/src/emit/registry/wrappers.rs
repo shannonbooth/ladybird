@@ -8,7 +8,7 @@ use super::{IteratorPrototype, iterator_prototype};
 use crate::emit::collections::legacy::entry_point;
 use crate::emit::interface::collections::{PropertyKey, has_property_getter, property_key};
 use crate::emit::{Arguments, Expr, Ident, Literal, Path, Source, rust};
-use crate::names::{module_name, wrapper_host_class};
+use crate::names::{implementation_path, module_name, wrapper_host_class};
 use crate::resolve::{Interface, Model};
 use crate::syntax::{InterfaceKind, MemberKind, SpecialOperation};
 
@@ -45,7 +45,7 @@ fn wrapper_ids(model: &Model<'_>) -> Source {
         let first = index + 1;
         let end = last[name];
         ids.append(&rust!("pub(crate) const $id: u16 = $first;"));
-        entries.append(&rust!("(&$class, $end),"));
+        entries.append(&rust!("($class.host_class(), $end),"));
     }
     rust! {r#"
         pub(crate) mod ids {
@@ -100,9 +100,13 @@ fn wrapper_class(model: &Model<'_>, interface: &Interface<'_>) -> Source {
     let name = Literal(interface.name);
     let class = Ident::new(wrapper_host_class(interface.name));
     let id = Ident::new(module_name(interface.name).to_ascii_uppercase());
+    let implementation = Path::new(implementation_path(interface.name, &interface.definition.source.path));
     let parent = match interface.parent {
-        Some(parent) => Path::new(format!("super::wrapper_classes::{}", wrapper_host_class(parent))),
-        None => Path::new("crate::bindings::wrapper::web_bindings_rust_interface_wrapper_host_class"),
+        Some(parent) => Expr::new(format!(
+            "super::wrapper_classes::{}.host_class()",
+            wrapper_host_class(parent)
+        )),
+        None => Expr::new("&crate::bindings::wrapper::web_bindings_rust_interface_wrapper_host_class"),
     };
 
     let chain = model.inheritance_stack(interface);
@@ -178,18 +182,18 @@ fn wrapper_class(model: &Model<'_>, interface: &Interface<'_>) -> Source {
     let arguments = rust! {r#"
         JS_HOST_CLASS_OBJECT,
         $name,
-        Some(&$parent),
+        Some($parent),
         (&raw const $hooks).cast(),
         $flags
     "#};
     if indexed.is_none() && named.is_none() {
         return rust! {r#"
-            pub(crate) static $class: JSHostClass = JSHostClass {
+            pub(crate) static $class: WrapperClass<$implementation> = WrapperClass::new($name, JSHostClass {
                 embedder_id: ids::$id,
                 ..JSHostClass::new(
                     $arguments
                 )
-            };
+            });
         "#};
     }
 
@@ -204,13 +208,13 @@ fn wrapper_class(model: &Model<'_>, interface: &Interface<'_>) -> Source {
             ..LegacyPlatformObjectInfo::NONE
         };
 
-        pub(crate) static $class: JSHostClass = JSHostClass {
+        pub(crate) static $class: WrapperClass<$implementation> = WrapperClass::new($name, JSHostClass {
             embedder_id: ids::$id,
             user_data: (&raw const $info).cast(),
             ..JSHostClass::new(
                 $arguments
             )
-        };
+        });
     "#}
 }
 
@@ -344,10 +348,10 @@ mod tests {
         let output = wrapper_classes(&model).into_string();
         assert!(!output.contains("EXTERNAL_WRAPPER_HOST_CLASS"));
         assert!(!output.contains("static DEFERRED_WRAPPER_HOST_CLASS"));
-        assert!(output.contains("(&DEFERRED_WRAPPER_HOST_CLASS, 3)"));
-        assert!(output.contains("(&BASE_WRAPPER_HOST_CLASS, 2)"));
-        assert!(output.contains("(&DERIVED_WRAPPER_HOST_CLASS, 2)"));
-        assert!(output.contains("Some(&super::wrapper_classes::BASE_WRAPPER_HOST_CLASS)"));
+        assert!(output.contains("(DEFERRED_WRAPPER_HOST_CLASS.host_class(), 3)"));
+        assert!(output.contains("(BASE_WRAPPER_HOST_CLASS.host_class(), 2)"));
+        assert!(output.contains("(DERIVED_WRAPPER_HOST_CLASS.host_class(), 2)"));
+        assert!(output.contains("Some(super::wrapper_classes::BASE_WRAPPER_HOST_CLASS.host_class())"));
         let inherited = output
             .split_once("static DERIVED_WRAPPER_LEGACY_PLATFORM_OBJECT_INFO:")
             .unwrap()

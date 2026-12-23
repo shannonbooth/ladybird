@@ -750,6 +750,7 @@ pub(crate) fn initialize_global_object(vm: &Vm, realm: Gc<Realm>, global: Gc<Obj
 
 
 WRAPPER_CLASSES_IMPORTS = """    use core::ffi::c_void;
+    use crate::bindings::interface::WrapperClass;
 
     use libjs_rust::api::{
         JS_HOST_CLASS_IMMUTABLE_PROTOTYPE, JS_HOST_CLASS_IS_GLOBAL_OBJECT, JS_HOST_CLASS_IS_PLATFORM_OBJECT,
