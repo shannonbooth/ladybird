@@ -45,6 +45,7 @@ fn member_conversion(mapper: &TypeMapper<'_, '_>, member: &DictionaryMember) -> 
     "#})
 }
 
+// https://webidl.spec.whatwg.org/#js-to-dictionary
 pub fn dictionary_from_js(mapper: &TypeMapper<'_, '_>, name: &str) -> Result<Source, String> {
     let model = mapper.model;
     let dictionary = model
@@ -63,7 +64,23 @@ pub fn dictionary_from_js(mapper: &TypeMapper<'_, '_>, name: &str) -> Result<Sou
         };
         fields.append(&rust!("parent,"));
     }
-    let mut members = Source::default();
+    let object = Ident::new(if dictionary.members.is_empty() {
+        "_object"
+    } else {
+        "object"
+    });
+    let dictionary_name = Literal(name);
+    let mut body = rust! {r#"
+        // 1. If jsDict is not an Object and jsDict is neither undefined nor null, then throw a TypeError.
+        let $object = conversions::dictionary_object(vm, js_dict, $dictionary_name)?;
+
+        // 2. Let idlDict be an empty ordered map, representing a dictionary of type D.
+        // NB: Each populated entry is a local until the struct is complete.
+        // 3. Let dictionaries be a list consisting of D and all of D’s inherited dictionaries, in order from least to most derived.
+        // 4. For each dictionary dictionary in dictionaries, in order:
+        $parent
+        // 1. For each dictionary member member declared on dictionary, in lexicographical order:
+    "#};
     for (origin, member) in &dictionary.members {
         let diagnostic = |error: String| {
             let location = origin.source.location(member.span.start);
@@ -73,11 +90,30 @@ pub fn dictionary_from_js(mapper: &TypeMapper<'_, '_>, name: &str) -> Result<Sou
         let field = Ident::new(rust_identifier(&member.name));
         let local = Ident::new(local_name(&member.name));
         let conversion = member_conversion(mapper, member).map_err(&diagnostic)?;
-        let present = if member.required || member.default_value.is_some() {
+        let entry = if member.required || member.default_value.is_some() {
             rust!("idl_member_value")
         } else {
             rust!("Some(idl_member_value)")
         };
+        body.append(&rust! {r#"
+            // 1. Let key be the identifier of member.
+            let key = const { &PropertyKey::from_constant_string($key) };
+            // 2. If jsDict is either undefined or null, then:
+            // 1. Let jsMemberValue be undefined.
+            // 3. Otherwise,
+            // 1. Let jsMemberValue be ? Get(jsDict, key).
+        "#});
+        let present = rust! {r#"
+            // 4. If jsMemberValue is not undefined, then:
+            Some(js_member_value) => {
+                // 1. Let idlMemberValue be the result of converting jsMemberValue to an IDL value whose type is the type member is declared to be of.
+                let idl_member_value = {
+                    $conversion
+                };
+                // 2. Set idlDict[key] to idlMemberValue.
+                $entry
+            }
+        "#};
         let absent = if member.default_value.is_some() {
             let default = member_default(model, mapper, member).map_err(diagnostic)?;
             rust! {r#"
@@ -101,51 +137,21 @@ pub fn dictionary_from_js(mapper: &TypeMapper<'_, '_>, name: &str) -> Result<Sou
         } else {
             rust!("None => None,")
         };
-        members.append(&rust! {r#"
-            // 1. Let key be the identifier of member.
-            let key = const { &PropertyKey::from_constant_string($key) };
-            // 2. If jsDict is either undefined or null, then:
-            // 1. Let jsMemberValue be undefined.
-            // 3. Otherwise,
-            // 1. Let jsMemberValue be ? Get(jsDict, key).
+        body.append(&rust! {r#"
             let $local = match conversions::dictionary_member(vm, object, key)? {
-                // 4. If jsMemberValue is not undefined, then:
-                Some(js_member_value) => {
-                    // 1. Let idlMemberValue be the result of converting jsMemberValue to an IDL value whose type is the type member is declared to be of.
-                    let idl_member_value = {
-                        $conversion
-                    };
-                    // 2. Set idlDict[key] to idlMemberValue.
-                    $present
-                }
+                $present
                 $absent
             };
         "#});
         fields.append(&rust!("$field: $local,"));
     }
-    let object = Ident::new(if dictionary.members.is_empty() {
-        "_object"
-    } else {
-        "object"
-    });
-    let dictionary_name = Literal(name);
-    let body = rust! {r#"
-        // 1. If jsDict is not an Object and jsDict is neither undefined nor null, then throw a TypeError.
-        let $object = conversions::dictionary_object(vm, js_dict, $dictionary_name)?;
-
-        // 2. Let idlDict be an empty ordered map, representing a dictionary of type D.
-        // NB: Each populated entry is a local until the struct is complete.
-        // 3. Let dictionaries be a list consisting of D and all of D’s inherited dictionaries, in order from least to most derived.
-        // 4. For each dictionary dictionary in dictionaries, in order:
-        $parent
-        // 1. For each dictionary member member declared on dictionary, in lexicographical order:
-        $members
-
+    body.line(0);
+    body.append(&rust! {r#"
         // 5. Return idlDict.
         Ok(Self {
             $fields
         })
-    "#};
+    "#});
     if mapper.dictionary_borrows_vm(name) {
         Ok(rust! {r#"
             impl<'vm> $path<'vm> {
