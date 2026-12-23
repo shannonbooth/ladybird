@@ -17,8 +17,9 @@ use webidl::emit::interface::interface;
 use webidl::input::read_libweb;
 use webidl::inventory::inventory;
 use webidl::resolve::{Model, Module};
+use webidl::usage::DefinitionUsage;
 
-const USAGE: &str = "usage: webidl [--root DIR] <check|inventory|types|coverage>
+const USAGE: &str = "usage: webidl [--root DIR] <check|inventory|usage|types|coverage>
        webidl [--root DIR] generate --output-dir DIR INTERFACE...
        webidl [--root DIR] declaration NAME";
 
@@ -100,6 +101,7 @@ fn run() -> Result<(), String> {
             Ok(())
         }
         ("inventory", []) => print_json(inventory(&modules, &model)),
+        ("usage", []) => print_json(DefinitionUsage::collect(&bindings.mapper)?.inventory()),
         ("types", []) => print_json(bindings.mapper.coverage()?),
         ("coverage", []) => {
             let mut rows = serde_json::Map::new();

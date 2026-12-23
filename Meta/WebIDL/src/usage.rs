@@ -1,0 +1,212 @@
+/*
+ * Copyright (c) 2026-present, the Ladybird developers.
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+mod interfaces;
+#[cfg(test)]
+mod tests;
+
+use indexmap::{IndexMap, IndexSet};
+use serde_json::{Value, json};
+
+use crate::syntax::{DeclarationKind, InterfaceKind, Type, TypeKind};
+use crate::types::{RustType, TypeMapper, UseSite};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ConversionDirections {
+    pub from_js: bool,
+    pub to_js: bool,
+}
+
+impl ConversionDirections {
+    const FROM_JS: Self = Self {
+        from_js: true,
+        to_js: false,
+    };
+    const TO_JS: Self = Self {
+        from_js: false,
+        to_js: true,
+    };
+
+    fn merge(&mut self, other: Self) -> bool {
+        let previous = *self;
+        self.from_js |= other.from_js;
+        self.to_js |= other.to_js;
+        *self != previous
+    }
+
+    fn inventory(self) -> Value {
+        json!({"from_js": self.from_js, "to_js": self.to_js})
+    }
+}
+
+#[derive(Debug)]
+pub struct UnionUse {
+    pub ty: Type,
+    pub directions: ConversionDirections,
+}
+
+#[derive(Debug, Default)]
+pub struct DefinitionUsage {
+    pub dictionaries: IndexMap<String, ConversionDirections>,
+    pub enumerations: IndexMap<String, ConversionDirections>,
+    pub unions: IndexMap<String, UnionUse>,
+    pub polymorphic_inputs: IndexSet<String>,
+    pub cpp_interfaces_named_by_rust: IndexSet<String>,
+    pub rust_interfaces_named_by_cpp: IndexSet<String>,
+}
+
+impl DefinitionUsage {
+    pub fn collect(mapper: &TypeMapper<'_, '_>) -> Result<Self, String> {
+        let mut usage = Self::default();
+        for &name in mapper.model.dictionaries.keys() {
+            if mapper.model.definitions[name]
+                .declaration
+                .extended_attributes
+                .get("ImplementedIn")
+                == Some("Rust")
+            {
+                usage.name_dictionary(mapper, name, ConversionDirections::FROM_JS)?;
+            }
+        }
+        for interface in mapper.model.interfaces.values() {
+            usage.rust_bindings(mapper, interface).map_err(|error| {
+                let origin = interface.definition;
+                let location = origin.source.location(origin.declaration.span.start);
+                format!("{location}: {}: {error}", interface.name)
+            })?;
+        }
+        usage.cpp_bindings(mapper.model);
+        Ok(usage)
+    }
+
+    pub fn inventory(&self) -> Value {
+        let directions = |types: &IndexMap<String, ConversionDirections>| {
+            Value::Object(
+                types
+                    .iter()
+                    .map(|(name, flags)| (name.clone(), flags.inventory()))
+                    .collect(),
+            )
+        };
+        let unions: serde_json::Map<_, _> = self
+            .unions
+            .iter()
+            .map(|(name, usage)| (name.clone(), usage.directions.inventory()))
+            .collect();
+        json!({
+            "dictionaries": directions(&self.dictionaries),
+            "enumerations": directions(&self.enumerations),
+            "unions": unions,
+            "polymorphic_inputs": self.polymorphic_inputs.iter().collect::<Vec<_>>(),
+            "cpp_interfaces_named_by_rust": self.cpp_interfaces_named_by_rust.iter().collect::<Vec<_>>(),
+            "rust_interfaces_named_by_cpp": self.rust_interfaces_named_by_cpp.iter().collect::<Vec<_>>(),
+        })
+    }
+
+    fn name_type(
+        &mut self,
+        mapper: &TypeMapper<'_, '_>,
+        ty: &Type,
+        directions: ConversionDirections,
+    ) -> Result<(), String> {
+        let model = mapper.model;
+        match &ty.kind {
+            TypeKind::Named(name) => {
+                if let Some(interface) = model.interfaces.get(name.as_str()) {
+                    if interface.implemented_in_rust() {
+                        if directions.from_js && model.descendants.contains_key(name.as_str()) {
+                            self.polymorphic_inputs.insert(name.clone());
+                        }
+                    } else if interface.kind == InterfaceKind::Interface {
+                        self.cpp_interfaces_named_by_rust.insert(name.clone());
+                    }
+                } else if model.dictionaries.contains_key(name.as_str()) {
+                    self.name_dictionary(mapper, name, directions)?;
+                } else if model
+                    .definitions
+                    .get(name.as_str())
+                    .is_some_and(|definition| matches!(definition.declaration.kind, DeclarationKind::Enumeration(_)))
+                {
+                    self.enumerations.entry(name.clone()).or_default().merge(directions);
+                }
+            }
+            TypeKind::Parameterized { parameters, .. } => {
+                for parameter in parameters {
+                    self.name_type(mapper, parameter, directions)?;
+                }
+            }
+            TypeKind::Union(_) => {
+                let mut union = ty.clone();
+                union.nullable = false;
+                match mapper.rust_type(&union, UseSite::Conversion)? {
+                    RustType::Builtin(_) => return Ok(()),
+                    RustType::Definition { .. } => {
+                        self.unions
+                            .entry(spelling(&union))
+                            .or_insert_with(|| UnionUse {
+                                ty: union,
+                                directions: ConversionDirections::default(),
+                            })
+                            .directions
+                            .merge(directions);
+                    }
+                    RustType::Optional(_) | RustType::CppInterface => {}
+                    _ => return Err(format!("unexpected representation for {}", spelling(ty))),
+                }
+                for member in mapper.union_members(ty) {
+                    self.name_type(mapper, &member, directions)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn name_dictionary(
+        &mut self,
+        mapper: &TypeMapper<'_, '_>,
+        name: &str,
+        mut directions: ConversionDirections,
+    ) -> Result<(), String> {
+        let model = mapper.model;
+        let attributes = &model.definitions[name].declaration.extended_attributes;
+        directions.from_js |= attributes.contains("GenerateFromJSON");
+        directions.to_js |= attributes.contains("GenerateToValue");
+        // Mark before visiting fields, as a dictionary may contain a sequence of itself.
+        if !self.dictionaries.entry(name.to_owned()).or_default().merge(directions) {
+            return Ok(());
+        }
+        let dictionary = &model.dictionaries[name];
+        let mut current = Some(dictionary);
+        while let Some(ancestor) = current {
+            for (_, member) in &ancestor.members {
+                self.name_type(mapper, &model.resolve_type(&member.ty), directions)?;
+            }
+            current = ancestor.parent.map(|parent| &model.dictionaries[parent]);
+        }
+        if let Some(parent) = dictionary.parent {
+            self.name_dictionary(mapper, parent, directions)?;
+        }
+        Ok(())
+    }
+}
+
+fn spelling(ty: &Type) -> String {
+    let mut result = match &ty.kind {
+        TypeKind::Named(name) => name.clone(),
+        TypeKind::Parameterized { name, parameters } => {
+            let parameters = parameters.iter().map(spelling).collect::<Vec<_>>().join(", ");
+            format!("{name}<{parameters}>")
+        }
+        TypeKind::Union(members) => {
+            let members = members.iter().map(spelling).collect::<Vec<_>>().join(" or ");
+            format!("({members})")
+        }
+    };
+    if ty.nullable {
+        result.push('?');
+    }
+    result
+}
