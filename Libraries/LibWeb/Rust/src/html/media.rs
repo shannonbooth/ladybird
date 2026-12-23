@@ -28,6 +28,7 @@ use libmediaclient_rust::ffi::playback_manager_from_facade;
 use libmediaclient_rust::ffi::release_playback_manager_of_facade;
 use libmediaclient_rust::remote_playback_manager::RemotePlaybackManager;
 
+use crate::dom::attributes::attribute_ns;
 use crate::dom::element_objects::HTML_ELEMENT_PAYLOAD_OFFSET;
 use crate::dom::hooks;
 use crate::dom::hooks::MediaStep;
@@ -38,7 +39,6 @@ use crate::dom::node_core::NodeMember;
 use crate::dom::node_ref::NodeRef;
 use crate::dom::strings::StringField;
 use crate::html::presentational_hints::attribute;
-use crate::html::presentational_hints::attribute_in_no_namespace;
 use crate::html::presentational_hints::has_attribute;
 use crate::stage::MainThread;
 
@@ -1191,11 +1191,12 @@ pub unsafe extern "C" fn rust_html_media_muted_attribute_changed(element: &NodeC
     if core.has(MEDIA_MUTED_STATE_IS_SET) {
         return;
     }
-    let muted = attribute_in_no_namespace(
+    let muted = attribute_ns(
         element
             .read(main_thread)
             .as_element()
             .expect("a media element is an element"),
+        None,
         ak::fly_string_raw!("muted"),
     )
     .is_some();

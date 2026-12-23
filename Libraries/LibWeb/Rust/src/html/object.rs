@@ -30,9 +30,10 @@ use super::navigable_container::{
     create_new_child_navigable, destroy_the_child_navigable, navigate_content_navigable, observe_document_activity,
     url_matches_about_blank,
 };
-use super::presentational_hints::{attribute, attribute_in_no_namespace, has_attribute};
+use super::presentational_hints::{attribute, has_attribute};
 use crate::css::style::bridge::ElementBoxKind;
 use crate::css::style::element_facts::{ELEMENT_FACTS_BOX_KIND, record_element_facts};
+use crate::dom::attributes::attribute_ns;
 use crate::dom::dispatch::{ERROR, LOAD, fire_an_event};
 use crate::dom::document_load_event_delayer::DocumentLoadEventDelayer;
 use crate::dom::element::{Element, as_element};
@@ -494,7 +495,7 @@ fn determine_the_resource_type(
     //           resource's Content-Type metadata, and jump to the step below labeled handler.
 
     // 3. Run the appropriate set of steps from the following list:
-    let type_attribute = attribute_in_no_namespace(as_element(main_thread, object), ak::fly_string_raw!("type"))
+    let type_attribute = attribute_ns(as_element(main_thread, object), None, ak::fly_string_raw!("type"))
         .map(|value| code_points(value.units()))
         .unwrap_or_default();
 

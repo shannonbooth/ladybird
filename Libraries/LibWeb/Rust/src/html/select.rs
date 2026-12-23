@@ -16,6 +16,7 @@ use core::cell::Cell;
 use ak::Utf16StringUnits;
 use libgc_api::Trace;
 
+use crate::dom::attributes::attribute_ns;
 use crate::dom::attributes::set_an_attribute_value;
 use crate::dom::element::as_element;
 use crate::dom::element_objects::PayloadClass;
@@ -613,11 +614,8 @@ pub(crate) fn attribute_change_steps(
             reset_selectedness(main_thread, select, false);
         }
         b"multiple" => {
-            let is_present = crate::html::presentational_hints::attribute_in_no_namespace(
-                as_element(main_thread, select),
-                ak::fly_string_raw!("multiple"),
-            )
-            .is_some();
+            let is_present =
+                attribute_ns(as_element(main_thread, select), None, ak::fly_string_raw!("multiple")).is_some();
             if old_value.is_some() != is_present {
                 // Whenever a select element select's multiple attribute is added or removed, run these steps:
 

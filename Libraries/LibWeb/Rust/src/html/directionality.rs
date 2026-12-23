@@ -7,6 +7,7 @@
 //! The directionality of elements.
 //! https://html.spec.whatwg.org/multipage/dom.html#the-directionality
 
+use crate::dom::attributes::attribute_ns;
 use crate::dom::element::as_element;
 use crate::dom::element_core::INPUT_TYPE_STATE_BUTTON;
 use crate::dom::element_core::INPUT_TYPE_STATE_EMAIL;
@@ -30,7 +31,6 @@ use crate::dom::rooted_nodes::with_rooted_node_list;
 use crate::dom::slots;
 use crate::html::input_state::type_state;
 use crate::html::option::next_in_subtree_skipping_children;
-use crate::html::presentational_hints::attribute_in_no_namespace;
 use crate::stage::MainThread;
 
 crate::stage::main_thread_ffi_entries!(without_host);
@@ -56,7 +56,7 @@ fn dir_state(main_thread: &MainThread<'_>, element: NodeRef) -> u8 {
     if !element.core().may_have_dir_attribute() {
         return DIR_STATE_UNDEFINED;
     }
-    let Some(value) = attribute_in_no_namespace(element, ak::fly_string_raw!("dir")) else {
+    let Some(value) = attribute_ns(element, None, ak::fly_string_raw!("dir")) else {
         return DIR_STATE_UNDEFINED;
     };
     let value = value.units();

@@ -26,6 +26,7 @@ use libgc_api::Trace;
 
 use crate::css::style::bridge::FfiStateFact;
 use crate::css::style::dom_inputs::record_element_state_changed;
+use crate::dom::attributes::attribute_ns;
 use crate::dom::attributes::set_an_attribute_value;
 use crate::dom::collection::CollectionAttributeType;
 use crate::dom::collection::collection_state_changed;
@@ -50,7 +51,6 @@ use crate::dom::strings::BorrowedString;
 use crate::dom::strings::units_equal;
 use crate::html::data_list;
 use crate::html::form_owner::form_owner;
-use crate::html::presentational_hints::attribute_in_no_namespace;
 use crate::html::presentational_hints::has_attribute;
 use crate::html::select;
 use crate::html::select_rendering;
@@ -349,7 +349,7 @@ pub(crate) fn set_text(main_thread: &mut MainThread<'_>, option: NodeRef, value:
 /// The label of `option`, the value of its label attribute where it is not the empty string, and its text otherwise.
 /// https://html.spec.whatwg.org/multipage/form-elements.html#concept-option-label
 pub(crate) fn display_label(main_thread: &MainThread<'_>, option: NodeRef) -> ak::Utf16String {
-    if let Some(label) = attribute_in_no_namespace(as_element(main_thread, option), ak::fly_string_raw!("label"))
+    if let Some(label) = attribute_ns(as_element(main_thread, option), None, ak::fly_string_raw!("label"))
         && !label.is_empty()
     {
         return label.to_utf16_string();
@@ -359,7 +359,7 @@ pub(crate) fn display_label(main_thread: &MainThread<'_>, option: NodeRef) -> ak
 
 /// Whether the label of `option` is the empty string.
 fn display_label_is_empty(main_thread: &MainThread<'_>, option: NodeRef) -> bool {
-    if let Some(label) = attribute_in_no_namespace(as_element(main_thread, option), ak::fly_string_raw!("label"))
+    if let Some(label) = attribute_ns(as_element(main_thread, option), None, ak::fly_string_raw!("label"))
         && !label.is_empty()
     {
         return false;
@@ -372,7 +372,7 @@ fn display_label_is_empty(main_thread: &MainThread<'_>, option: NodeRef) -> bool
 pub(crate) fn label(main_thread: &MainThread<'_>, option: NodeRef) -> ak::Utf16String {
     // The label IDL attribute, on getting, if there is a label content attribute, must return that attribute's value;
     // otherwise, it must return the element's label.
-    if let Some(label) = attribute_in_no_namespace(as_element(main_thread, option), ak::fly_string_raw!("label")) {
+    if let Some(label) = attribute_ns(as_element(main_thread, option), None, ak::fly_string_raw!("label")) {
         return label.to_utf16_string();
     }
     text(main_thread, option)
@@ -382,7 +382,7 @@ pub(crate) fn label(main_thread: &MainThread<'_>, option: NodeRef) -> ak::Utf16S
 pub(crate) fn value(main_thread: &MainThread<'_>, option: NodeRef) -> ak::Utf16String {
     // The value of an option element is the value of the value content attribute, if there is one, or, if there is
     // not, the value of the element's text IDL attribute.
-    if let Some(value) = attribute_in_no_namespace(as_element(main_thread, option), ak::fly_string_raw!("value")) {
+    if let Some(value) = attribute_ns(as_element(main_thread, option), None, ak::fly_string_raw!("value")) {
         return value.to_utf16_string();
     }
     text(main_thread, option)
@@ -390,7 +390,7 @@ pub(crate) fn value(main_thread: &MainThread<'_>, option: NodeRef) -> ak::Utf16S
 
 /// Whether the value of `option` is `value`, which saves making the value where it is its value attribute.
 pub(crate) fn value_equals(main_thread: &MainThread<'_>, option: NodeRef, value: &ak::Utf16String) -> bool {
-    if let Some(attribute) = attribute_in_no_namespace(as_element(main_thread, option), ak::fly_string_raw!("value")) {
+    if let Some(attribute) = attribute_ns(as_element(main_thread, option), None, ak::fly_string_raw!("value")) {
         return units_equal(attribute.units(), value.as_units());
     }
     text(main_thread, option) == *value
@@ -569,7 +569,7 @@ pub(crate) fn attribute_change_steps(
             // https://html.spec.whatwg.org/multipage/form-elements.html#attr-option-selected
             // Whenever an option element option's selected attribute is added or removed:
             let was_added =
-                attribute_in_no_namespace(as_element(main_thread, option), ak::fly_string_raw!("selected")).is_some();
+                attribute_ns(as_element(main_thread, option), None, ak::fly_string_raw!("selected")).is_some();
             if old_value.is_some() == was_added {
                 return;
             }

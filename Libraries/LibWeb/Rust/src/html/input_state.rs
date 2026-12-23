@@ -12,6 +12,7 @@
 //! files and its radio button group stay in C++, which the steps here reach through hooks::input_step() and
 //! hooks::input_string().
 
+use crate::dom::attributes::attribute_ns;
 use crate::dom::clone::CloneError;
 use crate::dom::clone::Cloning;
 use crate::dom::element::as_element;
@@ -49,7 +50,6 @@ use crate::html::input_interaction::UserInputValue;
 use crate::html::input_shadow_tree;
 use crate::html::microsyntaxes::parse_floating_point_number;
 use crate::html::presentational_hints::attribute;
-use crate::html::presentational_hints::attribute_in_no_namespace;
 use crate::html::presentational_hints::has_attribute;
 use crate::html::radio_button_group;
 use crate::html::text_control::INPUT_CHECKED;
@@ -275,7 +275,7 @@ pub(crate) fn supports_a_picker(main_thread: &MainThread<'_>, input: NodeRef) ->
 
 /// The value of the value content attribute of `input` in no namespace, or the empty string where it has none.
 fn value_attribute(main_thread: &MainThread<'_>, input: NodeRef) -> ak::Utf16String {
-    attribute_in_no_namespace(as_element(main_thread, input), ak::fly_string_raw!("value"))
+    attribute_ns(as_element(main_thread, input), None, ak::fly_string_raw!("value"))
         .map_or_else(ak::Utf16String::default, StringField::to_utf16_string)
 }
 

@@ -26,6 +26,7 @@ use liburl_rust::url::ExcludeFragment;
 use liburl_rust::url::UrlInput;
 use smallvec::SmallVec;
 
+use crate::dom::attributes::attribute_ns;
 use crate::dom::attributes::changed_attribute_value;
 use crate::dom::attributes::set_an_attribute_value;
 use crate::dom::element::Element;
@@ -51,7 +52,6 @@ use crate::dom::tree::for_each_shadow_including_descendant;
 use crate::html::microsyntaxes::code_units;
 use crate::html::microsyntaxes::parse_list_of_floating_point_numbers;
 use crate::html::presentational_hints::attribute;
-use crate::html::presentational_hints::attribute_in_no_namespace;
 use crate::layout::node_data::NodeSlotId;
 use crate::layout::row_reads::RowIdentities;
 use crate::painting::image_map_areas::{AreaCoverage, AreaShape, PublishedImageMapArea};
@@ -240,22 +240,16 @@ fn as_element<'a>(main_thread: &'a MainThread<'_>, element: NodeRef) -> Element<
 
 /// The value of the xlink:href attribute of `element`, its href attribute in the XLink namespace.
 pub(crate) fn xlink_href_value(element: Element<'_>) -> Option<&StringField> {
-    element
-        .attributes()
-        .iter()
-        .find(|attribute| {
-            attribute
-                .name()
-                .namespace()
-                .is_some_and(|namespace| namespace.raw_identity() == crate::namespace::XLINK.raw_identity())
-                && attribute.name().local_name().raw_identity() == ak::fly_string_raw!("href")
-        })
-        .map(|attribute| attribute.value())
+    attribute_ns(
+        element,
+        Some(crate::namespace::XLINK.raw_identity()),
+        ak::fly_string_raw!("href"),
+    )
 }
 
 /// The value of the href attribute of `element`, or of its xlink:href attribute if it has none.
 pub(crate) fn href_or_xlink_href_value(element: Element<'_>) -> Option<&StringField> {
-    attribute_in_no_namespace(element, ak::fly_string_raw!("href")).or_else(|| xlink_href_value(element))
+    attribute_ns(element, None, ak::fly_string_raw!("href")).or_else(|| xlink_href_value(element))
 }
 
 /// The href that the SVG element `element` has after its href attribute `name` changed, or None if the change is ignored.
@@ -273,7 +267,7 @@ pub(crate) fn svg_href_after_change(
         return Some(href_or_xlink_href_value(element_view).map(|value| value.to_utf16_string()));
     };
     if namespace.raw_identity() == crate::namespace::XLINK.raw_identity()
-        && attribute_in_no_namespace(element_view, ak::fly_string_raw!("href")).is_some()
+        && attribute_ns(element_view, None, ak::fly_string_raw!("href")).is_some()
     {
         return None;
     }

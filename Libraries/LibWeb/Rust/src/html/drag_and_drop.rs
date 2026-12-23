@@ -7,6 +7,7 @@
 //! What the drag-and-drop processing model asks of the nodes it drags and drops onto, see
 //! Bindings/Rust/src/html/drag_and_drop.rs. https://html.spec.whatwg.org/multipage/dnd.html#drag-and-drop-processing-model
 
+use crate::dom::attributes::attribute_ns;
 use crate::dom::bindings::cell_of;
 use crate::dom::editability;
 use crate::dom::element_core::INPUT_TYPE_STATE_TEXT;
@@ -16,7 +17,7 @@ use crate::dom::node_ref::NodeRef;
 use crate::dom::queries::flat_tree_parent;
 use crate::html::html_element::draggable;
 use crate::html::input_state::type_state;
-use crate::html::presentational_hints::{attribute, attribute_in_no_namespace};
+use crate::html::presentational_hints::attribute;
 use crate::stage::MainThread;
 use crate::stage::OnMainThread;
 
@@ -79,8 +80,8 @@ pub fn urls_of_dragged_node(cx: impl OnMainThread, node: &NodeCell) -> Vec<ak::U
     if attribute(element, url_attribute).is_none() {
         return Vec::new();
     }
-    let value = attribute_in_no_namespace(element, url_attribute)
-        .map_or(ak::Utf16StringUnits::Ascii(&[]), |value| value.units());
+    let value =
+        attribute_ns(element, None, url_attribute).map_or(ak::Utf16StringUnits::Ascii(&[]), |value| value.units());
     node.document_object()
         .encoding_parse_and_serialize_url(value)
         .into_iter()

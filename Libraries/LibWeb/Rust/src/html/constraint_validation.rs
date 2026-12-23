@@ -10,6 +10,7 @@
 //! An element keeps its custom validity error message, and a form-associated custom element its validity flags, its
 //! validation message and its validation anchor, in its rarer extras.
 
+use crate::dom::attributes::attribute_ns;
 use crate::dom::bindings;
 use crate::dom::dispatch::{EVENT_INIT_CANCELABLE, INVALID, fire_an_event};
 use core::cell::Cell;
@@ -47,7 +48,6 @@ use crate::html::input;
 use crate::html::input_state;
 use crate::html::microsyntaxes::code_units;
 use crate::html::presentational_hints::attribute;
-use crate::html::presentational_hints::attribute_in_no_namespace;
 use crate::html::presentational_hints::has_attribute;
 use crate::html::select;
 use crate::html::text_control::text_control_core;
@@ -393,9 +393,7 @@ pub(crate) fn validation_message(main_thread: &mut MainThread<'_>, element: Node
 
     if flags & VALIDITY_PATTERN_MISMATCH != 0 {
         let mut message: Vec<u16> = "Use the requested format.".encode_utf16().collect();
-        if let Some(title) =
-            attribute_in_no_namespace(read, ak::fly_string_raw!("title")).filter(|title| !title.is_empty())
-        {
+        if let Some(title) = attribute_ns(read, None, ak::fly_string_raw!("title")).filter(|title| !title.is_empty()) {
             message.push(u16::from(b'\n'));
             push_units(&mut message, title.units());
         }

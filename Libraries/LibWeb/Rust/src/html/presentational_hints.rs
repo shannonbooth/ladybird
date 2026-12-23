@@ -40,6 +40,7 @@ use crate::css::style_value::StyleValueBox;
 use crate::css::style_value::StyleValueData;
 use crate::css::style_value::shared_style_value;
 use crate::css::style_value_arc::StyleValueArc;
+use crate::dom::attributes::attribute_ns;
 use crate::dom::element::Element;
 use crate::dom::element_steps::ElementSteps;
 use crate::dom::element_steps::PresentationalHints;
@@ -79,19 +80,6 @@ pub(crate) fn attribute(element: Element<'_>, name: usize) -> Option<&StringFiel
 /// lowercase.
 pub(crate) fn has_attribute(element: Element<'_>, name: usize) -> bool {
     attribute(element, name).is_some()
-}
-
-/// The value of the attribute of `element` in no namespace whose local name is `local_name`, the raw word of an
-/// interned name, as getting an attribute by namespace and local name finds it.
-/// https://dom.spec.whatwg.org/#concept-element-attributes-get-by-namespace
-pub(crate) fn attribute_in_no_namespace(element: Element<'_>, local_name: usize) -> Option<&StringField> {
-    element
-        .attributes()
-        .iter()
-        .find(|attribute| {
-            attribute.name().namespace().is_none() && attribute.name().local_name().raw_identity() == local_name
-        })
-        .map(|attribute| attribute.value())
 }
 
 /// Whether `element`'s node document is in quirks mode, which the CSS it parses its attributes as depends on.
@@ -1335,7 +1323,7 @@ const IMAGE_BUTTON_ATTRIBUTES: &[usize] = &[
 /// Whether `input`, an input element, is in the Image Button state, as its type attribute says.
 /// https://html.spec.whatwg.org/multipage/input.html#image-button-state-(type=image)
 fn is_image_button(input: Element<'_>) -> bool {
-    attribute_in_no_namespace(input, ak::fly_string_raw!("type"))
+    attribute_ns(input, None, ak::fly_string_raw!("type"))
         .is_some_and(|value| value.units().eq_ignore_ascii_case("image"))
 }
 

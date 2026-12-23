@@ -80,6 +80,7 @@ use super::strings::{is_short_raw, is_unique_raw};
 use super::tree_version::bump_dom_tree_version;
 use crate::css::declaration_block::DeclarationBlock;
 use crate::css::style::dom_inputs;
+use crate::dom::element::Element;
 use crate::dom::element::as_element;
 use crate::editing::history;
 use crate::html::custom_element_reactions::enqueue_an_attribute_changed_callback_reaction;
@@ -237,16 +238,25 @@ pub(crate) fn changed_attribute_value<R>(
     name: &QualifiedNameImpl,
     read: impl FnOnce(&StringField) -> R,
 ) -> Option<R> {
-    let element = as_element(main_thread, element);
+    attribute_ns(
+        as_element(main_thread, element),
+        name.namespace().map(FlyStringField::raw_identity),
+        name.local_name().raw_identity(),
+    )
+    .map(read)
+}
+
+/// The namespace and the local name are the raw words of interned strings.
+/// https://dom.spec.whatwg.org/#concept-element-attributes-get-by-namespace
+pub(crate) fn attribute_ns(element: Element<'_>, namespace: Option<usize>, local_name: usize) -> Option<&StringField> {
     element
         .attributes()
         .iter()
         .find(|attribute| {
-            attribute.name().local_name().raw_identity() == name.local_name().raw_identity()
-                && attribute.name().namespace().map(|namespace| namespace.raw_identity())
-                    == name.namespace().map(|namespace| namespace.raw_identity())
+            attribute.name().local_name().raw_identity() == local_name
+                && attribute.name().namespace().map(FlyStringField::raw_identity) == namespace
         })
-        .map(|attribute| read(attribute.value()))
+        .map(|attribute| attribute.value())
 }
 
 /// https://dom.spec.whatwg.org/#concept-element-attributes-get-by-namespace

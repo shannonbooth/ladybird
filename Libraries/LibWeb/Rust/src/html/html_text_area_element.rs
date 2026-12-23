@@ -15,6 +15,7 @@
 //! that differs from the raw value, in its TextAreaCore, along with the value before the first user edit that no change
 //! event has committed yet, and the parts of the shadow tree that shows the value.
 
+use crate::dom::attributes::attribute_ns;
 use crate::dom::dispatch::{CHANGE, EVENT_INIT_BUBBLES, fire_an_event};
 use crate::editing::history::forget_steps_for;
 use ak::Utf16StringUnits;
@@ -62,7 +63,6 @@ use crate::html::form_controls::is_disabled_form_control;
 use crate::html::form_controls::non_negative_attribute;
 use crate::html::html_element::set_attribute_value;
 use crate::html::presentational_hints::attribute;
-use crate::html::presentational_hints::attribute_in_no_namespace;
 use crate::html::presentational_hints::has_attribute;
 use crate::html::select_rendering::append;
 use crate::html::text_control::SELECTION_DIRECTION_NONE;
@@ -758,7 +758,7 @@ fn create_placeholder_element_if_needed(main_thread: &mut MainThread<'_>, text_a
     if !has_attribute(element, ak::fly_string_raw!("placeholder")) {
         return;
     }
-    let placeholder = attribute_in_no_namespace(element, ak::fly_string_raw!("placeholder"))
+    let placeholder = attribute_ns(element, None, ak::fly_string_raw!("placeholder"))
         .map(StringField::to_utf16_string)
         .unwrap_or_default();
 
@@ -864,10 +864,13 @@ pub(crate) fn attribute_change_steps(
     match local_name {
         b"placeholder" => {
             if let Some(placeholder_text_node) = part(&text_area_core(&text_area).placeholder_text_node) {
-                let placeholder =
-                    attribute_in_no_namespace(as_element(main_thread, text_area), ak::fly_string_raw!("placeholder"))
-                        .map(StringField::to_utf16_string)
-                        .unwrap_or_default();
+                let placeholder = attribute_ns(
+                    as_element(main_thread, text_area),
+                    None,
+                    ak::fly_string_raw!("placeholder"),
+                )
+                .map(StringField::to_utf16_string)
+                .unwrap_or_default();
                 set_text_node_data(main_thread, placeholder_text_node, &placeholder);
             } else {
                 create_placeholder_element_if_needed(main_thread, text_area);

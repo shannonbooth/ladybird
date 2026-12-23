@@ -63,6 +63,7 @@ use super::tree_version::dom_tree_version;
 use super::tree_version::last_garbage_collection_stamp;
 use super::tree_version::last_stamp;
 use super::tree_version::take_next_stamp;
+use crate::dom::attributes::attribute_ns;
 use crate::html::all_collection;
 use crate::html::all_collection::non_empty_id;
 use crate::html::all_collection::non_empty_name;
@@ -72,7 +73,6 @@ use crate::html::form_owner::is_listed;
 use crate::html::label;
 use crate::html::named_properties;
 use crate::html::option;
-use crate::html::presentational_hints::attribute_in_no_namespace;
 use crate::html::presentational_hints::has_attribute;
 use crate::html::table;
 use crate::stage::MainThread;
@@ -808,7 +808,7 @@ fn matches(main_thread: &MainThread<'_>, collection: &Collection, node: NodeRef)
         CollectionFilter::LabelElements => node.class_id() == NodeClassId::HTMLLabelElement,
         CollectionFilter::ElementsByName => {
             node.class_id().is_a(NodeClassId::HTMLElement)
-                && attribute_in_no_namespace(element(), ak::fly_string_raw!("name"))
+                && attribute_ns(element(), None, ak::fly_string_raw!("name"))
                     .is_some_and(|value| units_equal(value.units(), name().as_units()))
         }
         CollectionFilter::AllNamedElements => all_collection::matches_name(main_thread, node, name().as_units()),

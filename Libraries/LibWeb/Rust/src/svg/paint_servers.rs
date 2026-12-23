@@ -14,13 +14,14 @@ use libgfx_rust::{AffineTransform, Color, InterpolationColorSpace};
 
 use crate::css::css_enums::color_interpolation;
 use crate::css::style_value::RetainedString;
+use crate::dom::attributes::attribute_ns;
 use crate::dom::box_description::dom_node_of_row;
 use crate::dom::element::Element;
 use crate::dom::id_map::get_an_element_by_id;
 use crate::dom::node::Node;
 use crate::dom::node_class::NodeClassId;
 use crate::dom::node_ref::NodeRef;
-use crate::html::presentational_hints::{attribute, attribute_in_no_namespace};
+use crate::html::presentational_hints::attribute;
 use crate::layout::node_data::{NodeKind, NodeSlotId};
 use crate::layout::row_reads::RowSnapshot;
 use crate::layout::svg_formatting_context::{FfiSvgNumberPercentage, SvgAttributeFacts};
@@ -44,7 +45,7 @@ use crate::svg::style_references::{decode_fragment_identifier, paint_url};
 /// none where it is not present or invalid.
 pub(crate) fn number_percentage_attribute(element: Element<'_>, name: usize) -> Option<FfiSvgNumberPercentage> {
     let (value, is_percentage) =
-        attribute_in_no_namespace(element, name).and_then(|value| parse_svg_number_percentage(value.units()))?;
+        attribute_ns(element, None, name).and_then(|value| parse_svg_number_percentage(value.units()))?;
     Some(FfiSvgNumberPercentage {
         value: if is_percentage { value / 100.0 } else { value },
         is_percentage,
@@ -62,7 +63,7 @@ pub(crate) fn percentage(value: f32) -> FfiSvgNumberPercentage {
 /// gives, or none where it is not present or invalid.
 /// https://svgwg.org/svg2-draft/coords.html#TransformProperty
 pub(crate) fn transform_attribute(element: Element<'_>, name: usize) -> Option<AffineTransform> {
-    let attribute = attribute_in_no_namespace(element, name).map(|value| value.units());
+    let attribute = attribute_ns(element, None, name).map(|value| value.units());
     if let Some(transforms) = super::animation::animated_transforms(element.node().into(), attribute) {
         return Some(super::attribute_parser::transform_matrix(
             transforms
@@ -218,14 +219,14 @@ fn push_gradient_paint_server(main_thread: &mut MainThread<'_>, gradient: NodeRe
         },
         // https://svgwg.org/svg2-draft/pservers.html#LinearGradientElementGradientUnitsAttribute
         units_are_object_bounding_box: inherited_common_attribute(main_thread, &chain, |gradient| {
-            attribute_in_no_namespace(gradient, ak::fly_string_raw!("gradientUnits"))
+            attribute_ns(gradient, None, ak::fly_string_raw!("gradientUnits"))
                 .and_then(|value| parse_svg_units(value.units()))
         })
         .map(|units| units == 0)
         .unwrap_or(true),
         // https://svgwg.org/svg2-draft/pservers.html#LinearGradientElementSpreadMethodAttribute
         spread_method: inherited_common_attribute(main_thread, &chain, |gradient| {
-            attribute_in_no_namespace(gradient, ak::fly_string_raw!("spreadMethod"))
+            attribute_ns(gradient, None, ak::fly_string_raw!("spreadMethod"))
                 .and_then(|value| parse_svg_spread_method(value.units()))
         })
         .map_or(FfiSvgGradientSpreadMethod::Pad, |spread_method| match spread_method {
@@ -326,7 +327,7 @@ fn pattern_chain(main_thread: &mut MainThread<'_>, pattern: NodeRef) -> Vec<Node
 /// The units of the attribute of the first pattern in `chain` that has a valid one, or `initial`.
 fn inherited_units(main_thread: &MainThread<'_>, chain: &[NodeRef], name: usize, initial: u8) -> u8 {
     inherited_common_attribute(main_thread, chain, |pattern| {
-        attribute_in_no_namespace(pattern, name).and_then(|value| parse_svg_units(value.units()))
+        attribute_ns(pattern, None, name).and_then(|value| parse_svg_units(value.units()))
     })
     .unwrap_or(initial)
 }
@@ -362,11 +363,10 @@ pub(crate) fn write_pattern_facts(main_thread: &mut MainThread<'_>, element: Nod
             ak::fly_string_raw!("patternContentUnits"),
         ]
         .into_iter()
-        .all(|name| {
-            attribute_in_no_namespace(pattern, name).is_some_and(|value| parse_svg_units(value.units()).is_some())
-        }) && [ak::fly_string_raw!("width"), ak::fly_string_raw!("height")]
-            .into_iter()
-            .all(|name| number_percentage_attribute(pattern, name).is_some())
+        .all(|name| attribute_ns(pattern, None, name).is_some_and(|value| parse_svg_units(value.units()).is_some()))
+            && [ak::fly_string_raw!("width"), ak::fly_string_raw!("height")]
+                .into_iter()
+                .all(|name| number_percentage_attribute(pattern, name).is_some())
     });
     let chain = if gives_all_itself {
         vec![element]
@@ -406,7 +406,7 @@ fn push_pattern_paint_server(
         pattern_box,
         units_are_object_bounding_box: pattern_units(main_thread, &chain) == 0,
         content_units_are_object_bounding_box: pattern_content_units(main_thread, &chain) == 0,
-        has_view_box: attribute_in_no_namespace(element, ak::fly_string_raw!("viewBox"))
+        has_view_box: attribute_ns(element, None, ak::fly_string_raw!("viewBox"))
             .is_some_and(|value| parse_svg_view_box(value.units()).is_some()),
         // https://svgwg.org/svg2-draft/pservers.html#PatternElementXAttribute
         x: number_percentage(ak::fly_string_raw!("x")),

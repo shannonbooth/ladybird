@@ -12,6 +12,7 @@
 
 use ak::Utf16StringUnits;
 
+use crate::dom::attributes::attribute_ns;
 use crate::dom::attributes::set_an_attribute_value;
 use crate::dom::element::as_element;
 use crate::dom::element_core::ElementCore;
@@ -45,7 +46,6 @@ use crate::html::input_state::INPUT_FACT_VALUE_MODE_VALUE;
 use crate::html::input_state::facts;
 use crate::html::input_state::sanitize_value;
 use crate::html::input_state::type_state;
-use crate::html::presentational_hints::attribute_in_no_namespace;
 use crate::html::presentational_hints::has_attribute;
 use crate::html::radio_button_group;
 use crate::html::text_control::INPUT_DIRTY_CHECKEDNESS;
@@ -110,7 +110,7 @@ fn parse_type_attribute(value: Option<Utf16StringUnits<'_>>) -> u8 {
 
 fn attribute_value(main_thread: &MainThread<'_>, input: NodeRef, name: usize) -> Option<ak::Utf16String> {
     let element = as_element(main_thread, input);
-    attribute_in_no_namespace(element, name).map(StringField::to_utf16_string)
+    attribute_ns(element, None, name).map(StringField::to_utf16_string)
 }
 
 fn input_has_attribute(main_thread: &MainThread<'_>, input: NodeRef, name: usize) -> bool {
@@ -202,7 +202,7 @@ pub(crate) fn attribute_change_steps(
                 input
                     .read(main_thread)
                     .as_element()
-                    .and_then(|element| attribute_in_no_namespace(element, ak::fly_string_raw!("type")))
+                    .and_then(|element| attribute_ns(element, None, ak::fly_string_raw!("type")))
                     .map(StringField::units),
             );
             // NB: The type change steps read the value and the checkedness, so the steps that were left to the reset

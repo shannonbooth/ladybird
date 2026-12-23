@@ -11,6 +11,7 @@
 //! resetting in its class state. The steps here run form submission up to working out the action, and
 //! form_submission.rs constructs the entry list and takes the remaining steps.
 
+use crate::dom::attributes::attribute_ns;
 use crate::dom::dispatch::{EVENT_INIT_BUBBLES, EVENT_INIT_CANCELABLE, INVALID, RESET, fire_an_event};
 use core::cell::Cell;
 use core::ffi::c_void;
@@ -83,7 +84,6 @@ use crate::html::html_element;
 use crate::html::input_state;
 use crate::html::navigable::UserNavigationInvolvement;
 use crate::html::option::first_ancestor_of_class;
-use crate::html::presentational_hints::attribute_in_no_namespace;
 use crate::html::presentational_hints::has_attribute;
 use crate::html::select;
 use crate::html::text_control;
@@ -452,12 +452,15 @@ fn action_of(main_thread: &MainThread<'_>, form: NodeRef, element: NodeRef) -> a
     // and has such an attribute, or the value of its form owner's action attribute, if it has one, or else the empty
     // string.
     if is_submit_button(main_thread, element)
-        && let Some(action) =
-            attribute_in_no_namespace(as_element(main_thread, element), ak::fly_string_raw!("formaction"))
+        && let Some(action) = attribute_ns(
+            as_element(main_thread, element),
+            None,
+            ak::fly_string_raw!("formaction"),
+        )
     {
         return action.to_utf16_string();
     }
-    attribute_in_no_namespace(as_element(main_thread, form), ak::fly_string_raw!("action"))
+    attribute_ns(as_element(main_thread, form), None, ak::fly_string_raw!("action"))
         .map(StringField::to_utf16_string)
         .unwrap_or_default()
 }
@@ -928,7 +931,7 @@ pub(crate) fn action(main_thread: &mut MainThread<'_>, form: NodeRef) -> ak::Utf
     // The action IDL attribute must reflect the content attribute of the same name, except that on getting, when the
     // content attribute is missing or its value is the empty string, the element's node document's URL must be
     // returned instead.
-    let action = attribute_in_no_namespace(as_element(main_thread, form), ak::fly_string_raw!("action"))
+    let action = attribute_ns(as_element(main_thread, form), None, ak::fly_string_raw!("action"))
         .filter(|action| !action.is_empty());
     let Some(action) = action else {
         return hooks::form_string(main_thread, form.document(), FormString::DocumentUrl).unwrap_or_default();
@@ -971,7 +974,7 @@ pub(crate) fn set_form_action(main_thread: &mut MainThread<'_>, element: NodeRef
 
 /// The value of the name attribute of `element`, which Element::name() caches in C++.
 pub(super) fn name_attribute<'a>(main_thread: &'a MainThread<'_>, element: NodeRef) -> Option<&'a StringField> {
-    attribute_in_no_namespace(as_element(main_thread, element), ak::fly_string_raw!("name"))
+    attribute_ns(as_element(main_thread, element), None, ak::fly_string_raw!("name"))
 }
 
 /// Whether `element` has an id attribute or a name attribute equal to `name`.

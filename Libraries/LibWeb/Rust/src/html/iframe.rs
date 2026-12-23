@@ -28,7 +28,8 @@ use super::navigable_container::{
     destroy_the_child_navigable, navigate_an_iframe_or_frame, report_container_state, scrolling_attribute_changed,
     set_potentially_delays_the_load_event, shared_attribute_processing_steps, url_matches_about_blank,
 };
-use super::presentational_hints::{attribute, attribute_in_no_namespace, has_attribute};
+use super::presentational_hints::{attribute, has_attribute};
+use crate::dom::attributes::attribute_ns;
 use crate::dom::dispatch::{LOAD, fire_an_event};
 use crate::dom::document_load_event_delayer::anything_is_delaying_the_load_event;
 use crate::dom::element::as_element;
@@ -189,7 +190,7 @@ pub(crate) fn attribute_change_steps(
     //    the Eager state:
     if local_name == ak::fly_string_raw!("loading")
         && is_lazy(old_value.as_ref().map(BorrowedString::units))
-        && !is_lazy(attribute_in_no_namespace(as_element(main_thread, iframe), local_name).map(|value| value.units()))
+        && !is_lazy(attribute_ns(as_element(main_thread, iframe), None, local_name).map(|value| value.units()))
     {
         // 1. Let resumptionSteps be element's lazy load resumption steps.
         // 2. If resumptionSteps is not null, then set element's lazy load resumption steps to null and invoke
@@ -205,7 +206,7 @@ pub(crate) fn attribute_change_steps(
     // 3. If localName is sandbox:
     if local_name == ak::fly_string_raw!("sandbox") {
         let iframe_sandboxing_flag_set = &iframe_core(&iframe).iframe_sandboxing_flag_set;
-        match attribute_in_no_namespace(as_element(main_thread, iframe), local_name) {
+        match attribute_ns(as_element(main_thread, iframe), None, local_name) {
             // 1. If value is null, then empty element's iframe sandboxing flag set.
             None => iframe_sandboxing_flag_set.set(SandboxingFlagSet::default()),
             // 2. Otherwise, parse the sandboxing directive given value and element's iframe sandboxing flag set.
@@ -252,11 +253,11 @@ fn process_the_iframe_attributes(
     }
 
     // 1. If element's srcdoc attribute is specified:
-    if attribute_in_no_namespace(as_element(main_thread, iframe), ak::fly_string_raw!("srcdoc")).is_some() {
+    if attribute_ns(as_element(main_thread, iframe), None, ak::fly_string_raw!("srcdoc")).is_some() {
         let navigate_to_the_srcdoc_resource = |main_thread: &mut MainThread<'_>, iframe: NodeRef| {
             // 3. Navigate to the srcdoc resource: Navigate an iframe or frame given element, about:srcdoc, the empty
             //    string, and the value of element's srcdoc attribute.
-            let srcdoc = attribute_in_no_namespace(as_element(main_thread, iframe), ak::fly_string_raw!("srcdoc"))
+            let srcdoc = attribute_ns(as_element(main_thread, iframe), None, ak::fly_string_raw!("srcdoc"))
                 .map(|srcdoc| srcdoc.to_utf16_string());
             navigate_an_iframe_or_frame(
                 main_thread,
@@ -313,8 +314,12 @@ fn process_the_iframe_attributes(
 
         // 4. Let referrerPolicy be the current state of element's referrerpolicy content attribute.
         let referrer_policy = referrer_policy_attribute_state(
-            attribute_in_no_namespace(as_element(main_thread, iframe), ak::fly_string_raw!("referrerpolicy"))
-                .map(|value| value.units()),
+            attribute_ns(
+                as_element(main_thread, iframe),
+                None,
+                ak::fly_string_raw!("referrerpolicy"),
+            )
+            .map(|value| value.units()),
         );
 
         let navigate = move |main_thread: &mut MainThread<'_>, iframe: NodeRef| {

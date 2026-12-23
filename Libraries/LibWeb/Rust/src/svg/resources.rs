@@ -11,12 +11,12 @@ use crate::css::parser::value_parser::parse_svg_presentation_attribute_as_css_ty
 use crate::css::style_value::StyleValueData;
 use crate::css::table_group_builder::transform_angle_radians;
 use crate::css::value_codes::VALUE_TYPE_ANGLE;
+use crate::dom::attributes::attribute_ns;
 use crate::dom::element::Element;
 use crate::dom::node::Node;
 use crate::dom::node_class::NodeClassId;
 use crate::dom::strings::units_equal_ascii;
 use crate::html::microsyntaxes::code_units;
-use crate::html::presentational_hints::attribute_in_no_namespace;
 use crate::layout::svg_formatting_context::{
     FfiSvgLengthValue, SVG_LENGTH_KIND_NUMBER, SvgAttributeFacts, SvgMarkerOrientation, SvgMarkerUnits,
 };
@@ -32,7 +32,7 @@ const UNITS_USER_SPACE_ON_USE: u8 = 1;
 /// The value of the units attribute of `element` in no namespace whose local name is `name`, or `initial` where it is
 /// not present or invalid.
 fn units_attribute(element: Element<'_>, name: usize, initial: u8) -> u8 {
-    attribute_in_no_namespace(element, name)
+    attribute_ns(element, None, name)
         .and_then(|value| parse_svg_units(value.units()))
         .unwrap_or(initial)
 }
@@ -64,7 +64,7 @@ fn marker_length(element: Element<'_>, name: usize, initial: f64) -> FfiSvgLengt
         name,
         ak::fly_string_raw!("markerWidth") | ak::fly_string_raw!("markerHeight")
     );
-    attribute_in_no_namespace(element, name)
+    attribute_ns(element, None, name)
         .and_then(|value| parse_length(&code_units(value.units())))
         // https://w3c.github.io/svgwg/svg2-draft/painting.html#MarkerWidthAttribute
         // A negative value is out of range, so the attribute is treated as its initial value.
@@ -78,7 +78,7 @@ fn marker_length(element: Element<'_>, name: usize, initial: f64) -> FfiSvgLengt
 
 // https://svgwg.org/svg2-draft/painting.html#OrientAttribute
 fn marker_orientation(element: Element<'_>) -> SvgMarkerOrientation {
-    let Some(value) = attribute_in_no_namespace(element, ak::fly_string_raw!("orient")) else {
+    let Some(value) = attribute_ns(element, None, ak::fly_string_raw!("orient")) else {
         return SvgMarkerOrientation::default();
     };
     if units_equal_ascii(value.units(), "auto") {
@@ -136,7 +136,7 @@ pub(crate) fn write_resource_facts(element: Element<'_>, facts: &mut SvgAttribut
             facts.rarer_mut().marker.ref_x = marker_length(element, ak::fly_string_raw!("refX"), 0.0);
             facts.rarer_mut().marker.ref_y = marker_length(element, ak::fly_string_raw!("refY"), 0.0);
             facts.rarer_mut().marker.orientation = marker_orientation(element);
-            facts.rarer_mut().marker.units = if attribute_in_no_namespace(element, ak::fly_string_raw!("markerUnits"))
+            facts.rarer_mut().marker.units = if attribute_ns(element, None, ak::fly_string_raw!("markerUnits"))
                 .is_some_and(|value| units_equal_ascii(value.units(), "userSpaceOnUse"))
             {
                 SvgMarkerUnits::UserSpaceOnUse

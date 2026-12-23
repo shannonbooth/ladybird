@@ -12,11 +12,11 @@ use core::ffi::c_void;
 use libwebcommon_rust::infra::character_types::is_ascii_whitespace;
 
 use crate::css::style::element_facts::{ELEMENT_FACTS_BOX_KIND, record_element_facts};
+use crate::dom::attributes::attribute_ns;
 use crate::dom::element::Element;
 use crate::dom::node_ref::NodeRef;
 use crate::dom::qualified_name::QualifiedNameImpl;
 use crate::html::microsyntaxes::code_units;
-use crate::html::presentational_hints::attribute_in_no_namespace;
 use crate::stage::MainThread;
 use crate::svg::referrers::{LayoutTreeRebuild, web_svg_request_layout_tree_rebuild};
 
@@ -111,12 +111,12 @@ fn system_language_evaluates_to_true(value: &[u16]) -> bool {
 /// Whether the conditional processing attributes of the SVG graphics element `element` evaluate to true.
 pub(crate) fn conditional_processing_attributes_evaluate_to_true(element: Element<'_>) -> bool {
     // If the attribute is not present, then it implicitly evaluates to "true".
-    if let Some(required_extensions) = attribute_in_no_namespace(element, ak::fly_string_raw!("requiredExtensions"))
+    if let Some(required_extensions) = attribute_ns(element, None, ak::fly_string_raw!("requiredExtensions"))
         && !required_extensions_evaluate_to_true(&code_units(required_extensions.units()))
     {
         return false;
     }
-    if let Some(system_language) = attribute_in_no_namespace(element, ak::fly_string_raw!("systemLanguage"))
+    if let Some(system_language) = attribute_ns(element, None, ak::fly_string_raw!("systemLanguage"))
         && !system_language_evaluates_to_true(&code_units(system_language.units()))
     {
         return false;

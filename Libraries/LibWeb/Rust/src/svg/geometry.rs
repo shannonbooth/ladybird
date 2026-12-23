@@ -9,11 +9,11 @@
 //! `<polygon>`, and the `pathLength` of any of them. Every other shape's geometry is computed style.
 //! https://svgwg.org/svg2-draft/shapes.html
 
+use crate::dom::attributes::attribute_ns;
 use crate::dom::element::Element;
 use crate::dom::node::NodeCell;
 use crate::dom::node_class::NodeClassId;
 use crate::dom::node_ref::NodeRef;
-use crate::html::presentational_hints::attribute_in_no_namespace;
 use crate::layout::layout_changes::set_svg_attribute_facts;
 use crate::layout::svg_formatting_context::{
     FfiFloatPoint, FfiSvgNumberPercentage, SVG_GEOMETRY_KIND_CIRCLE, SVG_GEOMETRY_KIND_ELLIPSE, SVG_GEOMETRY_KIND_LINE,
@@ -35,7 +35,7 @@ crate::stage::main_thread_ffi_entries!(without_host);
 /// percentage, or zero where it is not present or invalid.
 fn coordinate_attribute(element: Element<'_>, name: usize) -> FfiSvgNumberPercentage {
     let Some((value, is_percentage)) =
-        attribute_in_no_namespace(element, name).and_then(|value| parse_svg_number_percentage(value.units()))
+        attribute_ns(element, None, name).and_then(|value| parse_svg_number_percentage(value.units()))
     else {
         return FfiSvgNumberPercentage::default();
     };
@@ -70,8 +70,8 @@ pub(crate) fn write_geometry_facts(element: Element<'_>, facts: &mut SvgAttribut
         facts.rarer_mut().line_y2 = coordinate_attribute(element, ak::fly_string_raw!("y2"));
     }
     // https://svgwg.org/svg2-draft/paths.html#PathLengthAttribute
-    if let Some(path_length) = attribute_in_no_namespace(element, ak::fly_string_raw!("pathLength"))
-        .and_then(|value| parse_svg_number(value.units()))
+    if let Some(path_length) =
+        attribute_ns(element, None, ak::fly_string_raw!("pathLength")).and_then(|value| parse_svg_number(value.units()))
     {
         facts.rarer_mut().has_path_length = true;
         facts.rarer_mut().path_length = path_length;
@@ -85,7 +85,7 @@ pub(crate) fn shape_points(element: Element<'_>) -> Box<[FfiFloatPoint]> {
     if class_id != NodeClassId::SVGPolylineElement && class_id != NodeClassId::SVGPolygonElement {
         return Box::default();
     }
-    let Some(value) = attribute_in_no_namespace(element, ak::fly_string_raw!("points")) else {
+    let Some(value) = attribute_ns(element, None, ak::fly_string_raw!("points")) else {
         return Box::default();
     };
     parse_svg_points(value.units())

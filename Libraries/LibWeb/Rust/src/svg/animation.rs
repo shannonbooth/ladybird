@@ -49,6 +49,7 @@ use crate::css::style_value::{
 };
 use crate::css::style_value_arc::StyleValueArc;
 use crate::css::transform_functions::transform_function;
+use crate::dom::attributes::attribute_ns;
 use crate::dom::bindings::{cell_of, main_thread_and_node as bindings_main_thread_and_node, node};
 use crate::dom::element::as_element;
 use crate::dom::hooks::{self, FormStep, IsSubtreeRoot};
@@ -65,7 +66,7 @@ use crate::dom::svg_geometry_element::equivalent_path_vertices;
 use crate::dom::svg_graphics_element::{outermost_svg_element, owner_svg_element};
 use crate::html::hyperlink::xlink_href_value;
 use crate::html::microsyntaxes::code_units;
-use crate::html::presentational_hints::{attribute, attribute_in_no_namespace, in_quirks_mode};
+use crate::html::presentational_hints::{attribute, in_quirks_mode};
 use crate::stage::{MainThread, OnMainThread};
 
 crate::stage::main_thread_ffi_entries!(without_host);
@@ -561,7 +562,7 @@ pub(crate) fn animation_target_ids_changed(document: NodeRef) {
 
 fn animation_href<'a>(main_thread: &'a MainThread<'_>, element: NodeRef) -> Option<Utf16StringUnits<'a>> {
     let view = as_element(main_thread, element);
-    attribute_in_no_namespace(view, ak::fly_string_raw!("href"))
+    attribute_ns(view, None, ak::fly_string_raw!("href"))
         .or_else(|| xlink_href_value(view))
         .map(|href| href.units())
 }
@@ -2102,7 +2103,7 @@ fn referenced_element(main_thread: &mut MainThread<'_>, mpath: NodeRef) -> Optio
     // Refer to the common handling defined for URL reference attributes and deprecated XLink attributes.
     // FIXME: Resolve references to elements in other documents.
     let view = as_element(main_thread, mpath);
-    let href = attribute_in_no_namespace(view, ak::fly_string_raw!("href")).or_else(|| xlink_href_value(view))?;
+    let href = attribute_ns(view, None, ak::fly_string_raw!("href")).or_else(|| xlink_href_value(view))?;
     let url = mpath.document_object().encoding_parse_url(href.units())?;
     let fragment: Vec<u16> = url.fragment()?.encode_utf16().collect();
     get_an_element_by_id(

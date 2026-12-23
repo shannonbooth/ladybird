@@ -19,7 +19,7 @@
 //!     and the document sets the frozen base URL as the situations above occur.
 
 use super::presentational_hints::attribute;
-use super::presentational_hints::attribute_in_no_namespace;
+use crate::dom::attributes::attribute_ns;
 use crate::dom::hooks;
 use crate::dom::hooks::IsSubtreeRoot;
 use crate::dom::node_class::NodeClassId;
@@ -44,7 +44,7 @@ fn first_base_elements(main_thread: &MainThread<'_>, document: NodeRef) -> (Opti
     while let Some(node) = next {
         if node.class_id().is_a(NodeClassId::HTMLBaseElement) {
             let element = node.as_element().expect("a base element is an element");
-            if with_href.is_none() && attribute_in_no_namespace(element, ak::fly_string_raw!("href")).is_some() {
+            if with_href.is_none() && attribute_ns(element, None, ak::fly_string_raw!("href")).is_some() {
                 with_href = Some(node.into());
             }
             if with_target.is_none() && attribute(element, ak::fly_string_raw!("target")).is_some() {

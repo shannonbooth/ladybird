@@ -17,11 +17,12 @@ use crate::css::style_value::{
 };
 use crate::css::style_value_arc::StyleValueArc;
 use crate::css::value_codes::{COLOR_SYNTAX_MODERN, VALUE_TYPE_COLOR};
+use crate::dom::attributes::attribute_ns;
 use crate::dom::element::as_element;
 use crate::dom::node::NodeCell;
 use crate::dom::node_ref::NodeRef;
 use crate::dom::strings::{StringField, equals_ignoring_ascii_case};
-use crate::html::presentational_hints::{attribute, attribute_in_no_namespace, has_attribute};
+use crate::html::presentational_hints::{attribute, has_attribute};
 use crate::html::text_control::{TEXT_CONTROL_DIRTY_VALUE, text_control_core};
 use crate::stage::MainThread;
 
@@ -108,7 +109,7 @@ pub(crate) fn update_a_color_well_control_color(
     //    2. Return element's value.
     let attribute_value;
     let value = if !text_control_core(&input).has(TEXT_CONTROL_DIRTY_VALUE) {
-        attribute_value = attribute_in_no_namespace(element, ak::fly_string_raw!("value")).map(StringField::units);
+        attribute_value = attribute_ns(element, None, ak::fly_string_raw!("value")).map(StringField::units);
         attribute_value.map_or(TokenizerInput::Latin1(&[]), TokenizerInput::from)
     } else {
         element_value.as_units().into()

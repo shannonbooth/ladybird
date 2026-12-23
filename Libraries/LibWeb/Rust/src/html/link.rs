@@ -25,6 +25,7 @@ use ak::Utf16StringUnits;
 use crate::css::style::scope_sheets::{self, RawSheet, ScopeSheet};
 use crate::css::style::sheet_input::{self, RecordInEngine};
 use crate::css::style_sheet::{NativeStyleSheet, NativeStyleSheetFlag};
+use crate::dom::attributes::attribute_ns;
 use crate::dom::attributes::changed_attribute_value;
 use crate::dom::bindings::OnMainThread;
 use crate::dom::bindings::OnMainThreadByContract;
@@ -48,7 +49,6 @@ use crate::dom::strings::BorrowedString;
 use crate::dom::strings::StringField;
 use crate::dom::strings::units_slice;
 use crate::html::presentational_hints::attribute;
-use crate::html::presentational_hints::attribute_in_no_namespace;
 use crate::html::script;
 use crate::html::speculative_html_parser;
 use crate::stage::MainThread;
@@ -826,7 +826,7 @@ fn should_block_rendering_on_expect_link(main_thread: &mut MainThread<'_>, link:
     let document = link.document();
 
     // NB: A link element without an href attribute creates no link, see below.
-    let Some(href) = attribute_in_no_namespace(as_element(main_thread, link), ak::fly_string_raw!("href")) else {
+    let Some(href) = attribute_ns(as_element(main_thread, link), None, ak::fly_string_raw!("href")) else {
         return false;
     };
 
@@ -861,7 +861,7 @@ fn should_block_rendering_on_expect_link(main_thread: &mut MainThread<'_>, link:
         && is_browsing_context_connected(link)
         // NB: Only the blocking attribute makes an expect link potentially render-blocking, as a link element is only
         //     implicitly potentially render-blocking as a style sheet link, which is left to its style sheet.
-        && attribute_in_no_namespace(as_element(main_thread, link), ak::fly_string_raw!("blocking"))
+        && attribute_ns(as_element(main_thread, link), None, ak::fly_string_raw!("blocking"))
             .is_some_and(|tokens| blocking_tokens_contain_render(tokens.units()))
         && media_attribute_matches_environment(main_thread, link)
         && indicated_element.is_none_or(|element| {
@@ -926,7 +926,7 @@ fn find_a_potential_indicated_element(
     let name = ak::fly_string_raw!("name");
     document.descendants().find(|node| {
         node.class_id().is_a(NodeClassId::HTMLAnchorElement)
-            && attribute_in_no_namespace(as_element(main_thread, *node), name).is_some_and(|value| {
+            && attribute_ns(as_element(main_thread, *node), None, name).is_some_and(|value| {
                 let units = value.units();
                 units.len() == fragment.len()
                     && (0..fragment.len()).all(|index| units.code_unit_at(index) == fragment[index])
@@ -999,13 +999,13 @@ pub(crate) fn may_be_indicated(main_thread: &MainThread<'_>, node: NodeRef) -> b
     };
     core.id().is_some()
         || (node.class_id().is_a(NodeClassId::HTMLAnchorElement)
-            && attribute_in_no_namespace(as_element(main_thread, node), ak::fly_string_raw!("name")).is_some())
+            && attribute_ns(as_element(main_thread, node), None, ak::fly_string_raw!("name")).is_some())
 }
 
 /// Whether `element` may be what the fragment of the href of `link` indicates, by its ID or, for an a element, by its
 /// name. Where that is unclear, it may be.
 fn may_be_target_of(main_thread: &mut MainThread<'_>, link: NodeRef, element: NodeRef) -> bool {
-    let Some(href) = attribute_in_no_namespace(as_element(main_thread, link), ak::fly_string_raw!("href")) else {
+    let Some(href) = attribute_ns(as_element(main_thread, link), None, ak::fly_string_raw!("href")) else {
         return true;
     };
     let Some(url) = link.document_object().encoding_parse_url(href.units()) else {
@@ -1028,7 +1028,7 @@ fn may_be_target_of(main_thread: &mut MainThread<'_>, link: NodeRef, element: No
         .and_then(|core| core.id())
         .is_some_and(|id| matches(id.units()))
         || (element.class_id().is_a(NodeClassId::HTMLAnchorElement)
-            && attribute_in_no_namespace(as_element(main_thread, element), ak::fly_string_raw!("name"))
+            && attribute_ns(as_element(main_thread, element), None, ak::fly_string_raw!("name"))
                 .is_some_and(|name| matches(name.units())))
 }
 
@@ -1083,7 +1083,7 @@ fn default_fetch_and_process_the_linked_resource(
     // If both the href and imagesrcset attributes are absent, then the element does not define a link.
     // FIXME: Support imagesrcset attribute
     let defines_no_link = attribute(element, ak::fly_string_raw!("href")).is_none()
-        || attribute_in_no_namespace(element, ak::fly_string_raw!("href")).is_none_or(StringField::is_empty);
+        || attribute_ns(element, None, ak::fly_string_raw!("href")).is_none_or(StringField::is_empty);
 
     // https://html.spec.whatwg.org/multipage/links.html#link-type-stylesheet:linked-resource-fetch-setup-steps
     // https://html.spec.whatwg.org/multipage/semantics.html#processing-the-type-attribute
@@ -1095,7 +1095,7 @@ fn default_fetch_and_process_the_linked_resource(
     let is_unsupported_style_sheet = relationship & LINK_TYPE_ICON == 0
         && relationship & LINK_TYPE_STYLESHEET != 0
         && !is_supported_style_sheet_type_attribute(
-            attribute_in_no_namespace(element, ak::fly_string_raw!("type")).map(StringField::units),
+            attribute_ns(element, None, ak::fly_string_raw!("type")).map(StringField::units),
         );
 
     if defines_no_link || is_unsupported_style_sheet {

@@ -8,6 +8,7 @@
 
 use ak::Utf16StringUnits;
 
+use crate::dom::attributes::attribute_ns;
 use crate::dom::collection;
 use crate::dom::collection::Collection;
 use crate::dom::node_class::NodeClassId;
@@ -15,7 +16,6 @@ use crate::dom::node_ref::NodeRef;
 use crate::dom::strings::FlyStringField;
 use crate::dom::strings::StringField;
 use crate::dom::strings::units_equal;
-use crate::html::presentational_hints::attribute_in_no_namespace;
 use crate::stage::MainThread;
 
 /// The classes of the "all"-named elements.
@@ -46,7 +46,7 @@ fn is_all_named_element(element: NodeRef) -> bool {
 /// The value of the name content attribute of `element` where it is not empty, which C++'s Element::name() keeps.
 pub(crate) fn non_empty_name<'a>(main_thread: &'a MainThread<'_>, element: NodeRef) -> Option<&'a StringField> {
     let element = element.read(main_thread).as_element()?;
-    attribute_in_no_namespace(element, ak::fly_string_raw!("name")).filter(|name| !name.is_empty())
+    attribute_ns(element, None, ak::fly_string_raw!("name")).filter(|name| !name.is_empty())
 }
 
 /// The ID of `element` where it is not empty.

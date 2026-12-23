@@ -52,6 +52,7 @@ use crate::dom::adopt::adopt;
 use crate::dom::attributes::ParserAttribute;
 use crate::dom::attributes::append_an_attribute_with_interned_name;
 use crate::dom::attributes::append_initial_attributes;
+use crate::dom::attributes::attribute_ns;
 use crate::dom::attributes::can_batch_parser_attributes;
 use crate::dom::attributes::release_qualified_name;
 use crate::dom::attributes::reserve_attributes;
@@ -106,7 +107,6 @@ use crate::html::fragment_fast_path::newline_then_spaces_length;
 use crate::html::fragment_fast_path::newline_then_spaces_string;
 use crate::html::html_element::the_html_element;
 use crate::html::presentational_hints::attribute;
-use crate::html::presentational_hints::attribute_in_no_namespace;
 use crate::html::presentational_hints::has_attribute;
 use crate::html::sanitizer_configuration::SanitizerAction;
 use crate::html::sanitizer_configuration::SanitizerConfiguration;
@@ -2099,7 +2099,7 @@ impl HtmlParser {
             //    a character encoding from a meta element to that attribute's value returns an encoding, and the
             //    confidence is currently tentative, then change the encoding to the extracted encoding.
             charset_encoding.or_else(|| {
-                let http_equiv = attribute_in_no_namespace(element, ak::fly_string_raw!("http-equiv"))?;
+                let http_equiv = attribute_ns(element, None, ak::fly_string_raw!("http-equiv"))?;
                 if !http_equiv.units().eq_ignore_ascii_case("content-type") {
                     return None;
                 }

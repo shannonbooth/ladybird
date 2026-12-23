@@ -27,10 +27,11 @@ use super::navigable::{
     NavigateParams, NavigationHistoryBehavior, inclusive_ancestor_navigables_with_url, is_in_a_destroyed_subtree,
     navigate, set_container,
 };
-use super::presentational_hints::{attribute, attribute_in_no_namespace};
+use super::presentational_hints::attribute;
 use super::script::web_dom_document_schedule_html_parser_end_check;
 use super::{embed, iframe, object};
 use crate::crypto::crypto::generate_random_uuid;
+use crate::dom::attributes::attribute_ns;
 use crate::dom::bindings::{cell_of, main_thread_and_node as main_thread_and_node_of_call};
 use crate::dom::dispatch::{LOAD, fire_an_event};
 use crate::dom::element::as_element;
@@ -227,7 +228,7 @@ pub(super) fn create_new_child_navigable(main_thread: &mut MainThread<'_>, eleme
     let mut target_name = None;
 
     // 5. If element has a name content attribute, then set targetName to the value of that attribute.
-    if let Some(name) = attribute_in_no_namespace(as_element(main_thread, element), ak::fly_string_raw!("name")) {
+    if let Some(name) = attribute_ns(as_element(main_thread, element), None, ak::fly_string_raw!("name")) {
         target_name = Some(name.to_utf16_string());
     }
 
@@ -758,7 +759,11 @@ pub unsafe extern "C" fn rust_html_navigable_container_suppresses_viewport_scrol
 /// Runs the steps of `container`, an iframe or frame element, for a change to its scrolling attribute.
 pub(super) fn scrolling_attribute_changed(main_thread: &mut MainThread<'_>, container: NodeRef) {
     // https://html.spec.whatwg.org/multipage/rendering.html#the-page
-    let scrolling = attribute_in_no_namespace(as_element(main_thread, container), ak::fly_string_raw!("scrolling"));
+    let scrolling = attribute_ns(
+        as_element(main_thread, container),
+        None,
+        ak::fly_string_raw!("scrolling"),
+    );
     let suppresses_scrolling = scrolling.is_some_and(|value| {
         ["no", "off", "noscroll"]
             .into_iter()

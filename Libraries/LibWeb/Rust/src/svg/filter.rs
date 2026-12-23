@@ -21,6 +21,7 @@ use crate::css::parser::value_parser::parse_attribute_as_css_type;
 use crate::css::style_compute::{absolute_length_to_px, length_unit_is_absolute};
 use crate::css::style_value::StyleValueData;
 use crate::css::value_codes::{VALUE_TYPE_LENGTH_PERCENTAGE, VALUE_TYPE_NUMBER};
+use crate::dom::attributes::attribute_ns;
 use crate::dom::element::Element;
 use crate::dom::id_map::get_an_element_by_id;
 use crate::dom::node::Node;
@@ -30,7 +31,6 @@ use crate::dom::strings::units_equal_ascii;
 use crate::html::decoded_image::facts_of;
 use crate::html::image_provider::natural_size_of_image_data;
 use crate::html::microsyntaxes::code_units;
-use crate::html::presentational_hints::attribute_in_no_namespace;
 use crate::html::speculative_html_parser::document_url;
 use crate::layout::node_data::NodeSlotId;
 use crate::layout::svg_formatting_context::FfiSvgNumberPercentage;
@@ -61,13 +61,13 @@ unsafe extern "C" {
 /// The value of the attribute of `element` in no namespace whose local name is `name`, as the code units of a filter
 /// result name.
 fn name_attribute(element: Element<'_>, name: usize) -> Vec<u16> {
-    attribute_in_no_namespace(element, name).map_or_else(Vec::new, |value| code_units(value.units()).to_vec())
+    attribute_ns(element, None, name).map_or_else(Vec::new, |value| code_units(value.units()).to_vec())
 }
 
 /// The value of a number attribute, or `initial` where it is not present or invalid.
 // https://svgwg.org/svg2-draft/types.html#__svg__SVGAnimatedNumber__baseVal
 fn number_attribute(element: Element<'_>, name: usize, initial: f32) -> f32 {
-    attribute_in_no_namespace(element, name)
+    attribute_ns(element, None, name)
         .and_then(|value| parse_svg_number(value.units()))
         .unwrap_or(initial)
 }
@@ -76,7 +76,7 @@ fn number_attribute(element: Element<'_>, name: usize, initial: f32) -> f32 {
 /// for both where the attribute is not present or invalid.
 // https://svgwg.org/svg2-draft/types.html#__svg__SVGAnimatedNumber__baseVal
 fn number_optional_number_attribute(element: Element<'_>, name: usize, initial: f32) -> (f32, f32) {
-    attribute_in_no_namespace(element, name)
+    attribute_ns(element, None, name)
         .and_then(|value| parse_svg_number_optional_number(value.units()))
         .map_or((initial, initial), |(first, second)| (first, second.unwrap_or(first)))
 }
@@ -85,7 +85,7 @@ fn number_optional_number_attribute(element: Element<'_>, name: usize, initial: 
 /// attribute is not present or invalid.
 // https://svgwg.org/svg2-draft/types.html#__svg__SVGAnimatedEnumeration__baseVal
 fn enumeration_attribute(element: Element<'_>, name: usize, keywords: &[(&str, u16)], initial: u16) -> u16 {
-    let Some(value) = attribute_in_no_namespace(element, name) else {
+    let Some(value) = attribute_ns(element, None, name) else {
         return initial;
     };
     keywords
@@ -98,7 +98,7 @@ fn enumeration_attribute(element: Element<'_>, name: usize, keywords: &[(&str, u
 // https://drafts.csswg.org/filter-effects-1/#FilterEffectsRegion
 // FIXME: Resolve font-relative lengths and math functions too.
 fn number_percentage_attribute(element: Element<'_>, name: usize) -> Option<FfiSvgNumberPercentage> {
-    let value = code_units(attribute_in_no_namespace(element, name)?.units());
+    let value = code_units(attribute_ns(element, None, name)?.units());
     // NB: An SVG length is parsed using the CSS syntax [ <number> | <length> | <percentage> ].
     let style_value = parse_attribute_as_css_type(false, VALUE_TYPE_NUMBER, &value)
         .or_else(|| parse_attribute_as_css_type(false, VALUE_TYPE_LENGTH_PERCENTAGE, &value))?;
@@ -187,7 +187,7 @@ fn blend_mode(element: Element<'_>) -> CompositingAndBlendingOperator {
         ("plus-darker", Operator::PlusDarker),
         ("plus-lighter", Operator::PlusLighter),
     ];
-    let Some(value) = attribute_in_no_namespace(element, ak::fly_string_raw!("mode")) else {
+    let Some(value) = attribute_ns(element, None, ak::fly_string_raw!("mode")) else {
         return Operator::Normal;
     };
     MODES
@@ -198,7 +198,7 @@ fn blend_mode(element: Element<'_>) -> CompositingAndBlendingOperator {
 
 /// The numbers of the list of numbers attribute of `element` whose local name is `name`.
 fn number_list_attribute(element: Element<'_>, name: usize) -> Vec<f32> {
-    attribute_in_no_namespace(element, name).map_or_else(Vec::new, |value| parse_svg_table_values(value.units()))
+    attribute_ns(element, None, name).map_or_else(Vec::new, |value| parse_svg_table_values(value.units()))
 }
 
 // https://drafts.fxtf.org/filter-effects/#element-attrdef-fecomponenttransfer-type
@@ -354,7 +354,7 @@ fn set_image(primitive: &mut SvgFilterPrimitive, element: Element<'_>, dest_widt
     };
     values.image_natural_width = natural_width;
     values.image_natural_height = natural_height;
-    let (align, meet_or_slice) = attribute_in_no_namespace(element, ak::fly_string_raw!("preserveAspectRatio"))
+    let (align, meet_or_slice) = attribute_ns(element, None, ak::fly_string_raw!("preserveAspectRatio"))
         .and_then(|value| parse_svg_preserve_aspect_ratio(value.units()))
         .unwrap_or((5, 0));
     values.image_preserve_aspect_ratio_align = align;
@@ -439,7 +439,7 @@ fn filter_primitive(element: Element<'_>, dest_width: i32, dest_height: i32) -> 
         // https://drafts.fxtf.org/filter-effects/#element-attrdef-fecomposite-operator
         // NB: The operator is over where the attribute is not present, and unknown where it names no operator the
         //     builder knows.
-        values.composite_operator = match attribute_in_no_namespace(element, ak::fly_string_raw!("operator")) {
+        values.composite_operator = match attribute_ns(element, None, ak::fly_string_raw!("operator")) {
             Some(_) => enumeration_attribute(
                 element,
                 ak::fly_string_raw!("operator"),
@@ -501,7 +501,7 @@ fn filter_primitive(element: Element<'_>, dest_width: i32, dest_height: i32) -> 
         values.kind = Kind::Morphology;
         // https://drafts.fxtf.org/filter-effects/#element-attrdef-femorphology-operator
         // NB: Erode is 1 and dilate is 2. A value other than erode, which matches without its case, dilates.
-        values.morphology_operator = match attribute_in_no_namespace(element, ak::fly_string_raw!("operator")) {
+        values.morphology_operator = match attribute_ns(element, None, ak::fly_string_raw!("operator")) {
             Some(value) if !value.units().eq_ignore_ascii_case("erode") => 2,
             _ => 1,
         };
@@ -532,7 +532,7 @@ fn filter_primitive(element: Element<'_>, dest_width: i32, dest_height: i32) -> 
         );
         (values.base_frequency_x, values.base_frequency_y) =
             number_optional_number_attribute(element, ak::fly_string_raw!("baseFrequency"), 0.0);
-        values.num_octaves = attribute_in_no_namespace(element, ak::fly_string_raw!("numOctaves"))
+        values.num_octaves = attribute_ns(element, None, ak::fly_string_raw!("numOctaves"))
             .and_then(|value| parse_svg_integer(&code_units(value.units())))
             .unwrap_or(1);
         values.seed = number_attribute(element, ak::fly_string_raw!("seed"), 0.0);

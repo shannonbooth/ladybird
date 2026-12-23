@@ -16,6 +16,7 @@ use core::ptr::NonNull;
 
 use libgc_api::WeakImpl;
 
+use crate::dom::attributes::attribute_ns;
 use crate::dom::attributes::remove_an_attribute_by_namespace_and_local_name;
 use crate::dom::attributes::set_an_attribute_value;
 use crate::dom::element::as_element;
@@ -25,7 +26,6 @@ use crate::dom::queries::is_shadow_including_inclusive_descendant_of;
 use crate::dom::rare_extras::ensure_rare_extras;
 use crate::dom::rare_extras::rare_extras;
 use crate::dom::strings::BorrowedString;
-use crate::html::presentational_hints::attribute_in_no_namespace;
 use crate::stage::MainThread;
 
 /// A content attribute that an IDL attribute of type Element? reflects, for which the element keeps an explicitly set
@@ -99,8 +99,11 @@ pub(crate) fn get_the_attr_associated_element(
 ) -> Option<NodeRef> {
     // 1. Let element be the result of running reflectedTarget's get the element.
     // 2. Let contentAttributeValue be the result of running reflectedTarget's get the content attribute.
-    let content_attribute_value =
-        attribute_in_no_namespace(as_element(main_thread, element), attribute.local_name().raw_identity());
+    let content_attribute_value = attribute_ns(
+        as_element(main_thread, element),
+        None,
+        attribute.local_name().raw_identity(),
+    );
 
     // 3. If reflectedTarget's explicitly set attr-element is not null:
     if let Some(attr_element) = explicitly_set_attr_element(element, attribute) {

@@ -12,6 +12,7 @@
 
 use ak::Utf16StringUnits;
 
+use crate::dom::attributes::attribute_ns;
 use crate::dom::element::as_element;
 use crate::dom::element_core::INPUT_TYPE_STATE_BUTTON;
 use crate::dom::element_core::INPUT_TYPE_STATE_CHECKBOX;
@@ -39,7 +40,6 @@ use crate::editing::algorithms::has_local_name;
 use crate::html::input_state::type_state;
 use crate::html::microsyntaxes::code_units;
 use crate::html::presentational_hints::attribute;
-use crate::html::presentational_hints::attribute_in_no_namespace;
 use crate::stage::MainThread;
 use libwebcommon_rust::infra::strings::split_on_ascii_whitespace;
 
@@ -414,7 +414,7 @@ fn image_default_role(main_thread: &MainThread<'_>, image: NodeRef) -> AriaRole 
     //       https://wpt.fyi/results/html-aam/roles.html expects the value to be "image" (not "img").
     // NB: Only an alt attribute that is present and empty makes an img decorative. A missing alt is not a
     //     declaration that the image says nothing.
-    if attribute_in_no_namespace(element, ak::fly_string_raw!("alt")).is_none_or(|alt| !alt.units().is_empty()) {
+    if attribute_ns(element, None, ak::fly_string_raw!("alt")).is_none_or(|alt| !alt.units().is_empty()) {
         return Role::image;
     }
     // https://www.w3.org/TR/html-aam/#el-img-empty-alt
@@ -426,12 +426,12 @@ fn image_default_role(main_thread: &MainThread<'_>, image: NodeRef) -> AriaRole 
     // WebKit does the same (hasARIAAccNameAttribute() in AccessibilityRenderObject::computeIsIgnored()); Blink
     // (AXNodeObject::ShouldIncludeBasedOnSemantics()) and Gecko (nsAccessibilityService::ShouldCreateImgAccessible())
     // keep the img for any ARIA attribute, an empty one included, and fail the empty and whitespace-only tests.
-    if attribute_in_no_namespace(element, ak::fly_string_raw!("aria-label"))
+    if attribute_ns(element, None, ak::fly_string_raw!("aria-label"))
         .is_some_and(|label| !is_all_ascii_space(label.units()))
     {
         return Role::image;
     }
-    if let Some(labelled_by) = attribute_in_no_namespace(element, ak::fly_string_raw!("aria-labelledby")) {
+    if let Some(labelled_by) = attribute_ns(element, None, ak::fly_string_raw!("aria-labelledby")) {
         let document = image.document();
         if split_on_ascii_whitespace(labelled_by.units()).any(|id| get_an_element_by_id(document, id).is_some()) {
             return Role::image;
@@ -552,7 +552,7 @@ fn default_role(main_thread: &mut MainThread<'_>, element: NodeRef) -> Option<Ar
             // https://html.spec.whatwg.org/multipage/tables.html#column-header
             let scope_is_one_of = |keywords: [&str; 2]| {
                 let cell = as_element(main_thread, element);
-                attribute_in_no_namespace(cell, ak::fly_string_raw!("scope")).is_some_and(|scope| {
+                attribute_ns(cell, None, ak::fly_string_raw!("scope")).is_some_and(|scope| {
                     keywords
                         .iter()
                         .any(|keyword| scope.units().eq_ignore_ascii_case(keyword))

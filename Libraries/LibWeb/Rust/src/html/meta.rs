@@ -9,8 +9,8 @@
 use ak::Utf16StringUnits;
 
 use super::presentational_hints::attribute;
-use super::presentational_hints::attribute_in_no_namespace;
 use crate::css::style::language_inputs;
+use crate::dom::attributes::attribute_ns;
 use crate::dom::cssom_view::document_element;
 use crate::dom::element::as_element;
 use crate::dom::hooks;
@@ -79,8 +79,7 @@ impl HttpEquivAttributeState {
 /// The metadata name of `element`, the value of its name attribute, where it is one the element acts on.
 fn metadata_name(main_thread: &MainThread<'_>, element: NodeRef) -> Option<MetadataName> {
     let element = as_element(main_thread, element);
-    attribute_in_no_namespace(element, ak::fly_string_raw!("name"))
-        .and_then(|name| MetadataName::from_units(name.units()))
+    attribute_ns(element, None, ak::fly_string_raw!("name")).and_then(|name| MetadataName::from_units(name.units()))
 }
 
 /// Has the document of `element` take in the metadata the element gives with its name, which `old_name`, the name it
@@ -115,7 +114,7 @@ fn update_referrer_policy(main_thread: &mut MainThread<'_>, element: NodeRef) {
     // 3. If element does not have a content attribute, or that attribute's value is the empty string, then return.
     let content = {
         let element = as_element(main_thread, element);
-        match attribute_in_no_namespace(element, ak::fly_string_raw!("content")) {
+        match attribute_ns(element, None, ak::fly_string_raw!("content")) {
             Some(content) if !content.is_empty() => content.to_utf16_string(),
             _ => return,
         }
@@ -174,7 +173,7 @@ pub(crate) fn insertion_steps(main_thread: &mut MainThread<'_>, inserted_node: N
 
     let http_equiv = {
         let element = as_element(main_thread, inserted_node);
-        attribute_in_no_namespace(element, ak::fly_string_raw!("http-equiv"))
+        attribute_ns(element, None, ak::fly_string_raw!("http-equiv"))
             .and_then(|http_equiv| HttpEquivAttributeState::from_units(http_equiv.units()))
     };
     let Some(http_equiv) = http_equiv else {

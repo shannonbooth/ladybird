@@ -26,6 +26,7 @@ use libwebcommon_rust::mime_sniff::mime_type::is_javascript_mime_type_essence_ma
 
 use super::event_loop::task::TaskSource;
 use super::event_loop::task::queue_an_element_task;
+use crate::dom::attributes::attribute_ns;
 use crate::dom::attributes::changed_attribute_value;
 use crate::dom::clone::CloneError;
 use crate::dom::clone::Cloning;
@@ -58,7 +59,6 @@ use crate::encoding_detection::standardized_encoding;
 use crate::html::hyperlink::xlink_href_value;
 use crate::html::image::cors_setting_attribute_from_keyword;
 use crate::html::presentational_hints::attribute;
-use crate::html::presentational_hints::attribute_in_no_namespace;
 use crate::html::presentational_hints::has_attribute;
 use crate::stage::MainThread;
 
@@ -842,7 +842,7 @@ fn has_source_attribute(main_thread: &MainThread<'_>, element: NodeRef) -> bool 
     let is_html_script_element = element.class_id() == NodeClassId::HTMLScriptElement;
     let element = as_element(main_thread, element);
     if is_html_script_element {
-        return attribute_in_no_namespace(element, ak::fly_string_raw!("src")).is_some();
+        return attribute_ns(element, None, ak::fly_string_raw!("src")).is_some();
     }
     has_attribute(element, ak::fly_string_raw!("href")) || xlink_href_value(element).is_some()
 }
@@ -852,11 +852,11 @@ fn source_attribute_value(main_thread: &MainThread<'_>, element: NodeRef) -> ak:
     let is_html_script_element = element.class_id() == NodeClassId::HTMLScriptElement;
     let element = as_element(main_thread, element);
     let value = if is_html_script_element {
-        attribute_in_no_namespace(element, ak::fly_string_raw!("src"))
+        attribute_ns(element, None, ak::fly_string_raw!("src"))
     } else {
         // NB: This is the base value of the href IDL attribute, which reflects the href attribute and additionally the
         //     deprecated xlink:href attribute.
-        attribute_in_no_namespace(element, ak::fly_string_raw!("href")).or_else(|| xlink_href_value(element))
+        attribute_ns(element, None, ak::fly_string_raw!("href")).or_else(|| xlink_href_value(element))
     };
     value.map(StringField::to_utf16_string).unwrap_or_default()
 }
@@ -962,7 +962,7 @@ fn script_element_fetch_options(
     let element = as_element(main_thread, element);
     let content_attribute = |name| {
         if is_html_script_element {
-            attribute_in_no_namespace(element, name)
+            attribute_ns(element, None, name)
         } else {
             attribute(element, name)
         }
@@ -1363,7 +1363,7 @@ fn event_and_for_attributes_block_script(element: NodeRef, main_thread: &mut Mai
 fn determine_the_type(main_thread: &mut MainThread<'_>, element: NodeRef) -> Option<ScriptType> {
     let is_html_script_element = element.class_id().is_a(NodeClassId::HTMLScriptElement);
     let element_data = as_element(main_thread, element);
-    let type_attribute = attribute_in_no_namespace(element_data, ak::fly_string_raw!("type"));
+    let type_attribute = attribute_ns(element_data, None, ak::fly_string_raw!("type"));
     // NB: Only HTML script elements have a language attribute.
     let language_attribute = if is_html_script_element {
         attribute(element_data, ak::fly_string_raw!("language"))
