@@ -24,6 +24,7 @@ pub struct Setter {
 pub struct Deleter {
     pub method: Option<Ident>,
     pub ce_reactions: bool,
+    pub returns_boolean: bool,
 }
 
 pub struct IndexedGetter {
@@ -376,20 +377,25 @@ pub fn legacy_platform_object_delete(module: &Ident, operation: &Deleter) -> Sou
     let method = if operation.method.is_none() {
         //         1. Perform the steps listed in the interface description to delete an existing named property with P
         //            as the name.
-        // FIXME: 2. If the steps indicated that the deletion failed, then return false.
+        //         2. If the steps indicated that the deletion failed, then return false.
         Ident::new("delete_existing_named_property")
     //     4. Otherwise, operation was defined with an identifier:
     } else {
         //         1. Perform method steps of operation with O as this and « P » as the argument values.
-        // FIXME: 2. If operation was declared with a return type of boolean and the steps returned false, then
-        //           return false.
+        //         2. If operation was declared with a return type of boolean and the steps returned false, then
+        //            return false.
         operation.method.clone().unwrap()
     };
     let hook = entry_point(module, "delete_value");
     let call = property_call(&method, &["name"], operation.ce_reactions);
 
     //     5. Return true.
-    // NB: These deleters return undefined on success.
+    // NB: The wrapper treats a false completion as failure and undefined as success.
+    let outcome = if operation.returns_boolean {
+        Expr::new("libjs_rust::api::Value::from_bool")
+    } else {
+        Expr::new("|()| libjs_rust::api::Value::UNDEFINED")
+    };
     let deleter = rust! {r#"
         /// # Safety
         /// The caller passes a live wrapper of this interface and a live fly string.
@@ -405,7 +411,7 @@ pub fn legacy_platform_object_delete(module: &Ident, operation: &Deleter) -> Sou
             let cx = crate::bindings::CallContext::new(vm, realm);
             $call
             let result = result
-                .map(|()| libjs_rust::api::Value::UNDEFINED)
+                .map($outcome)
                 .map_err(|exception| exception.throw_in_current_realm(cx.vm()));
             libjs_rust::api::RawNativeFunctionResult::from_completion(result)
         }
