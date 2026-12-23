@@ -197,7 +197,15 @@ pub(super) fn module(mapper: &TypeMapper<'_, '_>, interface: &Interface<'_>) -> 
         methods.append(&direct_getters);
         methods.newline();
     }
-    if has_receiver {
+    if has_receiver && !has_descendants && !interface.layout.location {
+        methods.append(&rust! {r#"
+            use interface::LeafInterface;
+
+            // SAFETY: No interface inherits from this interface.
+            unsafe impl LeafInterface for Implementation {}
+        "#});
+        methods.newline();
+    } else if has_receiver {
         let (receiver, ty, get) = if interface.inheritance.descendants.is_empty() {
             (
                 Source::default(),
@@ -238,21 +246,23 @@ pub(super) fn module(mapper: &TypeMapper<'_, '_>, interface: &Interface<'_>) -> 
             Source::default()
         };
         methods.append(&rust! {r#"
-            fn this_implementation<'vm>(
-                vm: &'vm Vm,
-                identifier: &str,
-                check_type: SecurityCheckType,
-            ) -> ThrowCompletionOr<($ty, CallContext<'vm>)> {
-                // AD-HOC: Bindings use the receiver’s realm unless [NeedsCallerRealm] requests the current realm.
-                let (object, realm) = this_object(
-                    vm,
-                    Implementation::wrapper_class(),
-                    Implementation::NAME,
-                    identifier,
-                    check_type,
-                )?;
-                $check
-                Ok(($get, CallContext::new(vm, realm)))
+            impl Implementation {
+                fn this_implementation<'vm>(
+                    vm: &'vm Vm,
+                    identifier: &str,
+                    check_type: SecurityCheckType,
+                ) -> ThrowCompletionOr<($ty, CallContext<'vm>)> {
+                    // AD-HOC: Bindings use the receiver’s realm unless [NeedsCallerRealm] requests the current realm.
+                    let (object, realm) = this_object(
+                        vm,
+                        Implementation::wrapper_class(),
+                        Implementation::NAME,
+                        identifier,
+                        check_type,
+                    )?;
+                    $check
+                    Ok(($get, CallContext::new(vm, realm)))
+                }
             }
 
         "#});
@@ -871,7 +881,6 @@ mod tests {
         assert!(module.rfind("define_attribute").unwrap() < module.find("define_operation").unwrap());
         assert!(module.contains("fn interface_object_construct_steps("));
         assert!(module.contains("Implementation::construct(cx)"));
-        assert!(module.contains("AD-HOC: Bindings use the receiver’s realm"));
     }
 
     #[test]
@@ -916,6 +925,15 @@ mod tests {
     }
 
     #[test]
+    fn leaf_receivers_share_the_checked_implementation() {
+        let module = emit("[ImplementedIn=Rust] interface Example { readonly attribute long value; };");
+        assert!(module.contains("unsafe impl LeafInterface for Implementation {}"));
+        assert!(module.contains("Implementation::this_implementation(vm,"));
+        assert!(!module.contains("fn this_implementation("));
+        assert!(!module.contains("interface::implementation_of(object)"));
+    }
+
+    #[test]
     fn receivers_follow_each_intermediate_parent() {
         let module = emit(
             "
@@ -928,6 +946,8 @@ mod tests {
         assert!(module.contains("<Derived as Inherits<Implementation>>::PARENT_IS_AT_START"));
         assert!(module.contains("const _: () = assert!(SUBCLASSES_SHARE_LAYOUT);"));
         assert!(module.contains("unsafe { Receiver::from_wrapper(object) }"));
+        assert!(module.contains("AD-HOC: Bindings use the receiver’s realm"));
+        assert!(!module.contains("impl LeafInterface"));
         assert!(!module.contains("implementation_if::<"));
     }
 

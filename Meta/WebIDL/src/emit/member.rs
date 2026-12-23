@@ -121,7 +121,7 @@ pub fn attribute_getter(target: Target<'_>, getter: &Ident, implementation: Gett
             let (context, caller_realm) = receiver_context(target, context);
             receiver.append(&rust! {r#"
                 //             5. Set idlObject to the IDL interface type value that represents a reference to jsValue.
-                let (implementation, $context) = this_implementation(vm, $id, SecurityCheckType::Getter)?;
+                let (implementation, $context) = Implementation::this_implementation(vm, $id, SecurityCheckType::Getter)?;
             "#});
             receiver.append(&caller_realm);
         }
@@ -252,7 +252,7 @@ pub fn create_operation_function(
             }
         };
         receiver.append(&rust! {r#"
-            let ($implementation, $context) = this_implementation(vm, $id, SecurityCheckType::Method)?;
+            let ($implementation, $context) = Implementation::this_implementation(vm, $id, SecurityCheckType::Method)?;
             $caller_realm
         "#});
     } else {
@@ -534,7 +534,7 @@ pub fn attribute_setter(target: Target<'_>, setter: &Ident, implementation: Sett
             });
             let (context, caller_realm) = receiver_context(target, context);
             body.append(&rust! {r#"
-                let (implementation, $context) = this_implementation(vm, $id, SecurityCheckType::Setter)?;
+                let (implementation, $context) = Implementation::this_implementation(vm, $id, SecurityCheckType::Setter)?;
                 $caller_realm
             "#});
         }
@@ -659,7 +659,7 @@ pub fn css_property_accessors() -> Source {
             vm: &Vm,
             property: &crate::css::css_style_properties::CSSPropertyAccessor,
         ) -> ThrowCompletionOr<Value> {
-            let (implementation, cx) = this_implementation(vm, property.property_name(), SecurityCheckType::Getter)?;
+            let (implementation, cx) = Implementation::this_implementation(vm, property.property_name(), SecurityCheckType::Getter)?;
             cx.with_brand(|cx| {
                 let result = Implementation::property_value(&implementation, cx, property)
                     .or_throw(cx.vm())?;
@@ -672,7 +672,7 @@ pub fn css_property_accessors() -> Source {
             property: &crate::css::css_style_properties::CSSPropertyAccessor,
         ) -> ThrowCompletionOr<Value> {
             let value = vm.argument(0);
-            let (implementation, cx) = this_implementation(vm, property.property_name(), SecurityCheckType::Setter)?;
+            let (implementation, cx) = Implementation::this_implementation(vm, property.property_name(), SecurityCheckType::Setter)?;
             let idl_value = conversions::to_dom_string_treating_null_as_empty(vm, value)?;
             crate::bindings::with_custom_element_reactions(|| {
                 cx.with_brand(|cx| Implementation::set_property_value(&implementation, cx, property, idl_value))

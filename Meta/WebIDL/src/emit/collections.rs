@@ -22,7 +22,7 @@ pub fn stringifier(method: &Ident, unforgeable: bool, target: &Expr) -> (Source,
             // 3. If O is a platform object, then perform a security check, passing: the platform object O,
             //    the identifier of the stringifier, and the type "method".
             // 4. If O does not implement the interface on which the stringifier was declared, then throw a TypeError.
-            let (implementation, cx) = this_implementation(vm, "toString", SecurityCheckType::Method)?;
+            let (implementation, cx) = Implementation::this_implementation(vm, "toString", SecurityCheckType::Method)?;
 
             // 5. Let V be an uninitialized variable.
             // 6. Depending on how stringifier was specified:

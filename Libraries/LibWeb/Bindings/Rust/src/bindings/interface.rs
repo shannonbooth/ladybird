@@ -273,6 +273,23 @@ impl<T: Interface> EmbedderValue for Wrapped<T> {
     const CLASS: &'static EmbedderClass<Self> = T::CELL_CLASS;
 }
 
+/// # Safety
+/// Every wrapper accepted by the host class must hold a cell of exactly this interface.
+pub(crate) unsafe trait LeafInterface: Interface {
+    fn this_implementation<'vm>(
+        vm: &'vm Vm,
+        identifier: &str,
+        check_type: SecurityCheckType,
+    ) -> ThrowCompletionOr<(Ref<Self>, CallContext<'vm>)> {
+        // AD-HOC: Bindings use the receiver’s realm unless [NeedsCallerRealm] requests the current realm.
+        let (object, realm) = this_object(vm, Self::wrapper_class(), Self::NAME, identifier, check_type)?;
+        let cell = host_data_of(&object).expect("a wrapper holds the cell of its object");
+        // SAFETY: this_object checked the wrapper class, which has no subclasses.
+        let implementation = unsafe { Gc::from_non_null(cell.cast()) };
+        Ok((implementation, CallContext::new(vm, realm)))
+    }
+}
+
 impl<T: Wrappable + Trace> ExternalMemorySize for Wrapped<T> {
     fn external_memory_size(&self) -> usize {
         self.implementation.external_memory_size()
