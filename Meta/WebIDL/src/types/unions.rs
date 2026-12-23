@@ -4,11 +4,11 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use indexmap::{IndexMap, IndexSet};
+use indexmap::IndexMap;
 
 use crate::names::definition_path;
-use crate::resolve::{Definition, Model};
-use crate::syntax::{DeclarationKind, InterfaceKind, MemberKind, Type, TypeKind};
+use crate::resolve::Model;
+use crate::syntax::{DeclarationKind, Type, TypeKind};
 
 // Only for finding the declaration of a union. Conversion still uses the annotated type at the use site.
 #[derive(Debug, Eq, PartialEq, Hash)]
@@ -41,28 +41,8 @@ impl Shape {
 }
 
 #[derive(Default)]
-struct Owners<'a> {
-    aliases: Vec<&'a str>,
-    mixins: IndexSet<&'a str>,
-    interfaces: IndexSet<&'a str>,
-    paths: IndexSet<&'a str>,
-}
-
-#[derive(Default)]
 pub(super) struct Unions<'a> {
-    owners: IndexMap<Shape, Owners<'a>>,
-}
-
-fn shared_module(name: &str) -> Option<&'static str> {
-    Some(match name {
-        "BooleanOrMediaTrackConstraints" => "crate::media_capture::media_stream_constraints",
-        "DOMStringOrDOMStringSequence" => "crate::bindings::conversions",
-        "SetHTMLUnsafeOptionsOrTrustedHTMLParserOptions" => "crate::trusted_types::trusted_html_parser_options",
-        "TrustedHTMLOrDOMString" => "crate::trusted_types::trusted_html",
-        "TrustedScriptOrDOMString" => "crate::trusted_types::trusted_script",
-        "TrustedScriptURLOrUSVString" => "crate::trusted_types::trusted_script_url",
-        _ => return None,
-    })
+    aliases: IndexMap<Shape, Vec<&'a str>>,
 }
 
 impl<'a> Unions<'a> {
@@ -73,82 +53,18 @@ impl<'a> Unions<'a> {
                 let resolved = model.resolve_type(ty);
                 if matches!(resolved.kind, TypeKind::Union(_)) {
                     unions
-                        .owners
+                        .aliases
                         .entry(Shape::non_nullable(&resolved))
                         .or_default()
-                        .aliases
                         .push(name);
                 }
-            }
-        }
-        for interface in model.interfaces.values() {
-            for usage in &interface.members {
-                let owner = model.definitions[usage.origin.declaration.name.as_str()];
-                let mut record = |ty: &Type| unions.record(&model.resolve_type(ty), owner);
-                match &usage.member.kind {
-                    MemberKind::Attribute { ty, .. } => record(ty),
-                    MemberKind::Operation {
-                        name: Some(_),
-                        return_type,
-                        arguments,
-                        ..
-                    } => {
-                        record(return_type);
-                        for argument in arguments {
-                            record(&argument.ty);
-                        }
-                    }
-                    MemberKind::Constructor { arguments } => {
-                        for argument in arguments {
-                            record(&argument.ty);
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
-        for dictionary in model.dictionaries.values() {
-            for &(origin, member) in &dictionary.members {
-                let owner = model.definitions[origin.declaration.name.as_str()];
-                unions.record(&model.resolve_type(&member.ty), owner);
             }
         }
         unions
     }
 
-    fn record(&mut self, ty: &Type, origin: Definition<'a>) {
-        let children = match &ty.kind {
-            TypeKind::Named(_) => return,
-            TypeKind::Parameterized { parameters, .. } => parameters,
-            TypeKind::Union(members) => {
-                let owners = self.owners.entry(Shape::non_nullable(ty)).or_default();
-                match origin.declaration.kind {
-                    DeclarationKind::Interface {
-                        kind: InterfaceKind::Mixin,
-                        ..
-                    } => {
-                        owners.mixins.insert(&origin.source.path);
-                    }
-                    DeclarationKind::Interface { .. } => {
-                        owners.interfaces.insert(&origin.declaration.name);
-                        owners.paths.insert(&origin.source.path);
-                    }
-                    _ => {
-                        owners.paths.insert(&origin.source.path);
-                    }
-                }
-                members
-            }
-        };
-        for child in children {
-            self.record(child, origin);
-        }
-    }
-
     pub fn aliases(&self, ty: &Type) -> &[&'a str] {
-        self.owners
-            .get(&Shape::non_nullable(ty))
-            .map_or(&[], |owners| &owners.aliases)
+        self.aliases.get(&Shape::non_nullable(ty)).map_or(&[], Vec::as_slice)
     }
 
     pub fn runtime_type(&self, ty: &Type) -> Option<&'static str> {
@@ -163,38 +79,13 @@ impl<'a> Unions<'a> {
 
     pub fn path(&self, model: &Model<'a>, ty: &Type) -> Result<String, String> {
         match self.aliases(ty) {
-            [name] => return Ok(definition_path(name, &model.definitions[name].source.path)),
-            [] => {}
-            aliases => return Err(format!("ambiguous union typedefs: {}", aliases.join(", "))),
+            [name] => Ok(definition_path(name, &model.definitions[name].source.path)),
+            [] => Ok(format!(
+                "crate::bindings::anonymous_unions::{}",
+                self.type_name(ty, false)?
+            )),
+            aliases => Err(format!("ambiguous union typedefs: {}", aliases.join(", "))),
         }
-        let name = self.type_name(ty, false)?;
-        if let Some(module) = shared_module(&name) {
-            return Ok(format!("{module}::{name}"));
-        }
-        let Some(owners) = self.owners.get(&Shape::non_nullable(ty)) else {
-            return Err(format!("no declaration for union {name}"));
-        };
-        let paths = if owners.mixins.is_empty() {
-            &owners.paths
-        } else {
-            &owners.mixins
-        };
-        if paths.len() == 1 {
-            return Ok(definition_path(&name, paths[0]));
-        }
-        if owners.mixins.is_empty() && paths.len() == owners.interfaces.len() {
-            for &root in &owners.interfaces {
-                if let Some(children) = model.descendants.get(root)
-                    && owners
-                        .interfaces
-                        .iter()
-                        .all(|other| *other == root || children.contains(other))
-                {
-                    return Ok(definition_path(&name, &model.definitions[root].source.path));
-                }
-            }
-        }
-        Err(format!("ambiguous owner of union {name}: {paths:?}"))
     }
 
     fn type_name(&self, ty: &Type, include_nullable: bool) -> Result<String, String> {
@@ -293,7 +184,7 @@ mod tests {
     }
 
     #[test]
-    fn anonymous_union_owned_by_mixin() {
+    fn anonymous_unions_in_mixins() {
         let modules = [
             module(
                 "Test/Shared.idl",
@@ -308,13 +199,13 @@ mod tests {
         };
         assert_eq!(
             mapper.union_path(ty).unwrap(),
-            "crate::test::shared::LongOrUnsignedShortSequence"
+            "crate::bindings::anonymous_unions::LongOrUnsignedShortSequence"
         );
         assert_eq!(mapper.union_variant(&mapper.union_members(ty)[1]).unwrap(), "Sequence");
     }
 
     #[test]
-    fn partial_members_use_the_primary_interface_module() {
+    fn anonymous_unions_in_partial_interfaces() {
         let modules = [
             module("DOM/Element.idl", "interface Element {};"),
             module(
@@ -329,12 +220,12 @@ mod tests {
         };
         assert_eq!(
             mapper.union_path(ty).unwrap(),
-            "crate::dom::element::BooleanOrDOMString"
+            "crate::bindings::anonymous_unions::BooleanOrDOMString"
         );
     }
 
     #[test]
-    fn unrelated_owners_are_ambiguous() {
+    fn unrelated_interfaces_share_anonymous_unions() {
         let modules = [
             module(
                 "Test/First.idl",
@@ -347,10 +238,14 @@ mod tests {
         ];
         let model = Model::resolve(&modules).unwrap();
         let mapper = TypeMapper::new(&model);
-        let MemberKind::Attribute { ty, .. } = &model.interfaces["First"].members[0].member.kind else {
-            panic!()
-        };
-        let error = mapper.union_path(ty).unwrap_err();
-        assert!(error.contains("First.idl") && error.contains("Second.idl"));
+        for interface in ["First", "Second"] {
+            let MemberKind::Attribute { ty, .. } = &model.interfaces[interface].members[0].member.kind else {
+                panic!()
+            };
+            assert_eq!(
+                mapper.union_path(ty).unwrap(),
+                "crate::bindings::anonymous_unions::LongOrDOMString"
+            );
+        }
     }
 }
