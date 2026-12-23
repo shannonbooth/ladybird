@@ -66,6 +66,8 @@ pub enum Property<'a> {
         name: &'a str,
     },
     ReflectedAttribute {
+        name: &'a str,
+        layout: PropertyLayout,
         number: Path,
     },
     Operation {
@@ -81,9 +83,9 @@ pub enum Property<'a> {
 impl Interface<'_> {
     pub(super) fn property_layouts(&self) -> impl Iterator<Item = (&str, &PropertyLayout)> {
         self.properties.iter().filter_map(|property| match property {
-            Property::Attribute { name, layout, .. } | Property::Operation { name, layout, .. } => {
-                Some((*name, layout))
-            }
+            Property::Attribute { name, layout, .. }
+            | Property::ReflectedAttribute { name, layout, .. }
+            | Property::Operation { name, layout, .. } => Some((*name, layout)),
             _ => None,
         })
     }

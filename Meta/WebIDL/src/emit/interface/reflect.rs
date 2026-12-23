@@ -44,6 +44,23 @@ pub(super) fn reflected_attribute_number(
         .any(|base| base.name == "Element")
     {
         return Err(format!("{} is not a reflection target", receiver.name));
+    } else {
+        check_attributes(
+            &usage.extended_attributes,
+            &[
+                "CEReactions",
+                "Enumerated",
+                "LegacyNullToEmptyString",
+                "Reflect",
+                "ReflectDefault",
+                "ReflectRange",
+                "ReflectNonNegative",
+                "ReflectPositive",
+                "ReflectPositiveWithFallback",
+                "URL",
+                "Unscopable",
+            ],
+        )?;
     }
 
     // The shared reflection table assigns the numbers across all implementation languages.
