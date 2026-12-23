@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#![forbid(unsafe_code)]
+
 //! Compile the layout of a WebIDL binding template once when building the generator.
 
 use proc_macro::TokenStream;
