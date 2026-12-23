@@ -311,7 +311,10 @@ def fingerprint(body: str) -> dict[str, str]:
     if interface_id:
         result["interface ID"] = interface_id[1]
 
-    callbacks = {name for name in functions if name.startswith("web_rust_") or name == "construct"}
+    callbacks = {name for name in functions if name.startswith("web_rust_")}
+    if constructor := re.search(r"\bweb_constructor!\((\w+)\);", body):
+        result["interface_object_construct_steps"] = constructor[1]
+        callbacks.add(constructor[1])
     for installer in INSTALLERS & functions.keys():
         callbacks.update(re.findall(r"web_native!\((\w+)\)", functions[installer]))
     for callback in callbacks:
@@ -342,7 +345,7 @@ def fingerprint(body: str) -> dict[str, str]:
         if not classes or classes[0] != "Implementation":
             raise ValueError("missing base receiver")
         result["receiver_of"] = str(sorted([implementation[1], *classes[1:]]))
-    for name in ("cross_origin_function", "interface_object_construct_steps", "this_implementation"):
+    for name in ("cross_origin_function", "this_implementation"):
         if name == "this_implementation" and not re.search(r"this_implementation\(\s*vm,", body):
             continue
         if name in functions:
