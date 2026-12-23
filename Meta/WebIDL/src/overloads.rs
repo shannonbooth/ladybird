@@ -236,6 +236,11 @@ pub(crate) fn includes_a_nullable_type(ty: &Type) -> bool {
     ty.nullable || matches!(&ty.kind, TypeKind::Union(members) if members.iter().any(includes_a_nullable_type))
 }
 
+// https://webidl.spec.whatwg.org/#dfn-includes-undefined
+pub(crate) fn includes_undefined(ty: &Type) -> bool {
+    ty.is_named("undefined") || matches!(&ty.kind, TypeKind::Union(members) if members.iter().any(includes_undefined))
+}
+
 pub(crate) fn includes_a_dictionary_type(model: &Model<'_>, ty: &Type) -> bool {
     match &ty.kind {
         TypeKind::Named(name) => model.dictionaries.contains_key(name.as_str()),
