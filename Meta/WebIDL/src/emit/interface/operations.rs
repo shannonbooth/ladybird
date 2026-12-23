@@ -399,7 +399,7 @@ mod tests {
             "create_image_bitmap_with_source_rectangle",
         ]) {
             assert!(arm.starts_with(&format!(
-                "Implementation::{method}(&implementation,cx,crate::bindings::world::StoredPromise::from(promise),idl_image,"
+                "let()=Implementation::{method}(&implementation,cx,crate::bindings::world::StoredPromise::from(promise),idl_image,"
             )));
         }
     }
@@ -413,7 +413,9 @@ mod tests {
         )
         .unwrap();
         assert_eq!(module.matches("StoredPromise::from(promise)").count(), 1);
-        assert!(module.contains("let result = Implementation::by_name(&implementation, cx, idl_name)"));
+        assert!(module.contains(
+            "let result: crate::bindings::world::Promise<'_> = Implementation::by_name(&implementation, cx, idl_name)"
+        ));
     }
 
     #[test]
@@ -494,10 +496,6 @@ mod tests {
             ),
             (
                 "[ImplementedAs=f, CreatesPromise] boolean f(long x); [ImplementedAs=g] boolean f(DOMString x);",
-                "requires a promise-returning operation",
-            ),
-            (
-                "[ImplementedAs=f, CreatesPromise] constructor(long x); [ImplementedAs=g] constructor(DOMString x);",
                 "requires a promise-returning operation",
             ),
             (

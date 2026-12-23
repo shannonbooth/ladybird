@@ -90,27 +90,23 @@ impl<'a> Bindings<'a> {
             }
             return Ok(Return::Promise);
         }
-        if usage.extended_attributes.contains("ReturnsValuesOfOtherWorlds") {
-            return Ok(Return::ValueOfOtherWorlds);
-        }
-        if usage.extended_attributes.contains("ReturnsJSValue") {
-            return Ok(if matches!(native, crate::types::RustType::Builtin("Value<'w>")) {
-                Return::Branded
-            } else {
-                Return::Value
-            });
-        }
         if ty.is_named("undefined") {
             return Ok(Return::Undefined);
         }
-        if ty.is_named("any") || ty.is_named("object") {
-            return Ok(Return::Branded);
-        }
-        if ty.nullable || !matches!(ty.kind, TypeKind::Named(_)) {
-            let conversion = crate::emit::declarations::to_js(&self.mapper, &ty, &Expr::new("result"))?;
-            return Ok(Return::Custom(conversion));
-        }
-        Ok(Return::Convert)
+        let conversion = if usage.extended_attributes.contains("ReturnsValuesOfOtherWorlds") {
+            rust!("Ok(result.into_value_for_script())")
+        } else if usage.extended_attributes.contains("ReturnsJSValue") {
+            if matches!(native, crate::types::RustType::Builtin("Value<'w>")) {
+                rust!("Ok(cx.return_value(result))")
+            } else {
+                rust!("Ok(result)")
+            }
+        } else if ty.is_named("any") || ty.is_named("object") {
+            rust!("Ok(cx.return_value(result))")
+        } else {
+            crate::emit::declarations::to_js(&self.mapper, &ty, &Expr::new("result"))?
+        };
+        Ok(Return::Value(crate::emit::Type::new(native.local_type()), conversion))
     }
 
     pub fn interface(&self, name: &str) -> Result<Source, String> {
