@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+
+# Copyright (c) 2026-present, the Ladybird developers.
+#
+# SPDX-License-Identifier: BSD-2-Clause
+
+"""Print numbered steps from a rendered specification and audit Rust comments against them."""
+
+import argparse
+import difflib
+import re
+import sys
+
+from html.parser import HTMLParser
+from pathlib import Path
+from typing import Iterator
+from typing import Optional
+from xml.etree.ElementTree import Element
+from xml.etree.ElementTree import TreeBuilder
+
+
+class Algorithm(HTMLParser):
+    VOID_ELEMENTS = {
+        "area",
+        "base",
+        "br",
+        "col",
+        "embed",
+        "hr",
+        "img",
+        "input",
+        "link",
+        "meta",
+        "source",
+        "track",
+        "wbr",
+    }
+
+    def __init__(self, anchor: str):
+        super().__init__()
+        self.anchor = anchor
+        self.found = False
+        self.depth = 0
+        self.ignored = 0
+        self.tree = TreeBuilder()
+        self.steps: Optional[Element] = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, Optional[str]]]) -> None:
+        if self.steps is not None:
+            return
+
+        attributes = {name: value or "" for name, value in attrs}
+        if not self.found:
+            if attributes.get("id") != self.anchor:
+                return
+            self.found = True
+        elif not self.depth and re.fullmatch(r"h[1-6]", tag):
+            raise ValueError(f"No ordered list in the section containing #{self.anchor}")
+
+        if tag in self.VOID_ELEMENTS:
+            if tag == "br":
+                self.handle_data(" ")
+            return
+
+        classes = set(attributes.get("class", "").split())
+        if (
+            self.ignored
+            or classes.intersection({"self-link", "dfn-panel", "example", "issue", "mdn-anno", "wpt-tests-block"})
+            or "hidden" in attributes
+            or attributes.get("aria-hidden") == "true"
+            or tag in {"script", "style", "aside", "button"}
+        ):
+            self.ignored += 1
+            return
+
+        if tag == "ol":
+            self.depth += 1
+        if self.depth:
+            self.tree.start(tag, attributes)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in self.VOID_ELEMENTS:
+            return
+        if self.ignored:
+            self.ignored -= 1
+        elif self.depth:
+            self.tree.end(tag)
+            if tag == "ol":
+                self.depth -= 1
+                if not self.depth:
+                    self.steps = self.tree.close()
+
+    def handle_data(self, data: str) -> None:
+        if self.depth and not self.ignored:
+            self.tree.data(data)
+
+
+def normalize(text: str) -> str:
+    return " ".join(text.split())
+
+
+def numbered_steps(ordered_list: Element, depth: int = 0) -> Iterator[str]:
+    number = int(ordered_list.get("start", "1"))
+    style = ordered_list.get("type", "1")
+    if style not in ("1", "a", "A"):
+        raise ValueError(f"Unsupported list numbering style {style!r}")
+
+    for item in ordered_list.findall("li"):
+        number = int(item.get("value", str(number)))
+        marker = str(number) if style == "1" else chr(ord(style) + number - 1)
+        number += 1
+        text = item.text or ""
+        children = []
+        for index, child in enumerate(item):
+            if child.tag == "ol" or "note" in child.get("class", "").split():
+                children.append(child)
+            elif child.tag in ("dl", "table") or (
+                child.tag == "p" and index > 0 and index + 1 < len(item) and item[index + 1].tag in ("dl", "table")
+            ):
+                # Captions, tables and unnumbered cases need separate review.
+                continue
+            elif child.tag == "ul":
+                text += " " + " ".join("".join(entry.itertext()) for entry in child.findall("li")) + " "
+            else:
+                text += (" " if child.tag == "p" else "") + "".join(child.itertext())
+            text += child.tail or ""
+
+        if not normalize(text):
+            raise ValueError(f"No step text for item {marker}")
+        indent = "    " * depth
+        yield f"{indent}{marker}. {normalize(text)}"
+        for child in children:
+            if child.tag == "ol":
+                yield from numbered_steps(child, depth + 1)
+            else:
+                note = normalize("".join(child.itertext()))
+                yield indent + (note if note.startswith("Note:") else "Note: " + note)
+
+
+def extract_steps(html: str, anchor: str) -> list[str]:
+    algorithm = Algorithm(anchor)
+    algorithm.feed(html)
+    algorithm.close()
+    if algorithm.steps is None or algorithm.steps.find("li") is None:
+        raise ValueError(f"No ordered list found for #{anchor}")
+    return list(numbered_steps(algorithm.steps))
+
+
+def comment_blocks(source: str, anchor: str) -> Iterator[tuple[int, list[str]]]:
+    link = re.compile(r"(\s*)// https?://[^\s#]+#" + re.escape(anchor))
+    lines = source.splitlines()
+    for line_number, header in enumerate(lines, start=1):
+        match = link.fullmatch(header)
+        if not match:
+            continue
+        indent = match[1]
+        comments = []
+        for line in lines[line_number:]:
+            if line == indent + "}" or line.startswith(indent + "// https://"):
+                break
+            comment = line.lstrip()
+            if not comment.startswith("//"):
+                continue
+            text = comment[2:].strip().removeprefix("FIXME: ")
+            if re.match(r"(?:(?:[0-9]+|[a-zA-Z])\.|Note:)\s", text):
+                comments.append(text)
+            elif comments and comment.startswith("//  "):
+                comments[-1] += " " + text
+        yield line_number, [normalize(comment) for comment in comments]
+
+
+def check_comments(path: Path, anchor: str, steps: list[str]) -> bool:
+    blocks = list(comment_blocks(path.read_text(encoding="utf-8"), anchor))
+    if not blocks:
+        print(f"{path}: missing spec link for #{anchor}", file=sys.stderr)
+        return False
+
+    expected = [normalize(step) for step in steps]
+    for line, comments in blocks:
+        if comments != expected:
+            diff = difflib.unified_diff(expected, comments, f"#{anchor}", f"{path}:{line}", lineterm="")
+            print(*diff, sep="\n", file=sys.stderr)
+    return all(comments == expected for _, comments in blocks)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("html", type=Path, help="Local copy of the rendered specification")
+    parser.add_argument("anchor", help="Algorithm anchor, e.g. compute-the-effective-overload-set")
+    parser.add_argument("--check", type=Path, nargs="+", help="Rust source files or generated fixtures")
+    args = parser.parse_args()
+    anchor = args.anchor.removeprefix("#")
+    try:
+        steps = extract_steps(args.html.read_text(encoding="utf-8"), anchor)
+        if args.check:
+            results = [check_comments(path, anchor, steps) for path in args.check]
+            return 0 if all(results) else 1
+        print(*steps, sep="\n")
+        return 0
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
