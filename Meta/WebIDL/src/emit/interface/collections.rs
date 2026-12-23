@@ -393,7 +393,6 @@ fn append_native(output: &mut Interface<'_>, source: &Source) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::emit::interface::interface;
     use crate::input::SourceFile;
     use crate::resolve::Module;
 
@@ -407,7 +406,7 @@ mod tests {
             text: format!("[Exposed=*, ImplementedIn=Rust{attributes}] interface A {{ {members} }};"),
         })?];
         let model = Model::resolve(&modules)?;
-        Ok(interface(&Bindings::new(&model).interface("A")?).into_string())
+        Ok(Bindings::new(&model).interface("A")?.into_string())
     }
 
     #[test]
@@ -547,7 +546,7 @@ mod tests {
         })
         .unwrap()];
         let model = Model::resolve(&modules).unwrap();
-        let module = interface(&Bindings::new(&model).interface("A").unwrap()).into_string();
+        let module = Bindings::new(&model).interface("A").unwrap().into_string();
         assert_eq!(module.matches("conversions::FromJs>::from_js(vm, v)?").count(), 2);
         assert!(!module.contains("conversions::Enumeration>::from_string"));
     }

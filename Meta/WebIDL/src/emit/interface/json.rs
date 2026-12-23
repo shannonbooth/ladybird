@@ -190,7 +190,6 @@ impl<'a> Bindings<'_, 'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::emit::interface::interface;
     use crate::input::SourceFile;
     use crate::resolve::Module;
 
@@ -213,8 +212,7 @@ mod tests {
         })
         .unwrap()];
         let model = Model::resolve(&modules).unwrap();
-        let plan = Bindings::new(&model).interface("Point").unwrap();
-        let source = interface(&plan).into_string();
+        let source = Bindings::new(&model).interface("Point").unwrap().into_string();
         let body = source.split_once("fn to_json_function(").unwrap().1;
         let (operation, body) = body.split_once("fn default_to_json(").unwrap();
         assert_eq!(operation.matches("this_implementation(").count(), 1);

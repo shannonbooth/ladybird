@@ -11,8 +11,7 @@ use std::process::Command;
 use indexmap::IndexMap;
 use serde_json::{Value, json};
 
-use crate::bindings::Bindings;
-use crate::emit::{Source, declarations, interface::interface, registry};
+use crate::emit::{Bindings, Source, declarations, registry};
 use crate::resolve::Module;
 use crate::usage::DefinitionUsage;
 
@@ -42,14 +41,17 @@ impl Output {
         let mut output = Self::default();
         let mut manifest = serde_json::Map::new();
         for name in names {
-            let plan = bindings.interface(name)?;
+            let source = bindings.interface(name)?;
             let file = format!("{name}.rs");
             if output.files.contains_key(&file) {
                 return Err(format!("duplicate output {file}"));
             }
-            let source = &bindings.model.interfaces[name.as_str()].definition.source.path;
-            manifest.insert(name.clone(), json!({"file": file, "source":source, "id":plan.id}));
-            output.files.insert(file, interface(&plan).into_string());
+            let interface = &bindings.model.interfaces[name.as_str()];
+            manifest.insert(
+                name.clone(),
+                json!({"file": file, "source":interface.definition.source.path, "id":interface.id}),
+            );
+            output.files.insert(file, source.into_string());
         }
         output.add_manifest(Value::Object(manifest))?;
         Ok(output)

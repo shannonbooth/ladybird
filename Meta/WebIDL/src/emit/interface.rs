@@ -4,891 +4,626 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+pub(crate) mod collections;
+mod json;
 mod layout;
+mod objects;
+mod operations;
 mod properties;
 
-pub use properties::Exposure;
-use properties::{Site, define_the_attributes, define_the_operations};
+use indexmap::IndexSet;
 
-use super::{Arguments, Expr, Ident, Literal, Path, Source, Type, rust};
-use crate::bindings::layout::Layout;
-use crate::inheritance::Inheritance;
+use crate::emit::argument::{argument, branded_arguments, setter_value};
+use crate::emit::member::{Getter, Operation, Setter, attribute_getter, attribute_setter, create_operation_function};
+use crate::emit::{Arguments, Expr, Ident, Path, Return, Source, Target, rust};
+use crate::names::{implementation_path, local_name, module_name, rust_identifier, wrapper_host_class};
+use crate::overloads::compute_the_effective_overload_set;
+use crate::resolve::{self, MemberUse, Model};
+use crate::syntax::{Argument, ExtendedAttributes, InterfaceKind, MemberKind, Type, TypeKind};
+use crate::types::TypeMapper;
+use objects::{Constructor, Interface, Namespace, Property};
+use properties::Exposure;
 
-pub struct Interface<'a> {
-    pub module: Ident,
-    pub namespace: Option<Namespace>,
-    pub name: &'a str,
-    pub qualified_name: String,
-    pub implementation: Path,
-    pub id: u16,
-    pub wrapper: Ident,
-    pub inheritance: Inheritance,
-    pub layout: Layout,
-    pub collections: Collections,
-    pub natives: Source,
-    pub properties: Vec<Property<'a>>,
-    pub constructor: Option<Constructor>,
-}
-
-#[derive(Default)]
-pub struct Collections {
-    pub stringifier: Source,
-    pub iterable: Source,
-    pub async_iterable: Source,
-    pub unforgeable: Source,
-    pub has_receiver: bool,
-}
-
-pub struct Namespace {
-    pub with_initializer: bool,
-}
-
-pub enum Constructor {
-    Single {
-        brands: Source,
-        method: Ident,
-        length: usize,
-        conversions: Source,
-        arguments: Vec<Expr>,
-    },
-    Overloaded {
-        length: usize,
-        dispatch: Source,
-    },
-}
-
-pub enum Property<'a> {
-    Constant {
-        name: &'a str,
-        value: i128,
-    },
-    Attribute {
-        is_static: bool,
-        exposure: Exposure,
-        name: &'a str,
-        getter: Ident,
-        setter: Option<Ident>,
-    },
-    Operation {
-        is_static: bool,
-        exposure: Exposure,
-        name: &'a str,
-        function: Ident,
-        length: usize,
-    },
-}
-
-pub fn interface(interface: &Interface<'_>) -> Source {
-    let module = &interface.module;
-    let name = Literal(interface.name);
-    let id = usize::from(interface.id);
-    let wrapper = &interface.wrapper;
-    let implementation = &interface.implementation;
-    let imports = rust! {r#"
-        #[allow(unused_imports)]
-        use libjs_rust::api::{ErrorKind, ErrorType, Gc, Object, Realm, ThrowCompletionOr, Value, Vm};
-        #[allow(unused_imports)]
-        use crate::bindings::{
-            CallContext,
-            conversions::{self, ToJs},
-            world_boundary::web_native,
-        };
-    "#};
-    let natives = &interface.natives;
-
-    let parent = match &interface.inheritance.parent_id {
-        Some(id) => Expr::new(format!("Some({id})")),
-        None => Expr::new("None"),
-    };
-
-    let unforgeable_members = match &interface.inheritance.unforgeable_members {
-        Some(id) => rust!("const UNFORGEABLE_MEMBERS_INTERFACE: Option<u16> = Some($id);"),
-        None => Source::default(),
-    };
-
-    let mut constants = Source::default();
-    let mut count = 0;
-    for property in &interface.properties {
-        if let Property::Constant { name, value } = property {
-            let name = Literal(name);
-            let value = Expr::new(format!("{value}.0"));
-            constants.append(&rust!("($name, $value),"));
-            count += 1;
-        }
-    }
-    let constants = if count > 0 {
-        rust! {r#"
-            static CONSTANTS: [(&str, f64); $count] = [
-                $constants
-            ];
-        "#}
+fn member_target<'a>(
+    receiver: &resolve::Interface<'_>,
+    attributes: &ExtendedAttributes,
+    name: &'a str,
+    is_static: bool,
+) -> Target<'a> {
+    if is_static || receiver.kind == InterfaceKind::Namespace {
+        Target::Static(name)
+    } else if attributes.contains("NeedsCallerRealm") {
+        Target::InstanceInCallerRealm(name)
     } else {
-        Source::default()
-    };
-
-    if let Some(namespace) = &interface.namespace {
-        let initialize = create_a_namespace_object(interface, namespace, count);
-        return rust! {r#"
-            pub(crate) mod $module {
-                $imports
-                use crate::bindings::interface;
-                use $implementation as Implementation;
-                $constants
-
-                $natives
-
-                $initialize
-            }
-        "#};
+        Target::Instance(name)
     }
-
-    let has_receiver = interface.collections.has_receiver
-        || interface.properties.iter().any(|property| {
-            matches!(
-                property,
-                Property::Attribute { is_static: false, .. } | Property::Operation { is_static: false, .. }
-            )
-        });
-
-    let mut methods = Source::default();
-    if let Some(event) = &interface.layout.event {
-        methods.append(&layout::event_interface(event));
-        methods.newline();
-    }
-    let direct_getters = layout::direct_getters(interface);
-    if !direct_getters.is_empty() {
-        methods.append(&direct_getters);
-        methods.newline();
-    }
-    if has_receiver {
-        let (receiver, ty, get) = if interface.inheritance.descendants.is_empty() {
-            (
-                Source::default(),
-                Type::new("Ref<Implementation>"),
-                Expr::new("interface::implementation_of(object)"),
-            )
-        } else if interface.layout.event.is_some() {
-            (
-                Source::default(),
-                Type::new("Ref<Implementation>"),
-                Expr::new("unsafe { crate::dom::event::event_of_wrapper(object) }"),
-            )
-        } else {
-            (
-                receiver(interface),
-                Type::new("Receiver"),
-                Expr::new("receiver_of(object)"),
-            )
-        };
-        if !receiver.is_empty() {
-            methods.append(&receiver);
-            methods.newline();
-        }
-        let check = if interface.layout.location {
-            rust!("interface::perform_a_security_check(vm, Value::from_object(object), identifier, check_type)?;")
-        } else if interface.layout.event.is_some() && !interface.inheritance.descendants.is_empty() {
-            rust!("// SAFETY: this_object checked that the wrapper is of this event interface or a descendant.")
-        } else {
-            Source::default()
-        };
-        methods.append(&rust! {r#"
-            fn this_implementation<'vm>(
-                vm: &'vm Vm,
-                identifier: &str,
-                check_type: SecurityCheckType,
-            ) -> ThrowCompletionOr<($ty, CallContext<'vm>)> {
-                // AD-HOC: Bindings use the receiver’s realm unless [NeedsCallerRealm] requests the current realm.
-                let (object, realm) = this_object(
-                    vm,
-                    Implementation::wrapper_class(),
-                    Implementation::NAME,
-                    identifier,
-                    check_type,
-                )?;
-                $check
-                Ok(($get, CallContext::new(vm, realm)))
-            }
-
-        "#});
-        methods.newline();
-    }
-    if !natives.is_empty() {
-        methods.append(natives);
-        methods.newline();
-    }
-    let unforgeable = &interface.collections.unforgeable;
-    if !interface.layout.unforgeable.is_empty() || !unforgeable.is_empty() {
-        let operations = define_the_operations(interface, Site::Unforgeable);
-        let attributes = define_the_attributes(interface, Site::Unforgeable);
-        methods.append(&rust! {r#"
-            pub(crate) fn define_unforgeable_members(vm: &Vm, realm: Gc<Realm>, prototype: Gc<Object>) {
-                $operations
-                $attributes
-                $unforgeable
-            }
-        "#});
-        methods.newline();
-    }
-    let prototype = create_an_interface_prototype_object(interface, &parent, count);
-    let object = create_an_interface_object(interface, &parent, count);
-    rust! {r#"
-        pub(crate) mod $module {
-            $imports
-            use libjs_rust::api::{EmbedderClass, JSHostClass};
-            #[allow(unused_imports)]
-            use crate::bindings::interface::{self, Interface, Ref, SecurityCheckType, Wrapped, cell_class, this_object};
-            use $implementation as Implementation;
-
-            pub(crate) const INTERFACE_NAME: u16 = $id;
-            static CELL_CLASS: EmbedderClass<Wrapped<Implementation>> = cell_class($name);
-            $constants
-
-            impl Interface for Implementation {
-                const CELL_CLASS: &'static EmbedderClass<Wrapped<Self>> = &CELL_CLASS;
-                const INTERFACE_NAME: u16 = INTERFACE_NAME;
-                const NAME: &'static str = $name;
-                $unforgeable_members
-
-                fn wrapper_class() -> &'static JSHostClass {
-                    &super::wrapper_classes::$wrapper
-                }
-            }
-
-            $methods
-            $prototype
-
-            $object
-        }
-    "#}
 }
 
-fn receiver(interface: &Interface<'_>) -> Source {
-    let name = Ident::new(interface.name);
-    let mut variants = rust!("$name(Ref<Implementation>),");
-    let mut arms = rust!("Self::$name(object) => object,");
-    let mut choices = rust! {r#"
-        if let Some(object) = interface::implementation_if::<Implementation>(object) {
-            return Receiver::$name(object);
+fn check_attributes(attributes: &ExtendedAttributes, supported: &[&str]) -> Result<(), String> {
+    for attribute in &attributes.0 {
+        if !supported.contains(&attribute.name.as_str()) {
+            return Err(format!("unsupported [{}]", attribute.name));
         }
-    "#};
-    for descendant in &interface.inheritance.descendants {
-        let name = &descendant.name;
-        let path = &descendant.implementation;
-        variants.append(&rust!("$name(Ref<$path>),"));
-        let mut steps = rust!("let object: &$path = object;");
-        for parent in &descendant.intermediate_parents {
-            steps.append(&rust!("let object: &$parent = Inherits::parent(object);"));
-        }
-        arms.append(&rust! {r#"
-            Self::$name(object) => {
-                $steps
-                Inherits::parent(object)
-            }
-        "#});
-        choices.append(&rust! {r#"
-            if let Some(object) = interface::implementation_if::<$path>(object) {
-                return Receiver::$name(object);
-            }
-        "#});
     }
-
-    rust! {r#"
-        enum Receiver {
-            $variants
-        }
-
-        impl core::ops::Deref for Receiver {
-            type Target = Implementation;
-
-            fn deref(&self) -> &Implementation {
-                use crate::bindings::interface::Inherits;
-                match self {
-                    $arms
-                }
-            }
-        }
-
-        fn receiver_of(object: Gc<Object>) -> Receiver {
-            $choices
-            unreachable!("the wrapper holds an object of this interface or one that inherits from it")
-        }
-    "#}
+    Ok(())
 }
 
-// https://webidl.spec.whatwg.org/#create-an-interface-prototype-object
-fn create_an_interface_prototype_object(interface: &Interface<'_>, parent: &Expr, constant_count: usize) -> Source {
-    let class_string = Literal(&interface.qualified_name);
-    let set_prototype = if interface.inheritance.error_prototype {
-        rust!("prototype.set_prototype(vm, Some(realm.intrinsics().error_prototype(vm)));")
-    } else {
-        let arguments = Arguments::new([
-            Expr::new("vm"),
-            Expr::new("realm"),
-            Expr::new("prototype"),
-            parent.clone(),
-        ]);
-        rust!("interface::set_interface_prototype_object_prototype$arguments;")
-    };
-    let mut unscopables = Source::default();
-    if !interface.layout.unscopable.is_empty() {
-        let mut names = Source::default();
-        for (name, exposure) in &interface.layout.unscopable {
-            let id = Literal(name);
-            names.append(&exposure.guard(interface.name, name, rust!("unscopable_names.push($id);")));
-        }
-        unscopables = rust! {r#"
-            let mut unscopable_names = Vec::new();
-            $names
-            interface::define_unscopables(vm, realm, prototype, &unscopable_names);
-        "#};
+fn method_name(attributes: &ExtendedAttributes, name: &str) -> Result<String, String> {
+    let name = attributes.get("ImplementedAs").unwrap_or(name);
+    if !name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        || !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+        || name == "_"
+    {
+        return Err(format!("invalid Rust method name {name:?}"));
     }
-    let attributes = define_the_attributes(interface, Site::Prototype);
-    let operations = define_the_operations(interface, Site::Prototype);
-    let Collections {
-        stringifier,
-        iterable,
-        async_iterable,
-        ..
-    } = &interface.collections;
-    let constants = if constant_count > 0 {
-        rust!("interface::define_constants(vm, prototype, &CONSTANTS);")
-    } else {
-        Source::default()
-    };
-
-    rust! {r#"
-        // https://webidl.spec.whatwg.org/#create-an-interface-prototype-object
-        pub(crate) fn initialize_prototype(vm: &Vm, realm: Gc<Realm>, prototype: Gc<Object>) {
-            // 1. Let proto be null.
-            // FIXME: 2. If interface is declared with the [Global] extended attribute, and interface supports named
-            //           properties, then set proto to the result of creating a named properties object for interface and realm.
-            // 3. Otherwise, if interface is declared to inherit from another interface, then set proto to the interface
-            //    prototype object in realm of that inherited interface.
-            // 4. Otherwise, if interface is the DOMException interface, then set proto to
-            //    realm.[[Intrinsics]].[[%Error.prototype%]].
-            // 5. Otherwise, set proto to realm.[[Intrinsics]].[[%Object.prototype%]].
-            // 6. Assert: proto is an Object.
-            $set_prototype
-
-            // 7. Let interfaceProtoObj be null.
-            // 8. If realm’s is global prototype chain mutable is true, then:
-            //     1. Set interfaceProtoObj to OrdinaryObjectCreate(proto).
-            // NB: LibWeb realms use the default value of false.
-            // 9. Otherwise, if interface is declared with the [Global] extended attribute, or interface is in the
-            //    set of inherited interfaces of an interface that is declared with the [Global] extended
-            //    attribute, then:
-            //     1. Set interfaceProtoObj to MakeBasicObject(« [[Prototype]], [[Extensible]] »).
-            //     2. Set interfaceProtoObj.[[Prototype]] to proto.
-            //     3. Set the internal methods of interfaceProtoObj which are specific to immutable prototype exotic
-            //        objects to the definitions specified in ECMA-262 Immutable prototype exotic objects.
-            // 10. Otherwise, set interfaceProtoObj to OrdinaryObjectCreate(proto).
-            // NB: The runtime allocates the prototype with the immutability flag from its host class.
-
-            // 11. If interface has any member declared with the [Unscopable] extended attribute, then:
-            //     1. Let unscopableObject be OrdinaryObjectCreate(null).
-            //     2. For each exposed member member of interface that is declared with the [Unscopable]
-            //        extended attribute:
-            //         1. Let id be member’s identifier.
-            //         2. Perform ! CreateDataPropertyOrThrow(unscopableObject, id, true).
-            //     3. Let desc be the PropertyDescriptor{[[Value]]: unscopableObject, [[Writable]]: false,
-            //        [[Enumerable]]: false, [[Configurable]]: true}.
-            //     4. Perform ! DefinePropertyOrThrow(interfaceProtoObj, %Symbol.unscopables%, desc).
-            $unscopables
-
-            // 12. If interface is not declared with the [Global] extended attribute, then:
-            //     1. Define the regular attributes of interface on interfaceProtoObj given realm.
-            $attributes
-            //     2. Define the regular operations of interface on interfaceProtoObj given realm.
-            $operations
-            $stringifier
-            //     3. Define the iteration methods of interface on interfaceProtoObj given realm.
-            $iterable
-            //     4. Define the asynchronous iteration methods of interface on interfaceProtoObj given realm.
-            $async_iterable
-
-            // 13. Define the constants of interface on interfaceProtoObj given realm.
-            $constants
-            interface::define_to_string_tag(vm, prototype, $class_string);
-
-            // 14. If the [LegacyNoInterfaceObject] extended attribute was not specified on interface, then:
-            //     1. Let constructor be the interface object of interface in realm.
-            //     2. Let desc be the PropertyDescriptor{[[Writable]]: true, [[Enumerable]]: false, [[Configurable]]: true,
-            //        [[Value]]: constructor}.
-            //     3. Perform ! DefinePropertyOrThrow(interfaceProtoObj, "constructor", desc).
-            // 15. Return interfaceProtoObj.
-            // NB: The runtime installs the constructor after initializing both objects.
-        }
-    "#}
+    Ok(rust_identifier(name))
 }
 
-// https://webidl.spec.whatwg.org/#create-an-interface-object
-fn create_an_interface_object(interface: &Interface<'_>, parent: &Expr, constant_count: usize) -> Source {
-    // 1. Let steps be I’s overridden constructor steps if they exist, or the following steps otherwise:
-    let steps = if let Some(constructor) = &interface.constructor {
-        let prepare = rust! {r#"
-            //     1. If I was not declared with a constructor operation, then throw a TypeError.
-            //     2. If NewTarget is undefined, then throw a TypeError.
-            // NB: The shared [[Call]] and [[Construct]] hooks check these conditions before entering this function.
+fn stem(name: &str) -> &str {
+    let name = name.strip_prefix("r#").unwrap_or(name);
+    name.strip_suffix('_').unwrap_or(name)
+}
 
-            //     3. Let args be the passed arguments.
-            //     4. Let n be the size of args.
-            //     5. Let id be the identifier of interface I.
-            let realm = vm.current_realm().expect("a construction runs in a realm");
-
-            //     6. Compute the effective overload set for constructors with identifier id on interface I and with
-            //        argument count n, and let S be the result.
-            //     7. Let <constructor, values> be the result of passing S and args to the overload resolution algorithm.
-        "#};
-        let construction = match constructor {
-            Constructor::Single {
-                brands,
-                method,
-                arguments,
-                conversions,
-                ..
-            } => {
-                let arguments = Arguments::new([Expr::new("cx")].into_iter().chain(arguments.iter().cloned()));
-                let invoke = if brands.is_empty() {
-                    rust! {r#"
-                        let implementation = cx
-                            .with_brand(|cx| Implementation::$method$arguments)
-                            .map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;
-                    "#}
-                } else {
-                    rust! {r#"
-                        let implementation = cx
-                            .with_brand(|cx| {
-                                $brands
-                                Implementation::$method$arguments
-                            })
-                            .map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;
-                    "#}
-                };
-                rust! {r#"
-                    $conversions
-
-                    //     8. Let object be the result of internally creating a new object implementing I, with realm and NewTarget.
-                    let prototype = interface::prototype_from_new_target(vm, new_target, INTERFACE_NAME)?;
-                    let cx = crate::bindings::CallContext::new(vm, realm);
-
-                    //     9. Perform the constructor steps of constructor with object as this and values as the argument values.
-                    $invoke
-                "#}
-            }
-            Constructor::Overloaded { dispatch, .. } => rust! {r#"
-                let (prototype, implementation) = {
-                    $dispatch
-                }?;
-            "#},
-        };
-        let initialize_event = if interface.layout.event.is_some() {
-            rust! {r#"
-                let implementation: interface::Ref<Implementation> =
-                    interface::ConstructedObject::into_object(implementation, vm);
-                // https://dom.spec.whatwg.org/#dom-event-istrusted
-                // When an event is created the attribute must be initialized to false.
-                <Implementation as crate::dom::event::EventInterface>::event(&implementation)
-                    .core()
-                    .set_is_trusted(false);
-            "#}
-        } else {
-            Source::default()
-        };
-        rust! {r#"
-            // https://webidl.spec.whatwg.org/#create-an-interface-object
-            fn construct(vm: &Vm, new_target: Gc<Object>) -> ThrowCompletionOr<Value> {
-                $prepare
-                $construction
-                $initialize_event
-
-                //     10. Let O be object, converted to a JavaScript value.
-                let object = interface::construct_wrapper::<Implementation>(vm, realm, prototype, implementation);
-                let o = Value::from_object(object);
-
-                //     11. Assert: O is an object that implements I.
-                //     12. Assert: O.[[Realm]] is realm.
-                // NB: construct_wrapper creates the wrapper of Implementation in realm.
-
-                //     13. Return O.
-                Ok(o)
-            }
-
-            pub(crate) unsafe extern "C" fn interface_object_construct_steps(
-                _constructor: *mut core::ffi::c_void,
-                new_target: *mut core::ffi::c_void,
-            ) -> libjs_rust::api::RawNativeFunctionResult {
-                // SAFETY: The runtime passes the new target of the construction.
-                let (vm, new_target) = unsafe { interface::construct_arguments(new_target) };
-                libjs_rust::api::RawNativeFunctionResult::from_completion(construct(vm, new_target))
-            }
-        "#}
-    } else {
-        Source::default()
+fn arity_check(name: &str, required: usize) -> Source {
+    let (error, details) = match required {
+        0 => return Source::default(),
+        1 => ("BadArgCountOne", format!("&[&{name:?}]")),
+        _ => ("BadArgCountMany", format!("&[&{name:?}, &{required}]")),
     };
-
-    // 2. Let constructorProto be realm.[[Intrinsics]].[[%Function.prototype%]].
-    // 3. If I inherits from some other interface P, then set constructorProto to the interface object of P in realm.
-    // NB: The runtime selects the prototype from the inherited interface ID.
-    let constructor_proto = parent.clone();
-
-    // 4. Let length be 0.
-    let mut length = 0_usize;
-
-    // 5. If I was declared with a constructor operation, then
-    if let Some(constructor) = &interface.constructor {
-        //     1. Compute the effective overload set for constructors with identifier id on interface I and with argument
-        //        count 0, and let S be the result.
-        //     2. Set length to the length of the shortest type list of the entries in S.
-        // NB: The binding model computes the length from the effective overload set.
-        length = match constructor {
-            Constructor::Single { length, .. } | Constructor::Overloaded { length, .. } => *length,
-        };
-    }
-
     let arguments = Arguments::new([
-        Expr::new("vm"),
-        Expr::new("realm"),
-        Expr::new("constructor"),
-        Expr::new(format!("{:?}", interface.name)),
-        Expr::new(length.to_string()),
-        Expr::new("INTERFACE_NAME"),
-        constructor_proto,
+        Expr::new("ErrorKind::TypeError"),
+        Expr::new(format!("ErrorType::{error}")),
+        Expr::new(details),
     ]);
-    let attributes = define_the_attributes(interface, Site::Constructor);
-    let operations = define_the_operations(interface, Site::Constructor);
-    let constants = if constant_count > 0 {
-        rust!("interface::define_constants(vm, constructor, &CONSTANTS);")
-    } else {
-        Source::default()
-    };
-
     rust! {r#"
-        $steps
-        // https://webidl.spec.whatwg.org/#create-an-interface-object
-        pub(crate) fn initialize_constructor(vm: &Vm, realm: Gc<Realm>, constructor: Gc<Object>) {
-            // 6. Let F be CreateBuiltinFunction(steps, length, id, « [[Unforgeables]] », realm, constructorProto).
-            // NB: The runtime supplies the function and the interface prototype object.
-
-            // 7. Let unforgeables be OrdinaryObjectCreate(null).
-            // 8. Define the unforgeable regular operations of I on unforgeables, given realm.
-            // 9. Define the unforgeable regular attributes of I on unforgeables, given realm.
-            // 10. Set F.[[Unforgeables]] to unforgeables.
-            // NB: The runtime caches these functions in the realm and installs them on each new wrapper.
-            // Note: this object is never exposed to user code. It exists only to ensure all instances of an interface
-            //       with an unforgeable member use the same JavaScript function objects for attribute getters, attribute
-            //       setters and operation functions.
-
-            // 11. Let proto be the result of creating an interface prototype object of interface I in realm.
-            // 12. Perform ! DefinePropertyOrThrow(F, "prototype", PropertyDescriptor{[[Value]]: proto,
-            //     [[Writable]]: false, [[Enumerable]]: false, [[Configurable]]: false}).
-            interface::define_interface_object_properties$arguments;
-
-            // 13. Define the constants of interface I on F given realm.
-            $constants
-            // 14. Define the static attributes of interface I on F given realm.
-            $attributes
-            // 15. Define the static operations of interface I on F given realm.
-            $operations
-            // 16. Return F.
-            // NB: The runtime retains the initialized function in realm.
+        if vm.argument_count() < $required {
+            return vm.throw_completion$arguments;
         }
     "#}
 }
 
-// https://webidl.spec.whatwg.org/#create-a-namespace-object
-fn create_a_namespace_object(interface: &Interface<'_>, namespace: &Namespace, constant_count: usize) -> Source {
-    let name = Literal(interface.name);
-    let attributes = define_the_attributes(interface, Site::Namespace);
-    let operations = define_the_operations(interface, Site::Namespace);
-    let constants = if constant_count > 0 {
-        rust!("interface::define_constants(vm, object, &CONSTANTS);")
-    } else {
-        Source::default()
-    };
-    let initialize = if namespace.with_initializer {
-        rust!("CallContext::new(vm, realm).with_brand(|cx| Implementation::initialize(cx, object));")
-    } else {
-        Source::default()
-    };
-    rust! {r#"
-        // https://webidl.spec.whatwg.org/#create-a-namespace-object
-        pub(crate) fn initialize_namespace(vm: &Vm, realm: Gc<Realm>, object: Gc<Object>) {
-            // 1. Let namespaceObject be OrdinaryObjectCreate(realm.[[Intrinsics]].[[%Object.prototype%]]).
-            // NB: The runtime passes the new namespace object to this initializer.
-            interface::define_to_string_tag(vm, object, $name);
-
-            // 2. Define the regular attributes of namespace on namespaceObject given realm.
-            $attributes
-            // 3. Define the regular operations of namespace on namespaceObject given realm.
-            $operations
-            // 4. Define the constants of namespace on namespaceObject given realm.
-            $constants
-            $initialize
-
-            // 5. For each exposed interface interface which has the [LegacyNamespace] extended attribute with the
-            //    identifier of namespace as its argument,
-            //     1. Let id be interface’s identifier.
-            //     2. Let interfaceObject be the result of creating an interface object for interface with id in realm.
-            //     3. Perform DefineMethodProperty(namespaceObject, id, interfaceObject, false).
-            // 6. Return namespaceObject.
-            // NB: The runtime installs the interface objects as lazy intrinsic accessors.
-        }
-    "#}
+pub struct Bindings<'m, 'a> {
+    pub model: &'m Model<'a>,
+    pub mapper: TypeMapper<'m, 'a>,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+impl<'m, 'a> Bindings<'m, 'a> {
+    pub fn new(model: &'m Model<'a>) -> Self {
+        Self {
+            model,
+            mapper: TypeMapper::new(model),
+        }
+    }
 
-    fn example() -> Interface<'static> {
-        Interface {
-            module: Ident::new("example"),
-            namespace: None,
-            name: "Example",
-            qualified_name: "Example".into(),
-            implementation: Path::new("crate::example::Example"),
-            id: 17,
-            wrapper: Ident::new("EXAMPLE"),
-            inheritance: Inheritance::default(),
-            layout: Layout::default(),
-            collections: Collections::default(),
+    fn result(&self, receiver: &resolve::Interface<'_>, usage: &MemberUse<'_>, ty: &Type) -> Result<Return, String> {
+        let native = self.mapper.result(receiver, usage)?;
+        let ty = self.model.resolve_type(ty);
+        if matches!(&ty.kind, TypeKind::Parameterized { name, .. } if name == "Promise") {
+            if ty.nullable {
+                return Err("nullable promise".into());
+            }
+            if usage.extended_attributes.contains("CreatesPromise") {
+                return Ok(Return::CreatesPromise);
+            }
+            return Ok(Return::Promise);
+        }
+        if usage.extended_attributes.contains("ReturnsJSValue") {
+            return Ok(if matches!(native, crate::types::RustType::Builtin("Value<'w>")) {
+                Return::Branded
+            } else {
+                Return::Value
+            });
+        }
+        if ty.is_named("undefined") {
+            return Ok(Return::Undefined);
+        }
+        if ty.is_named("any") || ty.is_named("object") {
+            return Ok(Return::Branded);
+        }
+        if ty.nullable || !matches!(ty.kind, TypeKind::Named(_)) {
+            let conversion = crate::emit::declarations::to_js(&self.mapper, &ty, &Expr::new("result"))?;
+            return Ok(Return::Custom(conversion));
+        }
+        Ok(Return::Convert)
+    }
+
+    fn arguments(&self, name: &str, parameters: &[Argument]) -> Result<(Source, Vec<Expr>, usize), String> {
+        let s = compute_the_effective_overload_set(&[parameters], 0);
+        let length = s.iter().map(|entry| entry.types.len()).min().unwrap();
+        let mut conversions = arity_check(name, length);
+        let mut arguments = Vec::new();
+        let mut locals = IndexSet::new();
+        for (index, parameter) in parameters.iter().enumerate() {
+            let local = local_name(&parameter.name);
+            if !locals.insert(local.clone()) {
+                return Err(format!("duplicate argument local {local}"));
+            }
+            conversions.append(&argument(self.model, &self.mapper, parameter, index)?);
+            arguments.push(Expr::new(local));
+        }
+        Ok((conversions, arguments, length))
+    }
+
+    pub fn interface(&self, name: &str) -> Result<Source, String> {
+        let receiver = self
+            .model
+            .interfaces
+            .get(name)
+            .ok_or_else(|| format!("unknown interface {name}"))?;
+        let location = receiver
+            .definition
+            .source
+            .location(receiver.definition.declaration.span.start);
+        self.model
+            .rust_binding(receiver)
+            .map_err(|error| format!("{location}: {name}: {error}"))?;
+        if !matches!(receiver.kind, InterfaceKind::Interface | InterfaceKind::Namespace) {
+            return Err(format!("{location}: {name}: unsupported {:?}", receiver.kind));
+        }
+        let interface_attributes: &[&str] = if receiver.kind == InterfaceKind::Namespace {
+            &["ImplementedIn", "Exposed", "WithInitializer"]
+        } else {
+            &[
+                "ImplementedIn",
+                "Exposed",
+                "SecureContext",
+                "Experimental",
+                "NavigatorCompatibilityMode",
+                // The shared registries still own exposure, serialization and wrapper identity.
+                "Serializable",
+                "Transferable",
+                "NotSharedAcrossWorlds",
+                "LegacyNamespace",
+                "LegacyWindowAlias",
+                "LegacyNoInterfaceObject",
+                "LegacyUnenumerableNamedProperties",
+                "LegacyOverrideBuiltIns",
+                "DefinesAsyncIteratorReturn",
+            ]
+        };
+        check_attributes(&receiver.extended_attributes, interface_attributes)
+            .map_err(|error| format!("{location}: {name}: {error}"))?;
+        let mut output = Interface {
+            name: receiver.name,
+            qualified_name: receiver.qualified_name(),
+            namespace: (receiver.kind == InterfaceKind::Namespace).then_some(Namespace {
+                with_initializer: receiver.extended_attributes.contains("WithInitializer"),
+            }),
+            module: Ident::new(module_name(name)),
+            id: receiver.id.unwrap(),
+            wrapper: Ident::new(wrapper_host_class(name)),
+            implementation: Path::new(implementation_path(name, &receiver.definition.source.path)),
+            inheritance: crate::inheritance::inheritance(self.model, receiver)
+                .map_err(|error| format!("{location}: {name}: {error}"))?,
+            layout: layout::layout(self.model, receiver)?,
+            collections: Default::default(),
             natives: Source::default(),
             properties: Vec::new(),
             constructor: None,
+        };
+        let mut functions = IndexSet::new();
+        for usage in &receiver.members {
+            self.member(receiver, usage, &mut output, &mut functions)
+                .map_err(|error| {
+                    let source = usage.origin.source;
+                    let span = usage.member.span;
+                    let location = source.location(span.start);
+                    format!("{location}: {name}: {error} in {}", &source.text[span.start..span.end])
+                })?;
         }
+        self.collections(receiver, &mut output, &mut functions)?;
+        if receiver.name == "CSSStyleProperties" {
+            output.natives.newline();
+            output.natives.append(&crate::emit::member::css_property_accessors());
+        }
+        if output.layout.location {
+            if !functions.contains("href_setter") || !functions.contains("replace_function") {
+                return Err("Location lacks a cross-origin property callback".into());
+            }
+            output.natives.newline();
+            output.natives.append(&rust! {r#"
+                pub(crate) fn cross_origin_function(
+                    identifier: &str,
+                    kind: SecurityCheckType,
+                ) -> libjs_rust::api::RawNativeFunctionPointer {
+                    match (identifier, kind) {
+                        ("href", SecurityCheckType::Setter) => web_native!(href_setter),
+                        ("replace", SecurityCheckType::Method) => web_native!(replace_function),
+                        _ => unreachable!("{identifier} is no cross-origin property of a Location"),
+                    }
+                }
+            "#});
+        }
+        Ok(objects::interface(&output))
     }
 
-    #[test]
-    fn empty_interface_has_no_constructor_steps_or_receiver() {
-        let module = interface(&example()).into_string();
-        assert!(module.contains("use crate::example::Example as Implementation;"));
-        assert!(module.contains("pub(crate) const INTERFACE_NAME: u16 = 17;"));
-        assert!(module.contains("&super::wrapper_classes::EXAMPLE"));
-        assert!(module.contains("interface::set_interface_prototype_object_prototype(vm, realm, prototype, None);"));
-        assert!(!module.contains("interface_object_construct_steps"));
-        assert!(!module.contains("this_implementation"));
-        assert!(!module.contains("web_native!("));
-    }
-
-    #[test]
-    fn legacy_namespace_is_part_of_the_interface_prototype_class_string() {
-        use crate::bindings::Bindings;
-        use crate::input::SourceFile;
-        use crate::resolve::{Model, Module};
-
-        let modules = [Module::parse(SourceFile {
-            path: "Example/Item.idl".into(),
-            text: "[ImplementedIn=Rust, Exposed=*, LegacyNamespace=Example] interface Item {};".into(),
-        })
-        .unwrap()];
-        let model = Model::resolve(&modules).unwrap();
-        let item = Bindings::new(&model).interface("Item").unwrap();
-        let module = interface(&item).into_string();
-        assert!(module.contains(r#"define_to_string_tag(vm, prototype, "Example.Item")"#));
-        assert!(module.contains("pub(crate) mod item {"));
-    }
-
-    #[test]
-    fn attributes_are_installed_before_operations() {
-        let mut input = example();
-        input.constructor = Some(Constructor::Single {
-            brands: Source::default(),
-            method: Ident::new("construct"),
-            length: 0,
-            conversions: Source::default(),
-            arguments: Vec::new(),
-        });
-        input.inheritance.parent_id = Some(Path::new("super::parent::INTERFACE_NAME"));
-        input.natives = rust!("fn example_native() {}");
-        input.properties = vec![
-            Property::Operation {
+    fn member(
+        &self,
+        receiver: &resolve::Interface<'a>,
+        usage: &MemberUse<'a>,
+        output: &mut Interface<'a>,
+        functions: &mut IndexSet<String>,
+    ) -> Result<(), String> {
+        let attributes = &usage.extended_attributes;
+        if self.overloaded_member(receiver, usage, output, functions)? {
+            return Ok(());
+        }
+        match &usage.member.kind {
+            MemberKind::Constant { name, ty, value } => {
+                check_attributes(attributes, &[])?;
+                let TypeKind::Named(ty) = self.model.resolve_type(ty).kind else {
+                    return Err("unsupported constant type".into());
+                };
+                let value = crate::integer::integer_value(&ty, value)?;
+                output.properties.push(Property::Constant { name, value });
+            }
+            MemberKind::Constructor { arguments } => {
+                check_attributes(attributes, &[])?;
+                if output.constructor.is_some() {
+                    return Err("overloaded constructor".into());
+                }
+                let brands = branded_arguments(self.model, arguments)?;
+                let (conversions, arguments, length) = self.arguments(receiver.name, arguments)?;
+                output.constructor = Some(Constructor::Single {
+                    brands,
+                    method: Ident::new("construct"),
+                    conversions,
+                    arguments,
+                    length,
+                });
+            }
+            MemberKind::Attribute {
+                name,
+                ty,
+                readonly,
+                inherit,
+                is_static,
+                stringifier: _,
+            } => {
+                check_attributes(
+                    attributes,
+                    &[
+                        "ImplementedAs",
+                        "SameObject",
+                        "NewObject",
+                        "ReturnsJSValue",
+                        "NeedsCallerRealm",
+                        "SecureContext",
+                        "Experimental",
+                        "Exposed",
+                        "NavigatorCompatibilityMode",
+                        "AttributeCallbackName",
+                        "Unscopable",
+                        "LegacyUnforgeable",
+                        "DirectGetter",
+                        "CachedAccessor",
+                        "CachedAttribute",
+                        "LegacyLenientSetter",
+                        "LegacyLenientThis",
+                        "PutForwards",
+                        "Replaceable",
+                        "Clamp",
+                        "EnforceRange",
+                        "LegacyNullToEmptyString",
+                        "CEReactions",
+                    ],
+                )?;
+                let target = member_target(receiver, attributes, name, *is_static);
+                let target = if let Some(value) = attributes.get("LegacyLenientThis") {
+                    if !value.is_empty() || !target.is_instance() {
+                        return Err("[LegacyLenientThis] takes no arguments and requires a regular attribute".into());
+                    }
+                    Target::LegacyLenientThis {
+                        name,
+                        needs_caller_realm: attributes.contains("NeedsCallerRealm"),
+                    }
+                } else {
+                    target
+                };
+                let method = method_name(attributes, name)?;
+                if !target.is_instance() && !*readonly {
+                    return Err("writable static attribute".into());
+                }
+                let identifier = rust_identifier(name);
+                let callback = attributes
+                    .get("AttributeCallbackName")
+                    .unwrap_or_else(|| stem(&identifier));
+                if !callback.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+                    || !callback.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+                {
+                    return Err(format!("invalid attribute callback name {callback:?}"));
+                }
+                let getter = Ident::new(format!("{callback}_getter"));
+                if self.model.resolve_type(ty).is_event_handler() {
+                    if *readonly || !name.starts_with("on") {
+                        return Err("invalid event handler attribute".into());
+                    }
+                    check_attributes(
+                        attributes,
+                        &[
+                            "ImplementedAs",
+                            "SecureContext",
+                            "Experimental",
+                            "Exposed",
+                            "LegacyLenientThis",
+                        ],
+                    )?;
+                    let setter = Ident::new(format!("{callback}_setter"));
+                    let custom = attributes
+                        .contains("ImplementedAs")
+                        .then(|| Path::new(format!("Implementation::{method}")));
+                    output.add_native(
+                        functions,
+                        &getter,
+                        attribute_getter(target, &getter, Getter::EventHandler),
+                    )?;
+                    output.add_native(
+                        functions,
+                        &setter,
+                        attribute_setter(target, &setter, Setter::EventHandler(custom)),
+                    )?;
+                    output.properties.push(Property::Attribute {
+                        is_static: *is_static,
+                        exposure: Exposure::new(&receiver.extended_attributes, attributes)?,
+                        name,
+                        getter,
+                        setter: Some(setter),
+                    });
+                    return Ok(());
+                }
+                let result = self.result(receiver, usage, ty)?;
+                let implementation = if *inherit {
+                    self.inherited_getter(receiver, name, result)?
+                } else {
+                    Getter::Method(Path::new(format!("Implementation::{method}")), result)
+                };
+                output.add_native(functions, &getter, attribute_getter(target, &getter, implementation))?;
+                let setter = if attributes.contains("Replaceable") || attributes.contains("LegacyLenientSetter") {
+                    if !*readonly || !target.is_instance() {
+                        return Err(
+                            "[Replaceable] and [LegacyLenientSetter] require a read only regular attribute".into(),
+                        );
+                    }
+                    if attributes.contains("PutForwards")
+                        || (attributes.contains("Replaceable") && attributes.contains("LegacyLenientSetter"))
+                    {
+                        return Err("conflicting read only attribute setters".into());
+                    }
+                    let (attribute, implementation) = if attributes.contains("Replaceable") {
+                        ("Replaceable", Setter::Replaceable)
+                    } else {
+                        ("LegacyLenientSetter", Setter::LegacyLenientSetter)
+                    };
+                    if attributes.get(attribute) != Some("") {
+                        return Err(format!("[{attribute}] takes no arguments"));
+                    }
+                    let setter = Ident::new(format!("{callback}_setter"));
+                    output.add_native(functions, &setter, attribute_setter(target, &setter, implementation))?;
+                    Some(setter)
+                } else if let Some(forward_id) = attributes.get("PutForwards") {
+                    let ty = self.model.resolve_type(ty);
+                    let TypeKind::Named(target_name) = &ty.kind else {
+                        return Err("expected interface type for [PutForwards]".into());
+                    };
+                    let Some(forward) = self.model.interfaces.get(target_name.as_str()) else {
+                        return Err(format!("unknown [PutForwards] interface {target_name}"));
+                    };
+                    if !*readonly
+                        || !target.is_instance()
+                        || !self.model.inheritance_stack(forward).iter().any(|base| {
+                            base.members.iter().any(|usage| {
+                                matches!(&usage.member.kind,
+                            MemberKind::Attribute {name, is_static: false, ..} if name == forward_id)
+                            })
+                        })
+                    {
+                        return Err(format!("invalid [PutForwards] target {target_name}.{forward_id}"));
+                    }
+                    let setter = Ident::new(format!("{callback}_setter"));
+                    output.add_native(
+                        functions,
+                        &setter,
+                        attribute_setter(target, &setter, Setter::PutForwards(forward_id.to_owned())),
+                    )?;
+                    Some(setter)
+                } else if *readonly {
+                    None
+                } else {
+                    let value = self.model.resolve_type(ty);
+                    let brand = if value.is_named("any") {
+                        rust! {r#"
+                            // SAFETY: The first argument belongs to the world of the current native call.
+                            let idl_value = unsafe { cx.argument_unchecked(idl_value) };
+                        "#}
+                    } else {
+                        Source::default()
+                    };
+                    let conversion = setter_value(self.model, &self.mapper, ty, attributes, name)?;
+                    let setter = Ident::new(format!("{callback}_setter"));
+                    let path = Path::new(format!("Implementation::set_{}", stem(&method)));
+                    output.add_native(
+                        functions,
+                        &setter,
+                        attribute_setter(
+                            target,
+                            &setter,
+                            Setter::Method {
+                                method: path,
+                                conversion,
+                                brand,
+                                ce_reactions: attributes.contains("CEReactions"),
+                            },
+                        ),
+                    )?;
+                    Some(setter)
+                };
+                output.properties.push(Property::Attribute {
+                    is_static: *is_static,
+                    exposure: Exposure::new(&receiver.extended_attributes, attributes)?,
+                    name,
+                    getter,
+                    setter,
+                });
+            }
+            MemberKind::Operation {
+                name: Some(name),
                 is_static: false,
-                exposure: Exposure::default(),
-                name: "run",
-                function: Ident::new("run"),
-                length: 1,
-            },
-            Property::Attribute {
-                is_static: false,
-                exposure: Exposure::default(),
-                name: "key",
-                getter: Ident::new("key_getter"),
-                setter: Some(Ident::new("key_setter")),
-            },
-            Property::Attribute {
-                is_static: false,
-                exposure: Exposure::default(),
-                name: "value",
-                getter: Ident::new("value_getter"),
-                setter: None,
-            },
-        ];
-        let module = interface(&input).into_string();
-        assert!(module.contains("fn example_native() {}"));
-        assert!(module.contains("Some(super::parent::INTERFACE_NAME)"));
-        assert!(module.contains("web_native!(key_getter), web_native!(key_setter)"));
-        assert!(module.contains("web_native!(value_getter), None"));
-        assert!(module.contains("web_native!(run), 1"));
-        assert!(module.rfind("define_attribute").unwrap() < module.find("define_operation").unwrap());
-        assert!(module.contains("fn interface_object_construct_steps("));
-        assert!(module.contains("Implementation::construct(cx)"));
-        assert!(module.contains("AD-HOC: Bindings use the receiver’s realm"));
+                special: None,
+                arguments,
+                return_type,
+            } if attributes.contains("Default") => {
+                check_attributes(attributes, &["Default", "Unscopable"])?;
+                let return_type = self.model.resolve_type(return_type);
+                if name != "toJSON" || !arguments.is_empty() || return_type.nullable || !return_type.is_named("object")
+                {
+                    return Err("invalid [Default] operation".into());
+                }
+                let function = Ident::new("to_json_function");
+                let (native, length) = create_operation_function(
+                    &self.mapper,
+                    Target::Instance(name),
+                    &function,
+                    &[arguments],
+                    Source::default(),
+                    vec![Operation::DefaultToJson],
+                    false,
+                )?;
+                output.add_native(functions, &function, native)?;
+                output.add_native(
+                    functions,
+                    &Ident::new("default_to_json"),
+                    self.default_to_json(receiver)?,
+                )?;
+                output.properties.push(Property::Operation {
+                    is_static: false,
+                    exposure: Exposure::default(),
+                    name,
+                    function,
+                    length,
+                });
+            }
+            MemberKind::Operation { name: Some(_), .. } => {
+                self.operation(receiver, usage, output, functions)?;
+            }
+            MemberKind::Stringifier
+            | MemberKind::Maplike { .. }
+            | MemberKind::Setlike { .. }
+            | MemberKind::Iterable { .. }
+            | MemberKind::AsyncIterable { .. }
+            | MemberKind::Operation { name: None, .. } => {}
+        }
+        Ok(())
     }
 
-    #[test]
-    fn static_calls_use_the_current_realm_and_pass_only_the_context_and_arguments() {
-        use crate::emit::Return;
-        use crate::emit::Target;
-        use crate::emit::member::{Getter, Operation, attribute_getter, create_operation_function};
+    // https://webidl.spec.whatwg.org/#dfn-inherit-getter
+    fn inherited_getter(
+        &self,
+        receiver: &resolve::Interface<'a>,
+        name: &str,
+        result: Return,
+    ) -> Result<Getter, String> {
+        let mut path = "Implementation".to_owned();
+        let mut object = "&*implementation".to_owned();
+        for base in self.model.inheritance_stack(receiver).into_iter().skip(1) {
+            let parent = implementation_path(base.name, &base.definition.source.path);
+            object = format!("<{path} as interface::Inherits<{parent}>>::parent({object})");
+            if let Some(usage) = base.members.iter().find(|usage| {
+                matches!(&usage.member.kind, MemberKind::Attribute {name: id, inherit: false, is_static: false, ..} if id == name)
+            }) {
+                let method = method_name(&usage.extended_attributes, name)?;
+                return Ok(Getter::Inherited(Expr::new(object), Path::new(format!("{parent}::{method}")), result));
+            }
+            path = parent;
+        }
+        Err(format!("no inherited getter for {name}"))
+    }
 
-        let getter = attribute_getter(
-            Target::Static("enabled"),
-            &Ident::new("enabled_getter"),
-            Getter::Method(Path::new("Implementation::enabled"), Return::Convert),
-        );
-        assert!(getter.as_str().contains("vm.current_realm()"));
-        assert!(getter.as_str().contains("Implementation::enabled(cx)"));
-        assert!(!getter.as_str().contains("this_implementation("));
-
-        let target = Target::Static("create");
-        let model = crate::resolve::Model::resolve(&[]).unwrap();
-        let mapper = crate::types::TypeMapper::new(&model);
-        let (operation, _) = create_operation_function(
-            &mapper,
+    fn operation(
+        &self,
+        receiver: &resolve::Interface<'a>,
+        usage: &MemberUse<'a>,
+        output: &mut Interface<'a>,
+        functions: &mut IndexSet<String>,
+    ) -> Result<(), String> {
+        let attributes = &usage.extended_attributes;
+        let MemberKind::Operation {
+            name: Some(name),
+            return_type,
+            arguments,
+            is_static,
+            ..
+        } = &usage.member.kind
+        else {
+            return Err("expected named operation".into());
+        };
+        check_attributes(
+            attributes,
+            &[
+                "ImplementedAs",
+                "SameObject",
+                "CreatesPromise",
+                "Unscopable",
+                "LegacyUnforgeable",
+                "CEReactions",
+                "NewObject",
+                "ReturnsJSValue",
+                "NeedsCallerRealm",
+                "SecureContext",
+                "Experimental",
+                "Exposed",
+                "NavigatorCompatibilityMode",
+            ],
+        )?;
+        let target = member_target(receiver, attributes, name, *is_static);
+        let method = method_name(attributes, name)?;
+        let path = Path::new(format!("Implementation::{method}"));
+        let prefix = if *is_static { "static_" } else { "" };
+        let function = Ident::new(format!("{prefix}{}_function", stem(&rust_identifier(name))));
+        let result = self.result(receiver, usage, return_type)?;
+        let (conversions, values, _) = self.arguments(name, arguments)?;
+        let brands = branded_arguments(self.model, arguments)?;
+        let promise = matches!(&self.model.resolve_type(return_type).kind, TypeKind::Parameterized {name,..} if name == "Promise");
+        let ce_reactions = attributes.contains("CEReactions");
+        if promise && ce_reactions {
+            return Err("promise-returning operation with [CEReactions]".into());
+        }
+        let operation = Operation::Method {
+            method: path,
+            arguments: values,
+            brands,
+            result,
+            ce_reactions,
+        };
+        let (native, length) = create_operation_function(
+            &self.mapper,
             target,
-            &Ident::new("static_create"),
-            &[&[]],
-            rust!("let value = convert(vm)?;"),
-            vec![Operation::Method {
-                method: Path::new("Implementation::create"),
-                arguments: vec![Expr::new("value")],
-                brands: Source::default(),
-                result: Return::Convert,
-                ce_reactions: false,
-            }],
-            false,
-        )
-        .unwrap();
-        let code = operation.as_str();
-        let realm = code.find("vm.current_realm()").unwrap();
-        let conversion = code.find("let value = convert(vm)?;").unwrap();
-        let call = code.find("Implementation::create(cx, value)").unwrap();
-        assert!(realm < conversion && conversion < call);
-        assert!(!code.contains("this_implementation("));
-    }
-
-    #[test]
-    fn static_members_are_installed_on_the_constructor_without_a_receiver() {
-        let mut input = example();
-        input.properties = vec![
-            Property::Operation {
-                is_static: true,
-                exposure: Exposure::default(),
-                name: "create",
-                function: Ident::new("static_create"),
-                length: 1,
-            },
-            Property::Attribute {
-                is_static: true,
-                exposure: Exposure::default(),
-                name: "enabled",
-                getter: Ident::new("enabled_getter"),
-                setter: None,
-            },
-        ];
-        let module = interface(&input).into_string();
-        let attribute = module
-            .find(r#"define_attribute(vm, realm, constructor, "enabled""#)
-            .unwrap();
-        let operation = module
-            .find(r#"define_operation(vm, realm, constructor, "create""#)
-            .unwrap();
-        assert!(attribute < operation);
-        assert!(!module.contains("this_implementation"));
-        assert!(!module.contains("SecurityCheckType::"));
-    }
-
-    #[test]
-    fn namespace_initialization_runs_after_installing_its_regular_members() {
-        let mut input = example();
-        input.namespace = Some(Namespace { with_initializer: true });
-        input.properties.push(Property::Operation {
-            is_static: false,
-            exposure: Exposure::default(),
-            name: "escape",
-            function: Ident::new("escape_function"),
-            length: 1,
+            &function,
+            &[arguments],
+            conversions,
+            vec![operation],
+            promise,
+        )?;
+        output.add_native(functions, &function, native)?;
+        output.properties.push(Property::Operation {
+            is_static: *is_static,
+            exposure: Exposure::new(&receiver.extended_attributes, attributes)?,
+            name,
+            function,
+            length,
         });
-        let module = interface(&input).into_string();
-        assert!(module.contains("pub(crate) fn initialize_namespace("));
-        let operation = module.find(r#"define_operation(vm, realm, object, "escape""#).unwrap();
-        let initializer = module.find("Implementation::initialize(cx, object)").unwrap();
-        assert!(operation < initializer);
-        assert!(!module.contains("initialize_constructor"));
-        assert!(!module.contains("this_implementation"));
-        assert!(!module.contains("impl Interface"));
+        Ok(())
     }
+}
 
-    #[test]
-    fn receivers_follow_each_intermediate_parent() {
-        let mut input = example();
-        input.inheritance.descendants.push(crate::inheritance::Descendant {
-            name: Ident::new("Leaf"),
-            implementation: Path::new("crate::example::Leaf"),
-            intermediate_parents: vec![Path::new("crate::example::Derived")],
-        });
-        input.properties.push(Property::Attribute {
-            is_static: false,
-            exposure: Exposure::default(),
-            name: "value",
-            getter: Ident::new("value_getter"),
-            setter: None,
-        });
-        let module = interface(&input).into_string();
-        assert!(module.contains("Leaf(Ref<crate::example::Leaf>)"));
-        assert!(module.contains("interface::implementation_if::<crate::example::Leaf>(object)"));
-        assert!(module.contains("let object: &crate::example::Derived = Inherits::parent(object);"));
-        assert_eq!(module.matches("Inherits::parent(object)").count(), 2);
-    }
-
-    #[test]
-    fn constants_share_one_table_and_need_no_receiver() {
-        let mut input = example();
-        input.properties = vec![
-            Property::Constant {
-                name: "FIRST",
-                value: -1,
-            },
-            Property::Constant {
-                name: "SECOND",
-                value: 255,
-            },
-        ];
-        let module = interface(&input).into_string();
-        assert_eq!(module.matches("static CONSTANTS: [(&str, f64); 2]").count(), 1);
-        assert!(module.contains(r#"("FIRST", -1.0),"#));
-        assert!(module.contains(r#"("SECOND", 255.0),"#));
-        assert!(module.contains("interface::define_constants(vm, prototype, &CONSTANTS);"));
-        assert!(module.contains("interface::define_constants(vm, constructor, &CONSTANTS);"));
-        assert!(!module.contains("this_implementation"));
-        assert!(!module.contains("web_native!("));
-    }
-
-    #[test]
-    fn constructor_reads_prototype_after_converting_arguments() {
-        let mut input = example();
-        input.constructor = Some(Constructor::Single {
-            brands: Source::default(),
-            method: Ident::new("construct"),
-            length: 1,
-            conversions: rust!("let idl_name = to_dom_string(vm, vm.argument(0))?;"),
-            arguments: vec![Expr::new("idl_name")],
-        });
-        let module = interface(&input).into_string();
-        let lookup = module.find("interface::prototype_from_new_target(").unwrap();
-        let conversion = module.find("let idl_name =").unwrap();
-        let call = module.find("Implementation::construct(cx, idl_name)").unwrap();
-        assert!(conversion < lookup && lookup < call);
-        assert!(module.contains(r#"constructor, "Example", 1, INTERFACE_NAME, None"#));
+impl Interface<'_> {
+    fn add_native(&mut self, functions: &mut IndexSet<String>, function: &Ident, source: Source) -> Result<(), String> {
+        if !functions.insert(function.to_string()) {
+            return Err(format!("overloaded or duplicate function {function}"));
+        }
+        if functions.len() > 1 {
+            self.natives.newline();
+        }
+        self.natives.append(&source);
+        Ok(())
     }
 }

@@ -306,9 +306,9 @@ def check_bindings(html: str, directory: Optional[Path]) -> None:
         "create-an-inheritance-stack": "resolve.rs",
         "dfn-exposure-set": "emit/registry/exposures.rs",
         "qualified-name": "resolve.rs",
-        "collect-attribute-values": "bindings/json.rs",
-        "collect-attribute-values-of-an-inheritance-stack": "bindings/json.rs",
-        "default-tojson-steps": "bindings/json.rs",
+        "collect-attribute-values": "emit/interface/json.rs",
+        "collect-attribute-values-of-an-inheritance-stack": "emit/interface/json.rs",
+        "default-tojson-steps": "emit/interface/json.rs",
         "compute-the-effective-overload-set": "overloads.rs",
         "dfn-distinguishable": "overloads.rs",
         "dfn-overload-resolution-algorithm": "emit/overload.rs",
@@ -330,9 +330,9 @@ def check_bindings(html: str, directory: Optional[Path]) -> None:
         "dfn-attribute-getter": "emit/member.rs",
         "dfn-attribute-setter": "emit/member.rs",
         "dfn-create-operation-function": "emit/member.rs",
-        "create-an-interface-prototype-object": "emit/interface.rs",
-        "create-an-interface-object": "emit/interface.rs",
-        "create-a-namespace-object": "emit/interface.rs",
+        "create-an-interface-prototype-object": "emit/interface/objects.rs",
+        "create-an-interface-object": "emit/interface/objects.rs",
+        "create-a-namespace-object": "emit/interface/objects.rs",
     }
     modules: dict[str, list[Path]] = {anchor: [] for anchor in algorithms}
     if directory is not None:

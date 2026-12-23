@@ -5,8 +5,8 @@
  */
 
 use super::{IteratorPrototype, iterator_prototype};
-use crate::bindings::collections::{PropertyKey, property_key};
 use crate::emit::collections::legacy::entry_point;
+use crate::emit::interface::collections::{PropertyKey, property_key};
 use crate::emit::{Arguments, Expr, Ident, Literal, Path, Source, rust};
 use crate::names::{module_name, wrapper_host_class};
 use crate::resolve::{Interface, Model};
