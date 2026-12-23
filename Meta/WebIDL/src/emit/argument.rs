@@ -596,12 +596,18 @@ pub fn branded_arguments(model: &Model<'_>, parameters: &[Argument]) -> Result<S
     Ok(bindings)
 }
 
-pub fn argument(
+pub(super) enum ArgumentValue {
+    Read,
+    Distinguishing,
+    Converted(Expr),
+}
+
+pub(super) fn argument(
     model: &Model<'_>,
     mapper: &TypeMapper<'_, '_>,
     argument: &Argument,
     index: usize,
-    selected: Option<Expr>,
+    input: ArgumentValue,
 ) -> Result<Source, String> {
     for attribute in &argument.extended_attributes.0 {
         if !matches!(
@@ -616,7 +622,7 @@ pub fn argument(
     }
     let ty = model.resolve_type(&argument.ty);
     let local = Ident::new(local_name(&argument.name));
-    let value = if let Some(value) = &selected
+    let value = if let ArgumentValue::Converted(value) = &input
         && !argument.variadic
     {
         value.clone()
@@ -644,7 +650,11 @@ pub fn argument(
             rust!("let mut $local = Vec::with_capacity(vm.argument_count().saturating_sub($index));")
         };
         let mut index = index;
-        if let Some(first) = selected {
+        if !matches!(input, ArgumentValue::Read) {
+            let first = match &input {
+                ArgumentValue::Converted(first) => first,
+                _ => &value,
+            };
             storage.append(&rust!("$local.push($first);"));
             index += 1;
         }
@@ -658,7 +668,7 @@ pub fn argument(
     }
 
     let mut source = Source::default();
-    if selected.is_none() {
+    if matches!(input, ArgumentValue::Read) {
         source.append(&rust!("let v = vm.argument($index);"));
     }
     if !argument.optional {
@@ -700,7 +710,7 @@ mod tests {
         };
         let mut source = Source::default();
         for (index, parameter) in arguments.iter().enumerate() {
-            source.append(&argument(&model, &mapper, parameter, index, None)?);
+            source.append(&argument(&model, &mapper, parameter, index, ArgumentValue::Read)?);
         }
         Ok(source.into_string())
     }
