@@ -64,14 +64,15 @@ pub fn definitions(mapper: &TypeMapper<'_, '_>, usage: &DefinitionUsage) -> Resu
             use ak::Utf16String;
             use libjs_rust::api::{
                 ErrorKind, ErrorType, JSONObject, MarkedVec, PropertyKey, ThrowCompletionOr,
-                TypedArrayBase, TypedArrayKind, Utf16View, Value, Vm, is_host_instance_of,
+                TypedArrayBase, TypedArrayKind, Utf16View, Value, Vm,
             };
 
             use crate::bindings::CallContext;
             use crate::bindings::conversions::{
                 self, ArrayBufferView, BufferSource, BufferSourceRules, BufferSourceTypes, FromJs, ToJs,
             };
-            use crate::bindings::interface::{Interface, implementation_of};
+            use super::wrapper_classes::ids;
+            use crate::bindings::interface::{self, Interface, implementation_of, wrapper_id};
             use crate::bindings::new_global_object::{run_in_a_new_global_object, serialize_to_json_in_a_new_global_object};
             use crate::bindings::world::BrandedCallContext;
             $body
