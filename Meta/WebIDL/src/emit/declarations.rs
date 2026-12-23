@@ -30,7 +30,7 @@ pub use to_js::to_js;
 pub use union_from_js::union_from_js;
 pub use union_to_js::union_to_js;
 
-use super::{Ident, Path, Source, Type, rust};
+use super::{Ident, Literal, Path, Source, Type, rust};
 use crate::names::{definition_path, enumeration_variant, module_path, rust_identifier};
 use crate::resolve::Model;
 use crate::syntax::DeclarationKind;
@@ -327,9 +327,25 @@ pub(crate) fn native_modules(mapper: &TypeMapper<'_, '_>) -> Result<IndexMap<Str
 }
 
 pub fn assert_native_types(mapper: &TypeMapper<'_, '_>) -> Result<Source, String> {
+    native_assertions(native_modules(mapper)?, None)
+}
+
+pub(crate) fn native_assertions(
+    modules: IndexMap<String, NativeModule>,
+    directory: Option<&std::path::Path>,
+) -> Result<Source, String> {
     let mut checks = Source::default();
-    for module in native_modules(mapper)?.into_values() {
-        let source = module.source;
+    for (file, module) in modules {
+        let source = if let Some(directory) = directory {
+            let path = directory.join(file);
+            let filename = Literal(
+                path.to_str()
+                    .ok_or_else(|| format!("invalid UTF-8 path: {}", path.display()))?,
+            );
+            rust!("include!($filename);")
+        } else {
+            module.source
+        };
         let assertions = module.checks;
         checks.append(&rust! {r#"
             const _: () = {

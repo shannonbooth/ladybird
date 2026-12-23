@@ -142,6 +142,16 @@ def shared_sources() -> dict[str, str]:
     return validate_shared_sources(sources)
 
 
+def native_assertions(directory: Optional[Path]) -> str:
+    command = ["cargo", "run", "--quiet", "--locked", "-p", "webidl", "--", "assert-native-types"]
+    if directory is not None:
+        command.extend(["--from", str(directory.resolve())])
+    result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
+    if result.returncode:
+        raise ValueError(result.stderr.strip())
+    return result.stdout
+
+
 def validate_shared_sources(sources: dict[str, str]) -> dict[str, str]:
     if not isinstance(sources, dict) or sources.keys() != SHARED_SECTIONS:
         raise ValueError("Shared Rust definitions differ from the requested set")
@@ -160,6 +170,9 @@ def check_bindings(
     full: bool = False,
 ) -> int:
     context = load_context(ROOT)
+    assertions = ""
+    if check_native_types:
+        assertions = native_assertions(directory if full else None)
     if full:
         if directory is None:
             raise ValueError("Missing full generation directory")
@@ -186,10 +199,7 @@ def check_bindings(
         bindings = Path(temporary_directory) / "RustBindings.rs"
         with bindings.open("w", encoding="utf-8") as file:
             write_rust_bindings(file, context, usage, interface_sets, overrides, definitions, registry)
-            if check_native_types:
-                command = ["cargo", "run", "--quiet", "--locked", "-p", "webidl", "--", "assert-native-types"]
-                file.flush()
-                subprocess.run(command, cwd=ROOT, check=True, stdout=file)
+            file.write(assertions)
 
         if names := names_that_are_no_constants(context):
             raise ValueError(f"Rust bindings use non-static constant property keys: {names}")
