@@ -84,7 +84,7 @@ fn exposure_set<'a>(c: &'a Interface<'_>) -> Result<Vec<&'a str>, String> {
     Ok(identifiers(exposed).collect())
 }
 
-pub fn exposure_tables(model: &Model<'_>) -> Result<Source, String> {
+pub(super) fn exposure_tables(model: &Model<'_>) -> Result<Source, String> {
     let mut globals = Vec::new();
     for &interface in GLOBAL_INTERFACES {
         let id = interface_id(model, interface)?;
