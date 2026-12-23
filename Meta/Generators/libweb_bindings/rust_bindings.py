@@ -358,7 +358,9 @@ def wrapper_class_path(interface: Interface) -> str:
     return f"super::wrapper_classes::{wrapper_name(interface).upper()}_HOST_CLASS"
 
 
-def write_rust_wrapper_host_class(out: TextIO, context: GenerationContext, interface: Interface) -> None:
+def write_rust_wrapper_host_class(
+    out: TextIO, context: GenerationContext, interface: Interface, *, indexed: bool = False
+) -> None:
     """The class of the wrappers of an interface implemented in Rust, with the LegacyPlatformObjectInfo through which the
     internal methods of a legacy platform object call the entry points of its special operations, and the classes of
     its default iterator objects. Its wrappers hold the cell of their object as host data."""
@@ -527,7 +529,17 @@ def write_rust_wrapper_host_class(out: TextIO, context: GenerationContext, inter
         hooks = "(&raw const web_bindings_indexed_legacy_platform_object_hooks).cast()"
         flags = "PLATFORM_OBJECT_HOST_CLASS_FLAGS | JS_HOST_CLASS_NOT_CACHEABLE_FOR_INDEXED_PROPERTY_ABSENCE"
 
-    write_rust_host_class(out, wrapper_class, interface, parent_host_class, hooks, info_fields, flags, documentation)
+    write_rust_host_class(
+        out,
+        wrapper_class,
+        interface,
+        parent_host_class,
+        hooks,
+        info_fields,
+        flags,
+        documentation,
+        wrapper_id=f"ids::{rust_module_name(interface).upper()}" if indexed else None,
+    )
     if rust_members(interface).pair_iterator is not None:
         out.write(
             f"""/// The class of the default iterator objects of {interface.name}, whose cells the Rust bindings create.
@@ -555,34 +567,28 @@ def write_rust_host_class(
     info_fields: Optional[List[Tuple[str, str]]],
     flags: str,
     documentation: str,
+    wrapper_id: Optional[str] = None,
 ) -> None:
     """A static host class of kind JS_HOST_CLASS_OBJECT, whose user data is its LegacyPlatformObjectInfo if it has one."""
     parent = f"Some({parent})" if parent is not None else "None"
-    host_class = f'JSHostClass::new(JS_HOST_CLASS_OBJECT, "{interface.name}", {parent}, {hooks}, {flags})'
+    initializer = f'JSHostClass::new(JS_HOST_CLASS_OBJECT, "{interface.name}", {parent}, {hooks}, {flags})'
     if is_implemented_in_rust(interface):
-        host_class = f"wrapper_host_class::<{rust_interface_path(interface)}>({host_class})"
-    if info_fields is None:
+        initializer = f"wrapper_host_class::<{rust_interface_path(interface)}>({initializer})"
+    fields = f"    embedder_id: {wrapper_id},\n" if wrapper_id else ""
+    if info_fields is not None:
+        info = f"{name.removesuffix('_HOST_CLASS')}_LEGACY_PLATFORM_OBJECT_INFO"
+        entries = "".join(f"    {field}: {value},\n" for field, value in info_fields)
         out.write(
-            f"""{documentation}pub(crate) static {name}: JSHostClass =
-    {host_class};
+            f"""static {info}: LegacyPlatformObjectInfo = LegacyPlatformObjectInfo {{
+{entries}    ..LegacyPlatformObjectInfo::NONE
+}};
 
 """
         )
-        return
-    info = f"{name.removesuffix('_HOST_CLASS')}_LEGACY_PLATFORM_OBJECT_INFO"
-    fields = "".join(f"    {field}: {value},\n" for field, value in info_fields)
-    out.write(
-        f"""static {info}: LegacyPlatformObjectInfo = LegacyPlatformObjectInfo {{
-{fields}    ..LegacyPlatformObjectInfo::NONE
-}};
-
-{documentation}pub(crate) static {name}: JSHostClass = JSHostClass {{
-    user_data: (&raw const {info}).cast(),
-    ..{host_class}
-}};
-
-"""
-    )
+        fields += f"    user_data: (&raw const {info}).cast(),\n"
+    if fields:
+        initializer = f"JSHostClass {{\n{fields}    ..{initializer}\n}}"
+    out.write(f"{documentation}pub(crate) static {name}: JSHostClass = {initializer};\n\n")
 
 
 def unforgeable_members_interface_name(interface: Interface, context: GenerationContext) -> Optional[str]:

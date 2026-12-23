@@ -836,6 +836,7 @@ pub(crate) mod wrapper_classes {{
     if rust_classes is not None:
         out.write(rust_classes)
     else:
+        out.write("pub(crate) static WRAPPER_CLASSES: &[(&JSHostClass, u16)] = &[];\n")
         for interface in interfaces:
             if is_implemented_in_rust(interface):
                 write_rust_wrapper_host_class(out, context, interface)
