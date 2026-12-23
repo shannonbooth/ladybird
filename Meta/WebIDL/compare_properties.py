@@ -238,6 +238,8 @@ def dispatch(name: str, functions: dict[str, str]) -> str:
     targets = calls(body)
     if not targets:
         raise ValueError(f"unrecognized dispatch in {name}")
+    if "reject_on_exception(vm, steps())" in body:
+        targets.add("create_rejected_promise")
     for helper in ("with_custom_element_reactions", "create_rejected_promise", "create_promise"):
         if re.search(r"\b" + helper + r"\(", body):
             targets.add(helper)

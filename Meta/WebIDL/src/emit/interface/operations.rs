@@ -369,7 +369,7 @@ mod tests {
         }
         assert!(coordinates.contains("Implementation::scroll_coordinates("));
         assert!(coordinates.contains("StoredPromise::from(promise), idl_x, idl_y)"));
-        assert_eq!(dispatch.matches("create_rejected_promise(").count(), 1);
+        assert_eq!(dispatch.matches("reject_on_exception(").count(), 1);
     }
 
     #[test]
@@ -385,7 +385,7 @@ mod tests {
         )
         .unwrap();
         let body = module.split_once("fn create_image_bitmap_function(").unwrap().1;
-        assert_eq!(body.matches("create_rejected_promise(").count(), 1);
+        assert_eq!(body.matches("reject_on_exception(").count(), 1);
         assert_eq!(body.matches("promise.to_js(cx)").count(), 4);
         let mut arms = body.split("let promise = crate::bindings::promise::create_promise(cx.vm(), cx.realm());");
         let prefix = arms.next().unwrap();
