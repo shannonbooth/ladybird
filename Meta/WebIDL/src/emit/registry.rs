@@ -5,6 +5,7 @@
  */
 
 mod exposures;
+mod objects;
 mod serializable;
 mod wrappers;
 
@@ -34,10 +35,9 @@ fn iterator_prototype(interface: &Interface<'_>) -> Option<IteratorPrototype> {
     })
 }
 
-pub use exposures::exposure_tables;
-
 pub fn registry(model: &Model<'_>) -> Result<Value, String> {
     Ok(json!({
+        "interface_objects": objects::interface_objects(model)?.into_string(),
         "wrapper_classes": wrappers::wrapper_classes(model)?.into_string(),
         "serializable_dispatch": serializable::serializable_dispatch(model)?.into_string(),
     }))
@@ -63,7 +63,18 @@ mod tests {
         let registry = registry(&model).unwrap();
         let id = |name: &str| model.interfaces[name].id.unwrap();
 
-        let tables = exposure_tables(&model).unwrap().into_string();
+        let tables = registry["interface_objects"].as_str().unwrap();
+        assert_eq!(
+            tables.matches("IntrinsicDefinition::").count(),
+            model.interfaces.values().filter(|i| i.id.is_some()).count() + 1
+        );
+        assert!(tables.contains("IntrinsicDefinition::Interface(&WINDOW)"));
+        assert!(!tables.contains("static WINDOW: InterfaceDefinition"));
+        assert!(tables.contains("IntrinsicDefinition::Namespace(&WEB_ASSEMBLY)"));
+        assert!(tables.contains(r#"namespaced_name: "WebAssembly.Module""#));
+        assert!(tables.contains("define_unforgeable_members: Some(super::event::define_unforgeable_members)"));
+        assert!(tables.contains("initialize: super::headers::initialize_iterator_prototype"));
+        assert!(tables.contains("initialize: super::readable_stream::initialize_async_iterator_prototype"));
         let window = tables
             .split_once("static WINDOW_EXPOSED_INTERFACES:")
             .unwrap()
