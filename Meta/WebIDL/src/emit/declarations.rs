@@ -89,6 +89,14 @@ fn variant_definitions(
             return Err(format!("duplicate native definition {path}"));
         }
     }
+    for name in usage.polymorphic_families(mapper)? {
+        let interface = &mapper.model.interfaces[name.as_str()];
+        let path = definition_path(&format!("Any{name}"), &interface.definition.source.path);
+        let definition = variants::family(mapper, &path, &name)?;
+        if definitions.insert(path.clone(), definition).is_some() {
+            return Err(format!("duplicate native definition {path}"));
+        }
+    }
     Ok(definitions)
 }
 

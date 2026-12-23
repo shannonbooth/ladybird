@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+mod families;
 mod interfaces;
 #[cfg(test)]
 mod tests;
