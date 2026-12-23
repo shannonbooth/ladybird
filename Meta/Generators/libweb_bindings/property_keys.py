@@ -26,13 +26,23 @@ used_property_key_names: set[str] = set()
 
 
 def property_key_names(context: GenerationContext) -> set[str]:
-    """The names that the generated code may use for a constant key: the members of the dictionaries, the attributes
-    of an interface with a [Default] toJSON(), and the [Replaceable] and [PutForwards] attributes with the attributes
-    they forward to."""
+    """Keys for dictionary members, Rust property tables, default toJSON and forwarded attributes."""
     names = set()
     for dictionary in context.dictionaries.values():
         names.update(member.name for member in dictionary.members)
     for interface in context.interfaces.values():
+        if interface.extended_attributes.get("ImplementedIn") == "Rust":
+            names.update(attribute.name for attribute in interface.regular_attributes + interface.static_attributes)
+            names.update(operation.name for operation in interface.regular_operations + interface.static_operations)
+            for special in (
+                interface.named_property_getter,
+                interface.named_property_setter,
+                interface.named_property_deleter,
+                interface.indexed_property_getter,
+                interface.indexed_property_setter,
+            ):
+                if special and special.name:
+                    names.add(special.name)
         if any(operation_is_default_to_json(operation) for operation in interface.regular_operations):
             names.update(attribute.name for attribute in interface.regular_attributes)
         for attribute in interface.regular_attributes:
