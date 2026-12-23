@@ -87,22 +87,9 @@ pub fn attribute_getter(target: Target<'_>, getter: &Ident, implementation: Gett
             //         5. Set idlObject to the IDL interface type value that represents a reference to jsValue.
         "#});
         let (context, caller_realm) = receiver_context(target, context);
-        if promise {
-            receiver.append(&rust! {r#"
-                let (implementation, $context) = match this_implementation(vm, $id, SecurityCheckType::Getter) {
-                    Ok(receiver) => receiver,
-                    Err(throw) => {
-                        let realm = vm.current_realm().expect("a native function runs in a realm");
-                        let rejected = crate::bindings::promise::create_rejected_promise(vm, realm, throw.value());
-                        return Ok(Value::from_object(rejected.promise()));
-                    }
-                };
-            "#});
-        } else {
-            receiver.append(&rust! {r#"
-                let (implementation, $context) = this_implementation(vm, $id, SecurityCheckType::Getter)?;
-            "#});
-        }
+        receiver.append(&rust! {r#"
+            let (implementation, $context) = this_implementation(vm, $id, SecurityCheckType::Getter)?;
+        "#});
         receiver.append(&caller_realm);
     } else {
         receiver.append(&rust! {r#"
@@ -127,14 +114,31 @@ pub fn attribute_getter(target: Target<'_>, getter: &Ident, implementation: Gett
         "#}
     };
     let steps = rust! {r#"
-        // https://webidl.spec.whatwg.org/#dfn-attribute-getter
-        pub(super) fn $getter(vm: &Vm) -> ThrowCompletionOr<Value> {
-            $receiver
+        $receiver
 
-            $body
+        $body
+    "#};
+    let steps = if promise {
+        rust! {r#"
+            let steps = || -> ThrowCompletionOr<Value> {
+                $steps
+            };
             // And then, if an exception E was thrown:
             //     1. If attribute’s type is a promise type, then return ! Call(%Promise.reject%, %Promise%, «E»).
-            //     2. Otherwise, end these steps and allow the exception to propagate.
+            steps().or_else(|throw| {
+                let realm = vm.current_realm().expect("a native function runs in a realm");
+                let rejected = crate::bindings::promise::create_rejected_promise(vm, realm, throw.value());
+                Ok(Value::from_object(rejected.promise()))
+            })
+        "#}
+    } else {
+        //     2. Otherwise, end these steps and allow the exception to propagate.
+        steps
+    };
+    let steps = rust! {r#"
+        // https://webidl.spec.whatwg.org/#dfn-attribute-getter
+        pub(super) fn $getter(vm: &Vm) -> ThrowCompletionOr<Value> {
+            $steps
         }
     "#};
 
@@ -477,4 +481,26 @@ pub fn css_property_accessors() -> Source {
             Ok(Value::UNDEFINED)
         }
     "#}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn promise_getter_rejects_exceptions_from_the_entire_call() {
+        let getter = attribute_getter(
+            Target::Instance("ready"),
+            &Ident::new("ready_getter"),
+            Getter::Method(Path::new("Implementation::ready"), Return::Promise),
+        );
+        let source = getter.as_str();
+        let start = source.find("let steps = ||").unwrap();
+        let receiver = source.find("this_implementation(").unwrap();
+        let call = source.find("Implementation::ready(").unwrap();
+        let result = source.find("cx.return_value(result)").unwrap();
+        let reject = source.find("steps().or_else(").unwrap();
+        assert!(start < receiver && receiver < call && call < result && result < reject);
+        assert_eq!(source.matches("create_rejected_promise(").count(), 1);
+    }
 }
