@@ -113,3 +113,29 @@ fn reports_invalid_relationships() {
         assert!(error.contains("test.idl:1:") && error.contains(message), "{error}");
     }
 }
+
+#[test]
+fn unknown_types_are_diagnosed_at_their_use_site() {
+    for (source, message) in [
+        ("typedef sequence<Missing> Items;", "18: unknown type Missing"),
+        (
+            "callback Handler = undefined(Missing input);",
+            "30: unknown type Missing",
+        ),
+        (
+            "interface mixin M {}; dictionary D { M value; };",
+            "M does not name a type",
+        ),
+        (
+            "interface X { iterable<record<DOMString>>; };",
+            "expected 2 type argument(s) for record",
+        ),
+        ("interface X { attribute Foo<long> x; };", "unknown generic type Foo"),
+    ] {
+        let modules = [module("bad.idl", source)];
+        let error = Model::resolve(&modules).unwrap_err();
+        assert!(error.starts_with("bad.idl:1:") && error.ends_with(message), "{error}");
+    }
+    let modules = [module("todo.idl", "interface X { [FIXME] attribute FutureType x; };")];
+    Model::resolve(&modules).unwrap();
+}
