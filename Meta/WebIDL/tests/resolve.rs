@@ -150,6 +150,74 @@ fn overloads_and_inherited_names_remain_distinct() {
 }
 
 #[test]
+fn trailing_dictionary_arguments_need_an_optional_default() {
+    let types = "dictionary Base {}; dictionary Options : Base {};
+         typedef Options Alias;
+         typedef (DOMString or Alias) Choice;";
+    for member in [
+        "undefined run(Options options);",
+        "undefined run(optional Options options);",
+        "undefined run(Alias options, optional boolean flag);",
+        "undefined run(Choice options, DOMString... rest);",
+        "undefined run((Choice or long) options);",
+        "constructor(Options options);",
+        "async_iterable<long>(optional Options options);",
+    ] {
+        let body = module("sink.idl", &format!("interface Sink {{\n    {member}\n}};"));
+        let error = Model::resolve(&[module("types.idl", types), body]).unwrap_err();
+        assert!(error.starts_with("sink.idl:2:"), "{error}");
+        assert!(
+            error.contains("dictionary argument options must be optional and have a default value"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn dictionary_defaults_depend_on_required_members_and_following_arguments() {
+    let modules = [module(
+        "test.idl",
+        r#"
+        dictionary Options {};
+        dictionary Base {};
+        partial dictionary Base { required long id; };
+        dictionary WithIdentifier : Base {};
+        typedef (Options or DOMString) Choice;
+        callback Received = undefined(Options options);
+        interface Sink {
+            constructor(WithIdentifier input);
+            undefined consume(Options options, long requiredArgument);
+            undefined configure(optional Options options = {});
+            undefined choose(optional Choice choice = "");
+            undefined multiple(sequence<Options> options);
+            Options? result();
+        };
+        "#,
+    )];
+    Model::resolve(&modules).unwrap();
+}
+
+#[test]
+fn operation_arguments_cannot_hide_a_nullable_dictionary_behind_a_typedef() {
+    for ty in ["Options?", "Alias?", "NullableOptions"] {
+        let modules = [module(
+            "test.idl",
+            &format!(
+                "dictionary Options {{ required long id; }};
+                 typedef Options Alias;
+                 typedef Options? NullableOptions;
+                 interface Sink {{ undefined run({ty} options, long count); }};"
+            ),
+        )];
+        let error = Model::resolve(&modules).unwrap_err();
+        assert!(
+            error.contains("dictionary argument options must not be nullable"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
 fn unknown_types_are_diagnosed_at_their_use_site() {
     for (source, message) in [
         ("typedef sequence<Missing> Items;", "18: unknown type Missing"),
