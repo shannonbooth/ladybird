@@ -5,42 +5,10 @@
  */
 
 use super::defaults::member_default;
-use crate::emit::argument::{Conversion, conversion};
+use crate::emit::argument::converted_value;
 use crate::emit::{Ident, Literal, Path, Source, rust};
 use crate::names::{definition_path, local_name, rust_identifier};
-use crate::syntax::{DictionaryMember, TypeKind};
 use crate::types::TypeMapper;
-
-fn member_conversion(mapper: &TypeMapper<'_, '_>, member: &DictionaryMember) -> Result<Source, String> {
-    let ty = mapper.model.resolve_type(&member.ty);
-    let value = Ident::new("js_member_value");
-    let Conversion { function, arguments } =
-        conversion(mapper, &ty, &member.extended_attributes, &member.name, &value)?;
-    let conversion = if ty.is_named("any") {
-        rust!("crate::bindings::world::StoredValue::from($value)")
-    } else if ty.is_named("object") {
-        rust!("crate::bindings::world::StoredValue::from(Value::from_object($function$arguments?))")
-    } else if matches!(&ty.kind, TypeKind::Parameterized { name, .. } if name == "Promise") {
-        rust!("crate::bindings::world::StoredPromise::from($function$arguments?)")
-    } else {
-        rust!("$function$arguments?")
-    };
-    if !ty.nullable {
-        return Ok(conversion);
-    }
-    Ok(rust! {r#"
-        // https://webidl.spec.whatwg.org/#js-to-nullable
-        // 3. Otherwise, if V is null or undefined, then return the IDL nullable type T? value null.
-        if js_member_value.is_nullish() {
-            None
-        } else {
-            // 4. Otherwise, return the result of converting V using the rules for the inner IDL type T.
-            Some(
-                $conversion
-            )
-        }
-    "#})
-}
 
 // https://webidl.spec.whatwg.org/#js-to-dictionary
 pub fn dictionary_from_js(mapper: &TypeMapper<'_, '_>, name: &str) -> Result<Source, String> {
@@ -86,7 +54,15 @@ pub fn dictionary_from_js(mapper: &TypeMapper<'_, '_>, name: &str) -> Result<Sou
         let key = Literal(&member.name);
         let field = Ident::new(rust_identifier(&member.name));
         let local = Ident::new(local_name(&member.name));
-        let conversion = member_conversion(mapper, member).map_err(&diagnostic)?;
+        let conversion = converted_value(
+            mapper,
+            &model.resolve_type(&member.ty),
+            &member.extended_attributes,
+            &member.name,
+            "js_member_value",
+            true,
+        )
+        .map_err(&diagnostic)?;
         let entry = if member.required || member.default_value.is_some() {
             rust!("idl_member_value")
         } else {
@@ -104,9 +80,7 @@ pub fn dictionary_from_js(mapper: &TypeMapper<'_, '_>, name: &str) -> Result<Sou
             //         4. If jsMemberValue is not undefined, then:
             Some(js_member_value) => {
                 //             1. Let idlMemberValue be the result of converting jsMemberValue to an IDL value whose type is the type member is declared to be of.
-                let idl_member_value = {
-                    $conversion
-                };
+                let idl_member_value = $conversion?;
                 //             2. Set idlDict[key] to idlMemberValue.
                 $entry
             }

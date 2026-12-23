@@ -1246,6 +1246,46 @@ pub(crate) trait FromJs: Sized {
     fn from_js(vm: &Vm, value: Value) -> ThrowCompletionOr<Self>;
 }
 
+impl FromJs for Utf16String {
+    fn from_js(vm: &Vm, value: Value) -> ThrowCompletionOr<Self> {
+        to_dom_string(vm, value)
+    }
+}
+
+impl FromJs for UsvString {
+    fn from_js(vm: &Vm, value: Value) -> ThrowCompletionOr<Self> {
+        to_usv_string(vm, value)
+    }
+}
+
+impl<T: FromJs> FromJs for Option<T> {
+    fn from_js(vm: &Vm, value: Value) -> ThrowCompletionOr<Self> {
+        nullable_from_js(value, || T::from_js(vm, value))
+    }
+}
+
+impl<T: FromJs> FromJs for Vec<T> {
+    fn from_js(vm: &Vm, value: Value) -> ThrowCompletionOr<Self> {
+        // NB: The generator uses MarkedVec for elements that hold cells.
+        sequence_from_js(vm, value, Vec::new(), |element| T::from_js(vm, element))
+    }
+}
+
+// https://webidl.spec.whatwg.org/#js-to-nullable
+pub(crate) fn nullable_from_js<T>(
+    value: Value,
+    convert: impl FnOnce() -> ThrowCompletionOr<T>,
+) -> ThrowCompletionOr<Option<T>> {
+    // NB: Legacy event handler attributes and unions including undefined do not use this conversion.
+    // 3. Otherwise, if V is null or undefined, then return the IDL nullable type T? value null.
+    if value.is_nullish() {
+        return Ok(None);
+    }
+
+    // 4. Otherwise, return the result of converting V using the rules for the inner IDL type T.
+    convert().map(Some)
+}
+
 /// A dictionary without required members, which has a value that no JS value was converted to: the default value
 /// `{}` of a parameter.
 pub(crate) trait EmptyDictionary {
