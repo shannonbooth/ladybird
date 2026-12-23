@@ -4,8 +4,8 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use super::argument::{argument, default_value};
-use super::{Expr, Ident, Literal, Source, rust};
+use super::argument::{argument, converter, default_value};
+use super::{Arguments, Expr, Ident, Literal, Source, rust};
 use crate::names::{definition_path, local_name, module_name};
 use crate::overloads::{
     Category, Optionality, category, compute_the_effective_overload_set, distinguishing_argument_index,
@@ -75,7 +75,7 @@ pub fn overload_resolution_algorithm(
         let mut d = None;
 
         // 7. Initialize method to undefined.
-        // AD-HOC: Legacy dispatch discards the method after checking for an iterator.
+        let mut method = None;
 
         // 8. If there is more than one entry in S, then set d to be the distinguishing argument index for the entries
         //    of S.
@@ -90,20 +90,23 @@ pub fn overload_resolution_algorithm(
         // 10. Initialize i to 0.
         let mut i = 0;
 
-        // FIXME: 11. While i < d:
-        // FIXME:     1. Let V be args[i].
-        // FIXME:     2. Let type be the type at index i in the type list of any entry in S.
-        // Note: All entries in S at this point have the same type and optionality value at index i.
-        // FIXME:     3. Let optionality be the value at index i in the list of optionality values of any entry in S.
-        // FIXME:     4. If optionality is “optional” and V is undefined, then:
-        // FIXME:         1. If the argument at index i is declared with a default value, then append to values that
-        //                   default value.
-        // FIXME:         2. Otherwise, append to values the special value “missing”.
-        // FIXME:     5. Otherwise, append to values the result of converting V to IDL type type.
-        // FIXME:     6. Set i to i + 1.
-        // AD-HOC: Legacy dispatch selects the callable before converting any argument.
-        if let Some(d) = d {
-            i = d;
+        // 11. While i < d:
+        while d.is_some_and(|d| i < d) {
+            // 1. Let V be args[i].
+            // 2. Let type be the type at index i in the type list of any entry in S.
+            // Note: All entries in S at this point have the same type and optionality value at index i.
+            // 3. Let optionality be the value at index i in the list of optionality values of any entry in S.
+            let parameter = &f[entries[0].callable][i];
+
+            // 4. If optionality is “optional” and V is undefined, then:
+            //     1. If the argument at index i is declared with a default value, then append to values that
+            //        default value.
+            //     2. Otherwise, append to values the special value “missing”.
+            // 5. Otherwise, append to values the result of converting V to IDL type type.
+            values.append(&argument(model, mapper, parameter, i)?);
+
+            // 6. Set i to i + 1.
+            i += 1;
         }
 
         // 12. If i = d, then:
@@ -268,7 +271,7 @@ pub fn overload_resolution_algorithm(
             //           type, or annotated union type that has one of the above types in its flattened member types
             //           and after performing the following steps,
             // FIXME: 1. Let method be ? GetMethod(V, %Symbol.asyncIterator%).
-            // FIXME:     2. If method is undefined, then set method to ? GetMethod(V, %Symbol.iterator%).
+            // FIXME: 2. If method is undefined, then set method to ? GetMethod(V, %Symbol.iterator%).
             // method is not undefined, then remove from S all other entries.
             if find(|c| c == AsyncSequence).is_some() {
                 return Err(format!("{name}: async sequence overloads are unsupported"));
@@ -292,13 +295,17 @@ pub fn overload_resolution_algorithm(
                 {
                     return Err(format!("{name}: expected a required sequence at argument index {i}"));
                 }
+                method = Some(callable);
+                values.append(&rust!("let mut method = None;"));
 
                 // 1. Let method be ? GetMethod(V, %Symbol.iterator%).
                 // method is not undefined, then remove from S all other entries.
-                // AD-HOC: Legacy dispatch treats a throwing iterator getter as an absent method.
                 tests.append(&rust! {r#"
-                    if v.is_object() && conversions::iterator_method(vm, v).is_ok_and(|method| method.is_some()) {
-                        break 'resolve $callable;
+                    if v.is_object() {
+                        method = conversions::iterator_method(vm, v)?;
+                        if method.is_some() {
+                            break 'resolve $callable;
+                        }
                     }
                 "#});
             }
@@ -385,14 +392,59 @@ pub fn overload_resolution_algorithm(
             let callable = entry.callable;
             let parameters = f[callable];
             let mut converted = Source::default();
-            let mut i = 0;
-            // FIXME: 14. If i = d and method is not undefined, then
-            // FIXME:     1. Let V be args[i].
-            // FIXME:     2. Let T be the type at index i in the type list of the remaining entry in S.
-            // FIXME:     3. Assert: T is a sequence type.
-            // FIXME:     4. Append to values the result of creating a sequence of type T from V and method.
-            // FIXME:     5. Set i to i + 1.
-            // AD-HOC: The legacy sequence conversion reads the iterator getter a second time.
+            for j in 0..i {
+                let local = Ident::new(local_name(&parameters[j].name));
+                let common = Ident::new(local_name(&f[entries[0].callable][j].name));
+                if local != common {
+                    converted.append(&rust!("let $local = $common;"));
+                }
+            }
+            let mut i = i;
+            // 14. If i = d and method is not undefined, then
+            if Some(i) == d && method == Some(callable) {
+                // 1. Let V be args[i].
+                // 2. Let T be the type at index i in the type list of the remaining entry in S.
+                let ty = model.resolve_type(entry.types[i]);
+
+                // 3. Assert: T is a sequence type.
+                let TypeKind::Parameterized {
+                    name: kind,
+                    parameters: types,
+                } = &ty.kind
+                else {
+                    return Err(format!("{name}: sequence inside union requires a union conversion"));
+                };
+                assert_eq!(kind, "sequence");
+
+                // 4. Append to values the result of creating a sequence of type T from V and method.
+                let local = Ident::new(local_name(&parameters[i].name));
+                let storage = if mapper.holds_cells(&ty) {
+                    "libjs_rust::api::MarkedVec::new(vm)"
+                } else {
+                    "Vec::new()"
+                };
+                let args = Arguments::new([
+                    Expr::new("vm"),
+                    Expr::new("v"),
+                    Expr::new("method"),
+                    Expr::new(storage),
+                    converter(
+                        mapper,
+                        &types[0],
+                        &parameters[i].name,
+                        "value",
+                        mapper.brands(&ty),
+                        false,
+                    )?,
+                ]);
+                converted.append(&rust! {r#"
+                    let method = method.expect("sequence overload selected by GetMethod");
+                    let $local = conversions::sequence_from_iterable$args?;
+                "#});
+
+                // 5. Set i to i + 1.
+                i += 1;
+            }
 
             // 15. While i < argcount:
             while i < argcount {
@@ -500,7 +552,7 @@ mod tests {
     }
 
     #[test]
-    fn preserves_legacy_iterator_lookup_order() {
+    fn converts_the_common_prefix_once_before_lookup() {
         let output = emit(
             "dictionary Options {};
              interface A {
@@ -509,9 +561,14 @@ mod tests {
              };",
         )
         .unwrap();
-        assert!(output.find("iterator_method").unwrap() < output.find("to_dom_string").unwrap());
-        assert!(output.contains("conversions::iterator_method(vm, v).is_ok_and(|method| method.is_some())"));
-        assert!(output.contains("let idl_values = conversions::sequence_from_js("));
+        assert_eq!(output.matches("to_dom_string").count(), 1);
+        assert_eq!(output.matches("iterator_method").count(), 1);
+        assert!(output.find("to_dom_string").unwrap() < output.find("vm.argument(1)").unwrap());
+        assert!(output.contains("method = conversions::iterator_method(vm, v)?;"));
+        assert!(output.contains("let idl_values = conversions::sequence_from_iterable("));
+        assert!(!output.contains("sequence_from_js("));
+        assert!(output.contains("let idl_source = idl_input;"));
+        assert!(output.contains("let idl_options = <crate::dom::a::Options as conversions::FromJs>::from_js(vm, v)?;"));
     }
 
     #[test]
@@ -564,3 +621,6 @@ mod tests {
         assert!(error.contains("no distinguishing argument index"));
     }
 }
+
+#[cfg(test)]
+mod iterator_tests;
