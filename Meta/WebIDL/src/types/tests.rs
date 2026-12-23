@@ -105,29 +105,12 @@ fn bigint_and_async_sequences_are_gc_values() {
         native(0),
         "libjs_rust::api::MarkedVec<'vm, libjs_rust::api::Gc<libjs_rust::api::BigInt>>"
     );
-    assert_eq!(
-        native(1),
-        "crate::bindings::async_sequence::AsyncSequence<libjs_rust::api::Value>"
-    );
-    assert_eq!(
-        native(2),
-        "crate::bindings::async_sequence::AsyncSequence<crate::bindings::promise::WebIdlPromise>"
-    );
+    assert_eq!(native(1), "crate::bindings::async_sequence::AsyncSequence");
+    assert_eq!(native(2), native(1));
     assert_eq!(
         native(3),
-        "libjs_rust::api::MarkedVec<'vm, crate::bindings::async_sequence::AsyncSequence<i32>>"
+        "libjs_rust::api::MarkedVec<'vm, crate::bindings::async_sequence::AsyncSequence>"
     );
-}
-
-#[test]
-fn async_sequences_cannot_retain_an_iteration_vm_borrow() {
-    let modules = [module(
-        "dictionary Options { async_sequence<sequence<object>> nested; };",
-    )];
-    let model = Model::resolve(&modules).unwrap();
-    let ty = &model.dictionaries["Options"].members[0].1.ty;
-    let error = TypeMapper::new(&model).definition_member(ty, true).unwrap_err();
-    assert!(error.contains("borrow the VM"), "{error}");
 }
 
 #[test]

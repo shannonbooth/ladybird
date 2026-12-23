@@ -22,7 +22,6 @@ pub enum RustType {
     Polymorphic(String),
     Optional(Box<Self>),
     Sequence { element: Box<Self>, rooted: bool },
-    AsyncSequence(Box<Self>),
     Pair(Box<Self>, Box<Self>),
     TypedCallback { result: Box<Self>, interface: bool },
 }
@@ -48,6 +47,10 @@ impl RustType {
 
     pub fn declaration_type(&self) -> String {
         self.render("'vm", true)
+    }
+
+    pub(crate) fn local_type(&self) -> String {
+        self.render("'_", true)
     }
 
     fn render(&self, lifetime: &str, qualified: bool) -> String {
@@ -80,10 +83,6 @@ impl RustType {
             Self::Definition { path, .. } | Self::Polymorphic(path) => path.clone(),
             Self::Exact(target) => format!("{}<{target}>", path("crate::bindings::interface", "Ref")),
             Self::Optional(inner) => format!("Option<{}>", inner.render(lifetime, qualified)),
-            Self::AsyncSequence(element) => format!(
-                "crate::bindings::async_sequence::AsyncSequence<{}>",
-                element.render(lifetime, qualified)
-            ),
             Self::Sequence { element, rooted } => {
                 let element = element.render(lifetime, qualified);
                 if *rooted {

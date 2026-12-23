@@ -131,7 +131,7 @@ mod tests {
         let output = declaration(&model, &mapper, "Output").unwrap();
         let output = output.as_str();
         assert!(output.contains("Handler(crate::bindings::callback::CallbackInterface)"));
-        assert!(output.contains("AsyncSequence(crate::bindings::async_sequence::AsyncSequence<i32>)"));
+        assert!(output.contains("AsyncSequence(crate::bindings::async_sequence::AsyncSequence)"));
         assert!(output.contains("DataView(libjs_rust::api::Gc<libjs_rust::api::DataView>)"));
     }
 

@@ -39,27 +39,19 @@ impl Method {
     }
 }
 
-type Convert<T> = fn(&Vm, StoredValue) -> ThrowCompletionOr<T>;
+type Convert = for<'w> fn(&BrandedCallContext<'w>, StoredValue) -> ThrowCompletionOr<world::Value<'w>>;
 
 // https://webidl.spec.whatwg.org/#js-async-iterable
-#[derive(Trace)]
-pub(crate) struct AsyncSequence<T> {
+#[derive(Clone, Copy, Trace)]
+pub(crate) struct AsyncSequence {
     object: StoredValue,
     method: Method,
     #[gc(untraced)]
-    convert: Convert<T>,
+    convert: Convert,
 }
 
-impl<T> Copy for AsyncSequence<T> {}
-
-impl<T> Clone for AsyncSequence<T> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<T> AsyncSequence<T> {
-    pub(crate) fn from_method(v: Value, method: Method, convert: Convert<T>) -> Self {
+impl AsyncSequence {
+    pub(crate) fn from_method(v: Value, method: Method, convert: Convert) -> Self {
         Self {
             object: v.into(),
             method,
@@ -68,7 +60,7 @@ impl<T> AsyncSequence<T> {
     }
 
     // https://webidl.spec.whatwg.org/#js-to-async-iterable
-    pub(crate) fn from_js(vm: &Vm, v: Value, convert: Convert<T>) -> ThrowCompletionOr<Self> {
+    pub(crate) fn from_js(vm: &Vm, v: Value, convert: Convert) -> ThrowCompletionOr<Self> {
         // 1. If V is not an Object, then throw a TypeError.
         if !v.is_object() {
             return vm.throw_completion(ErrorKind::TypeError, ErrorType::NotAnObject, &[&v]);
@@ -99,7 +91,7 @@ impl<T> AsyncSequence<T> {
     }
 
     // https://webidl.spec.whatwg.org/#async-sequence-open
-    pub(crate) fn open(self, vm: &Vm) -> ThrowCompletionOr<AsyncIterator<T>> {
+    pub(crate) fn open(self, vm: &Vm) -> ThrowCompletionOr<AsyncIterator> {
         // 1. Let iterator be ? GetIteratorFromMethod(sequence’s object, sequence’s method).
         let mut iterator = get_iterator_from_method(vm, self.object.raw(), self.method.function.raw().as_function())?;
 
@@ -116,7 +108,7 @@ impl<T> AsyncSequence<T> {
     }
 }
 
-impl<T> ToJs for AsyncSequence<T> {
+impl ToJs for AsyncSequence {
     // https://webidl.spec.whatwg.org/#async-sequence-to-js
     fn to_js(self, cx: &BrandedCallContext<'_>) -> ThrowCompletionOr<Value> {
         // 1. Return V’s object.
@@ -125,27 +117,16 @@ impl<T> ToJs for AsyncSequence<T> {
 }
 
 // https://webidl.spec.whatwg.org/#async-iterator
-#[derive(Trace)]
-pub(crate) struct AsyncIterator<T> {
+#[derive(Clone, Copy, Trace)]
+pub(crate) struct AsyncIterator {
     underlying_record: Gc<IteratorRecord>,
     #[gc(untraced)]
-    type_parameter: Convert<T>,
+    type_parameter: Convert,
 }
 
-impl<T> Copy for AsyncIterator<T> {}
-
-impl<T> Clone for AsyncIterator<T> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<T> AsyncIterator<T> {
+impl AsyncIterator {
     // https://webidl.spec.whatwg.org/#async-iterator-get-next-value
-    pub(crate) fn get_next_value(self, cx: &BrandedCallContext<'_>) -> StoredPromise
-    where
-        T: ToJs + 'static,
-    {
+    pub(crate) fn get_next_value(self, cx: &BrandedCallContext<'_>) -> StoredPromise {
         let vm = cx.vm();
 
         // 1. Let nextResult be IteratorNext(iterator’s underlying record).
@@ -181,10 +162,10 @@ impl<T> AsyncIterator<T> {
                 let v = iterator_value(cx.vm(), iter_result.raw())?;
 
                 //         2. Let value be the result of converting V to an IDL value of type iterator’s type parameter.
-                let value = (iterator.type_parameter)(cx.vm(), v.into())?;
+                let value = (iterator.type_parameter)(cx, v.into())?;
 
                 //         3. Return value.
-                Ok(value.to_js(cx)?.to_world_value(cx))
+                Ok(value)
             }
         })
     }

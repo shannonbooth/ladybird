@@ -331,22 +331,41 @@ pub(super) fn async_sequence_converter(
     element: &Type,
     identifier: &str,
 ) -> Result<Expr, String> {
+    let element = mapper.model.resolve_type(element);
+    let native = super::Type::new(mapper.rust_type(&element, UseSite::DictionaryMember)?.local_type());
     let conversion = converted_value(
         mapper,
-        element,
+        &element,
         &ExtendedAttributes::default(),
         identifier,
         "value",
-        false,
+        true,
     )?;
-    let vm = if element.is_named("boolean") || element.is_named("any") {
-        "_vm"
+    let result = if element.is_frozen_array() {
+        rust!("element.to_js(cx)")
     } else {
-        "vm"
+        super::declarations::to_js(mapper, &element, &Expr::new("element"))?
     };
-    Ok(Expr::new(format!(
-        "|{vm}, value| {{ let value = value.raw(); {conversion} }}"
-    )))
+    let vm = if element.is_named("boolean") || element.is_named("any") {
+        Source::default()
+    } else {
+        rust!("let vm = cx.vm();")
+    };
+    // NB: The element's roots belong to this iteration.
+    let callback = rust! {r#"
+        |cx, value| {
+            $vm
+            let value = value.raw();
+            let element: $native = ($conversion)?;
+            let result = {
+                $result
+            }?;
+            Ok(crate::bindings::world::ToWorldValue::to_world_value(result, cx))
+        }
+    "#};
+    Ok(Expr::new(
+        callback.as_str().lines().map(str::trim).collect::<Vec<_>>().join(" "),
+    ))
 }
 
 pub(super) fn converter(
@@ -888,8 +907,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(output.matches("async_sequence::AsyncSequence::from_js").count(), 3);
-        assert!(output.contains("|vm, value| { let value = value.raw(); conversions::to_long(vm, value) }"));
-        assert!(output.contains("|vm, value| { let value = value.raw(); conversions::to_promise(vm, value) }"));
+        assert!(output.contains("let element: i32 = (conversions::to_long(vm, value))?"));
+        assert!(output.contains("conversions::to_promise(vm, value).map(crate::bindings::world::StoredPromise::from)"));
         assert!(output.contains("libjs_rust::api::MarkedVec::new(vm)"));
 
         let modules = [Module::parse(SourceFile {
@@ -902,7 +921,19 @@ mod tests {
             .unwrap()
             .into_string();
         assert_eq!(output.matches("async_sequence::AsyncSequence::from_js").count(), 2);
-        assert!(output.contains("|_vm, value| { let value = value.raw();"));
+        assert!(output.contains("|cx, value| { let value = value.raw();"));
+    }
+
+    #[test]
+    fn async_elements_are_rooted_only_during_the_conversion() {
+        let output = emit(
+            "",
+            "async_sequence<sequence<object>> values, async_sequence<(DOMString or undefined)> notes",
+        )
+        .unwrap();
+        assert!(output.contains("let element: libjs_rust::api::MarkedVec<'_, crate::bindings::world::StoredValue>"));
+        assert!(output.contains("crate::bindings::world::StoredValue::from"));
+        assert!(output.contains("conversions::MaybeUndefined(element).to_js(cx)"));
     }
 
     #[test]
