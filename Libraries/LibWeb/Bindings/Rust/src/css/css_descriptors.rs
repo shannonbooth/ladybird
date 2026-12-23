@@ -10,6 +10,7 @@
 /// An interface of the descriptors of an at-rule, with the getter and the setter of each descriptor.
 macro_rules! descriptors_interface {
     (@attributes $interface:ident, $(($getter:ident, $setter:ident, $name:literal)),+ $(,)?) => {
+        #[repr(transparent)]
         #[derive(libjs_rust::api::Trace)]
         pub(crate) struct $interface {
             declaration: $crate::css::css_style_declaration::CSSStyleDeclaration,
@@ -20,6 +21,8 @@ macro_rules! descriptors_interface {
         impl $crate::bindings::interface::Inherits<$crate::css::css_style_declaration::CSSStyleDeclaration>
             for $interface
         {
+            const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, declaration) == 0;
+
             fn parent(&self) -> &$crate::css::css_style_declaration::CSSStyleDeclaration {
                 &self.declaration
             }

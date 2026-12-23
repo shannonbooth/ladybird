@@ -145,6 +145,7 @@ macro_rules! modules_of_interfaces_that_only_inherit_from_web_gl_object {
             use $crate::web_gl::state::ContextState;
             use $crate::web_gl::web_gl_object::WebGLObject;
 
+            #[repr(transparent)]
             #[derive(Trace)]
             pub(crate) struct $interface {
                 object: WebGLObject,
@@ -157,6 +158,8 @@ macro_rules! modules_of_interfaces_that_only_inherit_from_web_gl_object {
             }
 
             impl Inherits<WebGLObject> for $interface {
+                const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, object) == 0;
+
                 fn parent(&self) -> &WebGLObject {
                     &self.object
                 }
