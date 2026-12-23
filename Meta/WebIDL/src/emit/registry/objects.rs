@@ -6,6 +6,7 @@
 
 use super::exposures::exposure_tables;
 use super::{IteratorPrototype, iterator_prototype};
+use crate::emit::interface::collections::{PropertyKey, has_property_getter};
 use crate::emit::{Expr, Ident, Literal, Source, rust};
 use crate::names::module_name;
 use crate::resolve::{Interface, Model};
@@ -108,11 +109,8 @@ fn interface_definition(
     module: &Ident,
 ) -> Result<Source, String> {
     let attributes = &interface.extended_attributes;
-    if attributes.contains("Global") || attributes.contains("LegacyFactoryFunction") {
-        return Err(format!(
-            "{} requires a global or legacy factory binding",
-            interface.name
-        ));
+    if attributes.contains("LegacyFactoryFunction") {
+        return Err(format!("{} requires a legacy factory binding", interface.name));
     }
 
     let name = Literal(interface.name);
@@ -120,12 +118,19 @@ fn interface_definition(
     let metadata = Ident::new(format!("{constant}_METADATA"));
     let prototype = Ident::new(format!("{constant}_PROTOTYPE_HOST_CLASS"));
     let constructor = Ident::new(format!("{constant}_CONSTRUCTOR_HOST_CLASS"));
-    let immutable = model.descendants.get(interface.name).is_some_and(|descendants| {
-        descendants
-            .iter()
-            .any(|name| model.interfaces[name].extended_attributes.contains("Global"))
-    });
+    let global = attributes.contains("Global");
+    let immutable = global
+        || model.descendants.get(interface.name).is_some_and(|descendants| {
+            descendants
+                .iter()
+                .any(|name| model.interfaces[name].extended_attributes.contains("Global"))
+        });
     let immutable = Expr::new(immutable.to_string());
+    let named_properties = if global && has_property_getter(model, interface, PropertyKey::Named) {
+        Expr::new(format!("Some(super::{module}::create_named_properties_object)"))
+    } else {
+        Expr::new("None")
+    };
     let construct = if interface
         .members
         .iter()
@@ -159,7 +164,7 @@ fn interface_definition(
             constructor_host_class: &$constructor,
             initialize_prototype: super::$module::initialize_prototype,
             initialize_constructor: super::$module::initialize_constructor,
-            create_named_properties_object: None,
+            create_named_properties_object: $named_properties,
             legacy_factory_function: None,
             define_unforgeable_members: $unforgeable,
         };

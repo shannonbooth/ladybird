@@ -13,7 +13,7 @@ use super::{Arguments, Expr, Ident, Source, rust};
 use crate::syntax::{ExtendedAttributes, Type};
 use crate::types::TypeMapper;
 
-pub fn stringifier(method: &Ident, unforgeable: bool) -> (Source, Source) {
+pub fn stringifier(method: &Ident, unforgeable: bool, target: &Expr) -> (Source, Source) {
     let native = rust! {r#"
         // https://webidl.spec.whatwg.org/#js-stringifier
         fn to_string_function(vm: &Vm) -> ThrowCompletionOr<Value> {
@@ -39,8 +39,9 @@ pub fn stringifier(method: &Ident, unforgeable: bool) -> (Source, Source) {
     } else {
         Ident::new("define_operation")
     };
+    let target = if unforgeable { &Expr::new("prototype") } else { target };
     let registration = rust! {r#"
-        interface::$define(vm, realm, prototype, "toString", web_native!(to_string_function), 0);
+        interface::$define(vm, realm, $target, "toString", web_native!(to_string_function), 0);
     "#};
     (native, registration)
 }
@@ -51,12 +52,13 @@ pub fn maplike(
     set: bool,
     delete: bool,
     clear: bool,
+    target: &Expr,
 ) -> Result<(Source, Source), String> {
     let mut registration = rust! {r#"
         crate::bindings::maplike::define_maplike_properties(
             vm,
             realm,
-            prototype,
+            $target,
             web_native!(crate::bindings::maplike::map_size::<Implementation>),
             web_native!(crate::bindings::maplike::map_iterator_entries::<Implementation>),
             web_native!(crate::bindings::maplike::map_iterator_keys::<Implementation>),
@@ -83,13 +85,13 @@ pub fn maplike(
                 }
             }
         "#};
-        registration.append(&writable_operation("set", "maplike::map_set", 2));
+        registration.append(&writable_operation(target, "set", "maplike::map_set", 2));
     }
     if delete {
-        registration.append(&writable_operation("delete", "maplike::map_delete", 1));
+        registration.append(&writable_operation(target, "delete", "maplike::map_delete", 1));
     }
     if clear {
-        registration.append(&writable_operation("clear", "maplike::map_clear", 0));
+        registration.append(&writable_operation(target, "clear", "maplike::map_clear", 0));
     }
     Ok((native, registration))
 }
@@ -100,6 +102,7 @@ pub fn setlike(
     add: bool,
     delete: bool,
     clear: bool,
+    target: &Expr,
 ) -> Result<(Source, Source), String> {
     let Conversion { function, arguments } = conversion(
         mapper,
@@ -130,7 +133,7 @@ pub fn setlike(
         crate::bindings::setlike::define_setlike_properties(
             vm,
             realm,
-            prototype,
+            $target,
             web_native!(crate::bindings::setlike::set_size::<Implementation>),
             web_native!(crate::bindings::setlike::set_iterator_entries::<Implementation>),
             web_native!(crate::bindings::setlike::set_for_each::<Implementation>),
@@ -139,22 +142,22 @@ pub fn setlike(
         );
     "#};
     if add {
-        registration.append(&writable_operation("add", "setlike::set_add", 1));
+        registration.append(&writable_operation(target, "add", "setlike::set_add", 1));
     }
     if delete {
-        registration.append(&writable_operation("delete", "setlike::set_delete", 1));
+        registration.append(&writable_operation(target, "delete", "setlike::set_delete", 1));
     }
     if clear {
-        registration.append(&writable_operation("clear", "setlike::set_clear", 0));
+        registration.append(&writable_operation(target, "clear", "setlike::set_clear", 0));
     }
     Ok((native, registration))
 }
 
-fn writable_operation(name: &str, function: &str, length: usize) -> Source {
+fn writable_operation(target: &Expr, name: &str, function: &str, length: usize) -> Source {
     let arguments = Arguments::new([
         Expr::new("vm"),
         Expr::new("realm"),
-        Expr::new("prototype"),
+        target.clone(),
         Expr::new(format!("{name:?}")),
         Expr::new(format!("web_native!(crate::bindings::{function}::<Implementation>)")),
         Expr::new(length.to_string()),

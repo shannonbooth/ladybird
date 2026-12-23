@@ -10,7 +10,7 @@ use crate::names::module_name;
 use crate::resolve::{Interface, Model};
 use crate::syntax::InterfaceKind;
 
-const GLOBAL_INTERFACES: &[&str] = &[
+const GLOBAL_INTERFACE_ORDER: &[&str] = &[
     "Window",
     "DedicatedWorkerGlobalScope",
     "SharedWorkerGlobalScope",
@@ -86,20 +86,24 @@ fn exposure_set<'a>(c: &'a Interface<'_>) -> Result<Vec<&'a str>, String> {
 
 pub(super) fn exposure_tables(model: &Model<'_>) -> Result<Source, String> {
     let mut globals = Vec::new();
-    for &interface in GLOBAL_INTERFACES {
-        let id = interface_id(model, interface)?;
-        let names = model.interfaces[interface]
-            .extended_attributes
-            .get("Global")
-            .ok_or_else(|| format!("{interface} requires [Global]"))?;
+    for interface in model.interfaces.values() {
+        let Some(names) = interface.extended_attributes.get("Global") else {
+            continue;
+        };
         globals.push(Global {
-            interface,
-            id,
+            interface: interface.name,
+            id: interface_id(model, interface.name)?,
             names: identifiers(names).collect(),
             entries: Source::default(),
             count: 0,
         });
     }
+    globals.sort_by_key(|global| {
+        GLOBAL_INTERFACE_ORDER
+            .iter()
+            .position(|name| *name == global.interface)
+            .unwrap_or(usize::MAX)
+    });
 
     // Web::Bindings::InterfaceName::Unknown is zero.
     let mut exposures = rust! {r#"
@@ -200,8 +204,15 @@ pub(super) fn exposure_tables(model: &Model<'_>) -> Result<Source, String> {
             ];
         "#});
         tables.newline();
-        let initializer = Ident::new(format!("initialize_{}_global_object", module_name(global.interface)));
-        initialize.append(&rust!("$id => $initializer(vm, realm, global),"));
+        let module = Ident::new(module_name(global.interface));
+        if model.interfaces[global.interface].implemented_in_rust() {
+            initialize.append(&rust!(
+                "$id => super::$module::initialize_global_object(vm, realm, global, &$table),"
+            ));
+        } else {
+            let initializer = Ident::new(format!("initialize_{module}_global_object"));
+            initialize.append(&rust!("$id => $initializer(vm, realm, global),"));
+        }
     }
     let window = interface_id(model, "Window")?;
     let css_style_sheet = interface_id(model, "CSSStyleSheet")?;
