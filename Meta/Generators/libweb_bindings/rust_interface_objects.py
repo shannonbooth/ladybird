@@ -624,7 +624,11 @@ IMPORTS = """    use core::ffi::c_void;
 
 
 def write_rust_interface_objects(
-    out: TextIO, context: GenerationContext, interface_sets: InterfaceSets, values: Dict[str, int]
+    out: TextIO,
+    context: GenerationContext,
+    interface_sets: InterfaceSets,
+    values: Dict[str, int],
+    rust_definitions: Optional[str] = None,
 ) -> None:
     writer = Writer(out, context, values)
     intrinsics = interface_sets.intrinsics
@@ -646,6 +650,14 @@ pub(crate) mod interface_objects {{
         if interface.is_namespace or is_implemented_in_rust(interface):
             continue
         writer.write_cpp_interface(interface)
+
+    if rust_definitions is not None:
+        for interface in intrinsics:
+            if not interface.is_namespace and not is_implemented_in_rust(interface):
+                writer.write_definition(interface)
+        out.write(rust_definitions)
+        out.write("}\n")
+        return
 
     definitions = ["    IntrinsicDefinition::None,\n"]
     for interface in intrinsics:
@@ -779,7 +791,11 @@ def write_node_interface_names(
 
 
 def write_rust_wrapper_classes(
-    out: TextIO, context: GenerationContext, interface_sets: InterfaceSets, values: Dict[str, int]
+    out: TextIO,
+    context: GenerationContext,
+    interface_sets: InterfaceSets,
+    values: Dict[str, int],
+    rust_classes: Optional[str] = None,
 ) -> None:
     out.write(
         f"""
@@ -803,9 +819,12 @@ pub(crate) mod wrapper_classes {{
 
     for interface in cpp_interfaces:
         write_cpp_wrapper_host_class(out, context, interface)
-    for interface in interfaces:
-        if is_implemented_in_rust(interface):
-            write_rust_wrapper_host_class(out, context, interface)
+    if rust_classes is not None:
+        out.write(rust_classes)
+    else:
+        for interface in interfaces:
+            if is_implemented_in_rust(interface):
+                write_rust_wrapper_host_class(out, context, interface)
 
     entries = ["None"] * (len(interface_sets.intrinsics) + 1)
     for interface in cpp_interfaces:
