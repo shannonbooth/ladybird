@@ -32,6 +32,11 @@ impl Source {
         self.block(0, source);
     }
 
+    pub(crate) fn chain(&mut self, continuation: &Self) {
+        let indent = if self.lines.len() == 1 { 4 } else { 0 };
+        self.block(indent, continuation);
+    }
+
     pub(crate) fn line(&mut self, indent: usize) -> &mut Line {
         self.rendered.take();
         self.lines.push(Line {
@@ -316,11 +321,11 @@ mod tests {
     fn chains_align_with_wrapped_calls_but_not_unrelated_lines() {
         let value = "x".repeat(108);
         let args = Arguments::new([Expr::new(&value)]);
-        let call = rust! {r#"
-            invoke$args
-                .first()
-                .second()?;
-        "#};
+        let mut call = rust!("invoke$args");
+        call.chain(&rust! {r#"
+            .first()
+            .second()?;
+        "#});
         assert_eq!(
             call.as_str(),
             format!("invoke({value})\n    .first()\n    .second()?;\n")
@@ -351,6 +356,17 @@ mod tests {
 "#
             )
         );
+    }
+
+    #[test]
+    fn chains_align_with_the_end_of_a_closure() {
+        let mut invocation = rust! {r#"
+            invoke(|| {
+                work()
+            })
+        "#};
+        invocation.chain(&rust!(".finish()?;"));
+        assert_eq!(invocation.as_str(), "invoke(|| {\n    work()\n})\n.finish()?;\n");
     }
 
     #[test]
