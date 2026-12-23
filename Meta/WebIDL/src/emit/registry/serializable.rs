@@ -5,8 +5,8 @@
  */
 
 use super::interface_id;
-use crate::emit::{Expr, Literal, Path, Source, rust};
-use crate::names::implementation_path;
+use crate::emit::{Expr, Ident, Literal, Path, Source, rust};
+use crate::names::{implementation_path, module_name};
 use crate::resolve::Model;
 
 // These identifiers are persisted in storage records independently of [Serializable].
@@ -62,11 +62,8 @@ pub(super) fn serializable_dispatch(model: &Model<'_>) -> Result<Source, String>
                 .id
                 .ok_or_else(|| format!("Missing ID for {}", interface.name))?,
         );
-        wrappers.append(&rust! {r#"
-            if core::ptr::eq(class, <$path as Interface>::wrapper_class()) {
-                return Some($id);
-            }
-        "#});
+        let wrapper = Ident::new(module_name(interface.name).to_ascii_uppercase());
+        wrappers.append(&rust!("ids::$wrapper => Some($id),"));
         serialize.append(&rust! {r#"
             $id => {
                 structured_data::serialization_steps::<$path>(
@@ -101,16 +98,18 @@ pub(super) fn serializable_dispatch(model: &Model<'_>) -> Result<Source, String>
     Ok(rust! {r#"
         pub(crate) mod serializable_objects {
             use crate::bindings::WebIdlResult;
-            use crate::bindings::interface::Interface;
+            use super::wrapper_classes::ids;
+            use crate::bindings::interface::wrapper_id;
             use crate::bindings::structured_data::{self, SerializationReader, SerializationWriter};
             use crate::bindings::world::BrandedCallContext;
             use crate::html::structured_serialize::serializable::SerializableRegistryEntry;
-            use libjs_rust::api::{Gc, Object, Value, host_class_of};
+            use libjs_rust::api::{Gc, Object, Value};
 
             pub(crate) fn serializable_interface_name(object: Gc<Object>) -> Option<u16> {
-                let class = host_class_of(&object)?;
-                $wrappers
-                None
+                match wrapper_id(&object)? {
+                    $wrappers
+                    _ => None,
+                }
             }
 
             pub(crate) fn serialization_steps(

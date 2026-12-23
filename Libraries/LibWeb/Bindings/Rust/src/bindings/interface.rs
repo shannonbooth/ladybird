@@ -432,6 +432,12 @@ fn wrapper_range(class: &'static JSHostClass) -> Option<core::ops::RangeInclusiv
     core::ptr::eq(class, registered).then_some(id..=last)
 }
 
+#[cfg(web_idl_bindings)]
+#[inline]
+pub(crate) fn wrapper_id(object: &Object) -> Option<u16> {
+    wrapper_range(host_class_of(object)?).map(|range| *range.start())
+}
+
 #[inline]
 fn has_wrapper_class(object: &Object, expected: &'static JSHostClass) -> bool {
     let Some(actual) = host_class_of(object) else {
