@@ -4492,6 +4492,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "webidl"
+version = "0.1.0"
+dependencies = [
+ "indexmap",
+ "serde_json",
+]
+
+[[package]]
 name = "webrtc"
 version = "0.17.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
