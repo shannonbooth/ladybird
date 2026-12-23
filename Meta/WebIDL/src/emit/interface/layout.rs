@@ -87,6 +87,9 @@ pub fn layout(model: &Model<'_>, interface: &resolve::Interface<'_>) -> Result<L
     let mut operations = IndexSet::new();
     for usage in &interface.members {
         let attributes = &usage.extended_attributes;
+        if attributes.contains("FIXME") {
+            continue;
+        }
         let unforgeable = attributes.contains("LegacyUnforgeable");
         let (name, ty) = match &usage.member.kind {
             MemberKind::Attribute {

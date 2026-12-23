@@ -68,7 +68,6 @@ fn invalid_selection_cannot_publish_a_partial_set() {
             "IntersectionObserver",
             "IntersectionObserverInit.root: Element is not implemented in Rust",
         ),
-        ("ImageData", "unimplemented member"),
         ("URLPattern", "different types or optionality"),
         ("UnknownInterface", "unknown interface"),
         ("TextEncoder", "duplicate output"),

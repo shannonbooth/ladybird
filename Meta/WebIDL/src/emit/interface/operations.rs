@@ -102,7 +102,7 @@ impl<'a> Bindings<'a> {
             } => (name.as_str(), *is_static, false),
             _ => unreachable!(),
         };
-        let group = if let Some((key, _)) = usage.member.kind.overload() {
+        let mut group = if let Some((key, _)) = usage.member.kind.overload() {
             receiver
                 .members
                 .iter()
@@ -114,6 +114,12 @@ impl<'a> Bindings<'a> {
         if !std::ptr::eq(usage, group[0]) {
             return Ok(());
         }
+
+        group.retain(|member| !member.extended_attributes.contains("FIXME"));
+        let Some(&usage) = group.first() else {
+            output.properties.push(Property::UnimplementedOperation { name });
+            return Ok(());
+        };
 
         let target = member_target(receiver, &usage.extended_attributes, name, is_static);
         let mut overloads = Vec::new();

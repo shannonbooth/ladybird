@@ -57,6 +57,12 @@ pub enum Property<'a> {
         getter: Ident,
         setter: Option<Ident>,
     },
+    UnimplementedAttribute {
+        name: &'a str,
+    },
+    UnimplementedOperation {
+        name: &'a str,
+    },
     ReflectedAttribute {
         number: Path,
     },

@@ -200,6 +200,9 @@ impl<'a> Bindings<'a> {
         let receiver = output.idl;
         let attributes = &usage.extended_attributes;
         match &usage.member.kind {
+            MemberKind::Attribute { name, .. } if attributes.contains("FIXME") => {
+                output.properties.push(Property::UnimplementedAttribute { name });
+            }
             MemberKind::Constant { name, ty, value } => {
                 check_attributes(attributes, &[])?;
                 let TypeKind::Named(ty) = self.model.resolve_type(ty).kind else {

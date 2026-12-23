@@ -21,7 +21,25 @@ impl Model<'_> {
             let member = usage.member;
             let location = || usage.origin.source.location(member.span.start);
             if usage.extended_attributes.contains("FIXME") {
-                return Err(format!("{}: unimplemented member of {}", location(), interface.name));
+                if interface.kind == InterfaceKind::Interface
+                    && matches!(
+                        &member.kind,
+                        MemberKind::Attribute { is_static: false, .. }
+                            | MemberKind::Operation {
+                                name: Some(_),
+                                is_static: false,
+                                special: None,
+                                ..
+                            }
+                    )
+                {
+                    continue;
+                }
+                return Err(format!(
+                    "{}: unsupported [FIXME] member of {}",
+                    location(),
+                    interface.name
+                ));
             }
             member
                 .kind
