@@ -64,11 +64,7 @@ fn json_type(model: &Model<'_>, ty: &Type, visiting: &mut Vec<String>) -> bool {
 
 impl<'a> Bindings<'_, 'a> {
     // https://webidl.spec.whatwg.org/#default-tojson-steps
-    pub(super) fn default_to_json(
-        &self,
-        receiver: &resolve::Interface<'a>,
-        function: &Ident,
-    ) -> Result<Source, String> {
+    pub(super) fn default_to_json(&self, receiver: &resolve::Interface<'a>) -> Result<Source, String> {
         // 1. Let map be a new ordered map.
         let mut map = IndexMap::new();
 
@@ -101,14 +97,13 @@ impl<'a> Bindings<'_, 'a> {
 
         Ok(rust! {r#"
             // https://webidl.spec.whatwg.org/#default-tojson-steps
-            fn $function(vm: &Vm) -> ThrowCompletionOr<Value> {
-                this_implementation(vm, "toJSON", SecurityCheckType::Method)?;
+            fn default_to_json(vm: &Vm) -> ThrowCompletionOr<Gc<Object>> {
                 let realm = vm.current_realm().expect("a native function runs in a realm");
                 CallContext::new(vm, realm).with_brand(|cx| {
                     $create
                     $entries
                     // 6. Return result.
-                    Ok(Value::from_object(result))
+                    Ok(result)
                 })
             }
         "#})
@@ -227,6 +222,12 @@ mod tests {
         let plan = Bindings::new(&model).interface("Point").unwrap();
         let source = interface(&plan).into_string();
         let body = source.split_once("fn to_json_function(").unwrap().1;
+        let (operation, body) = body.split_once("fn default_to_json(").unwrap();
+        assert_eq!(operation.matches("this_implementation(").count(), 1);
+        assert!(operation.contains("7. If operation is declared with a [Default]"));
+        assert!(!operation.contains("FIXME: 7."));
+        assert!(operation.contains("let result = default_to_json(vm)?;"));
+        assert!(!operation.contains("8. Otherwise, set R"));
         let x = body.find("super::base::x_getter(vm)?").unwrap();
         let guard = body.find("if interface::realm_is_secure_context(realm)").unwrap();
         let label = body.find("label_getter(vm)?").unwrap();

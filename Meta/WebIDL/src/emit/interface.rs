@@ -774,7 +774,7 @@ mod tests {
     fn static_calls_use_the_current_realm_and_pass_only_the_context_and_arguments() {
         use crate::emit::Return;
         use crate::emit::Target;
-        use crate::emit::member::{Getter, attribute_getter, create_operation_function};
+        use crate::emit::member::{Getter, Operation, attribute_getter, create_operation_function};
 
         let getter = attribute_getter(
             Target::Static("enabled"),
@@ -795,7 +795,13 @@ mod tests {
             Return::Convert,
             false,
         ));
-        let (operation, _) = create_operation_function(target, &Ident::new("static_create"), &[&[]], body, false);
+        let (operation, _) = create_operation_function(
+            target,
+            &Ident::new("static_create"),
+            &[&[]],
+            Operation::Method(body),
+            false,
+        );
         let code = operation.as_str();
         let realm = code.find("vm.current_realm()").unwrap();
         let conversion = code.find("let value = convert(vm)?;").unwrap();

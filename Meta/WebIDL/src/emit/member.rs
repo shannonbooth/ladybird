@@ -164,10 +164,6 @@ pub fn operation_call(
         cx.with_brand(|cx| {
             $brands
             // 6. Let R be null.
-            // FIXME: 7. If operation is declared with a [Default] extended attribute, then:
-            // FIXME:     1. Assert: operation has default method steps.
-            // FIXME:     2. Set R to the result of running the default method steps for operation, with
-            //               idlObject as this and values as the argument values.
             // 8. Otherwise, set R to the result of running the method steps of operation, with idlObject as
             //    this and values as the argument values.
             $call
@@ -178,12 +174,17 @@ pub fn operation_call(
     "#}
 }
 
+pub enum Operation {
+    Method(Source),
+    DefaultToJson,
+}
+
 // https://webidl.spec.whatwg.org/#dfn-create-operation-function
 pub fn create_operation_function(
     target: Target<'_>,
     function: &Ident,
     parameters: &[&[Argument]],
-    body: Source,
+    operation: Operation,
     promise: bool,
 ) -> (Source, usize) {
     // 1. Let id be op’s identifier.
@@ -196,7 +197,13 @@ pub fn create_operation_function(
         //     2. If target is an interface, and op is not a static operation:
     "#};
     if target.is_instance() {
-        let (context, caller_realm) = receiver_context(target, Expr::new("cx"));
+        let (implementation, context, caller_realm) = match &operation {
+            Operation::DefaultToJson => (Expr::new("_"), Expr::new("_"), Source::default()),
+            Operation::Method(_) => {
+                let (context, caller_realm) = receiver_context(target, Expr::new("cx"));
+                (Expr::new("implementation"), context, caller_realm)
+            }
+        };
         receiver.append(&rust! {r#"
             //         1. Let jsValue be the this value, if it is not null or undefined, or realm’s global object
             //            otherwise. (This will subsequently cause a TypeError in a few steps, if the global
@@ -205,7 +212,7 @@ pub fn create_operation_function(
             //            "method".
             //         3. If jsValue does not implement the interface target, throw a TypeError.
             //         4. Set idlObject to the IDL interface type value that represents a reference to jsValue.
-            let (implementation, $context) = this_implementation(vm, $id, SecurityCheckType::Method)?;
+            let ($implementation, $context) = this_implementation(vm, $id, SecurityCheckType::Method)?;
             $caller_realm
         "#});
     } else {
@@ -213,7 +220,7 @@ pub fn create_operation_function(
             let realm = vm.current_realm().expect("a native function runs in a realm");
         "#});
     }
-    let steps = rust! {r#"
+    let mut steps = rust! {r#"
         $receiver
 
         // 3. Let n be the size of args.
@@ -222,18 +229,26 @@ pub fn create_operation_function(
         //    count n, and let S be the result.
         // 5. Let <operation, values> be the result of passing S and args to the overload resolution
         //    algorithm.
-        $body
     "#};
-
-    // 6. Let R be null.
-    // FIXME: 7. If operation is declared with a [Default] extended attribute, then:
-    // FIXME:     1. Assert: operation has default method steps.
-    // FIXME:     2. Set R to the result of running the default method steps for operation, with
-    //               idlObject as this and values as the argument values.
-    // 8. Otherwise, set R to the result of running the method steps of operation, with idlObject as
-    //    this and values as the argument values.
-    // 9. Return R, converted to a JavaScript value.
-    // NB: Each selected operation supplies these steps inside its branded call.
+    match &operation {
+        Operation::DefaultToJson => steps.append(&rust! {r#"
+            // 6. Let R be null.
+            // 7. If operation is declared with a [Default] extended attribute, then:
+            //     1. Assert: operation has default method steps.
+            //     2. Set R to the result of running the default method steps for operation, with
+            //        idlObject as this and values as the argument values.
+            let result = default_to_json(vm)?;
+        "#}),
+        // 8. Otherwise, set R to the result of running the method steps of operation, with idlObject as
+        //    this and values as the argument values.
+        Operation::Method(body) => steps.append(body),
+    }
+    if let Operation::DefaultToJson = operation {
+        steps.append(&rust! {r#"
+            // 9. Return R, converted to a JavaScript value.
+            Ok(Value::from_object(result))
+        "#});
+    }
 
     let steps = if promise {
         rust! {r#"

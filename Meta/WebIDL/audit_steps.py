@@ -191,6 +191,11 @@ def collapse_overload_calls(expected: list[str], comments: list[str]) -> list[st
     end = next((i for i, step in enumerate(expected) if step.startswith("9. ")), None)
     if start is None or end is None or start >= end or expected[start] not in comments:
         return comments
+    # Ordinary operation arms skip the branch for default method steps.
+    otherwise = next((i for i in range(start, end) if expected[i].startswith("8. ")), None)
+    first = comments.index(expected[start])
+    if otherwise is not None and first + 1 < len(comments) and comments[first + 1] == expected[otherwise]:
+        return collapse_repetitions([expected[start], *expected[otherwise : end + 1]], comments)
     return collapse_repetitions(expected[start : end + 1], comments)
 
 
