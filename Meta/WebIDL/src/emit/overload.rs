@@ -612,7 +612,7 @@ mod tests {
         let lookup = output.find("async_sequence::Method::lookup(vm, v)").unwrap();
         assert!(guard < lookup);
         assert_eq!(output.matches("Method::lookup").count(), 1);
-        assert!(output.contains("AsyncSequence::from_method(v, method, |vm, value|"));
+        assert!(output.contains("AsyncSequence::from_method(v, method, |cx, value|"));
         assert!(!output.contains("AsyncSequence::from_js("));
 
         let output =

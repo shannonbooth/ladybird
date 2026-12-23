@@ -182,12 +182,7 @@ impl TypeMapper<'_, '_> {
                     UseSite::Result => "Promise<'w>",
                     UseSite::Conversion => "WebIdlPromise",
                 }),
-                ("async_sequence", [element]) => {
-                    if self.borrows_vm(element) {
-                        return Err("async_sequence elements cannot borrow the VM across iterations".to_owned());
-                    }
-                    RustType::AsyncSequence(Box::new(self.map(element, UseSite::Conversion)?))
-                }
+                ("async_sequence", [_]) => RustType::Builtin("crate::bindings::async_sequence::AsyncSequence"),
                 ("FrozenArray", [_]) if site != UseSite::Result => {
                     RustType::Builtin("crate::bindings::conversions::FrozenArray")
                 }

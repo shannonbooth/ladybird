@@ -201,7 +201,6 @@ fn use_local_definitions(model: &Model<'_>, ty: &mut RustType, module: &str) {
         }
         // MarkedVec requires the handwritten element's Trace implementation.
         RustType::Optional(inner)
-        | RustType::AsyncSequence(inner)
         | RustType::Sequence {
             element: inner,
             rooted: false,

@@ -48,10 +48,6 @@ impl TypeMapper<'_, '_> {
         self.dictionary_storage(name, Storage::BorrowsVm, &mut Vec::new())
     }
 
-    pub(super) fn borrows_vm(&self, ty: &Type) -> bool {
-        self.storage(ty, Storage::BorrowsVm, &mut Vec::new())
-    }
-
     fn storage(&self, ty: &Type, query: Storage, enclosing: &mut Vec<String>) -> bool {
         match &ty.kind {
             TypeKind::Named(name) if self.model.dictionaries.contains_key(name.as_str()) => {
