@@ -324,7 +324,7 @@ pub fn distinguishable(model: &Model<'_>, a: &Type, b: &Type) -> bool {
     }
 }
 
-fn same_type(a: &Type, b: &Type) -> bool {
+pub(crate) fn same_type(a: &Type, b: &Type) -> bool {
     let left_attributes = &a.extended_attributes.0;
     let right_attributes = &b.extended_attributes.0;
     if a.nullable != b.nullable
