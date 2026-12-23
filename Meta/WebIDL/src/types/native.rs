@@ -125,7 +125,7 @@ pub(super) fn plain_data(name: &str) -> Option<&'static str> {
         "float" | "unrestricted float" => "f32",
         "double" | "unrestricted double" => "f64",
         "ByteString" => "ByteString",
-        "DOMString" | "CSSOMString" => "Utf16String",
+        "DOMString" => "Utf16String",
         "USVString" => "UsvString",
         "boolean" => "bool",
         "undefined" => "()",
