@@ -184,12 +184,8 @@ pub fn attribute_getter(target: Target<'_>, getter: &Ident, implementation: Gett
                 $steps
             };
             $exception
-            steps().or_else(|throw| {
-                let realm = vm.current_realm().expect("a native function runs in a realm");
-                // AD-HOC: Reject a fresh promise capability directly instead of calling %Promise.reject%.
-                let rejected = crate::bindings::promise::create_rejected_promise(vm, realm, throw.value());
-                Ok(Value::from_object(rejected.promise()))
-            })
+            // AD-HOC: Reject a fresh promise capability directly instead of calling %Promise.reject%.
+            crate::bindings::promise::reject_on_exception(vm, steps())
         "#}
     } else {
         rust! {r#"
@@ -355,12 +351,8 @@ pub fn create_operation_function(
                 $steps
             };
             $exception
-            steps().or_else(|throw| {
-                let realm = vm.current_realm().expect("a native function runs in a realm");
-                // AD-HOC: Reject a fresh promise capability directly instead of calling %Promise.reject%.
-                let rejected = crate::bindings::promise::create_rejected_promise(vm, realm, throw.value());
-                Ok(Value::from_object(rejected.promise()))
-            })
+            // AD-HOC: Reject a fresh promise capability directly instead of calling %Promise.reject%.
+            crate::bindings::promise::reject_on_exception(vm, steps())
         "#}
     } else {
         rust! {r#"
@@ -707,8 +699,8 @@ mod tests {
         let receiver = source.find("this_implementation(").unwrap();
         let call = source.find("Implementation::ready(").unwrap();
         let result = source.find("cx.return_value(result)").unwrap();
-        let reject = source.find("steps().or_else(").unwrap();
+        let reject = source.find("reject_on_exception(vm, steps())").unwrap();
         assert!(start < receiver && receiver < call && call < result && result < reject);
-        assert_eq!(source.matches("create_rejected_promise(").count(), 1);
+        assert_eq!(source.matches("reject_on_exception(").count(), 1);
     }
 }

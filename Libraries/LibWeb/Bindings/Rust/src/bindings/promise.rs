@@ -14,8 +14,8 @@ use libjs_rust::api::ref_cell_for_trace;
 
 use libjs_rust::api::{
     Array, DeferGc, EmbedderCell, EmbedderClass, EmbedderValue, Gc, Must, NativeFunction, Object, Promise,
-    PromiseCapability, PromiseState, PropertyKey, Realm, RejectionOperation, Trace, Value, Visitor, Vm, call,
-    new_promise_capability, safe_promise_resolve,
+    PromiseCapability, PromiseState, PropertyKey, Realm, RejectionOperation, ThrowCompletionOr, Trace, Value, Visitor,
+    Vm, call, new_promise_capability, safe_promise_resolve,
 };
 
 use crate::bindings::cpp_cell::CppCell;
@@ -165,6 +165,15 @@ pub(crate) fn create_rejected_promise(vm: &Vm, realm: Gc<Realm>, reason: Value) 
 
     // 4. Return promiseCapability.
     promise
+}
+
+pub(crate) fn reject_on_exception(vm: &Vm, result: ThrowCompletionOr<Value>) -> ThrowCompletionOr<Value> {
+    let Err(throw) = result else {
+        return result;
+    };
+    let realm = vm.current_realm().expect("a native function runs in a realm");
+    let rejected = create_rejected_promise(vm, realm, throw.value());
+    Ok(Value::from_object(rejected.promise()))
 }
 
 /// A promise rejected with the exception, which is created in the realm of the promise.
