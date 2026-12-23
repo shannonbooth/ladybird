@@ -1,0 +1,237 @@
+/*
+ * Copyright (c) 2026-present, the Ladybird developers.
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+use std::cell::OnceCell;
+use std::fmt::{self, Write};
+
+const MAX_WIDTH: usize = 120;
+
+#[derive(Clone, Debug, Default)]
+pub struct Source {
+    lines: Vec<Line>,
+    rendered: OnceCell<String>,
+}
+
+impl Source {
+    pub fn as_str(&self) -> &str {
+        self.rendered.get_or_init(|| render(&self.lines))
+    }
+
+    pub fn into_string(self) -> String {
+        self.rendered.into_inner().unwrap_or_else(|| render(&self.lines))
+    }
+
+    pub fn append(&mut self, source: &Self) {
+        self.block(0, source);
+    }
+
+    pub(crate) fn line(&mut self, indent: usize) -> &mut Line {
+        self.rendered.take();
+        self.lines.push(Line {
+            indent,
+            parts: Vec::new(),
+        });
+        self.lines.last_mut().unwrap()
+    }
+
+    pub(crate) fn block(&mut self, indent: usize, block: &impl Block) {
+        self.rendered.take();
+        block.insert_into(self, indent);
+    }
+}
+
+impl fmt::Display for Source {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+pub(crate) trait Block {
+    fn insert_into(&self, source: &mut Source, indent: usize);
+}
+
+impl Block for Source {
+    fn insert_into(&self, source: &mut Source, indent: usize) {
+        source.lines.extend(self.lines.iter().cloned().map(|mut line| {
+            line.indent += indent;
+            line
+        }));
+    }
+}
+
+impl Block for &Source {
+    fn insert_into(&self, source: &mut Source, indent: usize) {
+        (*self).insert_into(source, indent);
+    }
+}
+
+impl<T: Inline> Block for T {
+    fn insert_into(&self, source: &mut Source, indent: usize) {
+        source.line(indent).insert(self);
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Line {
+    indent: usize,
+    parts: Vec<Part>,
+}
+
+#[derive(Clone, Debug)]
+enum Part {
+    Text(String),
+    Arguments(Arguments),
+}
+
+impl Line {
+    pub(crate) fn text(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        if let Some(Part::Text(previous)) = self.parts.last_mut() {
+            previous.push_str(text);
+        } else {
+            self.parts.push(Part::Text(text.to_owned()));
+        }
+    }
+
+    pub(crate) fn insert(&mut self, fragment: &impl Inline) {
+        fragment.write_to(self);
+    }
+}
+
+// NB: Nesting a block in another template changes the space available for its argument lists.
+fn render(lines: &[Line]) -> String {
+    let mut output = String::new();
+    for line in lines {
+        if line.parts.is_empty() {
+            output.push('\n');
+            continue;
+        }
+        let indent = " ".repeat(line.indent);
+        output.push_str(&indent);
+        let width = line.parts.iter().fold(line.indent, |width, part| {
+            width
+                + match part {
+                    Part::Text(text) => text.chars().count(),
+                    Part::Arguments(args) => args.width(),
+                }
+        });
+        for part in &line.parts {
+            match part {
+                Part::Text(text) => output.push_str(text),
+                Part::Arguments(args) => args.write_to(&mut output, &indent, width > MAX_WIDTH),
+            }
+        }
+        output.push('\n');
+    }
+    output
+}
+
+pub(crate) trait Inline {
+    fn write_to(&self, line: &mut Line);
+}
+
+impl<T: Inline> Inline for &T {
+    fn write_to(&self, line: &mut Line) {
+        (*self).write_to(line);
+    }
+}
+
+fn is_ident(text: &str) -> bool {
+    let text = text.strip_prefix("r#").unwrap_or(text);
+    text != "_"
+        && text.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && text.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+}
+
+macro_rules! fragment {
+    ($name:ident, $validate:expr) => {
+        #[derive(Clone, Debug, Eq, PartialEq)]
+        pub struct $name(String);
+
+        impl $name {
+            pub fn new(text: impl Into<String>) -> Self {
+                let text = text.into();
+                assert!($validate(&text), "invalid {}: {text:?}", stringify!($name));
+                Self(text)
+            }
+
+            pub fn as_str(&self) -> &str {
+                &self.0
+            }
+        }
+
+        impl Inline for $name {
+            fn write_to(&self, line: &mut Line) {
+                line.text(&self.0);
+            }
+        }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str(&self.0)
+            }
+        }
+    };
+}
+
+fragment!(Ident, is_ident);
+fragment!(Path, |text: &str| text.split("::").all(is_ident));
+fragment!(Type, |text: &str| !text.is_empty() && !text.contains(['\n', '\r']));
+fragment!(Expr, |text: &str| !text.is_empty() && !text.contains(['\n', '\r']));
+
+pub struct Literal<'a>(pub &'a str);
+
+impl Inline for Literal<'_> {
+    fn write_to(&self, line: &mut Line) {
+        line.text(&format!("{:?}", self.0));
+    }
+}
+
+impl Inline for usize {
+    fn write_to(&self, line: &mut Line) {
+        line.text(&self.to_string());
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Arguments(Vec<Expr>);
+
+impl Arguments {
+    pub fn new(arguments: impl IntoIterator<Item = Expr>) -> Self {
+        Self(arguments.into_iter().collect())
+    }
+
+    fn width(&self) -> usize {
+        2 + self.0.iter().map(|arg| arg.0.chars().count()).sum::<usize>() + 2 * self.0.len().saturating_sub(1)
+    }
+
+    fn write_to(&self, output: &mut String, indent: &str, wrap: bool) {
+        output.push('(');
+        if wrap && !self.0.is_empty() {
+            output.push('\n');
+            for arg in &self.0 {
+                writeln!(output, "{indent}    {arg},").unwrap();
+            }
+            output.push_str(indent);
+        } else {
+            for (index, arg) in self.0.iter().enumerate() {
+                if index > 0 {
+                    output.push_str(", ");
+                }
+                output.push_str(&arg.0);
+            }
+        }
+        output.push(')');
+    }
+}
+
+impl Inline for Arguments {
+    fn write_to(&self, line: &mut Line) {
+        line.parts.push(Part::Arguments(self.clone()));
+    }
+}

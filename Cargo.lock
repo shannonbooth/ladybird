@@ -4497,6 +4497,16 @@ version = "0.1.0"
 dependencies = [
  "indexmap",
  "serde_json",
+ "webidl_template",
+]
+
+[[package]]
+name = "webidl_template"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.117",
 ]
 
 [[package]]

@@ -61,6 +61,7 @@ members = [
     "Meta/RustBuildSupport",
     "Meta/RustTestLinks",
     "Meta/WebIDL",
+    "Meta/WebIDL/Template",
     "Services/CameraServer/Rust",
     "Services/Compositor/Rust",
     "Services/Hub/Rust",
