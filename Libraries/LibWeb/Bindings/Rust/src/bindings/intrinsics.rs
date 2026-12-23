@@ -328,7 +328,7 @@ pub(crate) struct NamespaceDefinition {
     pub(crate) initialize: InitializeObject,
     /// The identifiers of the interfaces whose [LegacyNamespace] is the namespace, with their interface objects'
     /// accessors.
-    pub(crate) interfaces: &'static [(&'static str, NativeIntrinsicAccessor)],
+    pub(crate) interfaces: &'static [(u16, &'static str, NativeIntrinsicAccessor)],
 }
 
 /// What the bindings generator writes for the iterator prototype object of an interface, whose [[Prototype]] is
@@ -564,8 +564,11 @@ pub(crate) fn ensure_namespace_object(vm: &Vm, realm: Gc<Realm>, interface_name:
     (definition.initialize)(vm, realm, object);
     set_intrinsic(vm, realm, IntrinsicKind::Namespace, interface_name, object);
     let attributes = PropertyAttributes::new(Attribute::WRITABLE | Attribute::CONFIGURABLE);
-    for (name, accessor) in definition.interfaces {
-        object.define_intrinsic_accessor(vm, &PropertyKey::from_utf8(name), attributes, *accessor);
+    for &(interface, name, accessor) in definition.interfaces {
+        if !is_exposed(interface, realm) {
+            continue;
+        }
+        object.define_intrinsic_accessor(vm, &PropertyKey::from_utf8(name), attributes, accessor);
     }
     object
 }

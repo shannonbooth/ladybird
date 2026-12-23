@@ -82,7 +82,7 @@ fn namespace_definition(model: &Model<'_>, namespace: &Interface<'_>, constant: 
         };
         if interface.extended_attributes.get("LegacyNamespace") == Some(namespace.name) {
             let name = Literal(interface.name);
-            interfaces.append(&rust!("($name, interface_object_accessor::<$id>),"));
+            interfaces.append(&rust!("($id, $name, interface_object_accessor::<$id>),"));
         }
     }
     let interfaces = if interfaces.is_empty() {
