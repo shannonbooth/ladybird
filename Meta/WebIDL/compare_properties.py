@@ -1,0 +1,252 @@
+#!/usr/bin/env python3
+
+# Copyright (c) 2026-present, the Ladybird developers.
+#
+# SPDX-License-Identifier: BSD-2-Clause
+
+"""Compare the property installations and native dispatch emitted by both generators."""
+
+import argparse
+import re
+import sys
+
+from io import StringIO
+from pathlib import Path
+from typing import Optional
+
+from baseline import load_context
+from Generators.generate_libweb_bindings import write_rust_bindings
+from Generators.libweb_bindings.intrinsics import collect_interface_sets
+from Generators.libweb_bindings.rust_usage import DefinitionUsage
+
+ROOT = Path(__file__).resolve().parents[2]
+
+# These are the two generators' output conventions. This checker operates on artifacts, outside either compiler.
+MODULE = re.compile(r"^pub\(crate\) mod (\w+) \{\n(.*?)^\}", re.MULTILINE | re.DOTALL)
+FUNCTION = re.compile(
+    r'^    (?:pub\((?:crate|super)\) )?(?:unsafe )?(?:extern "C" )?fn (\w+)\b(.*?)^    \}', re.MULTILINE | re.DOTALL
+)
+INSTALLERS = {
+    "initialize_namespace",
+    "initialize_prototype",
+    "initialize_constructor",
+    "initialize_iterator_prototype",
+    "initialize_async_iterator_prototype",
+    "define_unforgeable_members",
+}
+STRING = r'"(?:\\.|[^"\\])*"'
+ARITY = re.compile(r"match vm\.argument_count\(\)\.min\((\d+)\) \{\n( +)\d+ =>")
+CALL = re.compile(
+    r"\b(?:Implementation::(?:r#)?\w+|this_implementation|event_handler_attribute|set_event_handler_attribute"
+    r"|(?:create_default_async_iterator|implementation_of)::<Implementation>|receiver_of|is_supported_property_name)\("
+)
+
+
+def baseline_source() -> str:
+    context = load_context(ROOT)
+    output = StringIO()
+    write_rust_bindings(output, context, DefinitionUsage(context), collect_interface_sets(context.modules))
+    return output.getvalue()
+
+
+def modules(source: str) -> dict[str, str]:
+    result = {}
+    for name, body in MODULE.findall(source):
+        if "pub(crate) fn initialize_" not in body:
+            continue
+        if name in result:
+            raise ValueError(f"duplicate module {name}")
+        result[name] = re.sub(STRING + r"|//[^\n]*", lambda m: "" if m[0].startswith("//") else m[0], body)
+    if not result:
+        raise ValueError("no generated bindings modules found")
+    return result
+
+
+def normalized(source: str) -> str:
+    def replace(match: re.Match[str]) -> str:
+        if match[0].startswith('"'):
+            return match[0]
+        if match[0].startswith("unreachable!"):
+            return "unreachable!()"
+        return ""
+
+    return re.sub(
+        STRING
+        + r'|unreachable!\("[^"\n]*"\)'
+        + r"|\b(?:crate::bindings::)?(?:interface|iterable|async_iterable|intrinsics|reflection|global_object)::"
+        + r"|\b(?:libjs_rust::api|core::ffi)::"
+        + r"|,(?=\s*[)}>\]])|\s+",
+        replace,
+        source,
+    )
+
+
+def descriptor(source: str, implementation: str, subclasses: str) -> str:
+    field = re.search(r"let field = Implementation::(\w+);", source)
+    kinds = re.search(r"matches!\(field.kind, ([^)]*)\)", source)
+    if not field or not kinds or "rust_direct_getter::<Implementation>" not in source:
+        raise ValueError(f"unrecognized direct getter for {implementation}")
+    if "SUBCLASSES_SHARE_LAYOUT" in source:
+        source = subclasses
+    parents = []
+    for child, parent in re.findall(r"<([\w:]+) as Inherits<([\w:]+)>>::PARENT_IS_AT_START", source):
+        parent = implementation if parent == "Implementation" else parent
+        parents.append((child.split("::")[-1], parent.split("::")[-1]))
+    if parents and (source.count("&&") != len(parents) - 1 or "||" in source.split("PARENT_IS_AT_START", 1)[1]):
+        raise ValueError(f"unrecognized direct getter conditions for {implementation}")
+    if not parents and not re.search(r",\s*false\)", source):
+        raise ValueError(f"unrecognized direct getter layout for {implementation}")
+    return f"DirectGetter({field[1]}, {kinds[1]}, {parents})"
+
+
+def installations(body: str, functions: dict[str, str], implementation: str) -> dict[str, str]:
+    # The old generator places a lazy static inline. The new one hoists it and shares the subclass layout check.
+    descriptors = {}
+    subclasses = re.search(r"const SUBCLASSES_SHARE_LAYOUT: bool = \{(.*?)\n    \};", body, re.DOTALL)
+    for match in re.finditer(r"static (\w+_DIRECT_GETTER): .*?\n +\}\);", body, re.DOTALL):
+        descriptors[match[1]] = descriptor(match[0], implementation, subclasses[1] if subclasses else "")
+    result = {}
+    for name in INSTALLERS & functions.keys():
+        source = functions[name]
+        source = re.sub(
+            r"\{ static GETTER: .*?&\*GETTER \}",
+            lambda m: descriptor(m[0], implementation, ""),
+            source,
+            flags=re.DOTALL,
+        )
+        source = re.sub(r"&\*(\w+_DIRECT_GETTER)\b", lambda m: descriptors[m[1]], source)
+        # rustfmt wraps long getter tuples in a block.
+        result[name] = re.sub(r"\|\|\{(\(web_native!\([^{}]+\))\}", r"||\1", normalized(source))
+    constants = re.search(r"static CONSTANTS: .*?\]\s*=\s*\[.*?\];", body, re.DOTALL)
+    if constants:
+        result["constants"] = normalized(constants[0])
+    return result
+
+
+def calls(body: str) -> set[str]:
+    result = set()
+    for match in CALL.finditer(body):
+        depth = 1
+        for token in re.finditer(STRING + r"|[()]", body[match.end() :]):
+            if token[0] == "(":
+                depth += 1
+            if token[0] == ")":
+                depth -= 1
+            if depth == 0:
+                call = normalized(body[match.start() : match.end() + token.end()])
+                call = call.replace("&idl_object,cx", "&implementation,cx")
+                if call.startswith("set_event_handler_attribute("):
+                    call = call.replace(",value)", ",v)")
+                if "_indexed_property(" in call:
+                    call = call.replace(",index,value)", ",index,idl_value)")
+                result.add(call)
+                break
+        else:
+            raise ValueError(f"unterminated call {match[0]}")
+    return result
+
+
+def dispatch(name: str, functions: dict[str, str]) -> str:
+    # Python moves the overload arms into separate helpers. Expand them before comparing each arity.
+    body = functions[name]
+    for pattern in (r"\b(\w+_overload_resolution)\(vm\)", r"\b(\w+_steps)\(vm(?:, new_target)?\)"):
+        body = re.sub(pattern, lambda m: functions.get(m[1], m[0]), body)
+    targets = calls(body)
+    if not targets:
+        raise ValueError(f"unrecognized dispatch in {name}")
+    for helper in ("with_custom_element_reactions", "create_rejected_promise", "create_promise"):
+        if re.search(r"\b" + helper + r"\(", body):
+            targets.add(helper)
+    arity = ARITY.search(body)
+    if arity:
+        arms = re.split(r"^" + arity[2] + r"(\d+|_) =>", body[arity.start() :], flags=re.MULTILINE)
+        dispatch_by_count = {}
+        for count, arm in zip(arms[1::2], arms[2::2]):
+            dispatch_by_count[count] = sorted(call for call in calls(arm) if call.startswith("Implementation::"))
+        targets.add(f"min({arity[1]}): {dispatch_by_count}")
+    return str(sorted(targets))
+
+
+def fingerprint(body: str) -> dict[str, str]:
+    functions = {}
+    for name, definition in FUNCTION.findall(body):
+        if name in functions:
+            raise ValueError(f"duplicate function {name}")
+        functions[name] = definition.split("{", 1)[1]
+    implementation = re.search(r"use ([\w:]+) as Implementation;", body)
+    if not implementation:
+        raise ValueError("missing implementation import")
+    result = installations(body, functions, implementation[1])
+    if not result:
+        raise ValueError("missing property initializers")
+    result["implementation"] = implementation[1]
+    interface_id = re.search(r"pub\(crate\) const INTERFACE_NAME: u16 = (\d+);", body)
+    if interface_id:
+        result["interface ID"] = interface_id[1]
+
+    callbacks = {name for name in functions if name.startswith("web_rust_") or name == "construct"}
+    for installer in INSTALLERS & functions.keys():
+        callbacks.update(re.findall(r"web_native!\((\w+)\)", functions[installer]))
+    for callback in callbacks:
+        if callback not in functions:
+            raise ValueError(f"missing native function {callback}")
+        result[f"dispatch {callback}"] = dispatch(callback, functions)
+    for name in ("cross_origin_function", "interface_object_construct_steps", "this_implementation", "receiver_of"):
+        if name == "this_implementation" and not re.search(r"this_implementation\(\s*vm,", body):
+            continue
+        if name in functions:
+            source = normalized(functions[name])
+            # Python binds the event in a local before returning it.
+            source = re.sub(r"letevent=(unsafe\{[^}]+\});Ok\(\(event,", r"Ok((\1,", source)
+            result[name] = source
+    return result
+
+
+def differences(expected: dict[str, str], actual: dict[str, str]) -> list[str]:
+    errors = []
+    for key in sorted(expected.keys() | actual.keys()):
+        left = expected.get(key, "<missing>")
+        right = actual.get(key, "<missing>")
+        if left == right:
+            continue
+        prefix = next((i for i, (a, b) in enumerate(zip(left, right)) if a != b), min(len(left), len(right)))
+        region = slice(max(0, prefix - 48), prefix + 80)
+        errors.append(f"{key}\n  Python: {left[region]}\n  Rust:   {right[region]}")
+    return errors
+
+
+def compare(directory: Path, baseline: Optional[Path] = None) -> int:
+    if (directory / "modules").is_dir():
+        directory = directory / "modules"
+    expected = modules(baseline.read_text(encoding="utf-8") if baseline else baseline_source())
+    actual = modules("\n".join(path.read_text(encoding="utf-8") for path in sorted(directory.glob("*.rs"))))
+    failures = 0
+    for name in sorted(expected.keys() | actual.keys()):
+        if name not in actual or name not in expected:
+            print(f"{name}: {'missing' if name not in actual else 'unexpected'} module", file=sys.stderr)
+            failures += 1
+            continue
+        try:
+            errors = differences(fingerprint(expected[name]), fingerprint(actual[name]))
+        except (ValueError, KeyError) as error:
+            raise ValueError(f"{name}: {error}") from error
+        for difference in errors:
+            print(f"{name}::{difference}", file=sys.stderr)
+            failures += 1
+    print(f"Compared {len(expected)} modules, found {failures} differences.")
+    return int(failures != 0)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path, help="Directory containing all generated Rust binding modules")
+    parser.add_argument("--baseline", type=Path, help="Use an existing Python-generated RustBindings.rs")
+    args = parser.parse_args()
+    try:
+        return compare(args.directory, args.baseline)
+    except (OSError, ValueError, KeyError) as error:
+        parser.error(str(error))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
