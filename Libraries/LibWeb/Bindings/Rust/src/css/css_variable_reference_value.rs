@@ -67,10 +67,10 @@ impl CSSVariableReferenceValue {
     }
 
     // https://drafts.css-houdini.org/css-typed-om-1/#dom-cssvariablereferencevalue-variable
-    pub(crate) fn variable(&self, _: &BrandedCallContext<'_>) -> WebIdlResult<Utf16String> {
+    pub(crate) fn variable(&self, _: &BrandedCallContext<'_>) -> WebIdlResult<UsvString> {
         // The getter for the variable attribute of a CSSVariableReferenceValue this must return its variable internal
         // slot.
-        Ok(self.variable.borrow().clone())
+        Ok(UsvString::from_utf16_string(&self.variable.borrow()))
     }
 
     // https://drafts.css-houdini.org/css-typed-om-1/#dom-cssvariablereferencevalue-variable

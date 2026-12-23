@@ -17,6 +17,7 @@ use super::css_rule::{AnyCSSRule, CSSRule, RuleText, impl_rule_wrappable};
 use super::css_style_sheet::CSSStyleSheet;
 use super::media_list::MediaList;
 use crate::bindings::WebIdlResult;
+use crate::bindings::conversions::UsvString;
 use crate::bindings::cpp_cell::CppCell;
 use crate::bindings::interface::{Inherits, Ref, allocate, cell_from_abi};
 use crate::bindings::world::BrandedCallContext;
@@ -85,8 +86,8 @@ impl CSSImportRule {
     }
 
     // https://drafts.csswg.org/cssom/#dom-cssimportrule-href
-    pub(crate) fn href(&self, _: &BrandedCallContext<'_>) -> WebIdlResult<Utf16String> {
-        Ok(self.rule.native_rule().import_href())
+    pub(crate) fn href(&self, _: &BrandedCallContext<'_>) -> WebIdlResult<UsvString> {
+        Ok(UsvString::from_utf16_string(&self.rule.native_rule().import_href()))
     }
 
     // https://drafts.csswg.org/cssom/#dom-cssimportrule-media
