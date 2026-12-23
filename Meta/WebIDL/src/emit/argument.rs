@@ -454,6 +454,10 @@ pub fn branded_arguments(model: &Model<'_>, parameters: &[Argument]) -> Result<S
         } else {
             continue;
         };
+        if parameter.variadic && ty.is_named("any") {
+            // NB: The argument list already holds StoredValues in a MarkedVec.
+            continue;
+        }
         if parameter.variadic {
             return Err(format!("variadic script value {}", parameter.name));
         }
@@ -498,16 +502,26 @@ pub fn argument(
     let convert = conversion(mapper, &ty, &argument.extended_attributes, &argument.name, &value)?;
     if argument.variadic {
         let Conversion { function, arguments } = convert;
-        if ty.nullable || mapper.holds_cells(&ty) {
-            return Err(format!("unsupported variadic argument {}", argument.name));
+        if ty.nullable {
+            return Err(format!("unsupported nullable variadic argument {}", argument.name));
         }
+        let storage = if mapper.holds_cells(&ty) {
+            rust!("let $local = libjs_rust::api::MarkedVec::new(vm);")
+        } else {
+            rust!("let mut $local = Vec::with_capacity(vm.argument_count().saturating_sub($index));")
+        };
+        let append = if ty.is_named("any") {
+            rust!("$local.push(crate::bindings::world::StoredValue::from(v));")
+        } else {
+            rust!("$local.push($function$arguments?);")
+        };
         return Ok(rust! {r#"
-            let mut $local = Vec::with_capacity(vm.argument_count().saturating_sub($index));
+            $storage
             for i in $index..vm.argument_count() {
                 // 1. Let V be args[i].
                 let v = vm.argument(i);
                 // 5. Otherwise, append to values the result of converting V to IDL type type.
-                $local.push($function$arguments?);
+                $append
             }
         "#});
     }
@@ -681,6 +695,14 @@ mod tests {
         assert!(source.contains("conversions::to_unsigned_short_clamping(vm, v)?"));
         assert!(source.contains("for i in 2..vm.argument_count()"));
         assert!(source.contains(r#"idl_values.push(conversions::to_double(vm, v, "values")?);"#));
+    }
+
+    #[test]
+    fn variadic_arguments_keep_script_values_alive_during_conversion() {
+        let source = emit("", "DOMString name, any... arguments").unwrap();
+        assert!(source.contains("let idl_arguments = libjs_rust::api::MarkedVec::new(vm);"));
+        assert!(source.contains("for i in 1..vm.argument_count()"));
+        assert!(source.contains("idl_arguments.push(crate::bindings::world::StoredValue::from(v));"));
     }
 
     #[test]
