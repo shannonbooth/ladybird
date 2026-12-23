@@ -195,13 +195,15 @@ def descriptor(source: str, implementation: str, subclasses: str) -> str:
 
 def expand_property_tables(source: str) -> str:
     """Compare each table entry in place against its Python installation."""
+
     def expand(table: re.Match[str]) -> str:
         target, entries = table.groups()
         result = []
         while entries:
             entry = re.match(
                 r'Property::(attribute|operation)\(("[^"]+",(?:[\w:]+!\(\w+\)|None),(?:web_native!\(\w+\)|None|\d+))\)'
-                r'(?:\.when\(&\[(.*?)\]\))?(?:,|$)', entries,
+                r"(?:\.when\(&\[(.*?)\]\))?(?:,|$)",
+                entries,
             )
             if not entry:
                 raise ValueError(f"unrecognized property table entry {entries[:100]}")
@@ -225,7 +227,7 @@ def expand_property_tables(source: str) -> str:
                     checks.append(check)
                 call = f"if{'&&'.join(checks)}{{{call}}}"
             result.append(call)
-            entries = entries[entry.end():]
+            entries = entries[entry.end() :]
         return "".join(result)
 
     return re.sub(r"Property::define\(vm,realm,(\w+),const\{&\[(.*?)\]\}\);", expand, source)
@@ -235,7 +237,9 @@ def installations(body: str, functions: dict[str, str], implementation: str) -> 
     # Python places a lazy static inline. Rust hoists a static descriptor and shares the subclass layout check.
     descriptors = {}
     subclasses = re.search(r"const SUBCLASSES_SHARE_LAYOUT: bool = \{(.*?)\n    \};", body, re.DOTALL)
-    for match in re.finditer(r"static (\w+_DIRECT_GETTER): (?:libjs_rust::api::)?DirectGetter = \{.*?\n    \};", body, re.DOTALL):
+    for match in re.finditer(
+        r"static (\w+_DIRECT_GETTER): (?:libjs_rust::api::)?DirectGetter = \{.*?\n    \};", body, re.DOTALL
+    ):
         descriptors[match[1]] = descriptor(match[0], implementation, subclasses[1] if subclasses else "")
     result = {}
     for name in INSTALLERS & functions.keys():
