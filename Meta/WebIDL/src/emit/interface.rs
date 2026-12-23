@@ -133,6 +133,7 @@ impl<'a> Bindings<'a> {
             &[
                 "ImplementedIn",
                 "Exposed",
+                "Global",
                 "SecureContext",
                 "Experimental",
                 "NavigatorCompatibilityMode",
