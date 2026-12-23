@@ -4,6 +4,12 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+mod defaults;
+mod to_js;
+
+pub use defaults::empty_dictionary;
+pub use to_js::to_js;
+
 use super::{Ident, Source, Type, rust};
 use crate::names::{definition_path, enumeration_variant, rust_identifier};
 use crate::resolve::Model;
