@@ -173,3 +173,33 @@ fn getter_storage_does_not_change_arguments() {
     };
     assert_eq!(mapper.setter(ty).unwrap().to_string(), "UsvString");
 }
+
+#[test]
+fn range_methods_exchange_node_handles() {
+    let modules = [module(
+        "
+        interface Node {};
+        interface DocumentFragment : Node {};
+        [ImplementedIn=Rust] interface Range { DocumentFragment extract(Node root); };
+    ",
+    )];
+    let model = Model::resolve(&modules).unwrap();
+    let mapper = TypeMapper::new(&model);
+    let receiver = &model.interfaces["Range"];
+    let usage = &receiver.members[0];
+    assert_eq!(
+        mapper.result(receiver, usage).unwrap(),
+        RustType::DomNode {
+            class: "DocumentFragment".to_owned()
+        }
+    );
+    let MemberKind::Operation { arguments, .. } = &usage.member.kind else {
+        panic!()
+    };
+    assert_eq!(
+        mapper.parameter_for(receiver, &arguments[0]).unwrap(),
+        RustType::DomNode {
+            class: "Node".to_owned()
+        }
+    );
+}

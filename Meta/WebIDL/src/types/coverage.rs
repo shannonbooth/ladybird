@@ -42,7 +42,7 @@ impl TypeMapper<'_, '_> {
             arguments
                 .iter()
                 .map(|arg| {
-                    let ty = self.parameter(arg).map_err(|error| {
+                    let ty = self.parameter_for(interface, arg).map_err(|error| {
                         let location = source.location(arg.span.start);
                         format!("{location}: {} argument {}: {error}", interface.name, arg.name)
                     })?;
