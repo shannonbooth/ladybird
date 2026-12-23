@@ -316,6 +316,11 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type) -> Result<Source, S
     };
     // FIXME: 14. If V is a BigInt, then:
     // FIXME:     1. If types includes bigint, then return the result of converting V to bigint
+    if types.string.is_some() || !types.enumerations.is_empty() {
+        steps.append(&rust! {r#"
+            // 15. If types includes a string type, then return the result of converting V to that type.
+        "#});
+    }
     if !types.enumerations.is_empty() {
         let mut cases = Source::default();
         for name in &types.enumerations {
@@ -339,7 +344,7 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type) -> Result<Source, S
             }
         }
         steps.append(&rust! {r#"
-            // AD-HOC: Match enumeration keywords before falling back to a primitive conversion.
+            // AD-HOC: Legacy union conversion only recognizes exact enumeration strings.
             if v.is_string() {
                 let string = conversions::to_dom_string(vm, v)?;
                 $cases
@@ -351,7 +356,6 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type) -> Result<Source, S
         let variant = Ident::new(mapper.union_variant(ty)?);
         let Conversion { function, arguments } = member_conversion(mapper, ty)?;
         steps.append(&rust! {r#"
-            // 15. If types includes a string type, then return the result of converting V to that type.
             Ok(Self::$variant($function$arguments?))
         "#});
     } else if let Some(result) = numeric {
@@ -457,9 +461,10 @@ mod tests {
         assert!(source.contains("fn from_js_with_identifier(vm: &Vm, v: Value, identifier: &str)"));
         assert_eq!(source.matches("conversions::to_double(vm, v, identifier)").count(), 2);
         let numeric = source.find("if v.is_number()").unwrap();
+        let step = source.find("// 15.").unwrap();
         let enumeration = source.find("Self::Auto(").unwrap();
         let fallback = source.rfind("Self::Double(").unwrap();
-        assert!(numeric < enumeration && enumeration < fallback);
+        assert!(numeric < step && step < enumeration && enumeration < fallback);
     }
 
     #[test]
