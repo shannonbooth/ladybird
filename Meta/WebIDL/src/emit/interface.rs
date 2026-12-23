@@ -34,7 +34,6 @@ pub struct Interface<'a> {
 #[derive(Default)]
 pub struct Collections {
     pub stringifier: Source,
-    pub indexed: Source,
     pub iterable: Source,
     pub async_iterable: Source,
     pub unforgeable: Source,
@@ -372,7 +371,6 @@ fn create_an_interface_prototype_object(interface: &Interface<'_>, parent: &Expr
     let Registrations { attributes, operations } = registrations(interface, Site::Prototype);
     let Collections {
         stringifier,
-        indexed,
         iterable,
         async_iterable,
         ..
@@ -428,7 +426,6 @@ fn create_an_interface_prototype_object(interface: &Interface<'_>, parent: &Expr
             //     2. Define the regular operations of interface on interfaceProtoObj given realm.
             $operations
             $stringifier
-            $indexed
             //     3. Define the iteration methods of interface on interfaceProtoObj given realm.
             $iterable
             //     4. Define the asynchronous iteration methods of interface on interfaceProtoObj given realm.

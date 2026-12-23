@@ -246,16 +246,6 @@ impl<'a> Bindings<'_, 'a> {
                             length: Ident::new(method_name(&length.extended_attributes, "length")?),
                             nullable,
                         });
-                        if name.is_some() {
-                            self.operation(receiver, usage, output, imports, functions)?;
-                            let Some(Property::Operation {
-                                name, function, length, ..
-                            }) = output.properties.pop()
-                            else {
-                                unreachable!("operation emits one property");
-                            };
-                            output.collections.indexed = legacy::indexed_operation(name, &function, length);
-                        }
                     }
                     Some(PropertyKey::Named) => {
                         if properties.named.is_some() {
@@ -268,7 +258,6 @@ impl<'a> Bindings<'_, 'a> {
                                     "a named property getter with an identifier must return a nullable type".into()
                                 );
                             }
-                            self.operation(receiver, usage, output, imports, functions)?;
                             method_name(attributes, name)?
                         } else {
                             check_attributes(attributes, &[])?;
@@ -308,7 +297,6 @@ impl<'a> Bindings<'_, 'a> {
                 }
                 let method = if let Some(name) = name {
                     check_attributes(attributes, &["ImplementedAs", "CEReactions"])?;
-                    self.operation(receiver, usage, output, imports, functions)?;
                     Some(Ident::new(method_name(attributes, name)?))
                 } else {
                     check_attributes(attributes, &["CEReactions"])?;
@@ -485,7 +473,7 @@ mod tests {
     }
 
     #[test]
-    fn indexed_getters_install_after_stringification_and_before_iteration() {
+    fn indexed_getters_install_with_regular_operations_before_iteration() {
         let module = emit("readonly attribute unsigned long length; getter DOMString? item(unsigned long index); stringifier; iterable<DOMString>;").unwrap();
         assert!(module.contains("web_rust_a_item_value"));
         assert!(module.contains("let Ok(Some(value))"));
@@ -493,7 +481,7 @@ mod tests {
         let item = module.find(r#""item", web_native!"#).unwrap();
         let indexed = module.find("define_indexed_properties_iterator").unwrap();
         let iterator = module.find("define_value_iterator_properties").unwrap();
-        assert!(stringifier < item && item < indexed && indexed < iterator);
+        assert!(item < stringifier && stringifier < indexed && indexed < iterator);
     }
 
     #[test]
