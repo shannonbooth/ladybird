@@ -289,16 +289,6 @@ impl<'m, 'a> Bindings<'m, 'a> {
         if self.overloaded_member(receiver, usage, output, imports, functions)? {
             return Ok(());
         }
-        let mut add_native = |function: &Ident, source: Source| -> Result<(), String> {
-            if !functions.insert(function.to_string()) {
-                return Err(format!("overloaded or duplicate function {function}"));
-            }
-            if functions.len() > 1 {
-                output.natives.line(0);
-            }
-            output.natives.append(&source);
-            Ok(())
-        };
         match &usage.member.kind {
             MemberKind::Constant { name, ty, value } => {
                 check_attributes(attributes, &[])?;
@@ -398,8 +388,16 @@ impl<'m, 'a> Bindings<'m, 'a> {
                     let custom = attributes
                         .contains("ImplementedAs")
                         .then(|| Path::new(format!("Implementation::{method}")));
-                    add_native(&getter, attribute_getter(target, &getter, Getter::EventHandler))?;
-                    add_native(&setter, attribute_setter(target, &setter, Setter::EventHandler(custom)))?;
+                    output.add_native(
+                        functions,
+                        &getter,
+                        attribute_getter(target, &getter, Getter::EventHandler),
+                    )?;
+                    output.add_native(
+                        functions,
+                        &setter,
+                        attribute_setter(target, &setter, Setter::EventHandler(custom)),
+                    )?;
                     output.properties.push(Property::Attribute {
                         is_static: *is_static,
                         exposure: Exposure::new(&receiver.extended_attributes, attributes)?,
@@ -411,7 +409,11 @@ impl<'m, 'a> Bindings<'m, 'a> {
                 }
                 let result = self.result(receiver, usage, ty, imports)?;
                 let path = Path::new(format!("Implementation::{method}"));
-                add_native(&getter, attribute_getter(target, &getter, Getter::Method(path, result)))?;
+                output.add_native(
+                    functions,
+                    &getter,
+                    attribute_getter(target, &getter, Getter::Method(path, result)),
+                )?;
                 let setter = if let Some(forward_id) = attributes.get("PutForwards") {
                     let ty = self.model.resolve_type(ty);
                     let TypeKind::Named(target_name) = &ty.kind else {
@@ -433,7 +435,8 @@ impl<'m, 'a> Bindings<'m, 'a> {
                     }
                     imports.errors = true;
                     let setter = Ident::new(format!("{callback}_setter"));
-                    add_native(
+                    output.add_native(
+                        functions,
                         &setter,
                         attribute_setter(target, &setter, Setter::PutForwards(forward_id.to_owned())),
                     )?;
@@ -449,7 +452,8 @@ impl<'m, 'a> Bindings<'m, 'a> {
                     let conversion = setter_value(self.model, &self.mapper, ty, attributes, name)?;
                     let setter = Ident::new(format!("{callback}_setter"));
                     let path = Path::new(format!("Implementation::set_{}", stem(&method)));
-                    add_native(
+                    output.add_native(
+                        functions,
                         &setter,
                         attribute_setter(target, &setter, Setter::Method(path, conversion)),
                     )?;
@@ -463,53 +467,8 @@ impl<'m, 'a> Bindings<'m, 'a> {
                     setter,
                 });
             }
-            MemberKind::Operation {
-                name: Some(name),
-                return_type,
-                arguments,
-                special: None,
-                is_static,
-            } => {
-                check_attributes(
-                    attributes,
-                    &[
-                        "ImplementedAs",
-                        "SameObject",
-                        "CreatesPromise",
-                        "LegacyUnforgeable",
-                        "CEReactions",
-                        "NewObject",
-                        "ReturnsJSValue",
-                        "NeedsCallerRealm",
-                        "SecureContext",
-                        "Experimental",
-                        "Exposed",
-                        "NavigatorCompatibilityMode",
-                    ],
-                )?;
-                let target = member_target(receiver, attributes, name, *is_static);
-                let method = method_name(attributes, name)?;
-                let path = Path::new(format!("Implementation::{method}"));
-                let prefix = if *is_static { "static_" } else { "" };
-                let function = Ident::new(format!("{prefix}{}_function", stem(&rust_identifier(name))));
-                let result = self.result(receiver, usage, return_type, imports)?;
-                let (mut body, values, _) = self.arguments(receiver, name, arguments, imports)?;
-                let brands = branded_arguments(self.model, arguments)?;
-                let promise = matches!(&self.model.resolve_type(return_type).kind, TypeKind::Parameterized {name,..} if name == "Promise");
-                let ce_reactions = attributes.contains("CEReactions");
-                if promise && ce_reactions {
-                    return Err("promise-returning operation with [CEReactions]".into());
-                }
-                body.append(&operation_call(target, &path, &values, &brands, result, ce_reactions));
-                let (native, length) = create_operation_function(target, &function, &[arguments], body, promise);
-                add_native(&function, native)?;
-                output.properties.push(Property::Operation {
-                    is_static: *is_static,
-                    exposure: Exposure::new(&receiver.extended_attributes, attributes)?,
-                    name,
-                    function,
-                    length,
-                });
+            MemberKind::Operation { special: None, .. } => {
+                self.operation(receiver, usage, output, imports, functions)?;
             }
             MemberKind::Stringifier
             | MemberKind::Maplike { .. }
@@ -519,6 +478,81 @@ impl<'m, 'a> Bindings<'m, 'a> {
             | MemberKind::Operation { special: Some(_), .. } => {}
             _ => return Err("unsupported member".into()),
         }
+        Ok(())
+    }
+
+    fn operation(
+        &self,
+        receiver: &resolve::Interface<'a>,
+        usage: &MemberUse<'a>,
+        output: &mut Interface<'a>,
+        imports: &mut Imports,
+        functions: &mut IndexSet<String>,
+    ) -> Result<(), String> {
+        let attributes = &usage.extended_attributes;
+        let MemberKind::Operation {
+            name: Some(name),
+            return_type,
+            arguments,
+            is_static,
+            ..
+        } = &usage.member.kind
+        else {
+            return Err("expected named operation".into());
+        };
+        check_attributes(
+            attributes,
+            &[
+                "ImplementedAs",
+                "SameObject",
+                "CreatesPromise",
+                "LegacyUnforgeable",
+                "CEReactions",
+                "NewObject",
+                "ReturnsJSValue",
+                "NeedsCallerRealm",
+                "SecureContext",
+                "Experimental",
+                "Exposed",
+                "NavigatorCompatibilityMode",
+            ],
+        )?;
+        let target = member_target(receiver, attributes, name, *is_static);
+        let method = method_name(attributes, name)?;
+        let path = Path::new(format!("Implementation::{method}"));
+        let prefix = if *is_static { "static_" } else { "" };
+        let function = Ident::new(format!("{prefix}{}_function", stem(&rust_identifier(name))));
+        let result = self.result(receiver, usage, return_type, imports)?;
+        let (mut body, values, _) = self.arguments(receiver, name, arguments, imports)?;
+        let brands = branded_arguments(self.model, arguments)?;
+        let promise = matches!(&self.model.resolve_type(return_type).kind, TypeKind::Parameterized {name,..} if name == "Promise");
+        let ce_reactions = attributes.contains("CEReactions");
+        if promise && ce_reactions {
+            return Err("promise-returning operation with [CEReactions]".into());
+        }
+        body.append(&operation_call(target, &path, &values, &brands, result, ce_reactions));
+        let (native, length) = create_operation_function(target, &function, &[arguments], body, promise);
+        output.add_native(functions, &function, native)?;
+        output.properties.push(Property::Operation {
+            is_static: *is_static,
+            exposure: Exposure::new(&receiver.extended_attributes, attributes)?,
+            name,
+            function,
+            length,
+        });
+        Ok(())
+    }
+}
+
+impl Interface<'_> {
+    fn add_native(&mut self, functions: &mut IndexSet<String>, function: &Ident, source: Source) -> Result<(), String> {
+        if !functions.insert(function.to_string()) {
+            return Err(format!("overloaded or duplicate function {function}"));
+        }
+        if functions.len() > 1 {
+            self.natives.line(0);
+        }
+        self.natives.append(&source);
         Ok(())
     }
 }
