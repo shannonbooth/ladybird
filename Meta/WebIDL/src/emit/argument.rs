@@ -218,6 +218,7 @@ fn uses_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type) -> bool {
         TypeKind::Named(name) => {
             ty.is_named("DOMString")
                 || ty.is_named("USVString")
+                || ty.is_named("ByteString")
                 || mapper.model.definitions.get(name.as_str()).is_some_and(|definition| {
                     matches!(definition.declaration.kind, DeclarationKind::Enumeration(_))
                         || mapper.model.dictionaries.contains_key(name.as_str()) && !mapper.dictionary_borrows_vm(name)
@@ -268,8 +269,18 @@ pub(super) fn converted_value(
     {
         return Ok(Expr::new(format!("conversions::FromJs::from_js(vm, {name})")));
     }
-    let Conversion { function, arguments } = conversion(mapper, ty, attributes, identifier, &Ident::new(name))?;
-    let mut expression = format!("{function}{}", arguments.inline());
+    let mut expression = if let TypeKind::Parameterized { name: kind, parameters } = &ty.kind
+        && kind == "record"
+        && attributes.0.is_empty()
+        && ty.extended_attributes.0.is_empty()
+        && !mapper.holds_cells(ty)
+        && parameters.iter().all(|parameter| uses_from_js(mapper, parameter))
+    {
+        format!("conversions::FromJs::from_js(vm, {name}).map(|conversions::Record(entries)| entries)")
+    } else {
+        let Conversion { function, arguments } = conversion(mapper, ty, attributes, identifier, &Ident::new(name))?;
+        format!("{function}{}", arguments.inline())
+    };
     if stored && ty.is_named("any") {
         expression.push_str(".map(crate::bindings::world::StoredValue::from)");
     } else if stored && ty.is_named("object") {
@@ -770,6 +781,17 @@ mod tests {
             source.contains("let idl_items = conversions::sequence_from_js(vm, v, libjs_rust::api::MarkedVec::new(vm)")
         );
         assert!(source.contains("conversions::to_unsigned_long_clamping(vm, value)"));
+    }
+
+    #[test]
+    fn string_records_use_their_own_conversion() {
+        let source = emit(
+            "",
+            "record<USVString, USVString> params, record<ByteString, ByteString> headers, sequence<USVString> values",
+        )
+        .unwrap();
+        assert_eq!(source.matches("map(|conversions::Record(entries)| entries)").count(), 2);
+        assert!(source.contains("let idl_values = conversions::FromJs::from_js(vm, v)?"));
     }
 
     #[test]
