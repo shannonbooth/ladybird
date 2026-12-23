@@ -28,6 +28,7 @@ fn is_ascii_whitespace(unit: u16) -> bool {
 }
 
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct CSSFontFeatureValuesRule {
     rule: CSSRule,
     /// The CSSFontFeatureValuesMaps of the rule, by the kind of its feature values.
@@ -37,6 +38,8 @@ pub(crate) struct CSSFontFeatureValuesRule {
 impl_rule_wrappable!(CSSFontFeatureValuesRule);
 
 impl Inherits<CSSRule> for CSSFontFeatureValuesRule {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, rule) == 0;
+
     fn parent(&self) -> &CSSRule {
         &self.rule
     }

@@ -19,6 +19,7 @@ use crate::bindings::interface::{Inherits, Wrappable};
 use crate::bindings::world::BrandedCallContext;
 
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct CSSConditionRule {
     grouping_rule: CSSGroupingRule,
 }
@@ -26,6 +27,8 @@ pub(crate) struct CSSConditionRule {
 impl Wrappable for CSSConditionRule {}
 
 impl Inherits<CSSGroupingRule> for CSSConditionRule {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, grouping_rule) == 0;
+
     fn parent(&self) -> &CSSGroupingRule {
         &self.grouping_rule
     }

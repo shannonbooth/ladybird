@@ -19,6 +19,7 @@ use libweb_rust::cssom::{serialize_identifier, serialize_string_value};
 use std::rc::Rc;
 
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct CSSNamespaceRule {
     rule: CSSRule,
 }
@@ -26,6 +27,8 @@ pub(crate) struct CSSNamespaceRule {
 impl_rule_wrappable!(CSSNamespaceRule);
 
 impl Inherits<CSSRule> for CSSNamespaceRule {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, rule) == 0;
+
     fn parent(&self) -> &CSSRule {
         &self.rule
     }

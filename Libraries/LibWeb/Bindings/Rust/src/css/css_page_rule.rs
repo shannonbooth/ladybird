@@ -22,6 +22,7 @@ use std::rc::Rc;
 const PAGE_AT_RULE: u8 = 1;
 
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct CSSPageRule {
     grouping_rule: CSSGroupingRule,
 }
@@ -29,6 +30,8 @@ pub(crate) struct CSSPageRule {
 impl_rule_wrappable!(CSSPageRule);
 
 impl Inherits<CSSGroupingRule> for CSSPageRule {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, grouping_rule) == 0;
+
     fn parent(&self) -> &CSSGroupingRule {
         &self.grouping_rule
     }

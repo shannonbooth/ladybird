@@ -18,6 +18,7 @@ use libweb_rust::NativeRule;
 use std::rc::Rc;
 
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct CSSScopeRule {
     grouping_rule: CSSGroupingRule,
 }
@@ -25,6 +26,8 @@ pub(crate) struct CSSScopeRule {
 impl_rule_wrappable!(CSSScopeRule);
 
 impl Inherits<CSSGroupingRule> for CSSScopeRule {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, grouping_rule) == 0;
+
     fn parent(&self) -> &CSSGroupingRule {
         &self.grouping_rule
     }

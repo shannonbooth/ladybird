@@ -18,6 +18,7 @@ use libweb_rust::NativeRule;
 use std::rc::Rc;
 
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct CSSNestedDeclarations {
     rule: CSSRule,
 }
@@ -25,6 +26,8 @@ pub(crate) struct CSSNestedDeclarations {
 impl_rule_wrappable!(CSSNestedDeclarations);
 
 impl Inherits<CSSRule> for CSSNestedDeclarations {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, rule) == 0;
+
     fn parent(&self) -> &CSSRule {
         &self.rule
     }

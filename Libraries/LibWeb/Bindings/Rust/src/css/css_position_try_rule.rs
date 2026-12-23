@@ -20,6 +20,7 @@ use libweb_rust::cssom::serialize_identifier;
 use std::rc::Rc;
 
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct CSSPositionTryRule {
     rule: CSSRule,
 }
@@ -27,6 +28,8 @@ pub(crate) struct CSSPositionTryRule {
 impl_rule_wrappable!(CSSPositionTryRule);
 
 impl Inherits<CSSRule> for CSSPositionTryRule {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, rule) == 0;
+
     fn parent(&self) -> &CSSRule {
         &self.rule
     }

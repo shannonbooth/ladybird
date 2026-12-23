@@ -19,6 +19,7 @@ use libweb_rust::cssom::serialize_identifier;
 use std::rc::Rc;
 
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct CSSFontPaletteValuesRule {
     rule: CSSRule,
 }
@@ -26,6 +27,8 @@ pub(crate) struct CSSFontPaletteValuesRule {
 impl_rule_wrappable!(CSSFontPaletteValuesRule);
 
 impl Inherits<CSSRule> for CSSFontPaletteValuesRule {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, rule) == 0;
+
     fn parent(&self) -> &CSSRule {
         &self.rule
     }

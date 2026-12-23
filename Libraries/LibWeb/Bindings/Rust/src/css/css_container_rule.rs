@@ -25,6 +25,7 @@ pub(crate) struct CSSContainerCondition {
 }
 
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct CSSContainerRule {
     condition_rule: CSSConditionRule,
 }
@@ -32,6 +33,8 @@ pub(crate) struct CSSContainerRule {
 impl_rule_wrappable!(CSSContainerRule);
 
 impl Inherits<CSSConditionRule> for CSSContainerRule {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, condition_rule) == 0;
+
     fn parent(&self) -> &CSSConditionRule {
         &self.condition_rule
     }

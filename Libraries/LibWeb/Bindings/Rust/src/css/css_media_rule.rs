@@ -21,6 +21,7 @@ use libweb_rust::NativeRule;
 use std::rc::Rc;
 
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct CSSMediaRule {
     condition_rule: CSSConditionRule,
     media: GcRefCell<Option<Ref<MediaList>>>,
@@ -29,6 +30,8 @@ pub(crate) struct CSSMediaRule {
 impl_rule_wrappable!(CSSMediaRule);
 
 impl Inherits<CSSConditionRule> for CSSMediaRule {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, condition_rule) == 0;
+
     fn parent(&self) -> &CSSConditionRule {
         &self.condition_rule
     }

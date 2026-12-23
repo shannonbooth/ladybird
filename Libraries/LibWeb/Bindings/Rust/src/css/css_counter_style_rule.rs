@@ -19,6 +19,7 @@ use libweb_rust::cssom::serialize_identifier;
 use std::rc::Rc;
 
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct CSSCounterStyleRule {
     rule: CSSRule,
 }
@@ -26,6 +27,8 @@ pub(crate) struct CSSCounterStyleRule {
 impl_rule_wrappable!(CSSCounterStyleRule);
 
 impl Inherits<CSSRule> for CSSCounterStyleRule {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, rule) == 0;
+
     fn parent(&self) -> &CSSRule {
         &self.rule
     }

@@ -19,6 +19,7 @@ use libweb_rust::NativeRule;
 use std::rc::Rc;
 
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct CSSSupportsRule {
     condition_rule: CSSConditionRule,
 }
@@ -26,6 +27,8 @@ pub(crate) struct CSSSupportsRule {
 impl_rule_wrappable!(CSSSupportsRule);
 
 impl Inherits<CSSConditionRule> for CSSSupportsRule {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, condition_rule) == 0;
+
     fn parent(&self) -> &CSSConditionRule {
         &self.condition_rule
     }

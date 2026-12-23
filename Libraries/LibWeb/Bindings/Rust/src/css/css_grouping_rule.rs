@@ -19,6 +19,7 @@ use crate::bindings::world::BrandedCallContext;
 use crate::bindings::{Exception, WebIdlResult};
 
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct CSSGroupingRule {
     rule: CSSRule,
     /// The list of the child rules, which the first read makes, as most style rules nest none.
@@ -28,6 +29,8 @@ pub(crate) struct CSSGroupingRule {
 impl Wrappable for CSSGroupingRule {}
 
 impl Inherits<CSSRule> for CSSGroupingRule {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, rule) == 0;
+
     fn parent(&self) -> &CSSRule {
         &self.rule
     }

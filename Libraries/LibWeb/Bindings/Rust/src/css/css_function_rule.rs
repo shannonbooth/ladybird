@@ -25,6 +25,7 @@ pub(crate) struct FunctionParameter {
 }
 
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct CSSFunctionRule {
     grouping_rule: CSSGroupingRule,
 }
@@ -32,6 +33,8 @@ pub(crate) struct CSSFunctionRule {
 impl_rule_wrappable!(CSSFunctionRule);
 
 impl Inherits<CSSGroupingRule> for CSSFunctionRule {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, grouping_rule) == 0;
+
     fn parent(&self) -> &CSSGroupingRule {
         &self.grouping_rule
     }

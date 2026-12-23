@@ -20,6 +20,7 @@ use libweb_rust::typed_om::serialize_a_number;
 use std::rc::Rc;
 
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct CSSKeyframeRule {
     rule: CSSRule,
 }
@@ -27,6 +28,8 @@ pub(crate) struct CSSKeyframeRule {
 impl_rule_wrappable!(CSSKeyframeRule);
 
 impl Inherits<CSSRule> for CSSKeyframeRule {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, rule) == 0;
+
     fn parent(&self) -> &CSSRule {
         &self.rule
     }

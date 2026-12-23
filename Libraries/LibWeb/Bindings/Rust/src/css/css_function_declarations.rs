@@ -21,6 +21,7 @@ use std::rc::Rc;
 const FUNCTION_AT_RULE: u8 = 4;
 
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct CSSFunctionDeclarations {
     rule: CSSRule,
 }
@@ -28,6 +29,8 @@ pub(crate) struct CSSFunctionDeclarations {
 impl_rule_wrappable!(CSSFunctionDeclarations);
 
 impl Inherits<CSSRule> for CSSFunctionDeclarations {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, rule) == 0;
+
     fn parent(&self) -> &CSSRule {
         &self.rule
     }

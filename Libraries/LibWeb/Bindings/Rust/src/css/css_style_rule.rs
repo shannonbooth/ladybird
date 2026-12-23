@@ -21,6 +21,7 @@ use libweb_rust::NativeRule;
 use std::rc::Rc;
 
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct CSSStyleRule {
     grouping_rule: CSSGroupingRule,
     /// The StylePropertyMap of the rule, once it is asked for.
@@ -30,6 +31,8 @@ pub(crate) struct CSSStyleRule {
 impl_rule_wrappable!(CSSStyleRule);
 
 impl Inherits<CSSGroupingRule> for CSSStyleRule {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, grouping_rule) == 0;
+
     fn parent(&self) -> &CSSGroupingRule {
         &self.grouping_rule
     }

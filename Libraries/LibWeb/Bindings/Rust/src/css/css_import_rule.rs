@@ -26,6 +26,7 @@ unsafe extern "C" {
 }
 
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct CSSImportRule {
     rule: CSSRule,
     /// The cell that holds the Web::CSS::StyleSheetImport, which loads the sheet.
@@ -36,6 +37,8 @@ pub(crate) struct CSSImportRule {
 impl_rule_wrappable!(CSSImportRule);
 
 impl Inherits<CSSRule> for CSSImportRule {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, rule) == 0;
+
     fn parent(&self) -> &CSSRule {
         &self.rule
     }

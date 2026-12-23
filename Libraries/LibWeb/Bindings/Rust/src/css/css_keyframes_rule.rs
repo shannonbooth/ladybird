@@ -24,6 +24,7 @@ use libweb_rust::cssom::{
 use std::rc::Rc;
 
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct CSSKeyframesRule {
     rule: CSSRule,
     rules: GcRefCell<Option<Ref<CSSRuleList>>>,
@@ -32,6 +33,8 @@ pub(crate) struct CSSKeyframesRule {
 impl_rule_wrappable!(CSSKeyframesRule);
 
 impl Inherits<CSSRule> for CSSKeyframesRule {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, rule) == 0;
+
     fn parent(&self) -> &CSSRule {
         &self.rule
     }
