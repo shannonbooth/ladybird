@@ -209,7 +209,7 @@ pub(crate) fn category<'a>(model: &'a Model<'_>, ty: &'a Type) -> Option<Categor
         "DOMString" | "USVString" | "ByteString" => String,
         "object" => Object,
         "symbol" => Symbol,
-        "ArrayBuffer" | "SharedArrayBuffer" | "DataView" => InterfaceLike(name),
+        "ArrayBuffer" | "SharedArrayBuffer" | "DataView" | "WindowProxy" => InterfaceLike(name),
         _ if crate::syntax::TYPED_ARRAY_TYPES.contains(&name) => InterfaceLike(name),
         _ => {
             let declaration = model.definitions.get(name)?.declaration;
@@ -528,6 +528,7 @@ mod tests {
             ("Child", "Sibling", true),
             ("Uint8Array", "Float16Array", true),
             ("DataView", "DataView", false),
+            ("WindowProxy", "Child", true),
             ("Callback", "D", true),
             ("LegacyCallback", "Handler", false),
             ("Handler", "Child", true),
