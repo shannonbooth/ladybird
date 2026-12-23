@@ -59,6 +59,18 @@ pub(crate) struct StaticRange {
 
 impl Wrappable for StaticRange {}
 
+const _: () = {
+    use crate::bindings::interface::Wrapped;
+    assert!(offset_of!(StaticRange, core) == 0);
+    assert!(
+        Wrapped::<StaticRange>::IMPLEMENTATION_OFFSET_IN_CELL
+            == Wrapped::<AbstractRange>::IMPLEMENTATION_OFFSET_IN_CELL
+    );
+};
+
+// SAFETY: Both implementations are transparent over a core that starts with RangeCore.
+unsafe impl crate::bindings::interface::InlineParent<AbstractRange> for StaticRange {}
+
 impl Inherits<AbstractRange> for StaticRange {
     const PARENT_IS_AT_START: bool = offset_of!(Self, core) == 0;
 
