@@ -96,6 +96,8 @@ class RegistryParityTests(unittest.TestCase):
         reference = StringIO()
         rust_interface_objects.write_rust_interface_objects(reference, self.context, self.interfaces, self.ids)
         original = reference.getvalue()
+        self.assertIn('interface_prototype_object_host_class("WorkletGlobalScope", true)', original)
+        self.assertIn('interface_prototype_object_host_class("AudioWorkletProcessor", false)', original)
         emitted = self.registry["interface_objects"]
         marker = "pub(crate) static INTRINSIC_DEFINITIONS:"
         # Python retains the enclosing module, along with all C++ definitions.

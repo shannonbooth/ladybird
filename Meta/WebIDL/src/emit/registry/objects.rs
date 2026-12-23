@@ -35,7 +35,7 @@ pub(super) fn interface_objects(model: &Model<'_>) -> Result<Source, String> {
                 // NB: The C++ bindings generator supplies the corresponding InterfaceDefinition.
                 continue;
             }
-            objects.append(&interface_definition(interface, &constant, &module)?);
+            objects.append(&interface_definition(model, interface, &constant, &module)?);
         }
         objects.line(0);
         if let Some(iterator) = iterator_prototype(interface) {
@@ -101,7 +101,12 @@ fn namespace_definition(model: &Model<'_>, namespace: &Interface<'_>, constant: 
     "#}
 }
 
-fn interface_definition(interface: &Interface<'_>, constant: &Ident, module: &Ident) -> Result<Source, String> {
+fn interface_definition(
+    model: &Model<'_>,
+    interface: &Interface<'_>,
+    constant: &Ident,
+    module: &Ident,
+) -> Result<Source, String> {
     let attributes = &interface.extended_attributes;
     if attributes.contains("Global") || attributes.contains("LegacyFactoryFunction") {
         return Err(format!(
@@ -115,7 +120,12 @@ fn interface_definition(interface: &Interface<'_>, constant: &Ident, module: &Id
     let metadata = Ident::new(format!("{constant}_METADATA"));
     let prototype = Ident::new(format!("{constant}_PROTOTYPE_HOST_CLASS"));
     let constructor = Ident::new(format!("{constant}_CONSTRUCTOR_HOST_CLASS"));
-    let immutable = Expr::new(matches!(interface.name, "WorkerGlobalScope" | "EventTarget").to_string());
+    let immutable = model.descendants.get(interface.name).is_some_and(|descendants| {
+        descendants
+            .iter()
+            .any(|name| model.interfaces[name].extended_attributes.contains("Global"))
+    });
+    let immutable = Expr::new(immutable.to_string());
     let construct = if interface
         .members
         .iter()
@@ -154,4 +164,37 @@ fn interface_definition(interface: &Interface<'_>, constant: &Ident, module: &Id
             define_unforgeable_members: $unforgeable,
         };
     "#})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::input::SourceFile;
+    use crate::resolve::Module;
+
+    #[test]
+    fn immutable_prototypes_follow_the_global_inheritance_chain() {
+        let modules = [Module::parse(SourceFile {
+            path: "Example/Root.idl".to_owned(),
+            text: "[ImplementedIn=Rust] interface Root {};
+                   interface Middle : Root {};
+                   [Global=Realm] interface Realm : Middle {};
+                   [ImplementedIn=Rust] interface Sibling : Root {};"
+                .to_owned(),
+        })
+        .unwrap()];
+        let model = Model::resolve(&modules).unwrap();
+        for (name, immutable) in [("Root", true), ("Sibling", false)] {
+            let definition = interface_definition(
+                &model,
+                &model.interfaces[name],
+                &Ident::new("ID"),
+                &Ident::new("module"),
+            )
+            .unwrap();
+            assert!(definition.as_str().contains(&format!(
+                r#"interface_prototype_object_host_class("{name}", {immutable})"#
+            )));
+        }
+    }
 }
