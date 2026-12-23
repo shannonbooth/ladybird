@@ -74,6 +74,15 @@ impl<'a> Bindings<'_, 'a> {
                 &legacy::supported_property_names(&output.module, has_descendants),
             );
         }
+        if let Some(setter) = &properties.indexed_setter {
+            append_native(output, &legacy::invoke_indexed_setter(&output.module, setter));
+        }
+        if let Some(setter) = &properties.named_setter {
+            append_native(output, &legacy::invoke_named_setter(&output.module, setter));
+        }
+        if let Some(deleter) = &properties.deleter {
+            append_native(output, &legacy::legacy_platform_object_delete(&output.module, deleter));
+        }
         let iterator = receiver.members.iter().find_map(|usage| match &usage.member.kind {
             MemberKind::Iterable { key_type: Some(_), .. } => Some(IteratorKind::Pair),
             MemberKind::Iterable { key_type: None, .. } => Some(IteratorKind::Value),
@@ -240,7 +249,81 @@ impl<'a> Bindings<'_, 'a> {
                     None => return Err("unsupported property getter key".into()),
                 }
             }
-            MemberKind::AsyncIterable { .. } | MemberKind::Operation { special: Some(_), .. } => {
+            MemberKind::Operation {
+                special: Some(special @ (SpecialOperation::Setter | SpecialOperation::Deleter)),
+                name,
+                arguments,
+                return_type,
+                ..
+            } => {
+                let key = property_key(self.model, usage).ok_or("unsupported property key")?;
+                if !receiver.members.iter().any(|other| {
+                    matches!(
+                        &other.member.kind,
+                        MemberKind::Operation {
+                            special: Some(SpecialOperation::Getter),
+                            ..
+                        }
+                    ) && property_key(self.model, other) == Some(key)
+                }) {
+                    return Err("a setter or deleter requires a matching property getter".into());
+                }
+                if !self.model.resolve_type(return_type).is_named("undefined") {
+                    return Err("only undefined property setter and deleter returns are supported".into());
+                }
+                if key == PropertyKey::Indexed && name.is_some() {
+                    return Err("an indexed setter with an identifier is unsupported".into());
+                }
+                let method = if let Some(name) = name {
+                    check_attributes(attributes, &["ImplementedAs"])?;
+                    self.operation(receiver, usage, output, imports, functions)?;
+                    Some(Ident::new(method_name(attributes, name)?))
+                } else {
+                    check_attributes(attributes, &["CEReactions"])?;
+                    None
+                };
+                let ce_reactions = attributes.contains("CEReactions");
+                if *special == SpecialOperation::Setter {
+                    let [_, value] = arguments.as_slice() else {
+                        return Err("a setter takes two arguments".into());
+                    };
+                    imports.argument(&self.mapper, &value.ty)?;
+                    output.collections.converts_value = true;
+                    let conversion = setter_value(
+                        self.model,
+                        &self.mapper,
+                        &value.ty,
+                        &value.extended_attributes,
+                        &value.name,
+                    )?;
+                    let setter = match key {
+                        PropertyKey::Indexed => &mut properties.indexed_setter,
+                        PropertyKey::Named => &mut properties.named_setter,
+                    };
+                    if setter
+                        .replace(legacy::Setter {
+                            method,
+                            conversion,
+                            ce_reactions,
+                        })
+                        .is_some()
+                    {
+                        return Err("duplicate property setter".into());
+                    }
+                } else {
+                    if key != PropertyKey::Named || arguments.len() != 1 {
+                        return Err("a deleter takes one property name".into());
+                    }
+                    if properties
+                        .deleter
+                        .replace(legacy::Deleter { method, ce_reactions })
+                        .is_some()
+                    {
+                        return Err("duplicate property deleter".into());
+                    }
+                }
+            }
+            MemberKind::AsyncIterable { .. } => {
                 return Err("unsupported collection member".into());
             }
             _ => {}
@@ -362,5 +445,37 @@ mod tests {
         let module = emit("getter DOMString (DOMString name);").unwrap();
         assert!(module.contains("Implementation::determine_value_of_named_property("));
         assert!(!module.contains("named_item_function"));
+    }
+
+    #[test]
+    fn indexed_setters_convert_before_reactions_and_select_both_hooks() {
+        let module = emit("readonly attribute unsigned long length; getter DOMString (unsigned long index); [CEReactions] setter undefined (unsigned long index, DOMString value);").unwrap();
+        for kind in ["new", "existing"] {
+            let hook = format!("fn web_rust_a_set_value_of_{kind}_indexed_property");
+            let body = module.split_once(&hook).unwrap().1;
+            assert!(body.find("to_dom_string(vm, v)").unwrap() < body.find("with_custom_element_reactions(").unwrap());
+            assert!(body.contains(&format!("Implementation::set_value_of_{kind}_indexed_property(")));
+        }
+        assert!(
+            emit("setter undefined (unsigned long index, long value);")
+                .unwrap_err()
+                .contains("matching property getter")
+        );
+    }
+
+    #[test]
+    fn named_setters_and_deleters_reuse_the_declared_operations() {
+        let module = emit("getter DOMString? getItem(DOMString key); setter undefined setItem(DOMString key, DOMString value); deleter undefined removeItem(DOMString key);").unwrap();
+        assert!(module.contains("fn web_rust_a_set_value_of_named_property("));
+        assert!(module.contains("fn web_rust_a_delete_value("));
+        assert!(module.contains("Implementation::set_item(&implementation, cx, name, idl_value)"));
+        assert!(module.contains("Implementation::remove_item(&implementation, cx, name)"));
+        assert!(module.contains("fn set_item_function("));
+        assert!(module.contains("fn remove_item_function("));
+        let module = emit("getter DOMString (DOMString name); [CEReactions] setter undefined (DOMString name, DOMString value); [CEReactions] deleter undefined (DOMString name);").unwrap();
+        assert!(module.contains("set_value_of_new_named_property"));
+        assert!(module.contains("set_value_of_existing_named_property"));
+        assert!(module.contains("delete_existing_named_property"));
+        assert_eq!(module.matches("with_custom_element_reactions(").count(), 3);
     }
 }
