@@ -1,0 +1,5 @@
+Reused the pixel array: true
+Converting the Uint8Array to a width
+Dimensions: 2 x 3
+ArrayBuffer: TypeError
+SharedArrayBuffer: TypeError

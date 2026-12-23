@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script>
+    test(() => {
+        const pixels = new Uint8ClampedArray([1, 2, 3, 4]);
+        const image = new ImageData(pixels, 1);
+        println(`Reused the pixel array: ${image.data === pixels}`);
+
+        const width = new Uint8Array(4);
+        width.valueOf = () => {
+            println("Converting the Uint8Array to a width");
+            return 2;
+        };
+        const sized = new ImageData(width, 3, {});
+        println(`Dimensions: ${sized.width} x ${sized.height}`);
+
+        for (const buffer of [new ArrayBuffer(4, { maxByteLength: 8 }), new SharedArrayBuffer(4)]) {
+            const data = new Uint8ClampedArray(buffer);
+            data.valueOf = () => {
+                println("Unexpected conversion of the pixel array to a width");
+                return 1;
+            };
+            const size = {
+                valueOf() {
+                    println("Unexpected conversion of the second argument");
+                    return 1;
+                },
+            };
+            try {
+                new ImageData(data, size);
+                println("Unexpectedly accepted the pixel array");
+            } catch (error) {
+                println(`${buffer.constructor.name}: ${error.name}`);
+            }
+        }
+    });
+</script>
