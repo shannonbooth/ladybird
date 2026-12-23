@@ -211,7 +211,7 @@ impl<T: InlineSubclasses> crate::bindings::conversions::FromJs for Receiver<T> {
     fn from_js(vm: &Vm, v: Value) -> ThrowCompletionOr<Self> {
         // 1. If V implements I, then return the IDL interface type value that represents a reference to that
         //    platform object.
-        if v.is_object() && is_host_instance_of(&v.as_object(), T::wrapper_class()) {
+        if v.is_object() && is_wrapper_of::<T>(&v.as_object()) {
             // SAFETY: The class check identifies T or a subclass, and InlineSubclasses guarantees the layout.
             return Ok(unsafe { Self::from_wrapper(v.as_object()) });
         }
@@ -421,6 +421,37 @@ pub(crate) fn perform_a_security_check(
     cross_origin::perform_a_security_check(vm, platform_object, identifier, check_type)
 }
 
+#[cfg(web_idl_bindings)]
+#[inline]
+fn wrapper_range(class: &'static JSHostClass) -> Option<core::ops::RangeInclusive<u16>> {
+    use super::generated::wrapper_classes::WRAPPER_CLASSES;
+
+    let id = class.embedder_id;
+    let &(registered, last) = WRAPPER_CLASSES.get(usize::from(id.checked_sub(1)?))?;
+    // The embedder index alone cannot establish the identity of a host class.
+    core::ptr::eq(class, registered).then_some(id..=last)
+}
+
+#[inline]
+fn has_wrapper_class(object: &Object, expected: &'static JSHostClass) -> bool {
+    let Some(actual) = host_class_of(object) else {
+        return false;
+    };
+    if core::ptr::eq(actual, expected) {
+        return true;
+    }
+    #[cfg(web_idl_bindings)]
+    if let Some(range) = wrapper_range(expected) {
+        return wrapper_range(actual).is_some_and(|actual| range.contains(actual.start()));
+    }
+    actual.is_or_derives_from(expected)
+}
+
+#[inline]
+pub(crate) fn is_wrapper_of<T: Interface>(object: &Object) -> bool {
+    has_wrapper_class(object, T::wrapper_class())
+}
+
 /// The object an attribute or an operation of an interface runs on, if it is a wrapper of the interface or of an
 /// interface that inherits from it, with the object's realm. A nullish this value stands for the global object of
 /// the current realm. https://webidl.spec.whatwg.org/#implementation-check-an-object
@@ -438,7 +469,7 @@ pub(crate) fn this_object(
     }
     if this_value.is_object() {
         let object = this_value.as_object();
-        if is_host_instance_of(&object, wrapper_class) {
+        if has_wrapper_class(&object, wrapper_class) {
             return Ok((object, object.shape().realm()));
         }
     }
@@ -529,7 +560,7 @@ pub(crate) fn implementation_if<T: Interface>(wrapper: Gc<Object>) -> Option<Ref
 
 /// The object of the interface that the object is a wrapper of, if it is one.
 pub(crate) fn implementation_if_wrapper<T: Interface>(object: Gc<Object>) -> Option<Ref<T>> {
-    is_host_instance_of(&object, T::wrapper_class()).then(|| implementation_of(object))
+    is_exact_wrapper::<T>(object).then(|| implementation_of(object))
 }
 
 /// Whether the object is a wrapper of exactly this interface, and not of one that inherits from it.

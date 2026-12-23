@@ -127,7 +127,7 @@ fn legacy_lenient_this_preserves_security_errors_before_ignoring_the_wrong_recei
                 r#"perform_a_security_check(vm, js_value, "size", SecurityCheckType::{check})?"#
             ))
             .unwrap();
-        let brand = body.find("is_host_instance_of(").unwrap();
+        let brand = body.find("interface::is_wrapper_of::<Implementation>(").unwrap();
         let ignored = body.find("return Ok(Value::UNDEFINED);").unwrap();
         let invoke = body.find("this_implementation(").unwrap();
         assert!(fallback < security && security < brand && brand < ignored && ignored < invoke);

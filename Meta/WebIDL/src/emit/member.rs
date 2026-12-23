@@ -114,7 +114,7 @@ pub fn attribute_getter(target: Target<'_>, getter: Accessor<'_>, implementation
         "#});
         if lenient {
             receiver.append(&rust! {r#"
-                if !js_value.is_object() || !libjs_rust::api::is_host_instance_of(&js_value.as_object(), Implementation::wrapper_class()) {
+                if !js_value.is_object() || !interface::is_wrapper_of::<Implementation>(&js_value.as_object()) {
                     //                 1. If attribute was specified with the [LegacyLenientThis] extended attribute,
                     //                    then return undefined.
                     return Ok(Value::UNDEFINED);
@@ -449,7 +449,7 @@ pub fn attribute_setter(target: Target<'_>, setter: Accessor<'_>, implementation
     "#});
     if lenient && !replaceable {
         body.append(&rust! {r#"
-            let valid_this = js_value.is_object() && libjs_rust::api::is_host_instance_of(&js_value.as_object(), Implementation::wrapper_class());
+            let valid_this = js_value.is_object() && interface::is_wrapper_of::<Implementation>(&js_value.as_object());
         "#});
     }
     body.append(&rust! {r#"
