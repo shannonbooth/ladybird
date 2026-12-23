@@ -51,11 +51,7 @@ impl<'m, 'a> TypeMapper<'m, 'a> {
     }
 
     pub fn union_members(&self, ty: &Type) -> Vec<Type> {
-        self.unions
-            .members(&self.model.resolve_type(ty))
-            .into_iter()
-            .cloned()
-            .collect()
+        self.unions.members(&self.model.resolve_type(ty))
     }
 }
 
@@ -64,6 +60,9 @@ impl Type {
         if let TypeKind::Union(members) = &self.kind
             && let [a, b] = members.as_slice()
             && (a.is_named("undefined") ^ b.is_named("undefined"))
+            && members
+                .iter()
+                .all(|member| !member.nullable && !matches!(member.kind, TypeKind::Union(_)))
         {
             return Some(if a.is_named("undefined") { b } else { a });
         }
@@ -323,7 +322,7 @@ impl TypeMapper<'_, '_> {
         let mut borrows_vm = false;
         for member in self.unions.members(ty) {
             // The same union enum stores its members in every conversion direction.
-            let native = self.map(member, UseSite::DictionaryMember)?;
+            let native = self.map(&member, UseSite::DictionaryMember)?;
             borrows_vm |= native.borrows_vm();
         }
         Ok(RustType::Definition {

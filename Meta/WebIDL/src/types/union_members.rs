@@ -5,10 +5,13 @@
  */
 
 use super::TypeMapper;
+use crate::overloads::includes_a_nullable_type;
 use crate::syntax::{DeclarationKind, InterfaceKind, TYPED_ARRAY_TYPES, Type, TypeKind};
 
 #[derive(Default, Debug)]
 pub struct UnionMembers {
+    pub undefined: bool,
+    pub nullable: bool,
     pub interfaces: Vec<String>,
     pub enumeration: Option<Type>,
     pub typed_arrays: Vec<Type>,
@@ -17,12 +20,16 @@ pub struct UnionMembers {
     pub shared_array_buffer: Option<Type>,
     pub array_buffer_view: Option<Type>,
     pub callback_function: Option<Type>,
+    pub callback_interface: Option<Type>,
+    pub async_sequence_element: Option<Type>,
     pub sequence_element: Option<Type>,
+    pub frozen_array_element: Option<Type>,
     pub dictionary: Option<Type>,
     pub record: Option<Type>,
     pub object: bool,
     pub boolean: bool,
     pub numeric: Option<Type>,
+    pub bigint: bool,
     pub string: Option<Type>,
 }
 
@@ -38,15 +45,15 @@ impl UnionMembers {
 
 impl TypeMapper<'_, '_> {
     pub fn classify_union(&self, ty: &Type) -> Result<UnionMembers, String> {
-        let types = self.union_members(ty);
-        if types.is_empty() {
+        let ty = self.model.resolve_type(ty);
+        let TypeKind::Union(types) = &ty.kind else {
             return Err("expected a union with members".to_owned());
-        }
-        let mut members = UnionMembers::default();
-        for ty in types {
-            if ty.nullable {
-                return Err("nullable union members are not supported".to_owned());
-            }
+        };
+        let mut members = UnionMembers {
+            nullable: types.iter().any(includes_a_nullable_type),
+            ..UnionMembers::default()
+        };
+        for ty in self.unions.members(&ty) {
             let name = match &ty.kind {
                 TypeKind::Named(name) => name.as_str(),
                 TypeKind::Union(_) => self
@@ -57,6 +64,8 @@ impl TypeMapper<'_, '_> {
             };
             let declaration = self.model.definitions.get(name).map(|origin| &origin.declaration.kind);
             match name {
+                "undefined" if !members.undefined => members.undefined = true,
+                "bigint" if !members.bigint => members.bigint = true,
                 "BufferSource" if members.buffer_source.is_none() => members.buffer_source = Some(ty),
                 "ArrayBuffer" if members.array_buffer.is_none() => members.array_buffer = Some(ty),
                 "SharedArrayBuffer" if members.shared_array_buffer.is_none() => members.shared_array_buffer = Some(ty),
@@ -82,14 +91,18 @@ impl TypeMapper<'_, '_> {
                 {
                     members.numeric = Some(ty);
                 }
-                "sequence" if members.sequence_element.is_none() => {
-                    let TypeKind::Parameterized { parameters, .. } = ty.kind else {
-                        return Err("expected a sequence element".to_owned());
+                "sequence" | "async_sequence" | "FrozenArray" => {
+                    let TypeKind::Parameterized { parameters, .. } = &ty.kind else {
+                        return Err(format!("expected a {name} element"));
                     };
                     let [element] = parameters.as_slice() else {
-                        return Err("expected one sequence element".to_owned());
+                        return Err(format!("expected one {name} element"));
                     };
-                    members.sequence_element = Some(element.clone());
+                    match name {
+                        "sequence" => members.sequence_element = Some(element.clone()),
+                        "async_sequence" => members.async_sequence_element = Some(element.clone()),
+                        _ => members.frozen_array_element = Some(element.clone()),
+                    }
                 }
                 "record" if members.record.is_none() => members.record = Some(ty),
                 _ if TYPED_ARRAY_TYPES.contains(&name) => members.typed_arrays.push(ty),
@@ -116,6 +129,17 @@ impl TypeMapper<'_, '_> {
                 {
                     members.callback_function = Some(ty);
                 }
+                _ if members.callback_interface.is_none()
+                    && matches!(
+                        declaration,
+                        Some(DeclarationKind::Interface {
+                            kind: InterfaceKind::CallbackInterface,
+                            ..
+                        })
+                    ) =>
+                {
+                    members.callback_interface = Some(ty);
+                }
                 _ => return Err(format!("unsupported or indistinguishable union member {name}")),
             }
         }
@@ -134,6 +158,32 @@ mod tests {
     use super::*;
     use crate::input::SourceFile;
     use crate::resolve::{Model, Module};
+
+    #[test]
+    fn nullable_nested_union_members_have_one_separate_null_case() {
+        let modules = [Module::parse(SourceFile {
+            path: "Example/Fixture.idl".to_owned(),
+            text: "
+                typedef (DOMString or bigint) Scalar;
+                typedef (Scalar? or boolean or undefined) Choice;
+                typedef (DOMString? or undefined) Text;
+            "
+            .to_owned(),
+        })
+        .unwrap()];
+        let model = Model::resolve(&modules).unwrap();
+        let mapper = TypeMapper::new(&model);
+        for name in ["Choice", "Text"] {
+            let DeclarationKind::Typedef(ty) = &model.definitions[name].declaration.kind else {
+                panic!()
+            };
+            let members = mapper.classify_union(ty).unwrap();
+            assert!(members.undefined && members.nullable);
+            assert_eq!(members.bigint, name == "Choice");
+            assert!(mapper.union_members(ty).iter().all(|member| !member.nullable));
+            assert!(model.resolve_type(ty).member_or_undefined().is_none());
+        }
+    }
 
     #[test]
     fn enum_and_restricted_float_arguments_need_their_original_name() {
