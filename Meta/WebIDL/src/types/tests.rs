@@ -1,0 +1,120 @@
+/*
+ * Copyright (c) 2026-present, the Ladybird developers.
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+use super::*;
+use crate::input::SourceFile;
+use crate::resolve::Module;
+
+fn module(text: &str) -> Module {
+    Module::parse(SourceFile {
+        path: "Example/Fixture.idl".to_owned(),
+        text: text.to_owned(),
+    })
+    .unwrap()
+}
+
+#[test]
+fn results_distinguish_concrete_objects_from_families() {
+    let modules = [module(
+        "
+        [ImplementedIn=Rust] interface Blob {};
+        [ImplementedIn=Rust] interface File : Blob {};
+        [ImplementedIn=Rust] interface MediaStreamTrack {};
+        [ImplementedIn=Rust] interface CanvasCaptureMediaStreamTrack : MediaStreamTrack {};
+        typedef sequence<MediaStreamTrack?> Tracks;
+        interface Source { Blob create(Blob part); Tracks tracks(); };
+    ",
+    )];
+    let model = Model::resolve(&modules).unwrap();
+    let mapper = TypeMapper::new(&model);
+    let members = &model.interfaces["Source"].members;
+    let MemberKind::Operation {
+        return_type, arguments, ..
+    } = &members[0].member.kind
+    else {
+        panic!()
+    };
+    assert_eq!(
+        mapper.rust_type(return_type, UseSite::Result).unwrap().to_string(),
+        "Ref<crate::example::fixture::Blob>"
+    );
+    assert_eq!(
+        mapper.parameter(&arguments[0]).unwrap().to_string(),
+        "crate::example::fixture::AnyBlob"
+    );
+    let MemberKind::Operation { return_type, .. } = &members[1].member.kind else {
+        panic!()
+    };
+    let tracks = mapper.rust_type(return_type, UseSite::Result).unwrap();
+    assert_eq!(
+        tracks.with_vm_lifetime("'vm"),
+        "MarkedVec<'vm, Option<crate::example::fixture::AnyMediaStreamTrack>>"
+    );
+}
+
+#[test]
+fn parameter_presence_and_script_value_storage() {
+    let modules = [module(
+        "
+        interface Sink {
+            undefined take(optional object? item, optional boolean flag = false);
+            undefined save(Promise<DOMString> promise, any... values);
+        };
+    ",
+    )];
+    let model = Model::resolve(&modules).unwrap();
+    let mapper = TypeMapper::new(&model);
+    let mut parameters = Vec::new();
+    for usage in &model.interfaces["Sink"].members {
+        let MemberKind::Operation { arguments, .. } = &usage.member.kind else {
+            panic!()
+        };
+        for argument in arguments {
+            parameters.push(mapper.parameter(argument).unwrap().to_string());
+        }
+    }
+    assert_eq!(
+        parameters,
+        [
+            "Option<Option<Object<'w>>>",
+            "bool",
+            "crate::bindings::world::StoredPromise",
+            "MarkedVec<'_, StoredValue>",
+        ]
+    );
+}
+
+#[test]
+fn dictionary_roots_survive_nesting_and_inheritance() {
+    let modules = [module(
+        "
+        dictionary Leaf { sequence<object> list; };
+        dictionary Middle { Leaf leaf; };
+        dictionary Top : Middle {};
+        dictionary Recursive { sequence<Recursive> children; };
+    ",
+    )];
+    let model = Model::resolve(&modules).unwrap();
+    let mapper = TypeMapper::new(&model);
+    assert!(mapper.dictionary_borrows_vm("Top"));
+    assert!(!mapper.dictionary_borrows_vm("Recursive"));
+    let field = &model.dictionaries["Leaf"].members[0].1.ty;
+    assert_eq!(
+        mapper.rust_type(field, UseSite::DictionaryMember).unwrap().to_string(),
+        "MarkedVec<'_, StoredValue>"
+    );
+}
+
+#[test]
+fn unsupported_types_are_errors() {
+    let modules = [module("interface Fixture { attribute symbol value; };")];
+    let model = Model::resolve(&modules).unwrap();
+    let mapper = TypeMapper::new(&model);
+    let MemberKind::Attribute { ty, .. } = &model.interfaces["Fixture"].members[0].member.kind else {
+        panic!()
+    };
+    assert!(mapper.rust_type(ty, UseSite::Result).unwrap_err().contains("symbol"));
+}

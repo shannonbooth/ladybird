@@ -88,7 +88,10 @@ impl<'a> Unions<'a> {
                 match &usage.member.kind {
                     MemberKind::Attribute { ty, .. } => record(ty),
                     MemberKind::Operation {
-                        return_type, arguments, ..
+                        name: Some(_),
+                        return_type,
+                        arguments,
+                        ..
                     } => {
                         record(return_type);
                         for argument in arguments {
