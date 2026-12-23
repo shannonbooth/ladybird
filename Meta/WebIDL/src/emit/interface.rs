@@ -682,6 +682,7 @@ mod tests {
             &[Expr::new("value")],
             &Source::default(),
             Return::Convert,
+            false,
         ));
         let (operation, _) = create_operation_function(target, &Ident::new("static_create"), &[&[]], body, false);
         let code = operation.as_str();

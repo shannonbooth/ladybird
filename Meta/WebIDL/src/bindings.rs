@@ -461,6 +461,7 @@ impl<'m, 'a> Bindings<'m, 'a> {
                         "ImplementedAs",
                         "SameObject",
                         "CreatesPromise",
+                        "CEReactions",
                         "NewObject",
                         "ReturnsJSValue",
                         "NeedsCallerRealm",
@@ -478,8 +479,12 @@ impl<'m, 'a> Bindings<'m, 'a> {
                 let result = self.result(receiver, usage, return_type, imports)?;
                 let (mut body, values, _) = self.arguments(receiver, name, arguments, imports)?;
                 let brands = branded_arguments(self.model, arguments)?;
-                body.append(&operation_call(target, &path, &values, &brands, result));
                 let promise = matches!(&self.model.resolve_type(return_type).kind, TypeKind::Parameterized {name,..} if name == "Promise");
+                let ce_reactions = attributes.contains("CEReactions");
+                if promise && ce_reactions {
+                    return Err("promise-returning operation with [CEReactions]".into());
+                }
+                body.append(&operation_call(target, &path, &values, &brands, result, ce_reactions));
                 let (native, length) = create_operation_function(target, &function, &[arguments], body, promise);
                 add_native(&function, native)?;
                 output.properties.push(Property::Operation {

@@ -206,7 +206,7 @@ impl<'a> Bindings<'_, 'a> {
             let brands = branded_arguments(self.model, overload.parameters)?;
             let call = if let Some(return_type) = overload.return_type {
                 let result = self.result(receiver, member, return_type, imports)?;
-                operation_call(target, &method, &arguments, &brands, result)
+                operation_call(target, &method, &arguments, &brands, result, false)
             } else {
                 let arguments = Arguments::new([Expr::new("cx")].into_iter().chain(arguments));
                 rust! {r#"
