@@ -1,0 +1,138 @@
+/*
+ * Copyright (c) 2026-present, the Ladybird developers.
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+use std::fs;
+use std::path::Path;
+
+use indexmap::IndexMap;
+use serde_json::{Value, json};
+
+use crate::bindings::Bindings;
+use crate::emit::{declarations, event_handlers, interface::interface, registry};
+use crate::resolve::Module;
+use crate::usage::DefinitionUsage;
+
+pub fn shared(bindings: &Bindings<'_, '_>) -> Result<Value, String> {
+    let model = bindings.model;
+    let mapper = &bindings.mapper;
+    let usage = DefinitionUsage::collect(mapper)?;
+    let mut shared = registry::registry(model)?;
+    shared["event_handler_attributes"] = event_handlers::event_handler_attributes(model).into_string().into();
+    shared["reflected_attributes"] = bindings.reflected_attributes()?.into_string().into();
+    shared["definitions"] = declarations::definitions(mapper, &usage)?.into_string().into();
+    shared["cpp_interface_names"] = declarations::cpp_interface_names(mapper, &usage)?.into_string().into();
+    shared["wrap_for_cpp"] = declarations::wrap_for_cpp(mapper, &usage)?.into_string().into();
+    shared["wrapper_in_realm"] = declarations::wrapper_in_realm(mapper)?.into_string().into();
+    Ok(shared)
+}
+
+#[derive(Default)]
+pub struct Output {
+    files: IndexMap<String, String>,
+}
+
+impl Output {
+    fn add_manifest(&mut self, manifest: Value) -> Result<(), String> {
+        let json = serde_json::to_string_pretty(&manifest).map_err(|error| error.to_string())?;
+        self.files.insert("manifest.json".into(), json + "\n");
+        Ok(())
+    }
+
+    pub fn selected(bindings: &Bindings<'_, '_>, names: &[String]) -> Result<Self, String> {
+        let mut output = Self::default();
+        let mut manifest = serde_json::Map::new();
+        for name in names {
+            let plan = bindings.interface(name)?;
+            let file = format!("{name}.rs");
+            if output.files.contains_key(&file) {
+                return Err(format!("duplicate output {file}"));
+            }
+            let source = &bindings.model.interfaces[name.as_str()].definition.source.path;
+            manifest.insert(name.clone(), json!({"file": file, "source":source, "id":plan.id}));
+            output.files.insert(file, interface(&plan).into_string());
+        }
+        output.add_manifest(Value::Object(manifest))?;
+        Ok(output)
+    }
+
+    pub fn all(bindings: &Bindings<'_, '_>, modules: &[Module]) -> Result<Self, String> {
+        let mut output = Self::default();
+        let names = bindings
+            .model
+            .interfaces
+            .values()
+            .filter(|interface| interface.implemented_in_rust())
+            .map(|interface| interface.name.to_owned())
+            .collect::<Vec<_>>();
+        let interfaces = Self::selected(bindings, &names)?;
+        for (file, contents) in interfaces.files {
+            output.files.insert(format!("modules/{file}"), contents);
+        }
+
+        let Value::Object(sections) = shared(bindings)? else {
+            return Err("expected named shared sections".into());
+        };
+        let mut shared = serde_json::Map::new();
+        for (name, section) in sections {
+            let Value::String(contents) = section else {
+                return Err(format!("no source for {name}"));
+            };
+            let file = format!("shared/{name}.rs");
+            shared.insert(name, json!(file));
+            output.files.insert(file, contents);
+        }
+
+        let mut inputs = vec!["idl_files.cmake"];
+        for module in modules {
+            inputs.push(match module.source.path.as_str() {
+                "CSS/GeneratedCSSNumericFactoryMethods.idl" => "CSS/Units.json",
+                path => path,
+            });
+        }
+        output.add_manifest(json!({"inputs": inputs, "modules": names, "shared": shared}))?;
+        Ok(output)
+    }
+
+    fn validate_directory(&self, directory: &Path, prefix: &str) -> Result<(), String> {
+        let entries = match fs::read_dir(directory) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(format!("{}: {error}", directory.display())),
+        };
+        for entry in entries {
+            let entry = entry.map_err(|error| error.to_string())?;
+            let ty = entry.file_type().map_err(|error| error.to_string())?;
+            let name = format!("{prefix}{}", entry.file_name().to_string_lossy());
+            if ty.is_file() && self.files.contains_key(&name) {
+                continue;
+            }
+            let child = format!("{name}/");
+            if ty.is_dir() && self.files.keys().any(|file| file.starts_with(&child)) {
+                self.validate_directory(&entry.path(), &child)?;
+                continue;
+            }
+            return Err(format!(
+                "unexpected file {} in output directory",
+                entry.path().display()
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn write(&self, directory: &Path) -> Result<(), String> {
+        self.validate_directory(directory, "")?;
+        for (file, contents) in &self.files {
+            let path = directory.join(file);
+            if fs::read(&path).is_ok_and(|bytes| bytes == contents.as_bytes()) {
+                continue;
+            }
+            let parent = path.parent().unwrap();
+            fs::create_dir_all(parent).map_err(|error| format!("{}: {error}", parent.display()))?;
+            fs::write(&path, contents).map_err(|error| format!("{}: {error}", path.display()))?;
+        }
+        Ok(())
+    }
+}
