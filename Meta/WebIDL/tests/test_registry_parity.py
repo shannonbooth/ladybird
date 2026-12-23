@@ -18,6 +18,7 @@ from pathlib import Path
 sys.path.append(str(Path(__file__).resolve().parents[1]))
 
 from baseline import load_context
+from Generators.generate_libweb_bindings import write_rust_bindings
 from Generators.libweb_bindings import rust_bindings
 from Generators.libweb_bindings import rust_event_handlers
 from Generators.libweb_bindings import rust_interface_objects
@@ -27,6 +28,7 @@ from Generators.libweb_bindings.context import GenerationContext
 from Generators.libweb_bindings.intrinsics import collect_interface_sets
 from Generators.libweb_bindings.rust_types import is_implemented_in_rust
 from Generators.libweb_bindings.rust_types import rust_interface_path
+from Generators.libweb_bindings.rust_usage import DefinitionUsage
 from Utils.webidl_parser import parse_module
 
 
@@ -65,6 +67,10 @@ class RegistryParityTests(unittest.TestCase):
             ["cargo", "run", "--quiet", "--locked", "-p", "webidl", "--", "shared"], cwd=root
         )
         cls.registry = json.loads(output)
+        coverage = subprocess.check_output(
+            ["cargo", "run", "--quiet", "--locked", "-p", "webidl", "--", "coverage"], cwd=root
+        )
+        cls.eligible = {name for name, row in json.loads(coverage).items() if row["emittable"]}
 
     def test_unscopables_follow_member_exposure(self) -> None:
         source = """
@@ -138,10 +144,26 @@ class RegistryParityTests(unittest.TestCase):
                 writer.write_namespace(interface, self.interfaces.intrinsics)
             else:
                 writer.write_definition(interface)
-                rust_bindings.write_rust_wrapper_host_class(wrappers, self.context, interface)
+                if interface.name in self.eligible:
+                    rust_bindings.write_rust_wrapper_host_class(wrappers, self.context, interface)
         objects = self.registry["interface_objects"].split("pub(crate) static INTRINSIC_DEFINITIONS:")[0]
         self.assertEqual(statics(definitions.getvalue()), statics(objects))
         self.assertEqual(statics(wrappers.getvalue()), statics(self.registry["wrapper_classes"]))
+
+    def test_assembled_wrappers_match_all_python_statics(self) -> None:
+        reference = StringIO()
+        rust_interface_objects.write_rust_wrapper_classes(reference, self.context, self.interfaces, self.ids)
+        output = StringIO()
+        write_rust_bindings(
+            output,
+            self.context,
+            DefinitionUsage(self.context),
+            self.interfaces,
+            module_overrides={name: "" for name in self.eligible},
+            registry={"wrapper_classes": self.registry["wrapper_classes"]},
+        )
+        wrappers = output.getvalue().split("pub(crate) mod wrapper_classes {", 1)[1]
+        self.assertEqual(statics(reference.getvalue()), statics(wrappers))
 
     def test_serialization_wire_identifiers_and_dispatch(self) -> None:
         dispatch = compact(self.registry["serializable_dispatch"])

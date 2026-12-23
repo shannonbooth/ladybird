@@ -14,10 +14,11 @@ use crate::syntax::{InterfaceKind, MemberKind, SpecialOperation};
 
 pub(super) fn wrapper_classes(model: &Model<'_>) -> Result<Source, String> {
     let mut classes = Source::default();
-    for interface in model.interfaces.values() {
-        if !interface.implemented_in_rust() || interface.kind == InterfaceKind::Namespace {
-            continue;
-        }
+    for interface in model
+        .interfaces
+        .values()
+        .filter(|interface| interface.kind == InterfaceKind::Interface && model.rust_binding(interface).is_ok())
+    {
         classes.block(4, &wrapper_class(model, interface)?);
         classes.line(0);
         if let Some(iterator) = iterator_prototype(interface) {
@@ -51,19 +52,11 @@ fn wrapper_class(model: &Model<'_>, interface: &Interface<'_>) -> Result<Source,
     let name = Literal(interface.name);
     let class = Ident::new(wrapper_host_class(interface.name));
     let parent = match interface.parent {
-        Some(parent) => {
-            let parent = &model.interfaces[parent];
-            let implemented_name = parent.extended_attributes.get("ImplementedAs").unwrap_or(parent.name);
-            Path::new(format!(
-                "super::wrapper_classes::{}",
-                wrapper_host_class(implemented_name)
-            ))
-        }
+        Some(parent) => Path::new(format!("super::wrapper_classes::{}", wrapper_host_class(parent))),
         None => Path::new("crate::bindings::wrapper::web_bindings_rust_interface_wrapper_host_class"),
     };
 
     let chain = model.inheritance_stack(interface);
-    let has_cpp_ancestor = chain.iter().any(|ancestor| !ancestor.implemented_in_rust());
     let owner = |key| {
         chain.iter().copied().find(|ancestor| {
             ancestor.members.iter().any(|usage| {
@@ -79,12 +72,6 @@ fn wrapper_class(model: &Model<'_>, interface: &Interface<'_>) -> Result<Source,
     };
     let indexed = owner(PropertyKey::Indexed);
     let named = owner(PropertyKey::Named);
-    if has_cpp_ancestor && (named.is_some() || indexed.is_some_and(|owner| owner.name != interface.name)) {
-        return Err(format!(
-            "{} inherits unsupported C++ legacy property hooks",
-            interface.name
-        ));
-    }
 
     let (hooks, flags) = if named.is_some() {
         let hooks = if indexed.is_some() {
@@ -106,11 +93,6 @@ fn wrapper_class(model: &Model<'_>, interface: &Interface<'_>) -> Result<Source,
         (
             "web_bindings_indexed_legacy_platform_object_hooks",
             rust!("PLATFORM_OBJECT_HOST_CLASS_FLAGS | JS_HOST_CLASS_NOT_CACHEABLE_FOR_INDEXED_PROPERTY_ABSENCE,"),
-        )
-    } else if has_cpp_ancestor {
-        (
-            "web_bindings_platform_object_hooks",
-            rust!("PLATFORM_OBJECT_HOST_CLASS_FLAGS,"),
         )
     } else if interface.name == "Location" {
         (
@@ -204,7 +186,7 @@ fn legacy_platform_object_info(
             if property_key(model, usage) != Some(PropertyKey::Indexed) {
                 continue;
             }
-            if has_descendants || chain.iter().any(|owner| !owner.implemented_in_rust()) {
+            if has_descendants {
                 return Err(format!(
                     "{} has an unsupported inherited indexed property setter",
                     interface.name
@@ -287,6 +269,37 @@ mod tests {
     use super::*;
     use crate::input::SourceFile;
     use crate::resolve::Module;
+
+    #[test]
+    fn only_eligible_interfaces_contribute_wrapper_classes() {
+        let modules = [Module::parse(SourceFile {
+            path: "Example/Control.idl".to_owned(),
+            text: "interface External {};
+                   [ImplementedIn=Rust] interface Deferred : External {};
+                   [ImplementedIn=Rust] interface Base {
+                       getter DOMString (unsigned long index);
+                   };
+                   [ImplementedIn=Rust] interface Derived : Base {
+                       getter DOMString (DOMString name);
+                   };"
+            .to_owned(),
+        })
+        .unwrap()];
+        let model = Model::resolve(&modules).unwrap();
+        let output = wrapper_classes(&model).unwrap().into_string();
+        assert!(!output.contains("EXTERNAL_WRAPPER_HOST_CLASS"));
+        assert!(!output.contains("DEFERRED_WRAPPER_HOST_CLASS"));
+        assert!(output.contains("Some(&super::wrapper_classes::BASE_WRAPPER_HOST_CLASS)"));
+        let inherited = output
+            .split_once("static DERIVED_WRAPPER_LEGACY_PLATFORM_OBJECT_INFO:")
+            .unwrap()
+            .1
+            .split_once("..LegacyPlatformObjectInfo::NONE")
+            .unwrap()
+            .0;
+        assert!(inherited.contains("super::base::web_rust_base_item_value"));
+        assert!(inherited.contains("super::derived::web_rust_derived_named_item_value"));
+    }
 
     #[test]
     fn identified_indexed_setter_registers_one_hook() {
