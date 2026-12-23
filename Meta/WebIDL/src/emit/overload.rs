@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use super::argument::{argument, async_sequence_converter, converter, default_value};
+use super::argument::{ArgumentValue, argument, async_sequence_converter, converter, default_value};
 use super::{Arguments, Expr, Ident, Literal, Source, rust};
 use crate::names::{definition_path, local_name};
 use crate::overloads::{
@@ -119,7 +119,7 @@ pub fn overload_resolution_algorithm(
             //            default value.
             //         2. Otherwise, append to values the special value “missing”.
             //     5. Otherwise, append to values the result of converting V to IDL type type.
-            values.append(&argument(model, mapper, parameter, i, None)?);
+            values.append(&argument(model, mapper, parameter, i, ArgumentValue::Read)?);
 
             //     6. Set i to i + 1.
             i += 1;
@@ -476,7 +476,13 @@ pub fn overload_resolution_algorithm(
                     };
                     value = format!("if v.{test}() {{ None }} else {{ Some({value}) }}");
                 }
-                converted.append(&argument(model, mapper, parameter, i, Some(Expr::new(value)))?);
+                converted.append(&argument(
+                    model,
+                    mapper,
+                    parameter,
+                    i,
+                    ArgumentValue::Converted(Expr::new(value)),
+                )?);
 
                 //     5. Set i to i + 1.
                 i += 1;
@@ -498,7 +504,12 @@ pub fn overload_resolution_algorithm(
                 //            default value.
                 //         2. Otherwise, append to values the special value “missing”.
                 //     5. Otherwise, append to values the result of converting V to IDL type type.
-                converted.append(&argument(model, mapper, parameter, i, None)?);
+                let input = if Some(i) == d {
+                    ArgumentValue::Distinguishing
+                } else {
+                    ArgumentValue::Read
+                };
+                converted.append(&argument(model, mapper, parameter, i, input)?);
 
                 //     6. Set i to i + 1.
                 i += 1;
@@ -521,7 +532,7 @@ pub fn overload_resolution_algorithm(
                 } else if !parameter.variadic {
                     converted.append(&rust!("let $local = None;"));
                 } else {
-                    converted.append(&argument(model, mapper, parameter, i, None)?);
+                    converted.append(&argument(model, mapper, parameter, i, ArgumentValue::Read)?);
                 }
                 //     3. Set i to i + 1.
                 i += 1;
@@ -680,6 +691,7 @@ mod tests {
         .unwrap();
         assert_eq!(output.matches("to_dom_string").count(), 1);
         assert_eq!(output.matches("iterator_method").count(), 1);
+        assert_eq!(output.matches("vm.argument(1)").count(), 1);
         assert!(output.find("to_dom_string").unwrap() < output.find("vm.argument(1)").unwrap());
         assert!(output.contains("method = conversions::iterator_method(vm, v)?;"));
         assert!(output.contains("let idl_values = conversions::sequence_from_iterable("));
@@ -816,7 +828,8 @@ mod tests {
         assert!(excess.contains("if v.is_number() { break 'resolve 0; }"));
         assert!(excess.contains("for i in 1..vm.argument_count()"));
         assert!(excess.contains("invoke(0)"));
-        assert!(excess.contains("for i in 0..vm.argument_count()"));
+        assert!(excess.contains("idl_strings.push(conversions::to_dom_string(vm, v)?);"));
+        assert_eq!(excess.matches("for i in 1..vm.argument_count()").count(), 2);
         assert!(excess.contains("invoke(1)"));
     }
 
