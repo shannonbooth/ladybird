@@ -146,12 +146,17 @@ pub fn overload_resolution_algorithm(
                     .find_map(|&(callable, _, category)| category.is_some_and(test).then_some(callable))
             };
             let mut tests = Source::default();
+            let nullish = types
+                .iter()
+                .position(|ty| includes_a_nullable_type(ty) || includes_a_dictionary_type(model, ty))
+                .map(|index| entries[index].callable);
 
             //     2. If V is undefined, and there is an entry in S whose list of optionality values has “optional” at
             //        index i, then remove from S all other entries.
             if let Some(entry) = entries
                 .iter()
                 .find(|entry| entry.optionality_values[i] == Optionality::Optional)
+                && Some(entry.callable) != nullish
             {
                 let callable = entry.callable;
                 tests.append(&rust!("if v.is_undefined() { break 'resolve $callable; }"));
@@ -161,11 +166,7 @@ pub fn overload_resolution_algorithm(
             //        at position i of its type list, a nullable type a dictionary type an annotated type whose inner type
             //        is one of the above types a union type or annotated union type that includes a nullable type or that
             //        has a dictionary type in its flattened members then remove from S all other entries.
-            if let Some(index) = types
-                .iter()
-                .position(|ty| includes_a_nullable_type(ty) || includes_a_dictionary_type(model, ty))
-            {
-                let callable = entries[index].callable;
+            if let Some(callable) = nullish {
                 tests.append(&rust!("if v.is_nullish() { break 'resolve $callable; }"));
             }
 
@@ -174,12 +175,9 @@ pub fn overload_resolution_algorithm(
             //        of the above types an annotated type whose inner type is one of the above types a union type,
             //        nullable union type, or annotated union type that has one of the above types in its flattened member
             //        types then remove from S all other entries.
+            // NB: An object argument cannot compete with another object category. Step 11 covers it.
             for &(callable, _, category) in &candidates {
-                if category == Some(Object) {
-                    tests.append(&rust!(
-                        "if v.is_object() && v.as_object().is_platform_object() { break 'resolve $callable; }"
-                    ));
-                } else if let Some(InterfaceLike(name)) = category
+                if let Some(InterfaceLike(name)) = category
                     && let Some(interface) = model.interfaces.get(name)
                 {
                     let path = definition_path(name, &interface.definition.source.path);
@@ -199,7 +197,7 @@ pub fn overload_resolution_algorithm(
             //        object a nullable version of either of the above types an annotated type whose inner type is one of
             //        the above types a union type, nullable union type, or annotated union type that has one of the above
             //        types in its flattened member types then remove from S all other entries.
-            if let Some(callable) = find(|c| matches!(c, InterfaceLike("ArrayBuffer" | "SharedArrayBuffer") | Object)) {
+            if let Some(callable) = find(|c| matches!(c, InterfaceLike("ArrayBuffer" | "SharedArrayBuffer"))) {
                 tests.append(&rust! {r#"
                     if v.is_object() && v.as_object().downcast::<libjs_rust::api::ArrayBuffer>().is_some() {
                         break 'resolve $callable;
@@ -212,7 +210,7 @@ pub fn overload_resolution_algorithm(
             //        either of the above types an annotated type whose inner type is one of the above types a union type,
             //        nullable union type, or annotated union type that has one of the above types in its flattened member
             //        types then remove from S all other entries.
-            if let Some(callable) = find(|c| matches!(c, InterfaceLike("DataView") | Object)) {
+            if let Some(callable) = find(|c| matches!(c, InterfaceLike("DataView"))) {
                 tests.append(&rust! {r#"
                     if v.is_object() && v.as_object().downcast::<libjs_rust::api::DataView>().is_some() {
                         break 'resolve $callable;
@@ -226,13 +224,7 @@ pub fn overload_resolution_algorithm(
             //        the above types an annotated type whose inner type is one of the above types a union type, nullable
             //        union type, or annotated union type that has one of the above types in its flattened member types
             //        then remove from S all other entries.
-            if let Some(callable) = find(|c| c == Object) {
-                tests.append(&rust! {r#"
-                    if v.is_object() && v.as_object().downcast::<libjs_rust::api::TypedArrayBase>().is_some() {
-                        break 'resolve $callable;
-                    }
-                "#});
-            } else {
+            if find(|c| c == Object).is_none() {
                 let mut kinds = Source::default();
                 let mut exhaustive = true;
                 for &name in crate::syntax::TYPED_ARRAY_TYPES {
@@ -269,7 +261,7 @@ pub fn overload_resolution_algorithm(
             //        above types an annotated type whose inner type is one of the above types a union type, nullable
             //        union type, or annotated union type that has one of the above types in its flattened member types
             //        then remove from S all other entries.
-            if let Some(callable) = find(|c| matches!(c, CallbackFunction(_) | Object)) {
+            if let Some(callable) = find(|c| matches!(c, CallbackFunction(_))) {
                 tests.append(&rust!("if v.is_function() { break 'resolve $callable; }"));
             }
 
@@ -730,6 +722,29 @@ mod tests {
             emit("interface A { undefined f(Uint8Array bytes); undefined f(Float32Array samples); };").unwrap();
         assert!(output.contains("TypedArrayKind::Uint8Array => break 'resolve 0"));
         assert!(output.contains("TypedArrayKind::Float32Array => break 'resolve 1"));
+    }
+
+    #[test]
+    fn object_overloads_need_only_one_object_check() {
+        let output = emit(
+            "typedef (object or DOMString) AlgorithmIdentifier;
+             interface A {
+                 undefined f(optional unsigned long? length = null);
+                 undefined f(AlgorithmIdentifier algorithm);
+             };",
+        )
+        .unwrap();
+        let resolution = output
+            .split_once("let callable =")
+            .unwrap()
+            .1
+            .split_once("match callable")
+            .unwrap()
+            .0;
+        assert_eq!(resolution.matches("break 'resolve").count(), 3);
+        assert!(resolution.contains("if v.is_nullish() { break 'resolve 0; }"));
+        assert!(resolution.contains("if v.is_object() { break 'resolve 1; }"));
+        assert!(resolution.contains("if v.is_number() { break 'resolve 0; }"));
     }
 
     #[test]
