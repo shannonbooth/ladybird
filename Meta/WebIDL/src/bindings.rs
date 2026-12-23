@@ -190,13 +190,30 @@ impl<'m, 'a> Bindings<'m, 'a> {
         let mut arguments = Vec::new();
         let mut locals = IndexSet::new();
         for (index, parameter) in parameters.iter().enumerate() {
-            self.mapper.parameter_for(receiver, parameter)?;
+            let native = self.mapper.parameter_for(receiver, parameter)?;
             let local = local_name(&parameter.name);
             if !locals.insert(local.clone()) {
                 return Err(format!("duplicate argument local {local}"));
             }
-            imports.argument(&self.mapper, &parameter.ty)?;
-            conversions.append(&argument(self.model, &self.mapper, parameter, index)?);
+            if let RustType::DomNode { class } = native {
+                let name = crate::emit::Literal(&class);
+                let node_class = Ident::new(&class);
+                let id = Ident::new(&local);
+                conversions.append(&rust! {r#"
+                    // 1. Let V be args[i].
+                    let v = vm.argument($index);
+                    // 5. Otherwise, append to values the result of converting V to IDL type type.
+                    let $id = crate::bindings::dom_node::to_dom_node(
+                        vm,
+                        v,
+                        libweb_rust::dom::node_class::NodeClassId::$node_class,
+                        $name,
+                    )?;
+                "#});
+            } else {
+                imports.argument(&self.mapper, &parameter.ty)?;
+                conversions.append(&argument(self.model, &self.mapper, parameter, index)?);
+            }
             arguments.push(Expr::new(local));
         }
         Ok((conversions, arguments, length))
