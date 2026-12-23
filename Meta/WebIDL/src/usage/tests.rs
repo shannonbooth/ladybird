@@ -24,6 +24,22 @@ fn collect(inputs: &[(&str, &str)]) -> DefinitionUsage {
 }
 
 #[test]
+fn callback_return_types_request_their_input_conversions_once() {
+    let usage = collect(&[(
+        "API/Sink.idl",
+        r#"
+        enum Kind { "leaf" };
+        dictionary Options { Kind kind; Produce nested; };
+        callback Produce = Options? ();
+        [ImplementedIn=Rust] interface Sink { undefined consume(Produce callback); };
+        "#,
+    )]);
+    assert_eq!(usage.callback_inputs.len(), 1);
+    assert_eq!(usage.dictionaries["Options"], ConversionDirections::FROM_JS);
+    assert_eq!(usage.enumerations["Kind"], ConversionDirections::FROM_JS);
+}
+
+#[test]
 fn directions_merge_across_inheritance_and_recursive_fields() {
     let usage = collect(&[(
         "API/Sink.idl",

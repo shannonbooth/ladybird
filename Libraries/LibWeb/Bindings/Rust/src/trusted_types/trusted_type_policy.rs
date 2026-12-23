@@ -13,9 +13,7 @@ use libjs_rust::api::{
 };
 use libweb_rust::dom::node::NodeCell;
 
-use crate::bindings::callback::{CallbackFunction, TypedCallbackFunction};
-#[cfg(web_idl_bindings)]
-use crate::bindings::conversions::FromJs;
+use crate::bindings::callback::TypedCallbackFunction;
 use crate::bindings::conversions::UsvString;
 use crate::bindings::dom_node::DomNode;
 use crate::bindings::interface::{Ref, Wrappable, create_dictionary_object, wrap};
@@ -44,10 +42,12 @@ use crate::trusted_types::trusted_type_policy_factory::{
     HTML_NAMESPACE, SVG_NAMESPACE, get_trusted_type_data_for_attribute,
 };
 
+type CreateParserOptionsCallback = TypedCallbackFunction<Option<SetHTMLUnsafeOptions>>;
+
 /// https://w3c.github.io/trusted-types/dist/spec/#trusted-type-policy-options
 pub(crate) struct TrustedTypePolicyOptions {
     pub(crate) create_html: Option<TypedCallbackFunction<Option<Utf16String>>>,
-    pub(crate) create_parser_options: Option<CallbackFunction>,
+    pub(crate) create_parser_options: Option<CreateParserOptionsCallback>,
     pub(crate) create_script: Option<TypedCallbackFunction<Option<Utf16String>>>,
     pub(crate) create_script_url: Option<TypedCallbackFunction<Option<UsvString>>>,
 }
@@ -124,7 +124,7 @@ pub(crate) struct TrustedTypePolicy {
     create_html: Option<TypedCallbackFunction<Option<Utf16String>>>,
     create_script: Option<TypedCallbackFunction<Option<Utf16String>>>,
     create_script_url: Option<TypedCallbackFunction<Option<UsvString>>>,
-    create_parser_options: Option<CallbackFunction>,
+    create_parser_options: Option<CreateParserOptionsCallback>,
 }
 
 impl Wrappable for TrustedTypePolicy {
@@ -145,7 +145,7 @@ impl TrustedTypePolicy {
         }
     }
 
-    pub(crate) fn create_parser_options_callback(&self) -> Option<&CallbackFunction> {
+    pub(crate) fn create_parser_options_callback(&self) -> Option<&CreateParserOptionsCallback> {
         self.create_parser_options.as_ref()
     }
 
@@ -238,16 +238,13 @@ impl TrustedTypePolicy {
         // 1. Let policyValue be the result of executing get trusted type policy value with the same arguments as this
         //    algorithm and additionally true as throwIfMissing.
         // 2. If the algorithm threw an error, rethrow the error and abort the following steps.
-        let policy_value = to_optional_set_html_unsafe_options(
+        let policy_value = get_parser_options_policy_value(
             vm,
-            get_parser_options_policy_value(
-                vm,
-                self.realm,
-                self.create_parser_options.as_ref(),
-                &options,
-                StoredValue::raw_values(&arguments.values()),
-                true,
-            )?,
+            self.realm,
+            self.create_parser_options.as_ref(),
+            &options,
+            StoredValue::raw_values(&arguments.values()),
+            true,
         )?;
 
         // 3. If trustedTypeName is "TrustedHTMLParserOptions":
@@ -393,21 +390,6 @@ fn create_a_parser_options_callback_argument(
     })
 }
 
-// NB: Converts the return value of a CreateParserOptionsCallback, whose return type is SetHTMLUnsafeOptions?, to an
-//     IDL value.
-fn to_optional_set_html_unsafe_options(vm: &Vm, value: Value) -> WebIdlResult<Option<SetHTMLUnsafeOptions>> {
-    if value.is_nullish() {
-        return Ok(None);
-    }
-    #[cfg(web_idl_bindings)]
-    return Ok(Some(SetHTMLUnsafeOptions::from_js(vm, value)?));
-    #[cfg(not(web_idl_bindings))]
-    {
-        let _ = vm;
-        unreachable!("converting to SetHTMLUnsafeOptions requires the generated bindings")
-    }
-}
-
 // https://w3c.github.io/trusted-types/dist/spec/#get-a-sanitizer-config-copy-from-dictionary
 fn get_a_sanitizer_config_copy_from_dictionary(
     vm: &Vm,
@@ -429,11 +411,11 @@ fn get_a_sanitizer_config_copy_from_dictionary(
 fn get_parser_options_policy_value(
     vm: &Vm,
     realm: Gc<Realm>,
-    function: Option<&CallbackFunction>,
+    function: Option<&CreateParserOptionsCallback>,
     value: &SetHTMLUnsafeOptions,
     arguments: &[Value],
     throw_if_missing: bool,
-) -> WebIdlResult<Value> {
+) -> WebIdlResult<Option<SetHTMLUnsafeOptions>> {
     // 1. Let functionName be a function name for the given trustedTypeName, based on the following table:
     // 2. Let function be policy's options[functionName].
     // NB: The caller passes function.
@@ -448,7 +430,7 @@ fn get_parser_options_policy_value(
         }
 
         // 2. Else return null.
-        return Ok(Value::NULL);
+        return Ok(None);
     };
 
     // 4. If trustedTypeName is "TrustedHTMLParserOptions":
@@ -465,7 +447,7 @@ fn get_parser_options_policy_value(
 
     // 7. Let policyValue be the result of invoking function with args and "rethrow".
     // 8. Return policyValue.
-    Ok(function.invoke_detached(vm, (), &*args.values())?.raw())
+    function.invoke(vm, &*args.values())
 }
 
 // NB: A SetHTMLUnsafeOptions or ParseHTMLUnsafeOptions options needs vetting if options["runScripts"] exists and is
@@ -592,10 +574,7 @@ pub(crate) fn get_trusted_type_compliant_parser_options(
         )),
         Value::from_string(PrimitiveString::create(vm, sink.clone())),
     ];
-    let policy_value = to_optional_set_html_unsafe_options(
-        vm,
-        get_parser_options_policy_value(vm, realm, function, input, &arguments, true)?,
-    )?;
+    let policy_value = get_parser_options_policy_value(vm, realm, function, input, &arguments, true)?;
 
     // 13. If policyValue is null or undefined:
     let Some(policy_value) = policy_value else {

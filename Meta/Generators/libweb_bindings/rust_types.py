@@ -633,7 +633,7 @@ def is_window_proxy(idl_type: IDLType) -> bool:
 
 def typed_callback_return_type(idl_type: IDLType, context: GenerationContext) -> Optional[IDLType]:
     """The return type of the callback function, or of the operation of the callback interface, that the type names, if
-    its values are plain data. The implementation gets such a callback as a TypedCallbackFunction or a
+    its native representation can leave the callback realm. The implementation gets a TypedCallbackFunction or a
     TypedCallbackInterface, which converts the result to the return type in the realm of the callback, before it
     crosses into the world of the caller, and has no method that returns a script value."""
     if isinstance(idl_type, (IDLParameterizedType, IDLUnionType)):
@@ -648,9 +648,16 @@ def typed_callback_return_type(idl_type: IDLType, context: GenerationContext) ->
         return_type = operations[0].return_type
     else:
         return None
-    if isinstance(return_type, (IDLParameterizedType, IDLUnionType)) or return_type.name == "undefined":
+    if isinstance(return_type, IDLParameterizedType):
+        return return_type if return_type.name == "sequence" and not holds_cells(return_type, context) else None
+    if isinstance(return_type, IDLUnionType) or return_type.name == "undefined":
         return None
-    return return_type if return_type.name in PLAIN_DATA_TYPES else None
+    if return_type.name in PLAIN_DATA_TYPES or return_type.name in context.enumerations:
+        return return_type
+    dictionary = resolved_dictionary(return_type, context)
+    if dictionary is not None and not dictionary_holds_sequence_of_cells(dictionary, context):
+        return return_type
+    return return_type if rust_interface(return_type, context) is not None else None
 
 
 def is_callback_interface(idl_type: IDLType, context: GenerationContext) -> bool:

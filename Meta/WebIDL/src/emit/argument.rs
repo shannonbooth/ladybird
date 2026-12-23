@@ -8,7 +8,7 @@ use super::{Arguments, Expr, Ident, Source, rust};
 use crate::names::{enumeration_variant, local_name};
 use crate::overloads::{includes_a_nullable_type, includes_undefined};
 use crate::resolve::Model;
-use crate::syntax::{Argument, DeclarationKind, ExtendedAttributes, MemberKind, Type, TypeKind};
+use crate::syntax::{Argument, DeclarationKind, ExtendedAttributes, Type, TypeKind};
 use crate::types::{RustType, TypeMapper, UseSite};
 
 pub(super) struct Conversion {
@@ -172,42 +172,17 @@ pub(super) fn conversion(
             RustType::Builtin(callback @ ("CallbackFunction" | "PromiseCallbackFunction" | "CallbackInterface")) => {
                 format!("crate::bindings::callback::{callback}::from_js")
             }
-            RustType::TypedCallback { interface, .. } => {
-                let (callback, return_type) = if interface {
-                    let (operation, return_type) = mapper.model.interfaces[name]
-                        .members
-                        .iter()
-                        .find_map(|usage| {
-                            if let MemberKind::Operation {
-                                name: Some(name),
-                                return_type,
-                                ..
-                            } = &usage.member.kind
-                            {
-                                Some((name, return_type))
-                            } else {
-                                None
-                            }
-                        })
-                        .ok_or_else(|| format!("{name} has no named callback operation"))?;
+            RustType::TypedCallback { .. } => {
+                let (operation, return_type) = mapper
+                    .typed_callback_signature(name)
+                    .ok_or_else(|| format!("{name} has no typed callback signature"))?;
+                let callback = if let Some(operation) = operation {
                     args.push(Expr::new(format!("{operation:?}")));
-                    ("TypedCallbackInterface", return_type)
+                    "TypedCallbackInterface"
                 } else {
-                    let DeclarationKind::Callback { return_type, .. } =
-                        &mapper.model.definitions[name].declaration.kind
-                    else {
-                        return Err(format!("{name} is not a callback"));
-                    };
-                    ("TypedCallbackFunction", return_type)
+                    "TypedCallbackFunction"
                 };
-                args.push(converter(
-                    mapper,
-                    &mapper.model.resolve_type(return_type),
-                    identifier,
-                    "value",
-                    false,
-                    true,
-                )?);
+                args.push(converter(mapper, &return_type, identifier, "value", false, true)?);
                 format!("crate::bindings::callback::{callback}::from_js")
             }
             RustType::Exact(path) => format!("crate::bindings::interface::to_interface::<{path}>"),
@@ -708,6 +683,7 @@ mod tests {
     use super::*;
     use crate::input::SourceFile;
     use crate::resolve::Module;
+    use crate::syntax::MemberKind;
 
     fn emit(declarations: &str, list: &str) -> Result<String, String> {
         let modules = [Module::parse(SourceFile {

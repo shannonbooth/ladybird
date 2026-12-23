@@ -134,11 +134,14 @@ impl DefinitionUsage {
                         )
                     })
                 {
-                    self.callback_inputs.entry(name.clone()).or_insert_with(|| {
+                    if let Entry::Vacant(entry) = self.callback_inputs.entry(name.clone()) {
                         let mut callback = ty.clone();
                         callback.nullable = false;
-                        callback
-                    });
+                        entry.insert(callback);
+                        if let Some((_, result)) = mapper.typed_callback_signature(name) {
+                            self.name_type(mapper, &result, ConversionDirections::FROM_JS)?;
+                        }
+                    }
                 } else if directions.from_js && model.descendants.contains_key(name.as_str()) {
                     self.polymorphic_inputs.insert(name.clone());
                 } else if model.dictionaries.contains_key(name.as_str()) {

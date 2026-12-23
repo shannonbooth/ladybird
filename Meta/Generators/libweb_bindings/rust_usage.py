@@ -22,6 +22,7 @@ from Generators.libweb_bindings.rust_types import legacy_factory_function
 from Generators.libweb_bindings.rust_types import runtime_union_type
 from Generators.libweb_bindings.rust_types import rust_implemented_members
 from Generators.libweb_bindings.rust_types import rust_interface
+from Generators.libweb_bindings.rust_types import typed_callback_return_type
 from Utils.webidl_parser import Dictionary
 from Utils.webidl_parser import IDLType
 from Utils.webidl_parser import IDLUnionType
@@ -167,6 +168,9 @@ class DefinitionUsage:
 
     def _name_for_rust(self, idl_type: IDLType, from_js: bool, to_js: bool) -> None:
         if idl_type.name == "Promise":
+            return
+        if from_js and (return_type := typed_callback_return_type(idl_type, self.context)) is not None:
+            self._name_for_rust(return_type, from_js=True, to_js=False)
             return
         if isinstance(idl_type, IDLUnionType):
             # NB: The bindings runtime converts the unions that it has a type for as a whole.

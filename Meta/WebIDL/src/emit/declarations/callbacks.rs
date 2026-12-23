@@ -32,6 +32,40 @@ mod tests {
     use crate::types::TypeMapper;
 
     #[test]
+    fn callback_results_use_the_native_type_when_it_can_leave_the_callback_realm() {
+        let modules = [Module::parse(SourceFile {
+            path: "Example/Sink.idl".to_owned(),
+            text: r#"
+                enum Kind { "leaf" };
+                dictionary Options { Kind kind; };
+                dictionary Rooted { sequence<object> objects; };
+                [ImplementedIn=Rust] interface Item {};
+                callback GetOptions = Options? ();
+                callback GetItem = Item ();
+                callback GetKinds = sequence<Kind> ();
+                callback interface GetKind { Kind pick(); };
+                callback GetObjects = sequence<Item> ();
+                callback GetRooted = Rooted ();
+                [ImplementedIn=Rust] interface Sink {
+                    undefined consume(GetOptions options, GetItem item, GetKinds kinds, GetKind kind, GetObjects objects, GetRooted rooted);
+                };
+            "#
+            .to_owned(),
+        })
+        .unwrap()];
+        let model = Model::resolve(&modules).unwrap();
+        let mapper = TypeMapper::new(&model);
+        let checks = assert_native_types(&mapper).unwrap().into_string();
+        assert!(checks.contains("TypedCallbackFunction<Option<crate::example::sink::Options>>"));
+        assert!(checks.contains("TypedCallbackFunction<crate::bindings::interface::Ref<crate::example::sink::Item>>"));
+        assert!(checks.contains("TypedCallbackFunction<Vec<crate::example::sink::Kind>>"));
+        assert!(checks.contains("TypedCallbackInterface<crate::example::sink::Kind>"));
+        assert!(checks.contains("\"pick\""));
+        assert!(checks.contains("type GetObjects = crate::bindings::callback::CallbackFunction;"));
+        assert!(checks.contains("type GetRooted = crate::bindings::callback::CallbackFunction;"));
+    }
+
+    #[test]
     fn callback_aliases_preserve_result_conversion_and_operation_names() {
         let modules = [Module::parse(SourceFile {
             path: "Example/Sink.idl".to_owned(),

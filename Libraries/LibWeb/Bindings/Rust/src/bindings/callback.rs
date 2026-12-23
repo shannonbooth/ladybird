@@ -790,9 +790,7 @@ impl CallbackInterface {
     }
 }
 
-/// A callback function whose return type is plain data, as the bindings hand it to the implementation: the result is
-/// converted to the return type, with `convert`, in the realm of the callback, before it crosses into the world of the
-/// caller, and no method returns a script value, https://webidl.spec.whatwg.org/#idl-callback-functions
+/// A callback function that converts its result in the callback realm, before returning it to the caller.
 #[derive(Clone, Trace)]
 pub(crate) struct TypedCallbackFunction<T: 'static> {
     callback: CallbackFunction,
@@ -827,10 +825,7 @@ impl<T> TypedCallbackFunction<T> {
     }
 }
 
-/// A callback interface value whose operation returns plain data, as the bindings hand it to the implementation: the
-/// result is converted to the return type, with `convert`, in the associated realm of the user object, before it
-/// crosses into the world of the caller, and no method returns a script value,
-/// https://webidl.spec.whatwg.org/#idl-callback-interfaces
+/// A callback interface that converts the operation's result in the associated realm of the user object.
 #[derive(Clone, Trace)]
 pub(crate) struct TypedCallbackInterface<T: 'static> {
     callback: CallbackInterface,
