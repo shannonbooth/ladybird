@@ -1936,23 +1936,7 @@ def write_rust_interface(
         write_rust_constructor(out, context, interface, constructor, iterator_indices.get(index))
     out.write(dispatch.getvalue())
     if members.constructors:
-        out.write(
-            """
-    /// The [[Construct]] steps of the interface object.
-    ///
-    /// # Safety
-    ///
-    /// The pointers must be the interface object and the new target of a construction.
-    pub(crate) unsafe extern "C" fn interface_object_construct_steps(
-        _constructor: *mut c_void,
-        new_target: *mut c_void,
-    ) -> RawNativeFunctionResult {
-        // SAFETY: The caller passes the new target.
-        let (vm, new_target) = unsafe { construct_arguments(new_target) };
-        RawNativeFunctionResult::from_completion(construct(vm, new_target))
-    }
-"""
-        )
+        out.write("\n    crate::bindings::world_boundary::web_constructor!(construct);\n")
     out.write("}\n")
 
 
