@@ -44,25 +44,25 @@ pub fn compute_the_effective_overload_set<'a>(f: &[&'a [Argument]], n: usize) ->
 
     // 5. For each operation or extended attribute X in F:
     for (x, operation) in f.iter().enumerate() {
-        // 1. Let arguments be the list of arguments X is declared to take.
+        //     1. Let arguments be the list of arguments X is declared to take.
         let arguments = *operation;
 
-        // 2. Let n be the size of arguments.
+        //     2. Let n be the size of arguments.
         let n = arguments.len();
 
-        // 3. Let types be a type list.
+        //     3. Let types be a type list.
         let mut types = Vec::with_capacity(n);
 
-        // 4. Let optionalityValues be an optionality list.
+        //     4. Let optionalityValues be an optionality list.
         let mut optionality_values = Vec::with_capacity(n);
 
-        // 5. For each argument in arguments:
+        //     5. For each argument in arguments:
         for argument in arguments {
-            // 1. Append the type of argument to types.
+            //         1. Append the type of argument to types.
             types.push(&argument.ty);
 
-            // 2. Append "variadic" to optionalityValues if argument is a final, variadic argument, "optional" if
-            //    argument is optional, and "required" otherwise.
+            //         2. Append "variadic" to optionalityValues if argument is a final, variadic argument, "optional" if
+            //            argument is optional, and "required" otherwise.
             optionality_values.push(if argument.variadic {
                 Optionality::Variadic
             } else if argument.optional {
@@ -72,42 +72,42 @@ pub fn compute_the_effective_overload_set<'a>(f: &[&'a [Argument]], n: usize) ->
             });
         }
 
-        // 6. Append the tuple (X, types, optionalityValues) to S.
+        //     6. Append the tuple (X, types, optionalityValues) to S.
         s.push(EffectiveOverloadItem {
             callable: x,
             types: types.clone(),
             optionality_values: optionality_values.clone(),
         });
 
-        // 7. If X is declared to be variadic, then:
+        //     7. If X is declared to be variadic, then:
         if arguments.last().is_some_and(|argument| argument.variadic) {
-            // 1. For each i in the range n to max, exclusive:
+            //         1. For each i in the range n to max, exclusive:
             for i in n..max {
-                // 1. Let t be a type list.
+                //             1. Let t be a type list.
                 let mut t = Vec::with_capacity(i + 1);
 
-                // 2. Let o be an optionality list.
+                //             2. Let o be an optionality list.
                 let mut o = Vec::with_capacity(i + 1);
 
-                // 3. For each j in the range 0 to n, exclusive:
+                //             3. For each j in the range 0 to n, exclusive:
                 for j in 0..n {
-                    // 1. Append types[j] to t.
+                    //                 1. Append types[j] to t.
                     t.push(types[j]);
 
-                    // 2. Append optionalityValues[j] to o.
+                    //                 2. Append optionalityValues[j] to o.
                     o.push(optionality_values[j]);
                 }
 
-                // 4. For each j in the range n to i, inclusive:
+                //             4. For each j in the range n to i, inclusive:
                 for _j in n..=i {
-                    // 1. Append types[n − 1] to t.
+                    //                 1. Append types[n − 1] to t.
                     t.push(types[n - 1]);
 
-                    // 2. Append "variadic" to o.
+                    //                 2. Append "variadic" to o.
                     o.push(Optionality::Variadic);
                 }
 
-                // 5. Append the tuple (X, t, o) to S.
+                //             5. Append the tuple (X, t, o) to S.
                 s.push(EffectiveOverloadItem {
                     callable: x,
                     types: t,
@@ -116,41 +116,41 @@ pub fn compute_the_effective_overload_set<'a>(f: &[&'a [Argument]], n: usize) ->
             }
         }
 
-        // 8. Let i be n − 1.
+        //     8. Let i be n − 1.
         let mut i = n.checked_sub(1);
 
-        // 9. While i ≥ 0:
+        //     9. While i ≥ 0:
         while let Some(index) = i {
-            // 1. If arguments[i] is not optional (i.e., it is not marked as "optional" and is not a final, variadic
-            //    argument), then break.
+            //         1. If arguments[i] is not optional (i.e., it is not marked as "optional" and is not a final, variadic
+            //            argument), then break.
             if !arguments[index].optional && !arguments[index].variadic {
                 break;
             }
 
-            // 2. Let t be a type list.
+            //         2. Let t be a type list.
             let mut t = Vec::with_capacity(index);
 
-            // 3. Let o be an optionality list.
+            //         3. Let o be an optionality list.
             let mut o = Vec::with_capacity(index);
 
-            // 4. For each j in the range 0 to i, exclusive:
+            //         4. For each j in the range 0 to i, exclusive:
             for j in 0..index {
-                // 1. Append types[j] to t.
+                //             1. Append types[j] to t.
                 t.push(types[j]);
 
-                // 2. Append optionalityValues[j] to o.
+                //             2. Append optionalityValues[j] to o.
                 o.push(optionality_values[j]);
             }
 
-            // 5. Append the tuple (X, t, o) to S.
-            // Note: if i is 0, this means to add to S the tuple (X, « », « »); (where "« »" represents an empty list).
+            //         5. Append the tuple (X, t, o) to S.
+            //         Note: if i is 0, this means to add to S the tuple (X, « », « »); (where "« »" represents an empty list).
             s.push(EffectiveOverloadItem {
                 callable: x,
                 types: t,
                 optionality_values: o,
             });
 
-            // 6. Set i to i − 1.
+            //         6. Set i to i − 1.
             i = index.checked_sub(1);
         }
     }
@@ -283,8 +283,8 @@ pub fn distinguishable(model: &Model<'_>, a: &Type, b: &Type) -> bool {
         return false;
     };
     match (left, right) {
-        // a. The two identified interface-like types are not the same, and no single platform object implements both
-        //    interface-like types.
+        //     a. The two identified interface-like types are not the same, and no single platform object implements both
+        //        interface-like types.
         (InterfaceLike(x), InterfaceLike(y)) => {
             x != y
                 && !model
@@ -296,20 +296,20 @@ pub fn distinguishable(model: &Model<'_>, a: &Type, b: &Type) -> bool {
                     .get(y)
                     .is_some_and(|descendants| descendants.contains(&x))
         }
-        // b. The types are distinguishable, but there is a separate restriction on their use in overloading below.
-        //    Please also note the advice about using unions of these types.
+        //     b. The types are distinguishable, but there is a separate restriction on their use in overloading below.
+        //        Please also note the advice about using unions of these types.
         (Numeric, BigInt) | (BigInt, Numeric) => true,
-        // c. A callback function that does not have [LegacyTreatNonObjectAsNull] extended attribute is distinguishable
-        //    from a type in the dictionary-like category.
-        // Note: For example, when converting an ECMAScript value to union type which includes a callback function and
-        //       a dictionary-like type, if the value is callable, then it is converted to a callback function.
-        //       Otherwise, it is converted to a dictionary-like type.
+        //     c. A callback function that does not have [LegacyTreatNonObjectAsNull] extended attribute is distinguishable
+        //        from a type in the dictionary-like category.
+        //     Note: For example, when converting an ECMAScript value to union type which includes a callback function and
+        //           a dictionary-like type, if the value is callable, then it is converted to a callback function.
+        //           Otherwise, it is converted to a dictionary-like type.
         (CallbackFunction(attributes), DictionaryLike) | (DictionaryLike, CallbackFunction(attributes)) => {
             !attributes.contains("LegacyTreatNonObjectAsNull")
         }
-        // d. The types are distinguishable, but when converting from an ECMAScript value, a string object is never
-        //    converted to an async sequence type (even if it has a %Symbol.iterator% method), if a string type is also
-        //    in the overload set or union.
+        //     d. The types are distinguishable, but when converting from an ECMAScript value, a string object is never
+        //        converted to an async sequence type (even if it has a %Symbol.iterator% method), if a string type is also
+        //        in the overload set or union.
         (String, AsyncSequence) | (AsyncSequence, String) => true,
 
         (Undefined, DictionaryLike)

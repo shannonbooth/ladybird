@@ -426,18 +426,18 @@ fn create_an_interface_object(interface: &Interface<'_>, parent: &Expr, constant
     // 1. Let steps be I’s overridden constructor steps if they exist, or the following steps otherwise:
     let steps = if let Some(constructor) = &interface.constructor {
         let prepare = rust! {r#"
-            // 1. If I was not declared with a constructor operation, then throw a TypeError.
-            // 2. If NewTarget is undefined, then throw a TypeError.
+            //     1. If I was not declared with a constructor operation, then throw a TypeError.
+            //     2. If NewTarget is undefined, then throw a TypeError.
             // NB: The shared [[Call]] and [[Construct]] hooks check these conditions before entering this function.
 
-            // 3. Let args be the passed arguments.
-            // 4. Let n be the size of args.
-            // 5. Let id be the identifier of interface I.
+            //     3. Let args be the passed arguments.
+            //     4. Let n be the size of args.
+            //     5. Let id be the identifier of interface I.
             let realm = vm.current_realm().expect("a construction runs in a realm");
 
-            // 6. Compute the effective overload set for constructors with identifier id on interface I and with
-            //    argument count n, and let S be the result.
-            // 7. Let <constructor, values> be the result of passing S and args to the overload resolution algorithm.
+            //     6. Compute the effective overload set for constructors with identifier id on interface I and with
+            //        argument count n, and let S be the result.
+            //     7. Let <constructor, values> be the result of passing S and args to the overload resolution algorithm.
         "#};
         let construction = match constructor {
             Constructor::Single {
@@ -467,11 +467,11 @@ fn create_an_interface_object(interface: &Interface<'_>, parent: &Expr, constant
                 rust! {r#"
                     $conversions
 
-                    // 8. Let object be the result of internally creating a new object implementing I, with realm and NewTarget.
+                    //     8. Let object be the result of internally creating a new object implementing I, with realm and NewTarget.
                     let prototype = interface::prototype_from_new_target(vm, new_target, INTERFACE_NAME)?;
                     let cx = crate::bindings::CallContext::new(vm, realm);
 
-                    // 9. Perform the constructor steps of constructor with object as this and values as the argument values.
+                    //     9. Perform the constructor steps of constructor with object as this and values as the argument values.
                     $invoke
                 "#}
             }
@@ -501,15 +501,15 @@ fn create_an_interface_object(interface: &Interface<'_>, parent: &Expr, constant
                 $construction
                 $initialize_event
 
-                // 10. Let O be object, converted to a JavaScript value.
+                //     10. Let O be object, converted to a JavaScript value.
                 let object = interface::construct_wrapper::<Implementation>(vm, realm, prototype, implementation);
                 let o = Value::from_object(object);
 
-                // 11. Assert: O is an object that implements I.
-                // 12. Assert: O.[[Realm]] is realm.
+                //     11. Assert: O is an object that implements I.
+                //     12. Assert: O.[[Realm]] is realm.
                 // NB: construct_wrapper creates the wrapper of Implementation in realm.
 
-                // 13. Return O.
+                //     13. Return O.
                 Ok(o)
             }
 
@@ -536,9 +536,9 @@ fn create_an_interface_object(interface: &Interface<'_>, parent: &Expr, constant
 
     // 5. If I was declared with a constructor operation, then
     if let Some(constructor) = &interface.constructor {
-        // 1. Compute the effective overload set for constructors with identifier id on interface I and with argument
-        //    count 0, and let S be the result.
-        // 2. Set length to the length of the shortest type list of the entries in S.
+        //     1. Compute the effective overload set for constructors with identifier id on interface I and with argument
+        //        count 0, and let S be the result.
+        //     2. Set length to the length of the shortest type list of the entries in S.
         // NB: The binding model computes the length from the effective overload set.
         length = match constructor {
             Constructor::Single { length, .. } | Constructor::Overloaded { length, .. } => *length,

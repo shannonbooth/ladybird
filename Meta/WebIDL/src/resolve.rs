@@ -69,7 +69,7 @@ impl Interface<'_> {
         // 2. If interface has a [LegacyNamespace] extended attribute, then:
         //     1. Let namespace be the identifier argument of the [LegacyNamespace] extended attribute.
         if let Some(namespace) = self.extended_attributes.get("LegacyNamespace") {
-            // 2. Return the concatenation of « namespace, identifier » with separator U+002E (.).
+            //     2. Return the concatenation of « namespace, identifier » with separator U+002E (.).
             return format!("{namespace}.{identifier}");
         }
 
@@ -327,10 +327,10 @@ impl<'a> Model<'a> {
 
         // 3. While I inherits from an interface,
         while let Some(parent) = i.parent {
-            // 1. Let I be that interface.
+            //     1. Let I be that interface.
             i = &self.interfaces[parent];
 
-            // 2. Push I onto stack.
+            //     2. Push I onto stack.
             stack.push(i);
         }
 

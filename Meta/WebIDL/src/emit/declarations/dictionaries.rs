@@ -76,7 +76,7 @@ pub fn dictionary_from_js(mapper: &TypeMapper<'_, '_>, name: &str) -> Result<Sou
         // 3. Let dictionaries be a list consisting of D and all of D’s inherited dictionaries, in order from least to most derived.
         // 4. For each dictionary dictionary in dictionaries, in order:
         $parent
-        // 1. For each dictionary member member declared on dictionary, in lexicographical order:
+        //     1. For each dictionary member member declared on dictionary, in lexicographical order:
     "#};
     for (origin, member) in &dictionary.members {
         let diagnostic = |error: String| {
@@ -93,38 +93,38 @@ pub fn dictionary_from_js(mapper: &TypeMapper<'_, '_>, name: &str) -> Result<Sou
             rust!("Some(idl_member_value)")
         };
         body.append(&rust! {r#"
-            // 1. Let key be the identifier of member.
+            //         1. Let key be the identifier of member.
             let key = const { &PropertyKey::from_constant_string($key) };
-            // 2. If jsDict is either undefined or null, then:
-            // 1. Let jsMemberValue be undefined.
-            // 3. Otherwise,
-            // 1. Let jsMemberValue be ? Get(jsDict, key).
+            //         2. If jsDict is either undefined or null, then:
+            //             1. Let jsMemberValue be undefined.
+            //         3. Otherwise,
+            //             1. Let jsMemberValue be ? Get(jsDict, key).
         "#});
         let present = rust! {r#"
-            // 4. If jsMemberValue is not undefined, then:
+            //         4. If jsMemberValue is not undefined, then:
             Some(js_member_value) => {
-                // 1. Let idlMemberValue be the result of converting jsMemberValue to an IDL value whose type is the type member is declared to be of.
+                //             1. Let idlMemberValue be the result of converting jsMemberValue to an IDL value whose type is the type member is declared to be of.
                 let idl_member_value = {
                     $conversion
                 };
-                // 2. Set idlDict[key] to idlMemberValue.
+                //             2. Set idlDict[key] to idlMemberValue.
                 $entry
             }
         "#};
         let absent = if member.default_value.is_some() {
             let default = member_default(model, mapper, member).map_err(diagnostic)?;
             rust! {r#"
-                // 5. Otherwise, if jsMemberValue is undefined but member has a default value, then:
+                //         5. Otherwise, if jsMemberValue is undefined but member has a default value, then:
                 None => {
-                    // 1. Let idlMemberValue be member’s default value.
+                    //             1. Let idlMemberValue be member’s default value.
                     let idl_member_value = $default;
-                    // 2. Set idlDict[key] to idlMemberValue.
+                    //             2. Set idlDict[key] to idlMemberValue.
                     idl_member_value
                 }
             "#}
         } else if member.required {
             rust! {r#"
-                // 6. Otherwise, if jsMemberValue is undefined and member is required, then throw a TypeError.
+                //         6. Otherwise, if jsMemberValue is undefined and member is required, then throw a TypeError.
                 None => {
                     return vm.throw_completion(
                         ErrorKind::TypeError,

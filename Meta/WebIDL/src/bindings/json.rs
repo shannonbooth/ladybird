@@ -85,11 +85,11 @@ impl<'a> Bindings<'_, 'a> {
             let id = Literal(key);
             let getter = value.getter;
             let entry = rust! {r#"
-                // 1. Let k be key converted to a JavaScript value.
+                //     1. Let k be key converted to a JavaScript value.
                 let k = const { &libjs_rust::api::PropertyKey::from_constant_string($id) };
-                // 2. Let v be value converted to a JavaScript value.
+                //     2. Let v be value converted to a JavaScript value.
                 let v = $getter(vm)?;
-                // 3. Perform ! CreateDataPropertyOrThrow(result, k, v).
+                //     3. Perform ! CreateDataPropertyOrThrow(result, k, v).
                 interface::set_dictionary_member(cx, result, k, v)?;
             "#};
             entries.append(&value.exposure.guard(&value.owner, key, entry));
@@ -153,15 +153,15 @@ impl<'a> Bindings<'_, 'a> {
                 };
                 let exposure = Exposure::new(&i.extended_attributes, &attr.extended_attributes)?;
 
-                // 1. If attr’s type is not a JSON type, then continue.
+                //     1. If attr’s type is not a JSON type, then continue.
                 if !json_type(self.model, ty, &mut Vec::new()) {
                     continue;
                 }
 
-                // 2. Let id be the identifier of attr.
+                //     2. Let id be the identifier of attr.
                 let id = name.as_str();
 
-                // 3. Let value be the result of running the getter steps of attr with object as this.
+                //     3. Let value be the result of running the getter steps of attr with object as this.
                 // NB: The generated getter runs in the caller's realm when the property is added.
                 let identifier = rust_identifier(id);
                 let callback = attr
@@ -179,7 +179,7 @@ impl<'a> Bindings<'_, 'a> {
                     owner: i.name.to_owned(),
                 };
 
-                // 4. Set map[id] to value.
+                //     4. Set map[id] to value.
                 map.insert(id, value);
             }
         }

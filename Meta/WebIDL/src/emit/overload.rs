@@ -99,27 +99,27 @@ pub fn overload_resolution_algorithm(
 
         // 11. While i < d:
         while d.is_some_and(|d| i < d) {
-            // 1. Let V be args[i].
-            // 2. Let type be the type at index i in the type list of any entry in S.
-            // Note: All entries in S at this point have the same type and optionality value at index i.
-            // 3. Let optionality be the value at index i in the list of optionality values of any entry in S.
+            //     1. Let V be args[i].
+            //     2. Let type be the type at index i in the type list of any entry in S.
+            //     Note: All entries in S at this point have the same type and optionality value at index i.
+            //     3. Let optionality be the value at index i in the list of optionality values of any entry in S.
             let parameter = &f[entries[0].callable][i];
 
-            // 4. If optionality is “optional” and V is undefined, then:
-            //     1. If the argument at index i is declared with a default value, then append to values that
-            //        default value.
-            //     2. Otherwise, append to values the special value “missing”.
-            // 5. Otherwise, append to values the result of converting V to IDL type type.
+            //     4. If optionality is “optional” and V is undefined, then:
+            //         1. If the argument at index i is declared with a default value, then append to values that
+            //            default value.
+            //         2. Otherwise, append to values the special value “missing”.
+            //     5. Otherwise, append to values the result of converting V to IDL type type.
             values.append(&argument(model, mapper, parameter, i)?);
 
-            // 6. Set i to i + 1.
+            //     6. Set i to i + 1.
             i += 1;
         }
 
         // 12. If i = d, then:
         if Some(i) == d {
-            // 1. Let V be args[i].
-            // Note: This is the argument that will be used to resolve which overload is selected.
+            //     1. Let V be args[i].
+            //     Note: This is the argument that will be used to resolve which overload is selected.
             values.append(&rust!("let v = vm.argument($i);"));
             let types: Vec<_> = entries.iter().map(|entry| model.resolve_type(entry.types[i])).collect();
             let candidates: Vec<_> = entries
@@ -138,8 +138,8 @@ pub fn overload_resolution_algorithm(
             };
             let mut tests = Source::default();
 
-            // 2. If V is undefined, and there is an entry in S whose list of optionality values has “optional” at
-            //    index i, then remove from S all other entries.
+            //     2. If V is undefined, and there is an entry in S whose list of optionality values has “optional” at
+            //        index i, then remove from S all other entries.
             if let Some(entry) = entries
                 .iter()
                 .find(|entry| entry.optionality_values[i] == Optionality::Optional)
@@ -148,10 +148,10 @@ pub fn overload_resolution_algorithm(
                 tests.append(&rust!("if v.is_undefined() { break 'resolve $callable; }"));
             }
 
-            // 3. Otherwise: if V is null or undefined, and there is an entry in S that has one of the following types
-            //    at position i of its type list, a nullable type a dictionary type an annotated type whose inner type
-            //    is one of the above types a union type or annotated union type that includes a nullable type or that
-            //    has a dictionary type in its flattened members then remove from S all other entries.
+            //     3. Otherwise: if V is null or undefined, and there is an entry in S that has one of the following types
+            //        at position i of its type list, a nullable type a dictionary type an annotated type whose inner type
+            //        is one of the above types a union type or annotated union type that includes a nullable type or that
+            //        has a dictionary type in its flattened members then remove from S all other entries.
             if let Some(index) = types
                 .iter()
                 .position(|ty| includes_a_nullable_type(ty) || includes_a_dictionary_type(model, ty))
@@ -160,11 +160,11 @@ pub fn overload_resolution_algorithm(
                 tests.append(&rust!("if v.is_nullish() { break 'resolve $callable; }"));
             }
 
-            // 4. Otherwise: if V is a platform object, and there is an entry in S that has one of the following types
-            //    at position i of its type list, an interface type that V implements object a nullable version of any
-            //    of the above types an annotated type whose inner type is one of the above types a union type,
-            //    nullable union type, or annotated union type that has one of the above types in its flattened member
-            //    types then remove from S all other entries.
+            //     4. Otherwise: if V is a platform object, and there is an entry in S that has one of the following types
+            //        at position i of its type list, an interface type that V implements object a nullable version of any
+            //        of the above types an annotated type whose inner type is one of the above types a union type,
+            //        nullable union type, or annotated union type that has one of the above types in its flattened member
+            //        types then remove from S all other entries.
             for &(callable, _, category) in &candidates {
                 if category == Some(Object) {
                     tests.append(&rust!(
@@ -185,11 +185,11 @@ pub fn overload_resolution_algorithm(
                 }
             }
 
-            // 5. Otherwise: if V is an Object, V has an [[ArrayBufferData]] internal slot, and there is an entry in S
-            //    that has one of the following types at position i of its type list, ArrayBuffer SharedArrayBuffer
-            //    object a nullable version of either of the above types an annotated type whose inner type is one of
-            //    the above types a union type, nullable union type, or annotated union type that has one of the above
-            //    types in its flattened member types then remove from S all other entries.
+            //     5. Otherwise: if V is an Object, V has an [[ArrayBufferData]] internal slot, and there is an entry in S
+            //        that has one of the following types at position i of its type list, ArrayBuffer SharedArrayBuffer
+            //        object a nullable version of either of the above types an annotated type whose inner type is one of
+            //        the above types a union type, nullable union type, or annotated union type that has one of the above
+            //        types in its flattened member types then remove from S all other entries.
             if let Some(callable) = find(|c| matches!(c, InterfaceLike("ArrayBuffer" | "SharedArrayBuffer") | Object)) {
                 tests.append(&rust! {r#"
                     if v.is_object() && v.as_object().downcast::<libjs_rust::api::ArrayBuffer>().is_some() {
@@ -198,11 +198,11 @@ pub fn overload_resolution_algorithm(
                 "#});
             }
 
-            // 6. Otherwise: if V is an Object, V has a [[DataView]] internal slot, and there is an entry in S that
-            //    has one of the following types at position i of its type list, DataView object a nullable version of
-            //    either of the above types an annotated type whose inner type is one of the above types a union type,
-            //    nullable union type, or annotated union type that has one of the above types in its flattened member
-            //    types then remove from S all other entries.
+            //     6. Otherwise: if V is an Object, V has a [[DataView]] internal slot, and there is an entry in S that
+            //        has one of the following types at position i of its type list, DataView object a nullable version of
+            //        either of the above types an annotated type whose inner type is one of the above types a union type,
+            //        nullable union type, or annotated union type that has one of the above types in its flattened member
+            //        types then remove from S all other entries.
             if let Some(callable) = find(|c| matches!(c, InterfaceLike("DataView") | Object)) {
                 tests.append(&rust! {r#"
                     if v.is_object() && v.as_object().downcast::<libjs_rust::api::DataView>().is_some() {
@@ -211,12 +211,12 @@ pub fn overload_resolution_algorithm(
                 "#});
             }
 
-            // 7. Otherwise: if V is an Object, V has a [[TypedArrayName]] internal slot, and there is an entry in S
-            //    that has one of the following types at position i of its type list, a typed array type whose name is
-            //    equal to the value of V’s [[TypedArrayName]] internal slot object a nullable version of either of
-            //    the above types an annotated type whose inner type is one of the above types a union type, nullable
-            //    union type, or annotated union type that has one of the above types in its flattened member types
-            //    then remove from S all other entries.
+            //     7. Otherwise: if V is an Object, V has a [[TypedArrayName]] internal slot, and there is an entry in S
+            //        that has one of the following types at position i of its type list, a typed array type whose name is
+            //        equal to the value of V’s [[TypedArrayName]] internal slot object a nullable version of either of
+            //        the above types an annotated type whose inner type is one of the above types a union type, nullable
+            //        union type, or annotated union type that has one of the above types in its flattened member types
+            //        then remove from S all other entries.
             if let Some(callable) = find(|c| c == Object) {
                 tests.append(&rust! {r#"
                     if v.is_object() && v.as_object().downcast::<libjs_rust::api::TypedArrayBase>().is_some() {
@@ -255,36 +255,36 @@ pub fn overload_resolution_algorithm(
                 }
             }
 
-            // 8. Otherwise: if IsCallable(V) is true, and there is an entry in S that has one of the following types
-            //    at position i of its type list, a callback function type object a nullable version of any of the
-            //    above types an annotated type whose inner type is one of the above types a union type, nullable
-            //    union type, or annotated union type that has one of the above types in its flattened member types
-            //    then remove from S all other entries.
+            //     8. Otherwise: if IsCallable(V) is true, and there is an entry in S that has one of the following types
+            //        at position i of its type list, a callback function type object a nullable version of any of the
+            //        above types an annotated type whose inner type is one of the above types a union type, nullable
+            //        union type, or annotated union type that has one of the above types in its flattened member types
+            //        then remove from S all other entries.
             if let Some(callable) = find(|c| matches!(c, CallbackFunction(_) | Object)) {
                 tests.append(&rust!("if v.is_function() { break 'resolve $callable; }"));
             }
 
-            // FIXME: 9. Otherwise: if V is an Object and there is an entry in S that has one of the following types
-            //           at position i of its type list, an async sequence type a nullable version of any of the above
-            //           types an annotated type whose inner type is one of the above types a union type, nullable
-            //           union type, or annotated union type that has one of the above types in its flattened member
-            //           types and the following are not all true, V has a [[StringData]] internal slot S has one of
-            //           the following types at position i of its type list, a string type a nullable version of a
-            //           string type an annotated type whose inner type is a string type a union type, nullable union
-            //           type, or annotated union type that has one of the above types in its flattened member types
-            //           and after performing the following steps,
-            // FIXME: 1. Let method be ? GetMethod(V, %Symbol.asyncIterator%).
-            // FIXME: 2. If method is undefined, then set method to ? GetMethod(V, %Symbol.iterator%).
-            // method is not undefined, then remove from S all other entries.
+            // FIXME:     9. Otherwise: if V is an Object and there is an entry in S that has one of the following types
+            //               at position i of its type list, an async sequence type a nullable version of any of the above
+            //               types an annotated type whose inner type is one of the above types a union type, nullable
+            //               union type, or annotated union type that has one of the above types in its flattened member
+            //               types and the following are not all true, V has a [[StringData]] internal slot S has one of
+            //               the following types at position i of its type list, a string type a nullable version of a
+            //               string type an annotated type whose inner type is a string type a union type, nullable union
+            //               type, or annotated union type that has one of the above types in its flattened member types
+            //               and after performing the following steps,
+            // FIXME:         1. Let method be ? GetMethod(V, %Symbol.asyncIterator%).
+            // FIXME:         2. If method is undefined, then set method to ? GetMethod(V, %Symbol.iterator%).
+            //     method is not undefined, then remove from S all other entries.
             if find(|c| c == AsyncSequence).is_some() {
                 return Err(format!("{name}: async sequence overloads are unsupported"));
             }
 
-            // 10. Otherwise: if V is an Object and there is an entry in S that has one of the following types at
-            //     position i of its type list, a sequence type a nullable version of any of the above types an
-            //     annotated type whose inner type is one of the above types a union type, nullable union type, or
-            //     annotated union type that has one of the above types in its flattened member types and after
-            //     performing the following steps,
+            //     10. Otherwise: if V is an Object and there is an entry in S that has one of the following types at
+            //         position i of its type list, a sequence type a nullable version of any of the above types an
+            //         annotated type whose inner type is one of the above types a union type, nullable union type, or
+            //         annotated union type that has one of the above types in its flattened member types and after
+            //         performing the following steps,
             if let Some(&(callable, ty, _)) = candidates
                 .iter()
                 .find(|(_, ty, _)| matches!(&ty.kind, TypeKind::Parameterized {name,..} if name == "sequence"))
@@ -301,8 +301,8 @@ pub fn overload_resolution_algorithm(
                 method = Some(callable);
                 values.append(&rust!("let mut method = None;"));
 
-                // 1. Let method be ? GetMethod(V, %Symbol.iterator%).
-                // method is not undefined, then remove from S all other entries.
+                //         1. Let method be ? GetMethod(V, %Symbol.iterator%).
+                //     method is not undefined, then remove from S all other entries.
                 tests.append(&rust! {r#"
                     if v.is_object() {
                         method = conversions::iterator_method(vm, v)?;
@@ -313,68 +313,68 @@ pub fn overload_resolution_algorithm(
                 "#});
             }
 
-            // 11. Otherwise: if V is an Object and there is an entry in S that has one of the following types at
-            //     position i of its type list, a callback interface type a dictionary type a record type object a
-            //     nullable version of any of the above types an annotated type whose inner type is one of the above
-            //     types a union type, nullable union type, or annotated union type that has one of the above types in
-            //     its flattened member types then remove from S all other entries.
+            //     11. Otherwise: if V is an Object and there is an entry in S that has one of the following types at
+            //         position i of its type list, a callback interface type a dictionary type a record type object a
+            //         nullable version of any of the above types an annotated type whose inner type is one of the above
+            //         types a union type, nullable union type, or annotated union type that has one of the above types in
+            //         its flattened member types then remove from S all other entries.
             if let Some(callable) = find(|c| matches!(c, DictionaryLike | Object)) {
                 tests.append(&rust!("if v.is_object() { break 'resolve $callable; }"));
             }
 
-            // 12. Otherwise: if V is a Boolean and there is an entry in S that has one of the following types at
-            //     position i of its type list, boolean a nullable boolean an annotated type whose inner type is one
-            //     of the above types a union type, nullable union type, or annotated union type that has one of the
-            //     above types in its flattened member types then remove from S all other entries.
+            //     12. Otherwise: if V is a Boolean and there is an entry in S that has one of the following types at
+            //         position i of its type list, boolean a nullable boolean an annotated type whose inner type is one
+            //         of the above types a union type, nullable union type, or annotated union type that has one of the
+            //         above types in its flattened member types then remove from S all other entries.
             if let Some(callable) = find(|c| c == Boolean) {
                 tests.append(&rust!("if v.is_boolean() { break 'resolve $callable; }"));
             }
 
-            // 13. Otherwise: if V is a Number and there is an entry in S that has one of the following types at
-            //     position i of its type list, a numeric type a nullable numeric type an annotated type whose inner
-            //     type is one of the above types a union type, nullable union type, or annotated union type that has
-            //     one of the above types in its flattened member types then remove from S all other entries.
+            //     13. Otherwise: if V is a Number and there is an entry in S that has one of the following types at
+            //         position i of its type list, a numeric type a nullable numeric type an annotated type whose inner
+            //         type is one of the above types a union type, nullable union type, or annotated union type that has
+            //         one of the above types in its flattened member types then remove from S all other entries.
             if let Some(callable) = find(|c| c == Numeric) {
                 tests.append(&rust!("if v.is_number() { break 'resolve $callable; }"));
             }
 
-            // 14. Otherwise: if V is a BigInt and there is an entry in S that has one of the following types at
-            //     position i of its type list, bigint a nullable bigint an annotated type whose inner type is one of
-            //     the above types a union type, nullable union type, or annotated union type that has one of the
-            //     above types in its flattened member types then remove from S all other entries.
+            //     14. Otherwise: if V is a BigInt and there is an entry in S that has one of the following types at
+            //         position i of its type list, bigint a nullable bigint an annotated type whose inner type is one of
+            //         the above types a union type, nullable union type, or annotated union type that has one of the
+            //         above types in its flattened member types then remove from S all other entries.
             if let Some(callable) = find(|c| c == BigInt) {
                 tests.append(&rust!("if v.is_bigint() { break 'resolve $callable; }"));
             }
 
-            // 15. Otherwise: if there is an entry in S that has one of the following types at position i of its type
-            //     list, a string type a nullable version of any of the above types an annotated type whose inner type
-            //     is one of the above types a union type, nullable union type, or annotated union type that has one
-            //     of the above types in its flattened member types then remove from S all other entries.
+            //     15. Otherwise: if there is an entry in S that has one of the following types at position i of its type
+            //         list, a string type a nullable version of any of the above types an annotated type whose inner type
+            //         is one of the above types a union type, nullable union type, or annotated union type that has one
+            //         of the above types in its flattened member types then remove from S all other entries.
             let fallback = if let Some(callable) = find(|c| c == String) {
                 rust!("$callable")
-            // 16. Otherwise: if there is an entry in S that has one of the following types at position i of its type
-            //     list, a numeric type a nullable numeric type an annotated type whose inner type is one of the above
-            //     types a union type, nullable union type, or annotated union type that has one of the above types in
-            //     its flattened member types then remove from S all other entries.
+            //     16. Otherwise: if there is an entry in S that has one of the following types at position i of its type
+            //         list, a numeric type a nullable numeric type an annotated type whose inner type is one of the above
+            //         types a union type, nullable union type, or annotated union type that has one of the above types in
+            //         its flattened member types then remove from S all other entries.
             } else if let Some(callable) = find(|c| c == Numeric) {
                 rust!("$callable")
-            // 17. Otherwise: if there is an entry in S that has one of the following types at position i of its type
-            //     list, boolean a nullable boolean an annotated type whose inner type is one of the above types a
-            //     union type, nullable union type, or annotated union type that has one of the above types in its
-            //     flattened member types then remove from S all other entries.
+            //     17. Otherwise: if there is an entry in S that has one of the following types at position i of its type
+            //         list, boolean a nullable boolean an annotated type whose inner type is one of the above types a
+            //         union type, nullable union type, or annotated union type that has one of the above types in its
+            //         flattened member types then remove from S all other entries.
             } else if let Some(callable) = find(|c| c == Boolean) {
                 rust!("$callable")
-            // 18. Otherwise: if there is an entry in S that has one of the following types at position i of its type
-            //     list, bigint a nullable bigint an annotated type whose inner type is one of the above types a union
-            //     type, nullable union type, or annotated union type that has one of the above types in its flattened
-            //     member types then remove from S all other entries.
+            //     18. Otherwise: if there is an entry in S that has one of the following types at position i of its type
+            //         list, bigint a nullable bigint an annotated type whose inner type is one of the above types a union
+            //         type, nullable union type, or annotated union type that has one of the above types in its flattened
+            //         member types then remove from S all other entries.
             } else if let Some(callable) = find(|c| c == BigInt) {
                 rust!("$callable")
-            // 19. Otherwise: if there is an entry in S that has any at position i of its type list, then remove from
-            //     S all other entries.
+            //     19. Otherwise: if there is an entry in S that has any at position i of its type list, then remove from
+            //         S all other entries.
             } else if let Some((callable, _, _)) = candidates.iter().find(|(_, ty, _)| ty.is_named("any")) {
                 rust!("$callable")
-            // 20. Otherwise: throw a TypeError.
+            //     20. Otherwise: throw a TypeError.
             } else {
                 rust!("return vm.throw_completion(ErrorKind::TypeError, ErrorType::OverloadResolutionFailed, &[]);")
             };
@@ -412,11 +412,11 @@ pub fn overload_resolution_algorithm(
             let mut i = i;
             // 14. If i = d and method is not undefined, then
             if Some(i) == d && method == Some(callable) {
-                // 1. Let V be args[i].
-                // 2. Let T be the type at index i in the type list of the remaining entry in S.
+                //     1. Let V be args[i].
+                //     2. Let T be the type at index i in the type list of the remaining entry in S.
                 let ty = model.resolve_type(entry.types[i]);
 
-                // 3. Assert: T is a sequence type.
+                //     3. Assert: T is a sequence type.
                 let TypeKind::Parameterized {
                     name: kind,
                     parameters: types,
@@ -426,7 +426,7 @@ pub fn overload_resolution_algorithm(
                 };
                 assert_eq!(kind, "sequence");
 
-                // 4. Append to values the result of creating a sequence of type T from V and method.
+                //     4. Append to values the result of creating a sequence of type T from V and method.
                 let local = Ident::new(local_name(&parameters[i].name));
                 let storage = if mapper.holds_cells(&ty) {
                     "libjs_rust::api::MarkedVec::new(vm)"
@@ -452,26 +452,26 @@ pub fn overload_resolution_algorithm(
                     let $local = conversions::sequence_from_iterable$args?;
                 "#});
 
-                // 5. Set i to i + 1.
+                //     5. Set i to i + 1.
                 i += 1;
             }
 
             // 15. While i < argcount:
             while i < argcount {
-                // 1. Let V be args[i].
-                // 2. Let type be the type at index i in the type list of the remaining entry in S.
-                // 3. Let optionality be the value at index i in the list of optionality values of the remaining entry
-                //    in S.
+                //     1. Let V be args[i].
+                //     2. Let type be the type at index i in the type list of the remaining entry in S.
+                //     3. Let optionality be the value at index i in the list of optionality values of the remaining entry
+                //        in S.
                 let parameter = &parameters[i];
 
-                // 4. If optionality is “optional” and V is undefined, then:
-                //     1. If the argument at index i is declared with a default value, then append to values that
-                //        default value.
-                //     2. Otherwise, append to values the special value “missing”.
-                // 5. Otherwise, append to values the result of converting V to IDL type type.
+                //     4. If optionality is “optional” and V is undefined, then:
+                //         1. If the argument at index i is declared with a default value, then append to values that
+                //            default value.
+                //         2. Otherwise, append to values the special value “missing”.
+                //     5. Otherwise, append to values the result of converting V to IDL type type.
                 converted.append(&argument(model, mapper, parameter, i)?);
 
-                // 6. Set i to i + 1.
+                //     6. Set i to i + 1.
                 i += 1;
                 if parameter.variadic {
                     break;
@@ -482,19 +482,19 @@ pub fn overload_resolution_algorithm(
             while i < parameters.len() {
                 let parameter = &parameters[i];
                 let local = Ident::new(local_name(&parameter.name));
-                // 1. If callable’s argument at index i is declared with a default value, then append to values that
-                //    default value.
+                //     1. If callable’s argument at index i is declared with a default value, then append to values that
+                //        default value.
                 if let Some(literal) = &parameter.default_value {
                     let default = default_value(model, mapper, &parameter.ty, literal)?;
                     converted.append(&rust!("let $local = $default;"));
-                // 2. Otherwise, if callable’s argument at index i is not variadic, then append to values the special
-                //    value “missing”.
+                //     2. Otherwise, if callable’s argument at index i is not variadic, then append to values the special
+                //        value “missing”.
                 } else if !parameter.variadic {
                     converted.append(&rust!("let $local = None;"));
                 } else {
                     converted.append(&argument(model, mapper, parameter, i)?);
                 }
-                // 3. Set i to i + 1.
+                //     3. Set i to i + 1.
                 i += 1;
             }
 
