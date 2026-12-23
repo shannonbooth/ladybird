@@ -19,7 +19,9 @@ sys.path.append(str(Path(__file__).resolve().parents[1]))
 
 from baseline import load_context
 from Generators.libweb_bindings import rust_bindings
+from Generators.libweb_bindings import rust_event_handlers
 from Generators.libweb_bindings import rust_interface_objects
+from Generators.libweb_bindings import rust_reflection
 from Generators.libweb_bindings import rust_structured_serialize
 from Generators.libweb_bindings.intrinsics import collect_interface_sets
 from Generators.libweb_bindings.rust_types import is_implemented_in_rust
@@ -30,6 +32,10 @@ def compact(source: str) -> str:
     """Ignore comments, whitespace and trailing commas outside strings in generated tables."""
     tokens = re.findall(r'"[^"]*"|//[^\n]*|\S', source)
     return re.sub(r",(?=[)}\]])", "", "".join(token for token in tokens if not token.startswith("//")))
+
+
+def statics_for_enumerations(source: str) -> list[str]:
+    return re.findall(r"const[A-Z_0-9]+:ReflectedEnumeration=[^;]*;", source)
 
 
 def statics(source: str) -> dict[str, str]:
@@ -54,9 +60,24 @@ class RegistryParityTests(unittest.TestCase):
         cls.interfaces = collect_interface_sets(cls.context.modules)
         cls.ids = rust_bindings.interface_name_values(cls.interfaces.intrinsics)
         output = subprocess.check_output(
-            ["cargo", "run", "--quiet", "--locked", "-p", "webidl", "--", "registry"], cwd=root
+            ["cargo", "run", "--quiet", "--locked", "-p", "webidl", "--", "shared"], cwd=root
         )
         cls.registry = json.loads(output)
+
+    def test_attribute_tables_keep_external_indices_and_options(self) -> None:
+        for name, write_table in (
+            ("reflected_attributes", rust_reflection.write_rust_reflected_attributes),
+            ("event_handler_attributes", rust_event_handlers.write_rust_event_handler_attributes),
+        ):
+            with self.subTest(table=name):
+                reference = StringIO()
+                write_table(reference, self.context)
+                expected = compact(reference.getvalue())
+                actual = compact(self.registry[name])
+                if name == "reflected_attributes":
+                    self.assertEqual(statics_for_enumerations(expected), statics_for_enumerations(actual))
+                marker = name + "!{"
+                self.assertEqual(expected.split(marker)[1], actual.split(marker)[1])
 
     def test_intrinsics_and_global_tables(self) -> None:
         reference = StringIO()
