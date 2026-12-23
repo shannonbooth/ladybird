@@ -34,15 +34,15 @@ pub fn stringifier(method: &Ident, unforgeable: bool, target: &Expr) -> (Source,
             cx.with_brand(|cx| v.to_js(cx))
         }
     "#};
-    let define = if unforgeable {
-        Ident::new("define_unforgeable_operation")
+    let registration = if unforgeable {
+        rust! {r#"
+            interface::define_unforgeable_operation(vm, realm, prototype, INTERFACE_NAME, "toString", web_native!(to_string_function), 0);
+        "#}
     } else {
-        Ident::new("define_operation")
+        rust! {r#"
+            interface::define_operation(vm, realm, $target, "toString", web_native!(to_string_function), 0);
+        "#}
     };
-    let target = if unforgeable { &Expr::new("prototype") } else { target };
-    let registration = rust! {r#"
-        interface::$define(vm, realm, $target, "toString", web_native!(to_string_function), 0);
-    "#};
     (native, registration)
 }
 

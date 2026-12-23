@@ -53,12 +53,13 @@ pub(crate) enum IntrinsicKind {
     LegacyFactoryFunction,
 }
 
-/// The type of the accessor function of a [LegacyUnforgeable] attribute.
+/// The function of a [LegacyUnforgeable] member.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub(crate) enum UnforgeableFunctionType {
     Getter,
     Setter,
+    Operation(i32),
 }
 
 /// The key of an object that the bindings created in a realm: its kind and the value of Web::Bindings::InterfaceName
@@ -66,8 +67,7 @@ pub(crate) enum UnforgeableFunctionType {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct IntrinsicKey(IntrinsicKind, u16);
 
-/// The key of the accessor function of a [LegacyUnforgeable] attribute: the value of Web::Bindings::InterfaceName of
-/// its interface, the identifier of the attribute, and the type of the function.
+/// The declaring interface, member name and kind of a [LegacyUnforgeable] function.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct UnforgeableFunctionKey(u16, &'static str, UnforgeableFunctionType);
 
@@ -643,32 +643,32 @@ pub(crate) fn define_exposed_interfaces(
     }
 }
 
-/// The accessor function of the type of the [LegacyUnforgeable] attribute of the interface in the realm, which every
-/// wrapper in the realm shares, created with `behaviour` the first time it is asked for.
+/// Wrappers in the same realm share the functions of each [LegacyUnforgeable] member.
 pub(crate) fn ensure_unforgeable_function(
     vm: &Vm,
     realm: Gc<Realm>,
     interface_name: u16,
-    attribute_name: &'static str,
+    member_name: &'static str,
     behaviour: RawNativeFunctionPointer,
     function_type: UnforgeableFunctionType,
     direct_getter: Option<&'static DirectGetter>,
 ) -> Gc<FunctionObject> {
-    let key = UnforgeableFunctionKey(interface_name, attribute_name, function_type);
+    let key = UnforgeableFunctionKey(interface_name, member_name, function_type);
     let data = realm_data(vm, realm);
     if let Some(function) = data.intrinsics.unforgeable_functions.borrow().get(&key) {
         return function.downcast().expect("an unforgeable function is a function");
     }
 
     let (length, prefix) = match function_type {
-        UnforgeableFunctionType::Getter => (0, "get"),
-        UnforgeableFunctionType::Setter => (1, "set"),
+        UnforgeableFunctionType::Getter => (0, Some("get")),
+        UnforgeableFunctionType::Setter => (1, Some("set")),
+        UnforgeableFunctionType::Operation(length) => (length, None),
     };
-    let name = PropertyKey::from_utf8(attribute_name);
+    let name = vm.static_property_key(member_name);
     let function: Gc<FunctionObject> = if let Some(descriptor) = direct_getter {
-        DirectGetterFunction::create(vm, realm, behaviour, length, &name, descriptor, Some(prefix)).upcast()
+        DirectGetterFunction::create(vm, realm, behaviour, length, &name, descriptor, prefix).upcast()
     } else {
-        RawNativeFunction::create(vm, behaviour, length, &name, Some(realm), Some(prefix), None).upcast()
+        RawNativeFunction::create(vm, behaviour, length, &name, Some(realm), prefix, None).upcast()
     };
     data.intrinsics
         .unforgeable_functions
