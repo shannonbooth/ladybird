@@ -1562,17 +1562,6 @@ def write_rust_attributes(
         if attribute.attribute.inherit:
             call = inherited_attribute_getter_call(context, interface, attribute)
         this_check = f'{this_function(interface, name, "getter")}(vm, "{name}", SecurityCheckType::Getter)?'
-        if is_promise_type(attribute.attribute.type) and not attribute.attribute.type.nullable:
-            # https://webidl.spec.whatwg.org/#dfn-attribute-getter
-            this_check = f"""match this_implementation(vm, "{name}", SecurityCheckType::Getter) {{
-            Ok(this) => this,
-            // If the attribute's type is a promise type, a this value that does not implement the interface rejects
-            // a new promise.
-            Err(throw) => {{
-                let realm = vm.current_realm().expect("a native function runs in a realm");
-                return Ok(Value::from_object(create_rejected_promise(vm, realm, throw.value()).promise()));
-            }}
-        }}"""
         receiver = "(implementation, cx)"
         caller_realm_context = ""
         if "NeedsCallerRealm" in attribute.attribute.extended_attributes:
@@ -1601,11 +1590,21 @@ def write_rust_attributes(
                 steps,
             )
         else:
+            steps = f"        let {receiver} = {this_check};\n{caller_realm_context}{steps}"
+            if is_promise_type(attribute.attribute.type) and not attribute.attribute.type.nullable:
+                steps = f"""        let steps = || -> ThrowCompletionOr<Value> {{
+{textwrap.indent(steps, "    ")}        }};
+        // And then, if an exception E was thrown:
+        //     1. If attribute’s type is a promise type, then return ! Call(%Promise.reject%, %Promise%, «E»).
+        steps().or_else(|throw| {{
+            let realm = vm.current_realm().expect("a native function runs in a realm");
+            Ok(Value::from_object(create_rejected_promise(vm, realm, throw.value()).promise()))
+        }})
+"""
             out.write(
                 f"""
     pub(super) fn {attribute.getter_function}(vm: &Vm) -> ThrowCompletionOr<Value> {{
-        let {receiver} = {this_check};
-{caller_realm_context}{steps}    }}
+{steps}    }}
 """
             )
         if attribute.setter_method is not None:

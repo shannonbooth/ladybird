@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        const { get } = Object.getOwnPropertyDescriptor(WritableStreamDefaultWriter.prototype, "ready");
+        const writer = new WritableStream().getWriter();
+        println(get.call(writer) === writer.ready);
+
+        const result = get.call({});
+        println(result instanceof Promise);
+        await result.catch(error => println(error.name));
+    });
+</script>
