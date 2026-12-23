@@ -7,11 +7,12 @@
 use indexmap::IndexMap;
 
 use super::*;
-use crate::emit::Literal;
+use crate::emit::{Literal, native_call};
+use crate::names::implementation_path;
 use crate::overloads::{Category, category};
 
 struct Attribute {
-    getter: Path,
+    getter: Source,
     exposure: Exposure,
     owner: String,
 }
@@ -70,13 +71,21 @@ impl<'a> Bindings<'a> {
 
         // 2. Let stack be the result of creating an inheritance stack for interface I.
         let mut stack = self.model.inheritance_stack(receiver);
+        let mut bases = Source::default();
+        let mut derived = Ident::new("implementation");
+        for base in stack.iter().skip(1) {
+            let parent = Ident::new(module_name(base.name));
+            let path = Path::new(implementation_path(base.name, &base.definition.source.path));
+            bases.append(&rust!("let $parent: &$path = interface::Inherits::parent($derived);"));
+            derived = parent;
+        }
 
         // 3. Invoke collect attribute values of an inheritance stack given this, stack, and map.
         self.collect_attribute_values_of_an_inheritance_stack(receiver, &mut stack, &mut map)?;
 
         let create = rust! {r#"
             // 4. Let result be OrdinaryObjectCreate(%Object.prototype%).
-            let result = interface::create_dictionary_object(cx);
+            let result = interface::create_dictionary_object(caller);
         "#};
 
         // 5. For each key → value of map,
@@ -88,22 +97,28 @@ impl<'a> Bindings<'a> {
                 //     1. Let k be key converted to a JavaScript value.
                 let k = const { &libjs_rust::api::PropertyKey::from_constant_string($id) };
                 //     2. Let v be value converted to a JavaScript value.
-                let v = $getter(vm)?;
+                let v: ThrowCompletionOr<Value> = {
+                    $getter
+                };
                 //     3. Perform ! CreateDataPropertyOrThrow(result, k, v).
-                interface::set_dictionary_member(cx, result, k, v)?;
+                interface::set_dictionary_member(caller, result, k, v?)?;
             "#};
             entries.append(&value.exposure.guard(&value.owner, key, entry));
         }
 
         Ok(rust! {r#"
             // https://webidl.spec.whatwg.org/#default-tojson-steps
-            fn default_to_json(vm: &Vm) -> ThrowCompletionOr<Gc<Object>> {
+            fn default_to_json(implementation: &Implementation, cx: CallContext<'_>) -> ThrowCompletionOr<Gc<Object>> {
+                let vm = cx.vm();
                 let realm = vm.current_realm().expect("a native function runs in a realm");
-                CallContext::new(vm, realm).with_brand(|cx| {
-                    $create
-                    $entries
-                    // 6. Return result.
-                    Ok(result)
+                $bases
+                cx.with_brand(|cx| {
+                    CallContext::new(vm, realm).with_brand(|caller| {
+                        $create
+                        $entries
+                        // 6. Return result.
+                        Ok(result)
+                    })
                 })
             }
         "#})
@@ -148,6 +163,7 @@ impl<'a> Bindings<'a> {
                 let MemberKind::Attribute {
                     name,
                     ty,
+                    inherit,
                     is_static: false,
                     ..
                 } = &attr.member.kind
@@ -165,17 +181,28 @@ impl<'a> Bindings<'a> {
                 let id = name.as_str();
 
                 //     3. Let value be the result of running the getter steps of attr with object as this.
-                // NB: The generated getter runs in the caller's realm when the property is added.
-                let identifier = rust_identifier(id);
-                let callback = attr
-                    .extended_attributes
-                    .get("AttributeCallbackName")
-                    .unwrap_or_else(|| stem(&identifier));
-                let getter = if i.name == object.name {
-                    Path::new(format!("{callback}_getter"))
+                let result = self.result(i, attr, ty)?;
+                let (receiver, method) = if *inherit {
+                    self.inherited_getter(object, id)?
                 } else {
-                    Path::new(format!("super::{}::{callback}_getter", module_name(i.name)))
+                    let method = method_name(&attr.extended_attributes, id)?;
+                    let (receiver, path) = if i.name == object.name {
+                        ("implementation".to_owned(), "Implementation".to_owned())
+                    } else {
+                        (
+                            module_name(i.name),
+                            implementation_path(i.name, &i.definition.source.path),
+                        )
+                    };
+                    (Expr::new(receiver), Path::new(format!("{path}::{method}")))
                 };
+                let (call, conversion) = native_call(Some(receiver), &method, &[], result, false);
+                let mut getter = Source::default();
+                if attr.extended_attributes.contains("NeedsCallerRealm") {
+                    getter.append(&rust!("let cx = caller;"));
+                }
+                getter.append(&call);
+                getter.append(&conversion);
                 let value = Attribute {
                     getter,
                     exposure,
@@ -208,7 +235,7 @@ mod tests {
                     [Default] object toJSON();
                 };
                 [ImplementedIn=Rust] interface Point : Base {
-                    [SecureContext] readonly attribute DOMString? label;
+                    [SecureContext, ImplementedAs=pointLabel, NeedsCallerRealm] readonly attribute DOMString? label;
                     [Default] object toJSON();
                 };
             "
@@ -222,11 +249,15 @@ mod tests {
         assert_eq!(operation.matches("this_implementation(").count(), 1);
         assert!(operation.contains("7. If operation is declared with a [Default]"));
         assert!(!operation.contains("FIXME: 7."));
-        assert!(operation.contains("let result = default_to_json(vm)?;"));
+        assert!(operation.contains("let result = default_to_json(&implementation, cx)?;"));
         assert!(operation.contains("8. Otherwise, set R"));
-        let x = body.find("super::base::x_getter(vm)?").unwrap();
+        assert!(body.contains("interface::Inherits::parent(implementation)"));
+        assert!(!body.contains("this_implementation("));
+        assert!(!body.contains("_getter(vm)"));
+        let x = body.find("::Base::x(base, cx)").unwrap();
         let guard = body.find("if interface::realm_is_secure_context(realm)").unwrap();
-        let label = body.find("label_getter(vm)?").unwrap();
+        let label = body.find("Implementation::point_label(implementation, cx)").unwrap();
+        assert!(body[guard..label].contains("let cx = caller;"));
         assert!(x < guard && guard < label);
         assert!(!body.contains("ignored_getter"));
         assert!(!body.contains("unavailable_getter"));
