@@ -1,6 +1,5 @@
 match vm.argument_count().min(2) {
     2 => {
-        // 1. Let V be args[i].
         let v = vm.argument(0);
         let idl_prefix = conversions::to_long(vm, v)?;
         let v = vm.argument(1);
@@ -21,7 +20,6 @@ match vm.argument_count().min(2) {
                 Ok(idl_prefix + idl_values.iter().sum::<i32>())
             }
             1 => {
-                // 1. Let V be args[i].
                 let v = vm.argument(1);
                 let idl_value = conversions::to_dom_string(vm, v)?;
                 Ok(idl_prefix + idl_value.len() as i32)

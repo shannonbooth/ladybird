@@ -496,18 +496,13 @@ pub fn argument(
         return Ok(rust! {r#"
             $storage
             for i in $index..vm.argument_count() {
-                // 1. Let V be args[i].
                 let v = vm.argument(i);
-                // 5. Otherwise, append to values the result of converting V to IDL type type.
                 $append
             }
         "#});
     }
 
-    let mut source = rust! {r#"
-        // 1. Let V be args[i].
-        let v = vm.argument($index);
-    "#};
+    let mut source = rust!("let v = vm.argument($index);");
     if ty.is_named("any") {
         if argument.optional {
             let (missing, present) = match &argument.default_value {
@@ -515,11 +510,9 @@ pub fn argument(
                 None => (Expr::new("None"), Expr::new("Some(v)")),
             };
             source.append(&rust! {r#"
-                // 4. If optionality is “optional” and V is undefined, then:
                 let $local = if v.is_undefined() {
                     $missing
                 } else {
-                    // 5. Otherwise, append to values the result of converting V to IDL type type.
                     $present
                 };
             "#});
@@ -536,10 +529,7 @@ pub fn argument(
     let Conversion { function, arguments } = convert;
     let (missing, present) = if let Some(literal) = &argument.default_value {
         let default = default_value(model, mapper, &ty, literal)?;
-        let missing = rust! {r#"
-            // 1. If the argument at index i is declared with a default value, then append to values that default value.
-            $default
-        "#};
+        let missing = rust!("$default");
         let present = if ty.nullable {
             rust!("if v.is_null() { None } else { Some($function$arguments?) }")
         } else {
@@ -547,10 +537,7 @@ pub fn argument(
         };
         (missing, present)
     } else {
-        let missing = rust! {r#"
-            // 2. Otherwise, append to values the special value “missing”.
-            None
-        "#};
+        let missing = rust!("None");
         let present = if ty.nullable {
             rust!("Some(if v.is_null() { None } else { Some($function$arguments?) })")
         } else {
@@ -559,11 +546,9 @@ pub fn argument(
         (missing, present)
     };
     source.append(&rust! {r#"
-        // 4. If optionality is “optional” and V is undefined, then:
         let $local = if v.is_undefined() {
             $missing
         } else {
-            // 5. Otherwise, append to values the result of converting V to IDL type type.
             $present
         };
     "#});
