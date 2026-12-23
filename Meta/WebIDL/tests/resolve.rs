@@ -225,7 +225,10 @@ fn union_members_must_remain_distinguishable_after_expanding_typedefs() {
         let error = Model::resolve(&modules).unwrap_err();
         assert!(error.contains("union members must be distinguishable"), "{ty}: {error}");
     }
-    let modules = [module("test.idl", &format!("{prefix} typedef (Scalar? or bigint or long or undefined) Choice;"))];
+    let modules = [module(
+        "test.idl",
+        &format!("{prefix} typedef (Scalar? or bigint or long or undefined) Choice;"),
+    )];
     Model::resolve(&modules).unwrap();
 }
 
@@ -239,7 +242,14 @@ fn nullable_types_cannot_hide_invalid_inner_types_in_aliases() {
         typedef any Anything;
         typedef Promise<long> Pending;
     ";
-    for ty in ["Scalar?", "Choice?", "Number?", "Anything?", "Pending?", "(Options? or long)"] {
+    for ty in [
+        "Scalar?",
+        "Choice?",
+        "Number?",
+        "Anything?",
+        "Pending?",
+        "(Options? or long)",
+    ] {
         let modules = [module("test.idl", &format!("{prefix} typedef {ty} Invalid;"))];
         let error = Model::resolve(&modules).unwrap_err();
         assert!(error.contains("nullable"), "{ty}: {error}");
@@ -254,7 +264,10 @@ fn async_sequences_are_not_attribute_or_constant_types() {
         "static attribute Stream values;",
         "const Stream INVALID = 1;",
     ] {
-        let modules = [module("test.idl", &format!("typedef async_sequence<long> Stream; interface Example {{ {member} }};"))];
+        let modules = [module(
+            "test.idl",
+            &format!("typedef async_sequence<long> Stream; interface Example {{ {member} }};"),
+        )];
         let error = Model::resolve(&modules).unwrap_err();
         assert!(error.contains("async_sequence"), "{member}: {error}");
     }
