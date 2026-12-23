@@ -4,9 +4,10 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+use super::polymorphic::{has_wrapper_conversion, variant_cases};
 use crate::emit::argument::{Conversion, async_sequence_converter, conversion, converted_value, converter};
 use crate::emit::{Arguments, Expr, Ident, Path, Source, rust};
-use crate::names::{definition_path, implementation_path};
+use crate::names::{definition_path, implementation_path, module_name};
 use crate::syntax::Type;
 use crate::types::{RustType, TypeMapper, UnionMembers, UseSite};
 
@@ -116,21 +117,40 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type, distinguishes_overl
             //     1. If types includes an interface type that V implements, then return the IDL value that is a reference to the object V.
         "#});
     }
+    let mut cases = Source::default();
     for name in &types.interfaces {
         let variant = Ident::new(name);
         let interface = &model.interfaces[name.as_str()];
         let file = &interface.definition.source.path;
-        let base = Path::new(implementation_path(name, file));
-        let object = if model.descendants.contains_key(name.as_str()) {
-            let family = Path::new(definition_path(&format!("Any{name}"), file));
-            Expr::new(format!("{family}::of_wrapper(v.as_object())"))
+        if types.interfaces.len() == 1 && !model.descendants.contains_key(name.as_str()) {
+            objects.append(&rust! {r#"
+                if let Some(object) = interface::implementation_if_wrapper(v.as_object()) {
+                    return Ok(Self::$variant(object));
+                }
+            "#});
+        } else if !model.descendants.contains_key(name.as_str()) {
+            let id = Ident::new(module_name(name).to_ascii_uppercase());
+            cases.append(&rust!(
+                "Some(ids::$id) => return Ok(Self::$variant(implementation_of(wrapper))),"
+            ));
+        } else if crate::types::borrows_base(name) || has_wrapper_conversion(model, name) {
+            let base = Path::new(implementation_path(name, file));
+            objects.append(&rust! {r#"
+                if interface::is_wrapper_of::<$base>(&v.as_object()) {
+                    return Ok(Self::$variant(FromJs::from_js(vm, v)?));
+                }
+            "#});
         } else {
-            Expr::new(format!("implementation_of::<{base}>(v.as_object())"))
-        };
+            let family = Path::new(definition_path(&format!("Any{name}"), file));
+            cases.append(&variant_cases(model, name, Some(&family)));
+        }
+    }
+    if !cases.is_empty() {
         objects.append(&rust! {r#"
-            if is_host_instance_of(&v.as_object(), <$base as Interface>::wrapper_class()) {
-                let object = $object;
-                return Ok(Self::$variant(object));
+            let wrapper = v.as_object();
+            match wrapper_id(&wrapper) {
+                $cases
+                _ => {}
             }
         "#});
     }
@@ -548,7 +568,10 @@ mod tests {
         "#,
         );
         let nullish = source.find("if v.is_nullish()").unwrap();
-        let base = source.find("AnyBase::of_wrapper(v.as_object())").unwrap();
+        let base = source.find("match wrapper_id(&wrapper)").unwrap();
+        assert_eq!(source.matches("wrapper_id(&wrapper)").count(), 1);
+        assert!(source.contains("Some(ids::BASE) => return Ok(Self::Base(crate::example::fixture::AnyBase::Base("));
+        assert!(source.contains("Some(ids::CHILD) => return Ok(Self::Base(crate::example::fixture::AnyBase::Child("));
         let iterator = source.find("conversions::iterator_method(vm, v)").unwrap();
         let fallback = source.rfind("Self::Config(").unwrap();
         let string = source.find("Self::DOMString(").unwrap();
@@ -556,6 +579,26 @@ mod tests {
         assert!(source.contains("fn from_js(vm: &'vm Vm, v: Value)"));
         assert!(source.contains("MarkedVec::new(vm)"));
         assert_eq!(source.matches("iterator_method").count(), 1);
+    }
+
+    #[test]
+    fn one_class_check_selects_the_member_and_its_concrete_type() {
+        let source = emit(
+            r#"
+                [ImplementedIn=Rust] interface Base {};
+                [ImplementedIn=Rust] interface Child : Base {};
+                [ImplementedIn=Rust] interface Other {};
+                typedef (Base or Other or DOMString) Choice;
+            "#,
+        );
+        assert_eq!(source.matches("wrapper_id(&wrapper)").count(), 1);
+        assert!(source.contains("Some(ids::OTHER) => return Ok(Self::Other(implementation_of(wrapper)))"));
+        assert!(source.contains("Some(ids::CHILD) => return Ok(Self::Base(crate::example::fixture::AnyBase::Child("));
+        assert!(!source.contains("::of_wrapper("));
+
+        let source = emit("[ImplementedIn=Rust] interface Leaf {}; typedef (Leaf or DOMString) Choice;");
+        assert!(source.contains("implementation_if_wrapper(v.as_object())"));
+        assert!(!source.contains("wrapper_id("));
     }
 
     #[test]
