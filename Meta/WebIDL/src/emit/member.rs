@@ -1,0 +1,208 @@
+/*
+ * Copyright (c) 2026-present, the Ladybird developers.
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+use super::{Expr, Ident, Literal, Path, Return, Source, native_call, rust};
+use crate::overloads::compute_the_effective_overload_set;
+use crate::syntax::Argument;
+
+// https://webidl.spec.whatwg.org/#dfn-attribute-getter
+pub fn attribute_getter(name: &str, getter: &Ident, method: &Path, result: Return) -> Source {
+    let id = Literal(name);
+    let (call, conversion) = native_call(method, &[], result);
+
+    // 1. Let steps be the following series of steps:
+    let steps = rust! {r#"
+        // https://webidl.spec.whatwg.org/#dfn-attribute-getter
+        pub(super) fn $getter(vm: &Vm) -> ThrowCompletionOr<Value> {
+            // 1. Try running the following steps:
+            //     1. Let idlObject be null.
+            //     2. If target is an interface, and attribute is a regular attribute:
+            //         1. Let jsValue be the this value, if it is not null or undefined, or realm’s global object
+            //            otherwise. (This will subsequently cause a TypeError in a few steps, if the global
+            //            object does not implement target and [LegacyLenientThis] is not specified.)
+            //         2. If jsValue is a platform object, then perform a security check, passing jsValue,
+            //            attribute’s identifier, and "getter".
+            //         3. If jsValue does not implement target, then:
+            // FIXME:             1. If attribute was specified with the [LegacyLenientThis] extended attribute,
+            //                       then return undefined.
+            //             2. Otherwise, throw a TypeError.
+            // FIXME:         4. If attribute’s type is an observable array type, then return jsValue’s backing
+            //                   observable array exotic object for attribute.
+            //         5. Set idlObject to the IDL interface type value that represents a reference to jsValue.
+            let (implementation, cx) = this_implementation(vm, $id, SecurityCheckType::Getter)?;
+
+            cx.with_brand(|cx| {
+                // 3. Let R be the result of running the getter steps of attribute with idlObject as this.
+                $call
+
+                // 4. Return the result of converting R to a JavaScript value of the type attribute is declared
+                //    as.
+                $conversion
+            })
+            // And then, if an exception E was thrown:
+            // FIXME:     1. If attribute’s type is a promise type, then return ! Call(%Promise.reject%,
+            //               %Promise%, «E»).
+            //     2. Otherwise, end these steps and allow the exception to propagate.
+        }
+    "#};
+
+    // 2. Let name be the string "get " prepended to attribute’s identifier.
+    // 3. Let F be CreateBuiltinFunction(steps, 0, name, « », realm).
+    // 4. Return F.
+    // NB: define_attribute creates the built-in function when installing the property.
+    steps
+}
+
+// https://webidl.spec.whatwg.org/#dfn-create-operation-function
+pub fn create_operation_function(
+    name: &str,
+    function: &Ident,
+    method: &Path,
+    parameters: &[Argument],
+    conversions: &Source,
+    arguments: &[Expr],
+    result: Return,
+) -> (Source, usize) {
+    // 1. Let id be op’s identifier.
+    let id = Literal(name);
+    let (call, conversion) = native_call(method, arguments, result);
+
+    // 2. Let steps be the following series of steps, given function argument values args:
+    let steps = rust! {r#"
+        // https://webidl.spec.whatwg.org/#dfn-create-operation-function
+        fn $function(vm: &Vm) -> ThrowCompletionOr<Value> {
+            // 1. Try running the following steps:
+            //     1. Let idlObject be null.
+            //     2. If target is an interface, and op is not a static operation:
+            //         1. Let jsValue be the this value, if it is not null or undefined, or realm’s global object
+            //            otherwise. (This will subsequently cause a TypeError in a few steps, if the global
+            //            object does not implement target.)
+            //         2. If jsValue is a platform object, then perform a security check, passing jsValue, id, and
+            //            "method".
+            //         3. If jsValue does not implement the interface target, throw a TypeError.
+            //         4. Set idlObject to the IDL interface type value that represents a reference to jsValue.
+            let (implementation, cx) = this_implementation(vm, $id, SecurityCheckType::Method)?;
+
+            // 3. Let n be the size of args.
+            // 4. Compute the effective overload set for regular operations (if op is a regular operation) or for
+            //    static operations (if op is a static operation) with identifier id on target and with argument
+            //    count n, and let S be the result.
+            // 5. Let <operation, values> be the result of passing S and args to the overload resolution
+            //    algorithm.
+            $conversions
+
+            cx.with_brand(|cx| {
+                // 6. Let R be null.
+                // FIXME: 7. If operation is declared with a [Default] extended attribute, then:
+                // FIXME:     1. Assert: operation has default method steps.
+                // FIXME:     2. Set R to the result of running the default method steps for operation, with
+                //               idlObject as this and values as the argument values.
+                // 8. Otherwise, set R to the result of running the method steps of operation, with idlObject as
+                //    this and values as the argument values.
+                $call
+
+                // 9. Return R, converted to a JavaScript value.
+                $conversion
+            })
+            // And then, if an exception E was thrown:
+            // FIXME:     1. If op has a return type that is a promise type, then return ! Call(%Promise.reject%,
+            //               %Promise%, «E»).
+            //     2. Otherwise, end these steps and allow the exception to propagate.
+        }
+    "#};
+
+    // 3. Compute the effective overload set for regular operations (if op is a regular operation) or for static
+    //    operations (if op is a static operation) with identifier id on target and with argument count 0, and let
+    //    S be the result.
+    let s = compute_the_effective_overload_set(&[parameters], 0);
+
+    // 4. Let length be the length of the shortest type list of the entries in S.
+    let length = s.iter().map(|entry| entry.types.len()).min().unwrap();
+
+    // 5. Let F be CreateBuiltinFunction(steps, length, id, « », realm).
+    // 6. Return F.
+    // NB: define_operation creates the built-in function when installing the property.
+    (steps, length)
+}
+
+// https://webidl.spec.whatwg.org/#dfn-attribute-setter
+pub fn attribute_setter(name: &str, setter: &Ident, method: &Path, conversion: &Source) -> Source {
+    let id = Literal(name);
+
+    // FIXME: 1. If target is a namespace:
+    // FIXME:     1. Assert: attribute is read only.
+    // FIXME:     2. Return undefined.
+    // 2. If attribute is read only and does not have a [LegacyLenientSetter], [PutForwards] or [Replaceable]
+    //    extended attribute, return undefined; there is no attribute setter function.
+    // 3. Assert: attribute’s type is not a promise type.
+    // 4. Let steps be the following series of steps:
+    let steps = rust! {r#"
+        // https://webidl.spec.whatwg.org/#dfn-attribute-setter
+        fn $setter(vm: &Vm) -> ThrowCompletionOr<Value> {
+            // 1. Let V be undefined.
+            // 2. If any arguments were passed, then set V to the value of the first argument passed.
+            let v = vm.argument(0);
+
+            // 3. Let id be attribute’s identifier.
+            // 4. Let idlObject be null.
+            // 5. If attribute is a regular attribute:
+            //     1. Let jsValue be the this value, if it is not null or undefined, or realm’s global object
+            //        otherwise. (This will subsequently cause a TypeError in a few steps, if the global object
+            //        does not implement target and [LegacyLenientThis] is not specified.)
+            //     2. If jsValue is a platform object, then perform a security check, passing jsValue, id, and
+            //        "setter".
+            //     3. Let validThis be true if jsValue implements target, or false otherwise.
+            //     4. If validThis is false and attribute was not specified with the [LegacyLenientThis] extended
+            //        attribute, then throw a TypeError.
+            // FIXME:     5. If attribute is declared with the [Replaceable] extended attribute, then:
+            // FIXME:         1. Perform ? CreateDataPropertyOrThrow(jsValue, id, V).
+            // FIXME:         2. Return undefined.
+            // FIXME:     6. If validThis is false, then return undefined.
+            // FIXME:     7. If attribute is declared with a [LegacyLenientSetter] extended attribute, then return
+            //               undefined.
+            // FIXME:     8. If attribute is declared with a [PutForwards] extended attribute, then:
+            // FIXME:         1. Let Q be ? Get(jsValue, id).
+            // FIXME:         2. If Q is not an Object, then throw a TypeError.
+            // FIXME:         3. Let forwardId be the identifier argument of the [PutForwards] extended attribute.
+            // FIXME:         4. Perform ? Set(Q, forwardId, V, false).
+            // FIXME:         5. Return undefined.
+            //     9. Set idlObject to the IDL interface type value that represents a reference to jsValue.
+            let (implementation, cx) = this_implementation(vm, $id, SecurityCheckType::Setter)?;
+
+            // FIXME:     10. If attribute’s type is an observable array type with type argument T:
+            // FIXME:         1. Let newValues be the result of converting V to an IDL value of type sequence<T>.
+            // FIXME:         2. Let oa be idlObject’s attribute’s backing observable array exotic object.
+            // FIXME:         3. Set the length of oa.[[ProxyHandler]] to 0.
+            // FIXME:         4. Let i be 0.
+            // FIXME:         5. While i < newValues’s size:
+            // FIXME:             1. Perform the algorithm steps given by oa.[[ProxyHandler]].[[SetAlgorithm]],
+            //                       given newValues[i] and i.
+            // FIXME:             2. Append newValues[i] to oa.[[ProxyHandler]].[[BackingList]].
+            // FIXME:         6. Return undefined.
+            // 6. Let idlValue be determined as follows:
+            // attribute’s type is an enumeration
+            // FIXME:     1. Let S be ? ToString(V).
+            // FIXME:     2. If S is not one of the enumeration’s values, then return undefined.
+            // FIXME:     3. Otherwise, idlValue is the enumeration value equal to S.
+            // Otherwise
+            // idlValue is the result of converting V to an IDL value of attribute’s type.
+            $conversion
+
+            // 7. Perform the setter steps of attribute, with idlObject as this and idlValue as the given value.
+            cx.with_brand(|cx| $method(&implementation, cx, idl_value))
+                .map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;
+
+            // 8. Return undefined
+            Ok(Value::UNDEFINED)
+        }
+    "#};
+
+    // 5. Let name be the string "set " prepended to attribute’s identifier.
+    // 6. Let F be CreateBuiltinFunction(steps, 1, name, « », realm).
+    // 7. Return F.
+    // NB: define_attribute creates the built-in function when installing the property.
+    steps
+}

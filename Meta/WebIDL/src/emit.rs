@@ -5,39 +5,48 @@
  */
 
 pub mod interface;
+pub mod member;
 mod source;
 
 pub use source::{Arguments, Expr, Ident, Literal, Path, Source, Type};
 pub use webidl_template::rust;
 
+#[derive(Clone, Copy)]
 pub enum Return {
+    Nullable,
     Convert,
     Value,
     Undefined,
 }
 
-pub fn native_call(method: &Path, arguments: &[Expr], result: Return) -> Source {
+pub fn native_call(method: &Path, arguments: &[Expr], result: Return) -> (Source, Source) {
     let arguments = Arguments::new(
         [Expr::new("&implementation"), Expr::new("cx")]
             .into_iter()
             .chain(arguments.iter().cloned()),
     );
     let completion = match result {
+        Return::Nullable => rust! {r#"
+            match result {
+                Some(value) => value.to_js(cx),
+                None => Ok(Value::NULL),
+            }
+        "#},
         Return::Convert => rust!("result.to_js(cx)"),
         Return::Value => rust!("Ok(result)"),
         Return::Undefined => {
-            return rust! {r#"
+            let call = rust! {r#"
                 $method$arguments
                     .map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;
-                Ok(Value::UNDEFINED)
             "#};
+            return (call, rust!("Ok(Value::UNDEFINED)"));
         }
     };
-    rust! {r#"
+    let call = rust! {r#"
         let result = $method$arguments
             .map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;
-        $completion
-    "#}
+    "#};
+    (call, completion)
 }
 
 #[cfg(test)]
@@ -104,11 +113,12 @@ mod tests {
 
     #[test]
     fn native_calls_keep_ordinary_rust_signatures() {
-        let call = native_call(
+        let (mut call, completion) = native_call(
             &Path::new("Implementation::encode"),
             &[Expr::new("input")],
             Return::Convert,
         );
+        call.append(&completion);
         assert_eq!(
             call.as_str(),
             r#"let result = Implementation::encode(&implementation, cx, input)
@@ -116,7 +126,9 @@ mod tests {
 result.to_js(cx)
 "#
         );
-        let call = native_call(&Path::new("Implementation::stop_propagation"), &[], Return::Undefined);
+        let (mut call, completion) =
+            native_call(&Path::new("Implementation::stop_propagation"), &[], Return::Undefined);
+        call.append(&completion);
         assert_eq!(
             call.as_str(),
             r#"Implementation::stop_propagation(&implementation, cx)
