@@ -6,10 +6,11 @@
 
 use indexmap::{IndexMap, IndexSet};
 
+use crate::emit::interface::Exposure;
 use crate::emit::{Ident, Path};
 use crate::names::{implementation_path, module_name};
 use crate::resolve::{Interface, Model};
-use crate::syntax::{MemberKind, Type, TypeKind};
+use crate::syntax::{InterfaceKind, MemberKind, Type, TypeKind};
 
 #[derive(Default)]
 pub struct Layout {
@@ -19,6 +20,7 @@ pub struct Layout {
     pub cached_accessors: IndexSet<String>,
     pub cached_attributes: IndexSet<String>,
     pub unforgeable: IndexSet<String>,
+    pub unscopable: IndexMap<String, Exposure>,
 }
 
 pub struct Event {
@@ -130,8 +132,18 @@ pub fn layout(model: &Model<'_>, interface: &Interface<'_>) -> Result<Layout, St
                 }
                 (name, return_type)
             }
+            _ if attributes.contains("Unscopable") => {
+                return Err("[Unscopable] requires a regular attribute or operation".into());
+            }
             _ => continue,
         };
+        if let Some(value) = attributes.get("Unscopable") {
+            if !value.is_empty() || interface.kind == InterfaceKind::Namespace {
+                return Err(format!("invalid [Unscopable] on {name}"));
+            }
+            let exposure = Exposure::new(&interface.extended_attributes, attributes)?;
+            layout.unscopable.insert(name.clone(), exposure);
+        }
         if unforgeable {
             layout.unforgeable.insert(name.clone());
         }
