@@ -48,10 +48,30 @@ pub enum Setter {
     EventHandler(Option<Path>),
 }
 
+pub enum Accessor<'a> {
+    Named(&'a Ident),
+    Shared(&'a Ident),
+}
+
+impl Accessor<'_> {
+    fn signature(self, name: &str) -> (Expr, Expr) {
+        match self {
+            Self::Named(function) => (
+                Expr::new(format!("{function}(vm: &Vm)")),
+                Expr::new(format!("{name:?}")),
+            ),
+            Self::Shared(function) => (
+                Expr::new(format!("{function}(vm: &Vm, identifier: &str)")),
+                Expr::new("identifier"),
+            ),
+        }
+    }
+}
+
 // https://webidl.spec.whatwg.org/#dfn-attribute-getter
-pub fn attribute_getter(target: Target<'_>, getter: &Ident, implementation: Getter) -> Source {
+pub fn attribute_getter(target: Target<'_>, getter: Accessor<'_>, implementation: Getter) -> Source {
     let name = target.name();
-    let id = Literal(name);
+    let (getter, id) = getter.signature(name);
     let promise = matches!(
         implementation,
         Getter::Method(_, Return::Promise) | Getter::Inherited(_, _, Return::Promise)
@@ -195,7 +215,7 @@ pub fn attribute_getter(target: Target<'_>, getter: &Ident, implementation: Gett
     };
     let steps = rust! {r#"
         // https://webidl.spec.whatwg.org/#dfn-attribute-getter
-        pub(super) fn $getter(vm: &Vm) -> ThrowCompletionOr<Value> {
+        pub(super) fn $getter -> ThrowCompletionOr<Value> {
             $steps
         }
     "#};
@@ -376,9 +396,9 @@ pub fn create_operation_function(
 }
 
 // https://webidl.spec.whatwg.org/#dfn-attribute-setter
-pub fn attribute_setter(target: Target<'_>, setter: &Ident, implementation: Setter) -> Source {
+pub fn attribute_setter(target: Target<'_>, setter: Accessor<'_>, implementation: Setter) -> Source {
     let name = target.name();
-    let id = Literal(name);
+    let (setter, id) = setter.signature(name);
     // 1. If target is a namespace:
     //     1. Assert: attribute is read only.
     //     2. Return undefined.
@@ -635,7 +655,7 @@ pub fn attribute_setter(target: Target<'_>, setter: &Ident, implementation: Sett
     }
     let steps = rust! {r#"
         // https://webidl.spec.whatwg.org/#dfn-attribute-setter
-        fn $setter(vm: &Vm) -> ThrowCompletionOr<Value> {
+        fn $setter -> ThrowCompletionOr<Value> {
             $body
         }
     "#};
@@ -685,7 +705,7 @@ mod tests {
     fn promise_getter_rejects_exceptions_from_the_entire_call() {
         let getter = attribute_getter(
             Target::Instance("ready"),
-            &Ident::new("ready_getter"),
+            Accessor::Named(&Ident::new("ready_getter")),
             Getter::Method(Path::new("Implementation::ready"), Return::Promise),
         );
         let source = getter.as_str();

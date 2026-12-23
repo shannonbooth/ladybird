@@ -272,8 +272,11 @@ def calls(body: str) -> set[str]:
 
 
 def dispatch(name: str, functions: dict[str, str]) -> str:
-    # Python moves the overload arms into separate helpers. Expand them before comparing each arity.
     body = functions[name]
+    # Each descriptor alias passes its own IDL name to the shared security check.
+    if alias := re.fullmatch(r"\s*(shared_\w+_(?:getter|setter))\(\s*vm,\s*(" + STRING + r"),?\s*\)\s*", body):
+        body = re.sub(r"\bidentifier\b", lambda _: alias[2], functions[alias[1]])
+    # Python moves the overload arms into separate helpers. Expand them before comparing each arity.
     for pattern in (r"\b(\w+_overload_resolution)\(vm\)", r"\b(\w+_steps)\(vm(?:, new_target)?(?:, method)?\)"):
         body = re.sub(pattern, lambda m: functions.get(m[1], m[0]), body)
     targets = calls(body)
