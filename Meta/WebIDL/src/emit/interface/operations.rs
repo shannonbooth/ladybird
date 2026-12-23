@@ -253,7 +253,6 @@ impl<'a> Bindings<'_, 'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::emit::interface::interface;
     use crate::input::SourceFile;
     use crate::resolve::Module;
 
@@ -263,8 +262,7 @@ mod tests {
             text: format!("{declarations} [Exposed=Window, ImplementedIn=Rust] interface A {{ {members} }};"),
         })?];
         let model = Model::resolve(&modules)?;
-        let output = Bindings::new(&model).interface("A")?;
-        Ok(interface(&output).into_string())
+        Ok(Bindings::new(&model).interface("A")?.into_string())
     }
 
     #[test]

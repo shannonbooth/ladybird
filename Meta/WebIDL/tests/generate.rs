@@ -83,8 +83,7 @@ fn invalid_selection_cannot_publish_a_partial_set() {
 
 #[test]
 fn enumeration_setters_propagate_string_conversion_errors() {
-    use webidl::bindings::Bindings;
-    use webidl::emit::interface::interface;
+    use webidl::emit::Bindings;
     use webidl::input::SourceFile;
     use webidl::resolve::{Model, Module};
 
@@ -96,8 +95,7 @@ fn enumeration_setters_propagate_string_conversion_errors() {
     })
     .unwrap()];
     let model = Model::resolve(&modules).unwrap();
-    let plan = Bindings::new(&model).interface("Control").unwrap();
-    let module = interface(&plan).into_string();
+    let module = Bindings::new(&model).interface("Control").unwrap().into_string();
     let setter = module.split_once("fn mode_setter(").unwrap().1;
     let conversion = setter.find("let s = v.to_utf16_string(vm)?;").unwrap();
     let lookup = setter
@@ -190,8 +188,7 @@ fn full_generation_publishes_all_groups_only_after_validation() {
 
 #[test]
 fn unscopables_follow_member_exposure_and_idl_order() {
-    use webidl::bindings::Bindings;
-    use webidl::emit::interface::interface;
+    use webidl::emit::Bindings;
     use webidl::input::SourceFile;
     use webidl::resolve::{Model, Module};
 
@@ -207,8 +204,7 @@ fn unscopables_follow_member_exposure_and_idl_order() {
     })
     .unwrap()];
     let model = Model::resolve(&modules).unwrap();
-    let plan = Bindings::new(&model).interface("Control").unwrap();
-    let module = interface(&plan).into_string();
+    let module = Bindings::new(&model).interface("Control").unwrap().into_string();
     let label = module.find(r#"unscopable_names.push("label")"#).unwrap();
     let guard = module.find("if interface::realm_is_secure_context(realm)").unwrap();
     let select = module.find(r#"unscopable_names.push("select")"#).unwrap();

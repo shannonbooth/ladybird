@@ -10,7 +10,7 @@ use std::process::ExitCode;
 
 use libcore_rust::args_parser::{ArgsParser, PositionalArgument, option, option_with_value};
 use serde_json::{Value, json};
-use webidl::bindings::Bindings;
+use webidl::emit::Bindings;
 use webidl::emit::declarations::{self, declaration};
 use webidl::input::read_libweb;
 use webidl::inventory::inventory;

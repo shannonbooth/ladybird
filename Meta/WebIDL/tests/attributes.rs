@@ -4,8 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use webidl::bindings::Bindings;
-use webidl::emit::interface::interface;
+use webidl::emit::Bindings;
 use webidl::input::SourceFile;
 use webidl::resolve::{Model, Module};
 
@@ -15,8 +14,7 @@ fn emit(members: &str) -> Result<String, String> {
         text: format!("[ImplementedIn=Rust] interface Control {{ {members} }};"),
     })?];
     let model = Model::resolve(&modules)?;
-    let plan = Bindings::new(&model).interface("Control")?;
-    Ok(interface(&plan).into_string())
+    Ok(Bindings::new(&model).interface("Control")?.into_string())
 }
 
 #[test]
@@ -101,8 +99,7 @@ fn namespace_attributes_have_no_setter() {
     .unwrap()];
     let model = Model::resolve(&modules).unwrap();
     let bindings = Bindings::new(&model);
-    let plan = bindings.interface("Control").unwrap();
-    let module = interface(&plan).into_string();
+    let module = bindings.interface("Control").unwrap().into_string();
     assert!(module.contains("size_getter"));
     assert!(!module.contains("size_setter"));
 }

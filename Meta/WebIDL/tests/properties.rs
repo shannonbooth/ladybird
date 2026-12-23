@@ -4,8 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use webidl::bindings::Bindings;
-use webidl::emit::interface::interface;
+use webidl::emit::Bindings;
 use webidl::input::SourceFile;
 use webidl::resolve::{Model, Module};
 
@@ -16,8 +15,7 @@ fn emit(name: &str, idl: &str) -> String {
     })
     .unwrap()];
     let model = Model::resolve(&modules).unwrap();
-    let plan = Bindings::new(&model).interface(name).unwrap();
-    interface(&plan).into_string()
+    Bindings::new(&model).interface(name).unwrap().into_string()
 }
 
 #[test]

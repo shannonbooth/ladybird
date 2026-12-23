@@ -13,6 +13,7 @@ pub mod overload;
 pub mod registry;
 mod source;
 
+pub use interface::Bindings;
 pub use source::{Arguments, Expr, Ident, Literal, Path, Source, Type};
 pub use webidl_template::rust;
 

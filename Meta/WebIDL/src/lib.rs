@@ -4,7 +4,6 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-pub mod bindings;
 pub mod emit;
 pub mod inheritance;
 pub mod input;
