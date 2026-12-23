@@ -203,11 +203,24 @@ impl Inline for usize {
 }
 
 #[derive(Clone, Debug)]
-pub struct Arguments(Vec<Expr>);
+enum Argument {
+    Expression(Expr),
+    Struct { head: Expr, fields: Vec<(Ident, Expr)> },
+}
+
+#[derive(Clone, Debug)]
+pub struct Arguments(Vec<Argument>);
 
 impl Arguments {
     pub fn new(arguments: impl IntoIterator<Item = Expr>) -> Self {
-        Self(arguments.into_iter().collect())
+        Self(arguments.into_iter().map(Argument::Expression).collect())
+    }
+
+    pub fn push_struct(&mut self, head: Expr, fields: impl IntoIterator<Item = (Ident, Expr)>) {
+        self.0.push(Argument::Struct {
+            head,
+            fields: fields.into_iter().collect(),
+        });
     }
 
     pub fn inline(&self) -> String {
@@ -217,7 +230,14 @@ impl Arguments {
     }
 
     fn width(&self) -> usize {
-        2 + self.0.iter().map(|arg| arg.0.chars().count()).sum::<usize>() + 2 * self.0.len().saturating_sub(1)
+        let mut width = 2 + 2 * self.0.len().saturating_sub(1);
+        for arg in &self.0 {
+            match arg {
+                Argument::Expression(expr) => width += expr.as_str().chars().count(),
+                Argument::Struct { .. } => return MAX_WIDTH + 1,
+            }
+        }
+        width
     }
 
     fn write_to(&self, output: &mut String, indent: &str, wrap: bool) {
@@ -225,7 +245,16 @@ impl Arguments {
         if wrap && !self.0.is_empty() {
             output.push('\n');
             for arg in &self.0 {
-                writeln!(output, "{indent}    {arg},").unwrap();
+                match arg {
+                    Argument::Expression(expr) => writeln!(output, "{indent}    {expr},").unwrap(),
+                    Argument::Struct { head, fields } => {
+                        writeln!(output, "{indent}    {head} {{").unwrap();
+                        for (name, value) in fields {
+                            writeln!(output, "{indent}        {name}: {value},").unwrap();
+                        }
+                        writeln!(output, "{indent}    }},").unwrap();
+                    }
+                }
             }
             output.push_str(indent);
         } else {
@@ -233,7 +262,19 @@ impl Arguments {
                 if index > 0 {
                     output.push_str(", ");
                 }
-                output.push_str(&arg.0);
+                match arg {
+                    Argument::Expression(expr) => output.push_str(expr.as_str()),
+                    Argument::Struct { head, fields } => {
+                        write!(output, "{head} {{ ").unwrap();
+                        for (index, (name, value)) in fields.iter().enumerate() {
+                            if index > 0 {
+                                output.push_str(", ");
+                            }
+                            write!(output, "{name}: {value}").unwrap();
+                        }
+                        output.push_str(" }");
+                    }
+                }
             }
         }
         output.push(')');
@@ -243,5 +284,45 @@ impl Arguments {
 impl Inline for Arguments {
     fn write_to(&self, line: &mut Line) {
         line.parts.push(Part::Arguments(self.clone()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::emit::rust;
+
+    #[test]
+    fn struct_arguments_wrap_in_calls_and_can_be_inlined_in_expressions() {
+        let mut args = Arguments::new([Expr::new("value")]);
+        args.push_struct(
+            Expr::new("&Options"),
+            [
+                (Ident::new("allow_shared"), Expr::new("true")),
+                (Ident::new("allow_resizable"), Expr::new("false")),
+            ],
+        );
+        let call = rust! {r#"
+            fn example() {
+                convert$args?;
+            }
+        "#};
+        assert_eq!(
+            call.as_str(),
+            r#"fn example() {
+    convert(
+        value,
+        &Options {
+            allow_shared: true,
+            allow_resizable: false,
+        },
+    )?;
+}
+"#
+        );
+        assert_eq!(
+            args.inline(),
+            "(value, &Options { allow_shared: true, allow_resizable: false })"
+        );
     }
 }

@@ -129,10 +129,18 @@ pub(super) fn conversion(
                     "to_typed_array"
                 }
             };
-            args.push(Expr::new(format!(
-                "&conversions::BufferSourceRules {{ allow_shared: {allow_shared}, allow_resizable: {allow_resizable} }}"
-            )));
-            format!("conversions::{method}")
+            let mut arguments = Arguments::new(args);
+            arguments.push_struct(
+                Expr::new("&conversions::BufferSourceRules"),
+                [
+                    (Ident::new("allow_shared"), Expr::new(allow_shared.to_string())),
+                    (Ident::new("allow_resizable"), Expr::new(allow_resizable.to_string())),
+                ],
+            );
+            return Ok(Conversion {
+                function: Expr::new(format!("conversions::{method}")),
+                arguments,
+            });
         }
         _ => match native {
             RustType::Definition { path, borrows_vm } => {
@@ -521,7 +529,8 @@ mod tests {
         assert!(into.contains("let idl_source = conversions::to_usv_string(vm, v)?;"));
         assert!(into.contains("let idl_destination = conversions::to_typed_array("));
         assert!(into.contains("libjs_rust::api::TypedArrayKind::Uint8Array,"));
-        assert!(into.contains("allow_shared: true, allow_resizable: false"));
+        assert!(into.contains("allow_shared: true,"));
+        assert!(into.contains("allow_resizable: false,"));
         assert!(into.find("to_usv_string").unwrap() < into.find("vm.argument(1)").unwrap());
     }
 
