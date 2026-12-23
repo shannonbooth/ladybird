@@ -4,7 +4,10 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use super::{Ident, Source, rust};
+use super::argument::{Conversion, conversion};
+use super::{Arguments, Expr, Ident, Source, rust};
+use crate::syntax::{ExtendedAttributes, Type};
+use crate::types::TypeMapper;
 
 pub fn stringifier(method: &Ident, unforgeable: bool) -> (Source, Source) {
     let native = rust! {r#"
@@ -36,4 +39,121 @@ pub fn stringifier(method: &Ident, unforgeable: bool) -> (Source, Source) {
         interface::$define(vm, realm, prototype, "toString", web_native!(to_string_function), 0);
     "#};
     (native, registration)
+}
+
+pub fn maplike(
+    mapper: &TypeMapper<'_, '_>,
+    value: &Type,
+    set: bool,
+    delete: bool,
+    clear: bool,
+) -> Result<(Source, Source), String> {
+    let mut registration = rust! {r#"
+        crate::bindings::maplike::define_maplike_properties(
+            vm,
+            realm,
+            prototype,
+            web_native!(crate::bindings::maplike::map_size::<Implementation>),
+            web_native!(crate::bindings::maplike::map_iterator_entries::<Implementation>),
+            web_native!(crate::bindings::maplike::map_iterator_keys::<Implementation>),
+            web_native!(crate::bindings::maplike::map_iterator_values::<Implementation>),
+            web_native!(crate::bindings::maplike::map_for_each::<Implementation>),
+            web_native!(crate::bindings::maplike::map_get::<Implementation>),
+            web_native!(<Implementation as crate::bindings::maplike::Maplike>::has),
+        );
+    "#};
+    let mut native = Source::default();
+    if set {
+        let Conversion { function, arguments } = conversion(
+            mapper,
+            value,
+            &ExtendedAttributes::default(),
+            "value",
+            &Ident::new("value"),
+        )?;
+        native = rust! {r#"
+            impl crate::bindings::maplike::MaplikeDeclaration for Implementation {
+                fn check_value(vm: &Vm, value: Value) -> ThrowCompletionOr<()> {
+                    $function$arguments?;
+                    Ok(())
+                }
+            }
+        "#};
+        registration.append(&writable_operation("set", "maplike::map_set", 2));
+    }
+    if delete {
+        registration.append(&writable_operation("delete", "maplike::map_delete", 1));
+    }
+    if clear {
+        registration.append(&writable_operation("clear", "maplike::map_clear", 0));
+    }
+    Ok((native, registration))
+}
+
+pub fn setlike(
+    mapper: &TypeMapper<'_, '_>,
+    value: &Type,
+    add: bool,
+    delete: bool,
+    clear: bool,
+) -> Result<(Source, Source), String> {
+    let Conversion { function, arguments } = conversion(
+        mapper,
+        value,
+        &ExtendedAttributes::default(),
+        "value",
+        &Ident::new("value"),
+    )?;
+    let convert = if value.is_named("DOMString") || value.is_named("CSSOMString") {
+        rust! {r#"
+            let converted = $function$arguments?;
+            Ok(Value::from_string(libjs_rust::api::PrimitiveString::create(vm, converted)))
+        "#}
+    } else {
+        rust! {r#"
+            $function$arguments?;
+            Ok(value)
+        "#}
+    };
+    let native = rust! {r#"
+        impl crate::bindings::setlike::SetlikeDeclaration for Implementation {
+            fn convert_value(vm: &Vm, value: Value) -> ThrowCompletionOr<Value> {
+                $convert
+            }
+        }
+    "#};
+    let mut registration = rust! {r#"
+        crate::bindings::setlike::define_setlike_properties(
+            vm,
+            realm,
+            prototype,
+            web_native!(crate::bindings::setlike::set_size::<Implementation>),
+            web_native!(crate::bindings::setlike::set_iterator_entries::<Implementation>),
+            web_native!(crate::bindings::setlike::set_for_each::<Implementation>),
+            web_native!(crate::bindings::setlike::set_has::<Implementation>),
+            web_native!(crate::bindings::setlike::set_iterator_values::<Implementation>),
+        );
+    "#};
+    if add {
+        registration.append(&writable_operation("add", "setlike::set_add", 1));
+    }
+    if delete {
+        registration.append(&writable_operation("delete", "setlike::set_delete", 1));
+    }
+    if clear {
+        registration.append(&writable_operation("clear", "setlike::set_clear", 0));
+    }
+    Ok((native, registration))
+}
+
+fn writable_operation(name: &str, function: &str, length: usize) -> Source {
+    let arguments = Arguments::new([
+        Expr::new("vm"),
+        Expr::new("realm"),
+        Expr::new("prototype"),
+        Expr::new(format!("{name:?}")),
+        Expr::new(format!("web_native!(crate::bindings::{function}::<Implementation>)")),
+        Expr::new(length.to_string()),
+    ]);
+    rust!("interface::define_operation$arguments;")
 }
