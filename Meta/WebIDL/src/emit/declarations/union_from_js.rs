@@ -579,7 +579,8 @@ mod tests {
 
     #[test]
     fn numeric_fallback_coerces_once_and_dispatches_on_the_primitive() {
-        let source = emit("typedef (long or bigint) Choice;");
+        let source = emit("typedef (byte or bigint) Choice;");
+        assert!(source.contains("Self::Byte(conversions::to_byte(vm, v)?)"));
         let exact = source.find("if v.is_bigint()").unwrap();
         let fallback = source.find("let x = v.to_numeric(vm)?").unwrap();
         let bigint = source.find("Self::BigInt(x.as_bigint())").unwrap();
@@ -588,6 +589,26 @@ mod tests {
         assert_eq!(source.matches("to_numeric").count(), 1);
         assert!(!emit("typedef (DOMString or long or bigint) Choice;").contains("to_numeric"));
         assert!(emit("typedef (bigint or DataView) Choice;").contains("Self::BigInt(conversions::FromJs::from_js"));
+    }
+
+    #[test]
+    fn integer_members_apply_their_own_range_annotation() {
+        for name in [
+            "byte",
+            "octet",
+            "short",
+            "unsigned short",
+            "long",
+            "unsigned long",
+            "long long",
+            "unsigned long long",
+        ] {
+            for (attribute, suffix) in [("Clamp", "clamping"), ("EnforceRange", "enforcing_range")] {
+                let source = emit(&format!("typedef ([{attribute}] {name} or bigint) Choice;"));
+                let function = format!("conversions::to_{}_{suffix}(vm, v)", name.replace(' ', "_"));
+                assert_eq!(source.matches(&function).count(), 2);
+            }
+        }
     }
 
     #[test]

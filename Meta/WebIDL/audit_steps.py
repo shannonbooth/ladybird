@@ -330,6 +330,7 @@ def check_bindings(html: str, directory: Optional[Path]) -> None:
         "js-frozen-array": conversions,
         "create-frozen-array-from-iterable": conversions,
         "dfn-create-frozen-array": conversions,
+        "js-to-byte": conversions,
         "js-to-bigint": conversions,
         "bigint-to-js": conversions,
         "js-to-callback-interface": runtime / "bindings/callback.rs",
