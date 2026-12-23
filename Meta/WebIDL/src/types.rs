@@ -60,6 +60,16 @@ impl<'m, 'a> TypeMapper<'m, 'a> {
 }
 
 impl Type {
+    pub fn member_or_undefined(&self) -> Option<&Type> {
+        if let TypeKind::Union(members) = &self.kind
+            && let [a, b] = members.as_slice()
+            && (a.is_named("undefined") ^ b.is_named("undefined"))
+        {
+            return Some(if a.is_named("undefined") { b } else { a });
+        }
+        None
+    }
+
     pub fn observable_array_element(&self) -> Option<&Type> {
         if let TypeKind::Parameterized { name, parameters } = &self.kind
             && name == "ObservableArray"
@@ -139,7 +149,7 @@ impl TypeMapper<'_, '_> {
 
         let native = match &ty.kind {
             TypeKind::Named(name) => self.named(ty, name, site)?,
-            TypeKind::Union(members) => self.union(ty, members)?,
+            TypeKind::Union(_) => self.union(ty)?,
             TypeKind::Parameterized { name, parameters } => match (name.as_str(), parameters.as_slice()) {
                 ("Promise", [_]) => RustType::Builtin(match site {
                     UseSite::Argument | UseSite::DictionaryMember => "crate::bindings::world::StoredPromise",
@@ -296,14 +306,11 @@ impl TypeMapper<'_, '_> {
         }))
     }
 
-    fn union(&self, ty: &Type, members: &[Type]) -> Result<RustType, String> {
+    fn union(&self, ty: &Type) -> Result<RustType, String> {
         if let Some(name) = self.unions.runtime_type(ty) {
             return Ok(RustType::Builtin(name));
         }
-        if let [a, b] = members
-            && (a.is_named("undefined") ^ b.is_named("undefined"))
-        {
-            let other = if a.is_named("undefined") { b } else { a };
+        if let Some(other) = ty.member_or_undefined() {
             return Ok(self.map(other, UseSite::Conversion)?.optional());
         }
         let mut borrows_vm = false;
