@@ -7,9 +7,9 @@
 use indexmap::IndexSet;
 
 use crate::emit::argument::{argument, setter_value};
-use crate::emit::interface::{Constructor, Interface, Property};
+use crate::emit::interface::{Constructor, Exposure, Interface, Namespace, Property};
 use crate::emit::member::{Getter, Setter, attribute_getter, attribute_setter, create_operation_function};
-use crate::emit::{Expr, Ident, Literal, Path, Return, Source, rust};
+use crate::emit::{Arguments, Expr, Ident, Path, Return, Source, rust};
 use crate::names::{implementation_path, local_name, module_name, rust_identifier, wrapper_host_class};
 use crate::overloads::compute_the_effective_overload_set;
 use crate::resolve::{self, MemberUse, Model};
@@ -42,21 +42,19 @@ fn stem(name: &str) -> &str {
 }
 
 fn arity_check(name: &str, required: usize) -> Source {
-    let name = Literal(name);
-    let error = match required {
+    let (error, details) = match required {
         0 => return Source::default(),
-        1 => rust!("return vm.throw_completion(ErrorKind::TypeError, ErrorType::BadArgCountOne, &[&$name]);"),
-        _ => rust! {r#"
-            return vm.throw_completion(
-                ErrorKind::TypeError,
-                ErrorType::BadArgCountMany,
-                &[&$name, &$required],
-            );
-        "#},
+        1 => ("BadArgCountOne", format!("&[&{name:?}]")),
+        _ => ("BadArgCountMany", format!("&[&{name:?}, &{required}]")),
     };
+    let arguments = Arguments::new([
+        Expr::new("ErrorKind::TypeError"),
+        Expr::new(format!("ErrorType::{error}")),
+        Expr::new(details),
+    ]);
     rust! {r#"
         if vm.argument_count() < $required {
-            $error
+            return vm.throw_completion$arguments;
         }
     "#}
 }
@@ -76,14 +74,14 @@ struct Imports {
 impl Imports {
     fn emit(&self) -> Source {
         let mut imports = Source::default();
-        if self.errors {
-            imports.append(&rust!("use libjs_rust::api::{ErrorKind, ErrorType};"));
-        }
         match (self.conversions, self.to_js) {
             (true, true) => imports.append(&rust!("use crate::bindings::conversions::{self, ToJs};")),
             (true, false) => imports.append(&rust!("use crate::bindings::conversions;")),
             (false, true) => imports.append(&rust!("use crate::bindings::conversions::ToJs;")),
             _ => {}
+        }
+        if self.errors {
+            imports.append(&rust!("use libjs_rust::api::{ErrorKind, ErrorType};"));
         }
         imports
     }
@@ -190,6 +188,9 @@ impl<'m, 'a> Bindings<'m, 'a> {
         .map_err(|error| format!("{location}: {name}: {error}"))?;
         let mut output = Interface {
             name: receiver.name,
+            namespace: (receiver.kind == InterfaceKind::Namespace).then_some(Namespace {
+                with_initializer: receiver.extended_attributes.contains("WithInitializer"),
+            }),
             module: Ident::new(module_name(name)),
             id: receiver.id.unwrap(),
             wrapper: Ident::new(wrapper_host_class(name)),
@@ -286,6 +287,10 @@ impl<'m, 'a> Bindings<'m, 'a> {
                         "SameObject",
                         "NewObject",
                         "ReturnsJSValue",
+                        "SecureContext",
+                        "Experimental",
+                        "Exposed",
+                        "NavigatorCompatibilityMode",
                         "Clamp",
                         "EnforceRange",
                         "LegacyNullToEmptyString",
@@ -298,7 +303,10 @@ impl<'m, 'a> Bindings<'m, 'a> {
                     if *readonly || !name.starts_with("on") {
                         return Err("invalid event handler attribute".into());
                     }
-                    check_attributes(attributes, &["ImplementedAs"])?;
+                    check_attributes(
+                        attributes,
+                        &["ImplementedAs", "SecureContext", "Experimental", "Exposed"],
+                    )?;
                     let setter = Ident::new(format!("{}_setter", stem(&identifier)));
                     let custom = attributes
                         .contains("ImplementedAs")
@@ -306,6 +314,8 @@ impl<'m, 'a> Bindings<'m, 'a> {
                     add_native(&getter, attribute_getter(name, &getter, Getter::EventHandler))?;
                     add_native(&setter, attribute_setter(name, &setter, Setter::EventHandler(custom)))?;
                     output.properties.push(Property::Attribute {
+                        is_static: false,
+                        exposure: Exposure::new(&receiver.extended_attributes, attributes)?,
                         name,
                         getter,
                         setter: Some(setter),
@@ -339,7 +349,13 @@ impl<'m, 'a> Bindings<'m, 'a> {
                     )?;
                     Some(setter)
                 };
-                output.properties.push(Property::Attribute { name, getter, setter });
+                output.properties.push(Property::Attribute {
+                    is_static: false,
+                    exposure: Exposure::new(&receiver.extended_attributes, attributes)?,
+                    name,
+                    getter,
+                    setter,
+                });
             }
             MemberKind::Operation {
                 name: Some(name),
@@ -350,7 +366,16 @@ impl<'m, 'a> Bindings<'m, 'a> {
             } => {
                 check_attributes(
                     attributes,
-                    &["ImplementedAs", "SameObject", "NewObject", "ReturnsJSValue"],
+                    &[
+                        "ImplementedAs",
+                        "SameObject",
+                        "NewObject",
+                        "ReturnsJSValue",
+                        "SecureContext",
+                        "Experimental",
+                        "Exposed",
+                        "NavigatorCompatibilityMode",
+                    ],
                 )?;
                 let method = method_name(attributes, name)?;
                 let path = Path::new(format!("Implementation::{method}"));
@@ -360,7 +385,13 @@ impl<'m, 'a> Bindings<'m, 'a> {
                 let (native, length) =
                     create_operation_function(name, &function, &path, arguments, &conversions, &values, result);
                 add_native(&function, native)?;
-                output.properties.push(Property::Operation { name, function, length });
+                output.properties.push(Property::Operation {
+                    is_static: false,
+                    exposure: Exposure::new(&receiver.extended_attributes, attributes)?,
+                    name,
+                    function,
+                    length,
+                });
             }
             _ => return Err("unsupported member".into()),
         }

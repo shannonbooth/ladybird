@@ -4,13 +4,17 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use std::collections::HashSet;
+mod properties;
+
+pub use properties::Exposure;
+use properties::{Registrations, Site, registrations};
 
 use super::{Arguments, Expr, Ident, Literal, Path, Source, Type, rust};
 use crate::inheritance::Inheritance;
 
 pub struct Interface<'a> {
     pub module: Ident,
+    pub namespace: Option<Namespace>,
     pub name: &'a str,
     pub implementation: Path,
     pub id: u16,
@@ -20,6 +24,10 @@ pub struct Interface<'a> {
     pub natives: Source,
     pub properties: Vec<Property<'a>>,
     pub constructor: Option<Constructor>,
+}
+
+pub struct Namespace {
+    pub with_initializer: bool,
 }
 
 pub struct Constructor {
@@ -41,11 +49,15 @@ pub enum Property<'a> {
         name: &'a str,
     },
     Attribute {
+        is_static: bool,
+        exposure: Exposure,
         name: &'a str,
         getter: Ident,
         setter: Option<Ident>,
     },
     Operation {
+        is_static: bool,
+        exposure: Exposure,
         name: &'a str,
         function: Ident,
         length: usize,
@@ -58,7 +70,10 @@ pub fn interface(interface: &Interface<'_>) -> Source {
     let id = usize::from(interface.id);
     let wrapper = &interface.wrapper;
     let implementation = &interface.implementation;
-    let imports = &interface.imports;
+    let mut imports = interface.imports.clone();
+    if !imports.is_empty() {
+        imports.line(0);
+    }
     let natives = &interface.natives;
 
     let parent = match &interface.inheritance.parent_id {
@@ -91,19 +106,59 @@ pub fn interface(interface: &Interface<'_>) -> Source {
         Source::default()
     };
 
-    let has_receiver = interface
+    if let Some(namespace) = &interface.namespace {
+        let initialize = create_a_namespace_object(interface, namespace, count);
+        return rust! {r#"
+            pub(crate) mod $module {
+                use libjs_rust::api::{Gc, Object, Realm, ThrowCompletionOr, Value, Vm};
+
+                $imports
+                use crate::bindings::CallContext;
+                use crate::bindings::interface;
+                use crate::bindings::world_boundary::web_native;
+                use $implementation as Implementation;
+                $constants
+
+                $natives
+
+                $initialize
+            }
+        "#};
+    }
+
+    let has_natives = interface
         .properties
         .iter()
         .any(|property| matches!(property, Property::Attribute { .. } | Property::Operation { .. }));
-    let result_types = if !has_receiver && interface.constructor.is_none() {
+    let has_receiver = interface.properties.iter().any(|property| {
+        matches!(
+            property,
+            Property::Attribute { is_static: false, .. } | Property::Operation { is_static: false, .. }
+        )
+    });
+    let result_types = if !has_natives && interface.constructor.is_none() {
         Source::default()
     } else {
         rust!("use libjs_rust::api::{ThrowCompletionOr, Value};")
     };
-    let prototype = create_an_interface_prototype_object(interface, &parent, count);
-    let (receiver_imports, methods) = if !has_receiver {
-        (Source::default(), prototype)
-    } else {
+    let mut binding_imports = Source::default();
+    if has_natives {
+        binding_imports.append(&rust!("use crate::bindings::CallContext;"));
+    }
+    binding_imports.append(&rust!(
+        "use crate::bindings::interface::{self, Interface, Wrapped, cell_class};"
+    ));
+    if has_receiver {
+        binding_imports.append(&rust!(
+            "use crate::bindings::interface::{Ref, SecurityCheckType, this_object};"
+        ));
+    }
+    if has_natives {
+        binding_imports.append(&rust!("use crate::bindings::world_boundary::web_native;"));
+    }
+
+    let mut methods = Source::default();
+    if has_receiver {
         let (receiver, ty, get) = if interface.inheritance.descendants.is_empty() {
             (
                 Source::default(),
@@ -117,13 +172,11 @@ pub fn interface(interface: &Interface<'_>) -> Source {
                 Expr::new("receiver_of(object)"),
             )
         };
-        let imports = rust! {r#"
-            use crate::bindings::CallContext;
-            use crate::bindings::interface::{Ref, SecurityCheckType, this_object};
-            use crate::bindings::world_boundary::web_native;
-        "#};
-        let methods = rust! {r#"
-            $receiver
+        if !receiver.is_empty() {
+            methods.append(&receiver);
+            methods.line(0);
+        }
+        methods.append(&rust! {r#"
             fn this_implementation<'vm>(
                 vm: &'vm Vm,
                 identifier: &str,
@@ -139,22 +192,22 @@ pub fn interface(interface: &Interface<'_>) -> Source {
                 Ok(($get, CallContext::new(vm, realm)))
             }
 
-            $natives
-
-            $prototype
-        "#};
-        (imports, methods)
-    };
-
+        "#});
+        methods.line(0);
+    }
+    if !natives.is_empty() {
+        methods.append(natives);
+        methods.line(0);
+    }
+    let prototype = create_an_interface_prototype_object(interface, &parent, count);
     let object = create_an_interface_object(interface, &parent, count);
     rust! {r#"
         pub(crate) mod $module {
             use libjs_rust::api::{EmbedderClass, Gc, JSHostClass, Object, Realm, Vm};
             $result_types
 
-            use crate::bindings::interface::{self, Interface, Wrapped, cell_class};
-            $receiver_imports
             $imports
+            $binding_imports
             use $implementation as Implementation;
 
             pub(crate) const INTERFACE_NAME: u16 = $id;
@@ -173,6 +226,7 @@ pub fn interface(interface: &Interface<'_>) -> Source {
             }
 
             $methods
+            $prototype
 
             $object
         }
@@ -240,59 +294,7 @@ fn create_an_interface_prototype_object(interface: &Interface<'_>, parent: &Expr
     } else {
         rust!("interface::set_interface_prototype_object_prototype(vm, realm, prototype, $parent);")
     };
-    let mut attributes = Source::default();
-    let mut operations = Source::default();
-    let mut operation_names = HashSet::new();
-    let mut unimplemented = Vec::new();
-    for property in &interface.properties {
-        match property {
-            Property::Constant { .. } => {}
-            Property::UnimplementedAttribute { name } => {
-                let name = Literal(name);
-                attributes.append(&rust!(
-                    "interface::define_unimplemented_property(vm, prototype, $name);"
-                ));
-            }
-            Property::UnimplementedOperation { name } => unimplemented.push(*name),
-            Property::Attribute { name, getter, setter } => {
-                let setter = match setter {
-                    Some(setter) => Expr::new(format!("web_native!({setter})")),
-                    None => Expr::new("None"),
-                };
-                let arguments = Arguments::new([
-                    Expr::new("vm"),
-                    Expr::new("realm"),
-                    Expr::new("prototype"),
-                    Expr::new(format!("{name:?}")),
-                    Expr::new(format!("web_native!({getter})")),
-                    setter,
-                ]);
-                attributes.append(&rust!("interface::define_attribute$arguments;"));
-            }
-            Property::Operation { name, function, length } => {
-                operation_names.insert(*name);
-                let arguments = Arguments::new([
-                    Expr::new("vm"),
-                    Expr::new("realm"),
-                    Expr::new("prototype"),
-                    Expr::new(format!("{name:?}")),
-                    Expr::new(format!("web_native!({function})")),
-                    Expr::new(length.to_string()),
-                ]);
-                operations.append(&rust!("interface::define_operation$arguments;"));
-            }
-        }
-    }
-
-    // NB: Record an operation once, and only if all of its overloads are marked [FIXME].
-    for name in unimplemented {
-        if operation_names.insert(name) {
-            let name = Literal(name);
-            operations.append(&rust!(
-                "interface::define_unimplemented_property(vm, prototype, $name);"
-            ));
-        }
-    }
+    let Registrations { attributes, operations } = registrations(interface, Site::Prototype);
     let constants = if constant_count > 0 {
         rust!("interface::define_constants(vm, prototype, &CONSTANTS);")
     } else {
@@ -459,6 +461,7 @@ fn create_an_interface_object(interface: &Interface<'_>, parent: &Expr, constant
         Expr::new("INTERFACE_NAME"),
         constructor_proto,
     ]);
+    let Registrations { attributes, operations } = registrations(interface, Site::Constructor);
     let constants = if constant_count > 0 {
         rust!("interface::define_constants(vm, constructor, &CONSTANTS);")
     } else {
@@ -487,10 +490,52 @@ fn create_an_interface_object(interface: &Interface<'_>, parent: &Expr, constant
 
             // 13. Define the constants of interface I on F given realm.
             $constants
-            // FIXME: 14. Define the static attributes of interface I on F given realm.
-            // FIXME: 15. Define the static operations of interface I on F given realm.
+            // 14. Define the static attributes of interface I on F given realm.
+            $attributes
+            // 15. Define the static operations of interface I on F given realm.
+            $operations
             // 16. Return F.
             // NB: The runtime retains the initialized function in realm.
+        }
+    "#}
+}
+
+// https://webidl.spec.whatwg.org/#create-a-namespace-object
+fn create_a_namespace_object(interface: &Interface<'_>, namespace: &Namespace, constant_count: usize) -> Source {
+    let name = Literal(interface.name);
+    let Registrations { attributes, operations } = registrations(interface, Site::Namespace);
+    let constants = if constant_count > 0 {
+        rust!("interface::define_constants(vm, object, &CONSTANTS);")
+    } else {
+        Source::default()
+    };
+    let initialize = if namespace.with_initializer {
+        rust!("CallContext::new(vm, realm).with_brand(|cx| Implementation::initialize(cx, object));")
+    } else {
+        Source::default()
+    };
+    rust! {r#"
+        // https://webidl.spec.whatwg.org/#create-a-namespace-object
+        pub(crate) fn initialize_namespace(vm: &Vm, realm: Gc<Realm>, object: Gc<Object>) {
+            // 1. Let namespaceObject be OrdinaryObjectCreate(realm.[[Intrinsics]].[[%Object.prototype%]]).
+            // NB: The runtime passes the new namespace object to this initializer.
+            interface::define_to_string_tag(vm, object, $name);
+
+            // 2. Define the regular attributes of namespace on namespaceObject given realm.
+            $attributes
+            // 3. Define the regular operations of namespace on namespaceObject given realm.
+            $operations
+            // 4. Define the constants of namespace on namespaceObject given realm.
+            $constants
+            $initialize
+
+            // 5. For each exposed interface interface which has the [LegacyNamespace] extended attribute with the
+            //    identifier of namespace as its argument,
+            //     1. Let id be interface’s identifier.
+            //     2. Let interfaceObject be the result of creating an interface object for interface with id in realm.
+            //     3. Perform DefineMethodProperty(namespaceObject, id, interfaceObject, false).
+            // 6. Return namespaceObject.
+            // NB: The runtime installs the interface objects as lazy intrinsic accessors.
         }
     "#}
 }
@@ -502,6 +547,7 @@ mod tests {
     fn example() -> Interface<'static> {
         Interface {
             module: Ident::new("example"),
+            namespace: None,
             name: "Example",
             implementation: Path::new("crate::example::Example"),
             id: 17,
@@ -539,16 +585,22 @@ mod tests {
         input.natives = rust!("fn example_native() {}");
         input.properties = vec![
             Property::Operation {
+                is_static: false,
+                exposure: Exposure::default(),
                 name: "run",
                 function: Ident::new("run"),
                 length: 1,
             },
             Property::Attribute {
+                is_static: false,
+                exposure: Exposure::default(),
                 name: "key",
                 getter: Ident::new("key_getter"),
                 setter: Some(Ident::new("key_setter")),
             },
             Property::Attribute {
+                is_static: false,
+                exposure: Exposure::default(),
                 name: "value",
                 getter: Ident::new("value_getter"),
                 setter: None,
@@ -567,6 +619,58 @@ mod tests {
     }
 
     #[test]
+    fn static_members_are_installed_on_the_constructor_without_a_receiver() {
+        let mut input = example();
+        input.properties = vec![
+            Property::Operation {
+                is_static: true,
+                exposure: Exposure::default(),
+                name: "create",
+                function: Ident::new("static_create"),
+                length: 1,
+            },
+            Property::Attribute {
+                is_static: true,
+                exposure: Exposure::default(),
+                name: "enabled",
+                getter: Ident::new("enabled_getter"),
+                setter: None,
+            },
+        ];
+        let module = interface(&input).into_string();
+        let attribute = module
+            .find(r#"define_attribute(vm, realm, constructor, "enabled""#)
+            .unwrap();
+        let operation = module
+            .find(r#"define_operation(vm, realm, constructor, "create""#)
+            .unwrap();
+        assert!(attribute < operation);
+        assert!(!module.contains("this_implementation"));
+        assert!(!module.contains("SecurityCheckType"));
+    }
+
+    #[test]
+    fn namespace_initialization_runs_after_installing_its_regular_members() {
+        let mut input = example();
+        input.namespace = Some(Namespace { with_initializer: true });
+        input.properties.push(Property::Operation {
+            is_static: false,
+            exposure: Exposure::default(),
+            name: "escape",
+            function: Ident::new("escape_function"),
+            length: 1,
+        });
+        let module = interface(&input).into_string();
+        assert!(module.contains("pub(crate) fn initialize_namespace("));
+        let operation = module.find(r#"define_operation(vm, realm, object, "escape""#).unwrap();
+        let initializer = module.find("Implementation::initialize(cx, object)").unwrap();
+        assert!(operation < initializer);
+        assert!(!module.contains("initialize_constructor"));
+        assert!(!module.contains("this_implementation"));
+        assert!(!module.contains("impl Interface"));
+    }
+
+    #[test]
     fn receivers_follow_each_intermediate_parent() {
         let mut input = example();
         input.inheritance.descendants.push(crate::inheritance::Descendant {
@@ -575,6 +679,8 @@ mod tests {
             intermediate_parents: vec![Path::new("crate::example::Derived")],
         });
         input.properties.push(Property::Attribute {
+            is_static: false,
+            exposure: Exposure::default(),
             name: "value",
             getter: Ident::new("value_getter"),
             setter: None,
@@ -617,12 +723,16 @@ mod tests {
             Property::UnimplementedOperation { name: "run" },
             Property::UnimplementedAttribute { name: "first" },
             Property::Attribute {
+                is_static: false,
+                exposure: Exposure::default(),
                 name: "second",
                 getter: Ident::new("second_getter"),
                 setter: None,
             },
             Property::UnimplementedOperation { name: "missing" },
             Property::Operation {
+                is_static: false,
+                exposure: Exposure::default(),
                 name: "run",
                 function: Ident::new("run"),
                 length: 1,
