@@ -17,8 +17,8 @@ use std::collections::HashMap;
 use ak::{Utf16FlyString, Utf16String, Utf16StringUnits, convert_valid_utf16_to_utf8, utf8_length_from_valid_utf16};
 use libjs_rust::api::{
     Array, ArrayBuffer, ArrayBufferOrder, ArrayBufferShared, BigInt, DataView, ErrorKind, ErrorType, FunctionObject,
-    Gc, IntegrityLevel, MarkedVec, Must, Object, PrimitiveString, Promise, PromiseCapability, PropertyKey, Realm,
-    ThrowCompletionOr, Trace, TypedArrayBase, TypedArrayKind, Value, Vm, create_typed_array_on_buffer,
+    Gc, GcRefCell, IntegrityLevel, MarkedVec, Must, Object, PrimitiveString, Promise, PromiseCapability, PropertyKey,
+    Realm, ThrowCompletionOr, Trace, TypedArrayBase, TypedArrayKind, Value, Vm, create_typed_array_on_buffer,
     get_iterator_from_method_impl, get_view_byte_length, host_class_of, host_data_of, is_typed_array_out_of_bounds,
     is_view_out_of_bounds, iterated_array_like_element, iterator_step_value, make_data_view_with_buffer_witness_record,
     make_typed_array_with_buffer_witness_record, packed_array_iteration_is_unobservable, to_well_formed,
@@ -29,7 +29,7 @@ use crate::ak_format::ak_formatted;
 use crate::bindings::cpp_cell::CppCell;
 use crate::bindings::interface::{Interface, Ref, create_dictionary_object, wrap};
 use crate::bindings::promise::WebIdlPromise;
-use crate::bindings::realm_data::wrapper_world_of;
+use crate::bindings::realm_data::{WrapperWorld, wrapper_world_of};
 use crate::bindings::services::{web_bindings_window_proxy_in_world, web_bindings_wrappable_implements_interface};
 use crate::bindings::world::BrandedCallContext;
 use crate::bindings::world::StoredPromise;
@@ -1841,6 +1841,43 @@ pub(crate) fn sequence_to_js<T>(
 
 #[derive(Clone, Copy, Trace)]
 pub(crate) struct FrozenArray(crate::bindings::world::StoredValue);
+
+impl FrozenArray {
+    pub(crate) fn from_frozen_object(array: Gc<Object>) -> Self {
+        Self(Value::from_object(array).into())
+    }
+}
+
+#[derive(Trace)]
+struct WorldArray {
+    #[gc(untraced)]
+    world: WrapperWorld,
+    array: FrozenArray,
+}
+
+// Retain each world's array strongly so keeping an element alive also preserves its identity.
+#[derive(Default, Trace)]
+pub(crate) struct WorldArrays(GcRefCell<Vec<WorldArray>>);
+
+impl WorldArrays {
+    pub(crate) fn get_or_create(
+        &self,
+        cx: &BrandedCallContext<'_>,
+        create: impl FnOnce() -> WebIdlResult<FrozenArray>,
+    ) -> WebIdlResult<FrozenArray> {
+        let world = wrapper_world_of(cx.vm(), cx.realm());
+        if let Some(entry) = self.0.borrow().iter().find(|entry| entry.world == world) {
+            return Ok(entry.array);
+        }
+        let array = create()?;
+        self.0.borrow_mut(cx.vm()).push(WorldArray { world, array });
+        Ok(array)
+    }
+
+    pub(crate) fn clear(&self, vm: &Vm) {
+        self.0.borrow_mut(vm).clear();
+    }
+}
 
 impl ToJs for FrozenArray {
     fn to_js(self, cx: &BrandedCallContext<'_>) -> ThrowCompletionOr<Value> {
