@@ -31,12 +31,9 @@ impl DefinitionUsage {
         for interface in model
             .interfaces
             .values()
-            .filter(|interface| interface.implemented_in_rust())
+            .filter(|interface| model.rust_binding(interface).is_ok())
         {
             for usage in &interface.members {
-                if usage.extended_attributes.contains("FIXME") {
-                    continue;
-                }
                 match &usage.member.kind {
                     MemberKind::Attribute { ty, inherit: false, .. } if !model.resolve_type(ty).is_event_handler() => {}
                     MemberKind::Operation { .. } => {}
@@ -51,9 +48,8 @@ impl DefinitionUsage {
             }
         }
         for union in self.unions.values() {
-            let path = mapper.union_path(&union.ty)?;
             for member in mapper.union_members(&union.ty) {
-                let native = mapper.union_member(&path, &member, union.directions.from_js)?;
+                let native = mapper.definition_member(&member, union.directions.from_js)?;
                 collect_paths(&native, &mut paths);
             }
         }

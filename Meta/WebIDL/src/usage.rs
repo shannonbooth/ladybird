@@ -56,8 +56,6 @@ pub struct DefinitionUsage {
     pub unions: IndexMap<String, UnionUse>,
     pub polymorphic_inputs: IndexSet<String>,
     pub callback_inputs: IndexMap<String, Type>,
-    pub cpp_interfaces_named_by_rust: IndexSet<String>,
-    pub rust_interfaces_named_by_cpp: IndexSet<String>,
 }
 
 impl DefinitionUsage {
@@ -69,18 +67,21 @@ impl DefinitionUsage {
                 .extended_attributes
                 .get("ImplementedIn")
                 == Some("Rust")
+                && mapper.model.rust_dictionary(name).is_ok()
             {
                 usage.name_dictionary(mapper, name, ConversionDirections::FROM_JS)?;
             }
         }
         for interface in mapper.model.interfaces.values() {
+            if mapper.model.rust_binding(interface).is_err() {
+                continue;
+            }
             usage.rust_bindings(mapper, interface).map_err(|error| {
                 let origin = interface.definition;
                 let location = origin.source.location(origin.declaration.span.start);
                 format!("{location}: {}: {error}", interface.name)
             })?;
         }
-        usage.cpp_bindings(mapper.model);
         Ok(usage)
     }
 
@@ -103,8 +104,6 @@ impl DefinitionUsage {
             "enumerations": directions(&self.enumerations),
             "unions": unions,
             "polymorphic_inputs": self.polymorphic_inputs.iter().collect::<Vec<_>>(),
-            "cpp_interfaces_named_by_rust": self.cpp_interfaces_named_by_rust.iter().collect::<Vec<_>>(),
-            "rust_interfaces_named_by_cpp": self.rust_interfaces_named_by_cpp.iter().collect::<Vec<_>>(),
         })
     }
 
@@ -134,14 +133,8 @@ impl DefinitionUsage {
                         callback.nullable = false;
                         callback
                     });
-                } else if let Some(interface) = model.interfaces.get(name.as_str()) {
-                    if interface.implemented_in_rust() {
-                        if directions.from_js && model.descendants.contains_key(name.as_str()) {
-                            self.polymorphic_inputs.insert(name.clone());
-                        }
-                    } else if interface.kind == InterfaceKind::Interface {
-                        self.cpp_interfaces_named_by_rust.insert(name.clone());
-                    }
+                } else if directions.from_js && model.descendants.contains_key(name.as_str()) {
+                    self.polymorphic_inputs.insert(name.clone());
                 } else if model.dictionaries.contains_key(name.as_str()) {
                     self.name_dictionary(mapper, name, directions)?;
                 } else if model
@@ -172,7 +165,7 @@ impl DefinitionUsage {
                             .directions
                             .merge(directions);
                     }
-                    RustType::Optional(_) | RustType::CppInterface => {}
+                    RustType::Optional(_) => {}
                     _ => return Err(format!("unexpected representation for {}", spelling(ty))),
                 }
                 for member in mapper.union_members(ty) {

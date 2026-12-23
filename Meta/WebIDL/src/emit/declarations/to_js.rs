@@ -96,7 +96,6 @@ pub fn to_js(mapper: &TypeMapper<'_, '_>, ty: &Type, value: &Expr) -> Result<Sou
                 })
             "#})
         }
-        TypeKind::Named(name) if name == "WindowProxy" => Ok(rust!("Ok(conversions::window_proxy_to_js(cx, $value))")),
         TypeKind::Named(name)
             if mapper.model.dictionaries.contains_key(name.as_str()) && mapper.dictionary_borrows_vm(name) =>
         {

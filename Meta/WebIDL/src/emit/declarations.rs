@@ -4,7 +4,6 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-mod bridges;
 mod callbacks;
 mod defaults;
 mod definitions;
@@ -18,7 +17,6 @@ mod union_from_js;
 mod union_to_js;
 mod variants;
 
-pub use bridges::{cpp_interface_names, wrap_for_cpp, wrapper_in_realm};
 pub use defaults::empty_dictionary;
 pub use definitions::definitions;
 pub use dictionaries::dictionary_from_js;
@@ -45,6 +43,9 @@ fn declarations(
     let model = mapper.model;
     let mut output = IndexMap::new();
     for (&name, definition) in &model.definitions {
+        if model.dictionaries.contains_key(name) && model.rust_dictionary(name).is_err() {
+            continue;
+        }
         if matches!(
             definition.declaration.kind,
             DeclarationKind::Enumeration(_) | DeclarationKind::Dictionary { .. }
@@ -135,7 +136,10 @@ fn named_definition(
     let path = Path::new(definition_path(name, &definition.source.path));
     let result = match &definition.declaration.kind {
         DeclarationKind::Enumeration(values) => enumeration(&path, name, values),
-        DeclarationKind::Dictionary { .. } => dictionary(mapper, usage, &path, name),
+        DeclarationKind::Dictionary { .. } => {
+            model.rust_dictionary(name)?;
+            dictionary(mapper, usage, &path, name)
+        }
         _ => return Err(format!("{name} is neither a dictionary nor an enumeration")),
     };
     result.map_err(|error| {
@@ -180,21 +184,31 @@ fn enumeration(path: &Path, name: &str, values: &[String]) -> Result<NativeDefin
     Ok(NativeDefinition { source, check })
 }
 
-fn use_local_definitions(ty: &mut RustType, module: &str) {
+fn use_local_definitions(model: &Model<'_>, ty: &mut RustType, module: &str) {
     match ty {
         RustType::Definition { path, .. } => {
             if let Some((owner, name)) = path.rsplit_once("::")
                 && owner == module
+                && model.definitions.get(name).is_some_and(|definition| {
+                    matches!(
+                        definition.declaration.kind,
+                        DeclarationKind::Enumeration(_) | DeclarationKind::Dictionary { .. }
+                    )
+                })
             {
                 *path = name.to_owned();
             }
         }
+        // MarkedVec requires the handwritten element's Trace implementation.
         RustType::Optional(inner)
-        | RustType::Sequence { element: inner, .. }
-        | RustType::TypedCallback { result: inner, .. } => use_local_definitions(inner, module),
+        | RustType::Sequence {
+            element: inner,
+            rooted: false,
+        }
+        | RustType::TypedCallback { result: inner, .. } => use_local_definitions(model, inner, module),
         RustType::Pair(key, value) => {
-            use_local_definitions(key, module);
-            use_local_definitions(value, module);
+            use_local_definitions(model, key, module);
+            use_local_definitions(model, value, module);
         }
         _ => {}
     }
@@ -214,7 +228,7 @@ fn dictionary(
         (!usage.dictionaries.contains_key(name)).then(|| module_path(&model.definitions[name].source.path));
     let field_type = |mut ty: RustType| {
         if let Some(module) = &local_module {
-            use_local_definitions(&mut ty, module);
+            use_local_definitions(model, &mut ty, module);
         }
         Type::new(ty.declaration_type())
     };
@@ -447,6 +461,35 @@ mod tests {
             output["crate::example::fixture::Active"]
                 .as_str()
                 .contains("mode: Option<crate::example::fixture::Mode>")
+        );
+    }
+
+    #[test]
+    fn previews_exclude_non_rust_fields_and_their_derived_dictionaries() {
+        let output = emit(
+            "interface Widget {};
+             dictionary Base { Widget widget; };
+             dictionary Child : Base { long x; };
+             dictionary Nested { sequence<Child> children; };
+             dictionary Plain { long value; };",
+        )
+        .unwrap();
+        assert_eq!(output.keys().collect::<Vec<_>>(), ["crate::example::fixture::Plain"]);
+    }
+
+    #[test]
+    fn unused_previews_refer_to_native_owned_unions_and_traced_elements() {
+        let output = emit(
+            "typedef (long or DOMString) Choice;
+             dictionary Row { object handle; };
+             dictionary Table { Choice choice; sequence<Row> rows; };",
+        )
+        .unwrap();
+        let table = output["crate::example::fixture::Table"].as_str();
+        assert!(table.contains("crate::example::fixture::Choice"), "{table}");
+        assert!(
+            table.contains("MarkedVec<'vm, crate::example::fixture::Row>"),
+            "{table}"
         );
     }
 
