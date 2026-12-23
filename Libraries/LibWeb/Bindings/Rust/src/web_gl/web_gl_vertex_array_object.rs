@@ -14,7 +14,7 @@ use super::indexed_bindings::IndexedBindings;
 use super::state::{Binding, ContextState};
 use super::web_gl_buffer::WebGLBuffer;
 use super::web_gl_object::WebGLObject;
-use crate::bindings::interface::{Inherits, Ref, Wrappable, allocate};
+use crate::bindings::interface::{Ref, Wrappable, allocate, inherits};
 
 /// The state of a vertex array object, which a context also has for its default one.
 #[derive(Trace)]
@@ -46,13 +46,7 @@ impl Wrappable for WebGLVertexArrayObject {
     }
 }
 
-impl Inherits<WebGLObject> for WebGLVertexArrayObject {
-    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, object) == 0;
-
-    fn parent(&self) -> &WebGLObject {
-        &self.object
-    }
-}
+inherits!(WebGLVertexArrayObject, WebGLObject, object);
 
 impl WebGLVertexArrayObject {
     pub(crate) fn create(vm: &Vm, context: &ContextState, handle: u32) -> Ref<Self> {

@@ -10,7 +10,7 @@ use libjs_rust::api::{Gc, Realm, Trace, Vm};
 
 use super::state::ContextState;
 use super::web_gl_object::{InvalidOperation, WebGLObject};
-use crate::bindings::interface::{Inherits, Ref, Wrappable, allocate};
+use crate::bindings::interface::{Ref, Wrappable, allocate, inherits};
 
 #[derive(Trace)]
 #[repr(C)]
@@ -27,13 +27,7 @@ impl Wrappable for WebGLSync {
     }
 }
 
-impl Inherits<WebGLObject> for WebGLSync {
-    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, object) == 0;
-
-    fn parent(&self) -> &WebGLObject {
-        &self.object
-    }
-}
+inherits!(WebGLSync, WebGLObject, object);
 
 impl WebGLSync {
     pub(crate) fn create(vm: &Vm, context: &ContextState, sync_handle: u32) -> Ref<Self> {

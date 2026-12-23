@@ -25,7 +25,7 @@ use super::audio_node::{
 use super::audio_param::{AudioParam, AutomationRate, FixedAutomationRate};
 use super::base_audio_context::{AnyBaseAudioContext, BaseAudioContext};
 use crate::bindings::event_target::{CppEventTarget, GetTheParent};
-use crate::bindings::interface::{Inherits, Ref, Wrappable, allocate};
+use crate::bindings::interface::{Ref, Wrappable, allocate, inherits};
 use crate::bindings::world::BrandedCallContext;
 use crate::bindings::world::with_call_context;
 use crate::bindings::{Exception, WebIdlResult};
@@ -53,13 +53,7 @@ pub(crate) struct BiquadFilterNode {
     gain: Ref<AudioParam>,
 }
 
-impl Inherits<AudioNode> for BiquadFilterNode {
-    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, node) == 0;
-
-    fn parent(&self) -> &AudioNode {
-        &self.node
-    }
-}
+inherits!(BiquadFilterNode, AudioNode, node);
 
 impl Wrappable for BiquadFilterNode {
     fn cpp_parent(&self) -> Option<NonNull<c_void>> {

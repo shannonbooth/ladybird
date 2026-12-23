@@ -23,7 +23,7 @@ use super::audio_node::{
 };
 use super::base_audio_context::{AnyBaseAudioContext, BaseAudioContext};
 use crate::bindings::event_target::{CppEventTarget, GetTheParent};
-use crate::bindings::interface::{Inherits, Ref, Wrappable, allocate};
+use crate::bindings::interface::{Inherits, Ref, Wrappable, allocate, inherits};
 use crate::bindings::world::BrandedCallContext;
 use crate::bindings::{Exception, WebIdlResult};
 use crate::media_capture::media_stream::MediaStream;
@@ -49,13 +49,7 @@ pub(crate) struct MediaStreamAudioSourceNode {
     sink: RefCell<Option<SharedCppObject>>,
 }
 
-impl Inherits<AudioNode> for MediaStreamAudioSourceNode {
-    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, node) == 0;
-
-    fn parent(&self) -> &AudioNode {
-        &self.node
-    }
-}
+inherits!(MediaStreamAudioSourceNode, AudioNode, node);
 
 impl Wrappable for MediaStreamAudioSourceNode {
     fn cpp_parent(&self) -> Option<NonNull<c_void>> {

@@ -21,7 +21,7 @@ use super::audio_node::{
 use super::audio_param::{AudioParam, AutomationRate, FixedAutomationRate};
 use super::base_audio_context::{AnyBaseAudioContext, BaseAudioContext};
 use crate::bindings::event_target::{CppEventTarget, GetTheParent};
-use crate::bindings::interface::{Inherits, Ref, Wrappable, allocate};
+use crate::bindings::interface::{Ref, Wrappable, allocate, inherits};
 use crate::bindings::world::BrandedCallContext;
 use crate::bindings::{Exception, WebIdlResult};
 
@@ -78,13 +78,7 @@ pub(crate) struct PannerNode {
     cone_outer_gain: Cell<f64>,
 }
 
-impl Inherits<AudioNode> for PannerNode {
-    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, node) == 0;
-
-    fn parent(&self) -> &AudioNode {
-        &self.node
-    }
-}
+inherits!(PannerNode, AudioNode, node);
 
 impl Wrappable for PannerNode {
     fn cpp_parent(&self) -> Option<NonNull<c_void>> {

@@ -17,7 +17,7 @@ use crate::bindings::WebIdlResult;
 use crate::bindings::conversions::CppInterface;
 use crate::bindings::cpp_cell::CppCell;
 use crate::bindings::event_target::{CppEventTarget, GetTheParent};
-use crate::bindings::interface::{Inherits, Ref, Wrappable, allocate};
+use crate::bindings::interface::{Ref, Wrappable, allocate, inherits};
 use crate::bindings::world::BrandedCallContext;
 use crate::css::css_rule::wrap_cpp_cell;
 
@@ -29,13 +29,7 @@ pub(crate) struct MediaElementAudioSourceNode {
     media_element: CppCell,
 }
 
-impl Inherits<AudioNode> for MediaElementAudioSourceNode {
-    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, node) == 0;
-
-    fn parent(&self) -> &AudioNode {
-        &self.node
-    }
-}
+inherits!(MediaElementAudioSourceNode, AudioNode, node);
 
 impl Wrappable for MediaElementAudioSourceNode {
     fn cpp_parent(&self) -> Option<NonNull<c_void>> {

@@ -35,7 +35,7 @@ use super::audio_worklet_global_scope::{AudioWorkletGlobalScope, PendingProcesso
 use super::audio_worklet_processor::AudioWorkletProcessor;
 use super::base_audio_context::{AnyBaseAudioContext, BaseAudioContext};
 use crate::bindings::event_target::{CppEventTarget, GetTheParent};
-use crate::bindings::interface::{Inherits, Ref, Wrappable, Wrapped, allocate};
+use crate::bindings::interface::{Ref, Wrappable, Wrapped, allocate, inherits};
 use crate::bindings::interface::{
     cell_into_abi, implementation_if_wrapper, with_temporary_execution_context,
     with_temporary_execution_context_and_callbacks, wrap,
@@ -68,13 +68,7 @@ pub(crate) struct AudioWorkletNode {
     pipe: RefCell<Option<Arc<AudioWorkletPipe>>>,
 }
 
-impl Inherits<AudioNode> for AudioWorkletNode {
-    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, node) == 0;
-
-    fn parent(&self) -> &AudioNode {
-        &self.node
-    }
-}
+inherits!(AudioWorkletNode, AudioNode, node);
 
 impl Wrappable for AudioWorkletNode {
     fn cpp_parent(&self) -> Option<NonNull<c_void>> {

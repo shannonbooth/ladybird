@@ -12,7 +12,7 @@ use libjs_rust::api::{EmbedderCell, Gc, Trace, Vm};
 use super::audio_worklet_global_scope::{AudioParamDescriptor, AudioWorkletGlobalScope};
 use super::base_audio_context::AnyBaseAudioContext;
 use crate::bindings::WebIdlResult;
-use crate::bindings::interface::{Inherits, Ref, Wrappable, allocate};
+use crate::bindings::interface::{Ref, Wrappable, allocate, inherits};
 use crate::bindings::world::BrandedCallContext;
 use crate::html::message_port::MessagePort;
 use crate::html::worklet::{AnyWorklet, Worklet};
@@ -33,13 +33,7 @@ pub(crate) struct AudioWorklet {
     node_name_to_parameter_descriptor_map: RefCell<Vec<(Utf16String, Vec<AudioParamDescriptor>)>>,
 }
 
-impl Inherits<Worklet> for AudioWorklet {
-    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, worklet) == 0;
-
-    fn parent(&self) -> &Worklet {
-        &self.worklet
-    }
-}
+inherits!(AudioWorklet, Worklet, worklet);
 
 impl Wrappable for AudioWorklet {}
 

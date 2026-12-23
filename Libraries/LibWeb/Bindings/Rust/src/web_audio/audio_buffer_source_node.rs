@@ -25,7 +25,7 @@ use super::audio_param::{AudioParam, AutomationRate, FixedAutomationRate};
 use super::audio_scheduled_source_node::AudioScheduledSourceNode;
 use super::base_audio_context::{AnyBaseAudioContext, AudioContextState, BaseAudioContext};
 use crate::bindings::event_target::{CppEventTarget, GetTheParent};
-use crate::bindings::interface::{Inherits, Ref, Wrappable, allocate};
+use crate::bindings::interface::{Inherits, Ref, Wrappable, allocate, inherits};
 use crate::bindings::world::BrandedCallContext;
 use crate::bindings::{Exception, WebIdlResult};
 
@@ -45,13 +45,7 @@ pub(crate) struct AudioBufferSourceNode {
     buffer_set: Cell<bool>,
 }
 
-impl Inherits<AudioScheduledSourceNode> for AudioBufferSourceNode {
-    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, node) == 0;
-
-    fn parent(&self) -> &AudioScheduledSourceNode {
-        &self.node
-    }
-}
+inherits!(AudioBufferSourceNode, AudioScheduledSourceNode, node);
 
 impl Wrappable for AudioBufferSourceNode {
     fn cpp_parent(&self) -> Option<NonNull<c_void>> {

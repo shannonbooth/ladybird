@@ -18,7 +18,7 @@ use libweb_webaudio::rendering::node_message::{NodeMessage, StartSource, StopSou
 use super::audio_node::AudioNode;
 use super::base_audio_context::{AnyBaseAudioContext, AudioContextState};
 use crate::bindings::event_target::{CppEventTarget, GetTheParent};
-use crate::bindings::interface::{Inherits, Ref, Wrappable};
+use crate::bindings::interface::{Inherits, Ref, Wrappable, inherits};
 use crate::bindings::world::BrandedCallContext;
 use crate::bindings::{Exception, WebIdlResult};
 
@@ -32,13 +32,7 @@ pub(crate) struct AudioScheduledSourceNode {
     source_started: Cell<bool>,
 }
 
-impl Inherits<AudioNode> for AudioScheduledSourceNode {
-    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, node) == 0;
-
-    fn parent(&self) -> &AudioNode {
-        &self.node
-    }
-}
+inherits!(AudioScheduledSourceNode, AudioNode, node);
 
 impl Wrappable for AudioScheduledSourceNode {
     fn cpp_parent(&self) -> Option<NonNull<c_void>> {

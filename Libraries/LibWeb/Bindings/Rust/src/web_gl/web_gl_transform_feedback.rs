@@ -14,7 +14,7 @@ use super::indexed_bindings::IndexedBindings;
 use super::state::ContextState;
 use super::web_gl_buffer::WebGLBuffer;
 use super::web_gl_object::WebGLObject;
-use crate::bindings::interface::{Inherits, Ref, Wrappable, allocate};
+use crate::bindings::interface::{Ref, Wrappable, allocate, inherits};
 
 #[derive(Trace)]
 #[repr(C)]
@@ -50,13 +50,7 @@ impl Wrappable for WebGLTransformFeedback {
     }
 }
 
-impl Inherits<WebGLObject> for WebGLTransformFeedback {
-    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, object) == 0;
-
-    fn parent(&self) -> &WebGLObject {
-        &self.object
-    }
-}
+inherits!(WebGLTransformFeedback, WebGLObject, object);
 
 impl WebGLTransformFeedback {
     pub(crate) fn create(vm: &Vm, context: &ContextState, handle: u32) -> Ref<Self> {

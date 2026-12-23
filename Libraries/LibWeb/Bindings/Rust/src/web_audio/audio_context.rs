@@ -28,7 +28,7 @@ use crate::bindings::cpp_cell::CppCell;
 use crate::bindings::event_target::{CppEventTarget, GetTheParent};
 use crate::bindings::global_object::window_from_global_object;
 use crate::bindings::interface::with_temporary_execution_context_and_callbacks;
-use crate::bindings::interface::{Inherits, Ref, Wrappable, Wrapped, allocate};
+use crate::bindings::interface::{Inherits, Ref, Wrappable, Wrapped, allocate, inherits};
 use crate::bindings::world::BrandedCallContext;
 use crate::bindings::world::{self, StoredPromise};
 use crate::bindings::{Exception, WebIdlResult};
@@ -73,13 +73,7 @@ pub(crate) struct AudioContext {
     renderer: RefCell<Option<Arc<RealtimeAudioRenderer>>>,
 }
 
-impl Inherits<BaseAudioContext> for AudioContext {
-    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, context) == 0;
-
-    fn parent(&self) -> &BaseAudioContext {
-        &self.context
-    }
-}
+inherits!(AudioContext, BaseAudioContext, context);
 
 impl Wrappable for AudioContext {
     const TRACED_ON_OWNER_THREAD_ONLY: bool = true;

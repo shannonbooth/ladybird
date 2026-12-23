@@ -12,7 +12,7 @@ use super::state::ContextState;
 use super::web_gl_object::WebGLObject;
 use super::web_gl_renderbuffer::WebGLRenderbuffer;
 use super::web_gl_texture::WebGLTexture;
-use crate::bindings::interface::{Inherits, Ref, Wrappable, allocate};
+use crate::bindings::interface::{Ref, Wrappable, allocate, inherits};
 
 #[derive(Clone, Copy, Trace)]
 pub(crate) struct Attachment {
@@ -39,13 +39,7 @@ impl Wrappable for WebGLFramebuffer {
     }
 }
 
-impl Inherits<WebGLObject> for WebGLFramebuffer {
-    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, object) == 0;
-
-    fn parent(&self) -> &WebGLObject {
-        &self.object
-    }
-}
+inherits!(WebGLFramebuffer, WebGLObject, object);
 
 impl WebGLFramebuffer {
     pub(crate) fn create(vm: &Vm, context: &ContextState, handle: u32) -> Ref<Self> {
