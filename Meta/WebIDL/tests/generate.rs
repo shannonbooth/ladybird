@@ -1,0 +1,75 @@
+/*
+ * Copyright (c) 2026-present, the Ladybird developers.
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+use std::fs;
+use std::path::Path;
+use std::process::{Command, Output};
+
+use serde_json::Value;
+
+fn generate(directory: &Path, names: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_webidl"))
+        .args(["generate", "--output-dir"])
+        .arg(directory)
+        .args(names)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn encoding_modules_are_reproducible_and_keep_the_existing_native_api() {
+    let directory = std::env::temp_dir().join(format!("webidl-encoding-{}", std::process::id()));
+    let output = generate(&directory, &["TextEncoder", "TextDecoder"]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let manifest: Value = serde_json::from_slice(&fs::read(directory.join("manifest.json")).unwrap()).unwrap();
+    assert_eq!(manifest["TextEncoder"]["source"], "Encoding/TextEncoder.idl");
+    let file = directory.join("TextEncoder.rs");
+    let encoder = fs::read_to_string(&file).unwrap();
+    assert!(encoder.contains("pub(crate) mod text_encoder {"));
+    assert!(encoder.contains("Implementation::encoding(&implementation, cx)"));
+    assert!(encoder.contains("Implementation::encode(&implementation, cx, idl_input)"));
+    assert!(encoder.contains("Implementation::encode_into(&implementation, cx, idl_source, idl_destination)"));
+    assert!(encoder.contains("allow_shared: true"));
+    assert!(encoder.contains("allow_resizable: false"));
+    assert!(encoder.contains("web_native!(encode_function), 0"));
+    assert!(encoder.contains("web_native!(encode_into_function), 2"));
+    let receiver = encoder.find(r#"this_implementation(vm, "encodeInto""#).unwrap();
+    let arity = encoder.find("if vm.argument_count() < 2").unwrap();
+    let source = encoder.find("let idl_source").unwrap();
+    let destination = encoder.find("let idl_destination").unwrap();
+    assert!(receiver < arity && arity < source && source < destination);
+
+    let decoder = fs::read_to_string(directory.join("TextDecoder.rs")).unwrap();
+    assert!(decoder.contains("Implementation::decode(&implementation, cx, idl_input, idl_options)"));
+    assert!(decoder.contains("Implementation::construct(cx, idl_label, idl_options)"));
+    assert!(decoder.contains("TextDecodeOptions as conversions::EmptyDictionary"));
+    assert!(decoder.contains("AllowSharedBufferSource as conversions::FromJs"));
+    let modified = file.metadata().unwrap().modified().unwrap();
+    assert!(generate(&directory, &["TextEncoder", "TextDecoder"]).status.success());
+    assert_eq!(file.metadata().unwrap().modified().unwrap(), modified);
+    assert_eq!(fs::read_to_string(&file).unwrap(), encoder);
+
+    let failure = generate(&directory, &["TextEncoder"]);
+    assert!(!failure.status.success());
+    assert_eq!(fs::read_to_string(directory.join("TextDecoder.rs")).unwrap(), decoder);
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn invalid_selection_cannot_publish_a_partial_set() {
+    let directory = std::env::temp_dir().join(format!("webidl-invalid-{}", std::process::id()));
+    for (name, reason) in [
+        ("EventTarget", "not implemented in Rust"),
+        ("UnknownInterface", "unknown interface"),
+        ("TextEncoder", "duplicate output"),
+    ] {
+        let output = generate(&directory, &["TextEncoder", name]);
+        assert!(!output.status.success());
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(error.contains(reason), "{error}");
+        assert!(!directory.exists());
+    }
+}
