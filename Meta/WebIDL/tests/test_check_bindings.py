@@ -100,6 +100,21 @@ class CheckBindingsTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "TextEncoder has"):
                         check_bindings.check_manifest(path, self.context, self.interface_sets, selection)
 
+    def test_available_modules_must_match_the_coverage_report(self) -> None:
+        coverage = {"TextEncoder": {"emittable": True}, "Event": {"emittable": False}}
+
+        def generate(command, **kwargs):
+            if command[-1] == "coverage":
+                return check_bindings.subprocess.CompletedProcess(command, 0, stdout=json.dumps(coverage))
+            self.assertEqual(command[command.index("--output-dir") + 2 :], ["TextEncoder"])
+            output = Path(command[command.index("--output-dir") + 1])
+            (output / "manifest.json").write_text("{}", encoding="utf-8")
+            return check_bindings.subprocess.CompletedProcess(command, 0)
+
+        with patch.object(check_bindings.subprocess, "run", side_effect=generate):
+            with self.assertRaisesRegex(ValueError, "manifest does not match the coverage report"):
+                check_bindings.check_available_modules(False)
+
     def test_unknown_definitions_and_cpp_interfaces_are_rejected(self) -> None:
         for name in ("NoSuchInterface", "EventTarget"):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:

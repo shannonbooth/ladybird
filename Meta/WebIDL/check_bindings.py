@@ -114,7 +114,7 @@ def check_bindings(directory: Optional[Path], conversions: bool = False) -> int:
             raise ValueError(f"Rust bindings use non-static constant property keys: {names}")
         rust_types.check_raw_script_value_definitions()
 
-        selected = list(overrides)
+        selected = list(overrides) if len(overrides) <= 8 else [f"{len(overrides)} modules"]
         if definitions:
             selected.append(f"{len(definitions)} dictionary and enumeration definitions")
         print(f"Checking {', '.join(selected)} against LibWeb", flush=True)
@@ -125,14 +125,41 @@ def check_bindings(directory: Optional[Path], conversions: bool = False) -> int:
         ).returncode
 
 
+def check_available_modules(conversions: bool) -> int:
+    command = ["cargo", "run", "--quiet", "--locked", "-p", "webidl", "--"]
+    result = subprocess.run([*command, "coverage"], cwd=ROOT, check=True, stdout=subprocess.PIPE)
+    coverage = json.loads(result.stdout)
+    names = [name for name, row in coverage.items() if row["emittable"]]
+    if not names:
+        raise ValueError("No emittable WebIDL modules")
+    print(f"Rust can emit {len(names)} of {len(coverage)} modules. See webidl coverage for exclusions.", flush=True)
+    build = ROOT / "Build"
+    build.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="webidl-modules-", dir=build) as temp:
+        subprocess.run([*command, "generate", "--output-dir", temp, *names], cwd=ROOT, check=True)
+        directory = Path(temp)
+        manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
+        if list(manifest) != names:
+            raise ValueError("The generated manifest does not match the coverage report")
+        return check_bindings(directory, conversions)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path, nargs="?", help="Directory containing generated interface modules")
     parser.add_argument("--conversions", action="store_true", help="Generate all used dictionary and enum conversions")
+    parser.add_argument(
+        "--available", action="store_true", help="Compile every module marked emittable by webidl coverage"
+    )
     arguments = parser.parse_args()
-    if not arguments.directory and not arguments.conversions:
-        parser.error("Provide a directory of generated modules or --conversions")
+    if arguments.available and arguments.directory:
+        parser.error("--available generates its own temporary modules")
+
+    if not (arguments.directory or arguments.conversions or arguments.available):
+        parser.error("Provide a module directory, --available or --conversions")
     try:
+        if arguments.available:
+            return check_available_modules(arguments.conversions)
         return check_bindings(arguments.directory, arguments.conversions)
     except (OSError, ValueError, subprocess.CalledProcessError, rust_bindings.UnsupportedByRustBindings) as error:
         parser.error(str(error))
