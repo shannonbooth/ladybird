@@ -89,12 +89,12 @@ def write_rust_bindings(
     usage: DefinitionUsage,
     interface_sets,
     module_overrides: Optional[dict[str, str]] = None,
-    conversion_overrides: Optional[dict[str, str]] = None,
+    generated_usage: Optional[dict] = None,
     registry: Optional[dict[str, str]] = None,
 ) -> None:
     registry = registry or {}
     rust_bindings.write_rust_bindings(
-        out, context, usage, interface_sets.intrinsics, module_overrides, conversion_overrides, registry
+        out, context, usage, interface_sets.intrinsics, module_overrides, generated_usage, registry
     )
     values = rust_bindings.interface_name_values(interface_sets.intrinsics)
     write_rust_interface_objects(out, context, interface_sets, values, registry.get("interface_objects"))

@@ -17,7 +17,6 @@
 # The bindings of the attributes and operations of an interface implemented in C++ are Rust code as well. Each calls a
 # function of the Rust module of the interface's IDL file, which receives the wrapper of the object it runs on.
 
-import json
 import textwrap
 
 from contextlib import nullcontext
@@ -3291,7 +3290,6 @@ def write_rust_definitions(
     out: TextIO,
     context: GenerationContext,
     usage: DefinitionUsage,
-    conversion_overrides: Optional[dict[str, str]] = None,
     generated_usage: Optional[dict] = None,
 ) -> None:
     """The conversions of the dictionaries and unions that the interfaces implemented in Rust name, each written once,
@@ -3346,27 +3344,17 @@ def write_rust_definitions(
 """
     )
     generated_usage = generated_usage or {}
-    if conversion_overrides:
-        if unknown := conversion_overrides.keys() - usage.rust_dictionaries.keys() - usage.rust_enumerations.keys():
-            raise ValueError(f"No conversion requested for {', '.join(sorted(unknown))}")
-        out.write("    use crate::bindings::conversions;\n")
     for name, directions in usage.rust_dictionaries.items():
         dictionary = context.dictionaries[name]
         generated = generated_usage.get("dictionaries", {}).get(name, {})
         with stored_script_values(dictionary_stores_script_values(dictionary, context)):
-            if conversion_overrides and name in conversion_overrides:
-                out.write(conversion_overrides[name])
-            else:
-                if directions.from_js and not generated.get("from_js"):
-                    write_dictionary_from_js(out, context, dictionary)
-                if directions.to_js and not generated.get("to_js"):
-                    write_dictionary_to_js(out, context, dictionary, directions.from_js)
+            if directions.from_js and not generated.get("from_js"):
+                write_dictionary_from_js(out, context, dictionary)
+            if directions.to_js and not generated.get("to_js"):
+                write_dictionary_to_js(out, context, dictionary, directions.from_js)
             if not generated:
                 write_rust_dictionary_json_conversions(out, context, dictionary)
     for name, directions in usage.rust_enumerations.items():
-        if conversion_overrides and name in conversion_overrides:
-            out.write(conversion_overrides[name])
-            continue
         enumeration = context.enumerations[name]
         generated = generated_usage.get("enumerations", {}).get(name, {})
         if directions.from_js and not generated.get("from_js"):
@@ -3395,7 +3383,7 @@ def write_rust_bindings(
     usage: DefinitionUsage,
     intrinsics: List[Interface],
     module_overrides: Optional[dict[str, str]] = None,
-    conversion_overrides: Optional[dict[str, str]] = None,
+    generated_usage: Optional[dict] = None,
     registry: Optional[dict[str, str]] = None,
 ) -> None:
     out.write(
@@ -3408,13 +3396,11 @@ def write_rust_bindings(
     host_member_records.clear()
     registry = registry or {}
     write_cpp_interface_names(out, usage, values)
+    if ("definitions" in registry) != (generated_usage is not None):
+        raise ValueError("Generated definitions and their conversion usage must be supplied together")
     if "definitions" in registry:
-        if conversion_overrides:
-            raise ValueError("Cannot replace both the definitions module and individual conversions")
         out.write(registry["definitions"])
-        write_rust_definitions(out, context, usage, generated_usage=json.loads(registry["usage"]))
-    else:
-        write_rust_definitions(out, context, usage, conversion_overrides)
+    write_rust_definitions(out, context, usage, generated_usage)
     for module in context.modules:
         interface = module.interface
         if has_rust_bindings_module(interface):
@@ -3884,7 +3870,7 @@ def check_rust_bindings(
     usage: DefinitionUsage,
     intrinsics: List[Interface],
     module_overrides: Optional[dict[str, str]] = None,
-    conversion_overrides: Optional[dict[str, str]] = None,
+    generated_usage: Optional[dict] = None,
     registry: Optional[dict[str, str]] = None,
 ) -> None:
     """Raises an error for every use of [ImplementedIn] that the bindings do not handle, before anything is written.
@@ -3907,4 +3893,4 @@ def check_rust_bindings(
             raise RuntimeError(
                 f"Async iterable declarations are only supported on Rust interfaces, not on '{interface.name}'"
             )
-    write_rust_bindings(StringIO(), context, usage, intrinsics, module_overrides, conversion_overrides, registry)
+    write_rust_bindings(StringIO(), context, usage, intrinsics, module_overrides, generated_usage, registry)

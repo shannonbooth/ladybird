@@ -34,15 +34,25 @@ class RegistryTests(unittest.TestCase):
             "definitions",
         )
         registry = {name: f"// replacement {name}\n" for name in keys}
-        registry["usage"] = "{}"
         registry["definitions"] = "pub(crate) mod definitions { /* replacement definitions */ }\n"
         overrides = {"TextEncoder": "// replacement TextEncoder\n"}
         output = StringIO()
         rust_bindings.check_rust_bindings(
-            self.context, self.usage, self.interfaces.intrinsics, module_overrides=overrides, registry=registry
+            self.context,
+            self.usage,
+            self.interfaces.intrinsics,
+            module_overrides=overrides,
+            generated_usage={},
+            registry=registry,
         )
         write_rust_bindings(
-            output, self.context, self.usage, self.interfaces, module_overrides=overrides, registry=registry
+            output,
+            self.context,
+            self.usage,
+            self.interfaces,
+            module_overrides=overrides,
+            generated_usage={},
+            registry=registry,
         )
         source = output.getvalue()
         for name in keys:
@@ -57,14 +67,13 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(source.count("static HTML_FORM_CONTROLS_COLLECTION_WRAPPER_HOST_CLASS:"), 1)
         self.assertIn("mod cpp_interface_names {", source)
 
-    def test_a_conversion_cannot_be_owned_twice(self) -> None:
-        with self.assertRaisesRegex(ValueError, "individual conversions"):
+    def test_definitions_require_the_matching_usage(self) -> None:
+        with self.assertRaisesRegex(ValueError, "must be supplied together"):
             write_rust_bindings(
                 StringIO(),
                 self.context,
                 self.usage,
                 self.interfaces,
-                conversion_overrides={"Example": "individual"},
                 registry={"definitions": "complete"},
             )
 
