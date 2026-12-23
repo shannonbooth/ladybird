@@ -6,6 +6,7 @@
 
 pub mod bindings;
 pub mod emit;
+pub mod inheritance;
 pub mod input;
 pub mod integer;
 pub mod inventory;

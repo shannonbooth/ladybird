@@ -177,12 +177,15 @@ impl<'m, 'a> Bindings<'m, 'a> {
         if receiver.kind != InterfaceKind::Interface {
             return Err(format!("{location}: {name}: unsupported {:?}", receiver.kind));
         }
-        if receiver.parent.is_some() || self.model.descendants.contains_key(name) {
-            return Err(format!("{location}: {name}: interface inheritance"));
-        }
         check_attributes(
             &receiver.extended_attributes,
-            &["ImplementedIn", "Exposed", "SecureContext", "Experimental"],
+            &[
+                "ImplementedIn",
+                "Exposed",
+                "SecureContext",
+                "Experimental",
+                "Serializable",
+            ],
         )
         .map_err(|error| format!("{location}: {name}: {error}"))?;
         let mut output = Interface {
@@ -191,7 +194,8 @@ impl<'m, 'a> Bindings<'m, 'a> {
             id: receiver.id.unwrap(),
             wrapper: Ident::new(wrapper_host_class(name)),
             implementation: Path::new(implementation_path(name, &receiver.definition.source.path)),
-            parent_id: None,
+            inheritance: crate::inheritance::inheritance(self.model, receiver)
+                .map_err(|error| format!("{location}: {name}: {error}"))?,
             imports: Source::default(),
             natives: Source::default(),
             properties: Vec::new(),

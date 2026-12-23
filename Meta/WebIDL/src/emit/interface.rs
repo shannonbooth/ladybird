@@ -6,7 +6,8 @@
 
 use std::collections::HashSet;
 
-use super::{Arguments, Expr, Ident, Literal, Path, Source, rust};
+use super::{Arguments, Expr, Ident, Literal, Path, Source, Type, rust};
+use crate::inheritance::Inheritance;
 
 pub struct Interface<'a> {
     pub module: Ident,
@@ -14,7 +15,7 @@ pub struct Interface<'a> {
     pub implementation: Path,
     pub id: u16,
     pub wrapper: Ident,
-    pub parent_id: Option<Path>,
+    pub inheritance: Inheritance,
     pub imports: Source,
     pub natives: Source,
     pub properties: Vec<Property<'a>>,
@@ -60,9 +61,14 @@ pub fn interface(interface: &Interface<'_>) -> Source {
     let imports = &interface.imports;
     let natives = &interface.natives;
 
-    let parent = match &interface.parent_id {
+    let parent = match &interface.inheritance.parent_id {
         Some(id) => Expr::new(format!("Some({id})")),
         None => Expr::new("None"),
+    };
+
+    let unforgeable_members = match &interface.inheritance.unforgeable_members {
+        Some(id) => rust!("const UNFORGEABLE_MEMBERS_INTERFACE: Option<u16> = Some($id);"),
+        None => Source::default(),
     };
 
     let mut constants = Source::default();
@@ -98,17 +104,31 @@ pub fn interface(interface: &Interface<'_>) -> Source {
     let (receiver_imports, methods) = if !has_receiver {
         (Source::default(), prototype)
     } else {
+        let (receiver, ty, get) = if interface.inheritance.descendants.is_empty() {
+            (
+                Source::default(),
+                Type::new("Ref<Implementation>"),
+                Expr::new("interface::implementation_of(object)"),
+            )
+        } else {
+            (
+                receiver(interface),
+                Type::new("Receiver"),
+                Expr::new("receiver_of(object)"),
+            )
+        };
         let imports = rust! {r#"
             use crate::bindings::CallContext;
-            use crate::bindings::interface::{Ref, SecurityCheckType, implementation_of, this_object};
+            use crate::bindings::interface::{Ref, SecurityCheckType, this_object};
             use crate::bindings::world_boundary::web_native;
         "#};
-        let receiver = rust! {r#"
+        let methods = rust! {r#"
+            $receiver
             fn this_implementation<'vm>(
                 vm: &'vm Vm,
                 identifier: &str,
                 check_type: SecurityCheckType,
-            ) -> ThrowCompletionOr<(Ref<Implementation>, CallContext<'vm>)> {
+            ) -> ThrowCompletionOr<($ty, CallContext<'vm>)> {
                 let (object, realm) = this_object(
                     vm,
                     Implementation::wrapper_class(),
@@ -116,14 +136,14 @@ pub fn interface(interface: &Interface<'_>) -> Source {
                     identifier,
                     check_type,
                 )?;
-                Ok((implementation_of(object), CallContext::new(vm, realm)))
+                Ok(($get, CallContext::new(vm, realm)))
             }
 
             $natives
 
             $prototype
         "#};
-        (imports, receiver)
+        (imports, methods)
     };
 
     let object = create_an_interface_object(interface, &parent, count);
@@ -145,6 +165,7 @@ pub fn interface(interface: &Interface<'_>) -> Source {
                 const CELL_CLASS: &'static EmbedderClass<Wrapped<Self>> = &CELL_CLASS;
                 const INTERFACE_NAME: u16 = INTERFACE_NAME;
                 const NAME: &'static str = $name;
+                $unforgeable_members
 
                 fn wrapper_class() -> &'static JSHostClass {
                     &super::wrapper_classes::$wrapper
@@ -158,9 +179,67 @@ pub fn interface(interface: &Interface<'_>) -> Source {
     "#}
 }
 
+fn receiver(interface: &Interface<'_>) -> Source {
+    let name = Ident::new(interface.name);
+    let mut variants = rust!("$name(Ref<Implementation>),");
+    let mut arms = rust!("Self::$name(object) => object,");
+    let mut choices = rust! {r#"
+        if let Some(object) = interface::implementation_if::<Implementation>(object) {
+            return Receiver::$name(object);
+        }
+    "#};
+    for descendant in &interface.inheritance.descendants {
+        let name = &descendant.name;
+        let path = &descendant.implementation;
+        variants.append(&rust!("$name(Ref<$path>),"));
+        let mut steps = rust!("let object: &$path = object;");
+        for parent in &descendant.intermediate_parents {
+            steps.append(&rust!("let object: &$parent = Inherits::parent(object);"));
+        }
+        arms.append(&rust! {r#"
+            Self::$name(object) => {
+                $steps
+                Inherits::parent(object)
+            }
+        "#});
+        choices.append(&rust! {r#"
+            if let Some(object) = interface::implementation_if::<$path>(object) {
+                return Receiver::$name(object);
+            }
+        "#});
+    }
+
+    rust! {r#"
+        enum Receiver {
+            $variants
+        }
+
+        impl core::ops::Deref for Receiver {
+            type Target = Implementation;
+
+            fn deref(&self) -> &Implementation {
+                use crate::bindings::interface::Inherits;
+                match self {
+                    $arms
+                }
+            }
+        }
+
+        fn receiver_of(object: Gc<Object>) -> Receiver {
+            $choices
+            unreachable!("the wrapper holds an object of this interface or one that inherits from it")
+        }
+    "#}
+}
+
 // https://webidl.spec.whatwg.org/#create-an-interface-prototype-object
 fn create_an_interface_prototype_object(interface: &Interface<'_>, parent: &Expr, constant_count: usize) -> Source {
     let name = Literal(interface.name);
+    let set_prototype = if interface.inheritance.error_prototype {
+        rust!("prototype.set_prototype(vm, Some(realm.intrinsics().error_prototype(vm)));")
+    } else {
+        rust!("interface::set_interface_prototype_object_prototype(vm, realm, prototype, $parent);")
+    };
     let mut attributes = Source::default();
     let mut operations = Source::default();
     let mut operation_names = HashSet::new();
@@ -228,11 +307,11 @@ fn create_an_interface_prototype_object(interface: &Interface<'_>, parent: &Expr
             //           properties, then set proto to the result of creating a named properties object for interface and realm.
             // 3. Otherwise, if interface is declared to inherit from another interface, then set proto to the interface
             //    prototype object in realm of that inherited interface.
-            // FIXME: 4. Otherwise, if interface is the DOMException interface, then set proto to
-            //           realm.[[Intrinsics]].[[%Error.prototype%]].
+            // 4. Otherwise, if interface is the DOMException interface, then set proto to
+            //    realm.[[Intrinsics]].[[%Error.prototype%]].
             // 5. Otherwise, set proto to realm.[[Intrinsics]].[[%Object.prototype%]].
             // 6. Assert: proto is an Object.
-            interface::set_interface_prototype_object_prototype(vm, realm, prototype, $parent);
+            $set_prototype
 
             // 7. Let interfaceProtoObj be null.
             // FIXME: 8. If realm’s is global prototype chain mutable is true, then:
@@ -427,7 +506,7 @@ mod tests {
             implementation: Path::new("crate::example::Example"),
             id: 17,
             wrapper: Ident::new("EXAMPLE"),
-            parent_id: None,
+            inheritance: Inheritance::default(),
             imports: Source::default(),
             natives: Source::default(),
             properties: Vec::new(),
@@ -456,7 +535,7 @@ mod tests {
             conversions: Source::default(),
             arguments: Vec::new(),
         });
-        input.parent_id = Some(Path::new("super::parent::INTERFACE_NAME"));
+        input.inheritance.parent_id = Some(Path::new("super::parent::INTERFACE_NAME"));
         input.natives = rust!("fn example_native() {}");
         input.properties = vec![
             Property::Operation {
@@ -485,6 +564,26 @@ mod tests {
         assert!(module.contains("fn interface_object_construct_steps("));
         assert!(module.contains("Implementation::construct(cx)"));
         assert!(!module.contains("AD-HOC:"));
+    }
+
+    #[test]
+    fn receivers_follow_each_intermediate_parent() {
+        let mut input = example();
+        input.inheritance.descendants.push(crate::inheritance::Descendant {
+            name: Ident::new("Leaf"),
+            implementation: Path::new("crate::example::Leaf"),
+            intermediate_parents: vec![Path::new("crate::example::Derived")],
+        });
+        input.properties.push(Property::Attribute {
+            name: "value",
+            getter: Ident::new("value_getter"),
+            setter: None,
+        });
+        let module = interface(&input).into_string();
+        assert!(module.contains("Leaf(Ref<crate::example::Leaf>)"));
+        assert!(module.contains("interface::implementation_if::<crate::example::Leaf>(object)"));
+        assert!(module.contains("let object: &crate::example::Derived = Inherits::parent(object);"));
+        assert_eq!(module.matches("Inherits::parent(object)").count(), 2);
     }
 
     #[test]
