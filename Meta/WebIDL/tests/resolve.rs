@@ -139,3 +139,38 @@ fn unknown_types_are_diagnosed_at_their_use_site() {
     let modules = [module("todo.idl", "interface X { [FIXME] attribute FutureType x; };")];
     Model::resolve(&modules).unwrap();
 }
+
+#[test]
+fn rust_bindings_require_a_complete_native_api() {
+    let modules = [module(
+        "Example/Test.idl",
+        "
+        interface External {};
+        [ImplementedIn=Rust] interface Base {};
+        interface ExternalChild : Base {};
+        [ImplementedIn=Rust] interface Child : External {};
+        [ImplementedIn=Rust] interface Item {};
+        typedef Item Alias;
+        dictionary Tree { sequence<Tree> children; Alias item; };
+        dictionary Options : Tree { sequence<(long or External)> values; };
+        callback Handler = undefined(Options options);
+        [ImplementedIn=Rust] interface Complete { constructor(Tree tree); };
+        [ImplementedIn=Rust] interface Incomplete { undefined listen(Handler handler); };
+        [ImplementedIn=Rust] interface Placeholder { [FIXME] undefined later(); };
+        [ImplementedIn=Rust] interface Consumer { undefined inspect(Base base); };
+    ",
+    )];
+    let model = Model::resolve(&modules).unwrap();
+    model.rust_binding(&model.interfaces["Complete"]).unwrap();
+    for (name, reason) in [
+        ("External", "External is not implemented in Rust"),
+        ("Base", "ExternalChild is not implemented in Rust"),
+        ("Child", "External is not implemented in Rust"),
+        ("Incomplete", "Options.values: External is not implemented in Rust"),
+        ("Placeholder", "unimplemented member of Placeholder"),
+        ("Consumer", "ExternalChild is not implemented in Rust"),
+    ] {
+        let error = model.rust_binding(&model.interfaces[name]).unwrap_err();
+        assert!(error.contains(reason), "{name}: {error}");
+    }
+}

@@ -68,12 +68,6 @@ pub enum Property<'a> {
     Reflected {
         number: usize,
     },
-    UnimplementedAttribute {
-        name: &'a str,
-    },
-    UnimplementedOperation {
-        name: &'a str,
-    },
     Attribute {
         is_static: bool,
         exposure: Exposure,
@@ -906,44 +900,6 @@ mod tests {
         assert!(module.contains("interface::define_constants(vm, constructor, &CONSTANTS);"));
         assert!(!module.contains("this_implementation"));
         assert!(!module.contains("web_native"));
-    }
-
-    #[test]
-    fn unimplemented_attributes_keep_their_slot_and_only_missing_operations_are_recorded() {
-        let mut input = example();
-        input.properties = vec![
-            Property::UnimplementedOperation { name: "missing" },
-            Property::UnimplementedOperation { name: "run" },
-            Property::UnimplementedAttribute { name: "first" },
-            Property::Attribute {
-                is_static: false,
-                exposure: Exposure::default(),
-                name: "second",
-                getter: Ident::new("second_getter"),
-                setter: None,
-            },
-            Property::UnimplementedOperation { name: "missing" },
-            Property::Operation {
-                is_static: false,
-                exposure: Exposure::default(),
-                name: "run",
-                function: Ident::new("run"),
-                length: 1,
-            },
-            Property::Constant { name: "END", value: 0 },
-        ];
-        let module = interface(&input).into_string();
-        assert_eq!(module.matches("define_unimplemented_property").count(), 2);
-        let first = module
-            .find(r#"define_unimplemented_property(vm, prototype, "first")"#)
-            .unwrap();
-        let second = module.find("define_attribute(").unwrap();
-        let run = module.find("define_operation(").unwrap();
-        let missing = module
-            .find(r#"define_unimplemented_property(vm, prototype, "missing")"#)
-            .unwrap();
-        let constants = module.find("define_constants(vm, prototype,").unwrap();
-        assert!(first < second && second < run && run < missing && missing < constants);
     }
 
     #[test]

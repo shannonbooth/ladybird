@@ -4,10 +4,8 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use std::collections::HashSet;
-
 use super::{Interface, Property};
-use crate::emit::{Arguments, Expr, Ident, Literal, Source, rust};
+use crate::emit::{Arguments, Expr, Ident, Source, rust};
 use crate::syntax::ExtendedAttributes;
 
 #[derive(Default)]
@@ -120,16 +118,9 @@ pub(super) fn registrations(interface: &Interface<'_>, site: Site) -> Registrati
     };
     let mut attributes = Source::default();
     let mut operations = Source::default();
-    let mut operation_names = HashSet::new();
-    let mut unimplemented = Vec::new();
     for property in &interface.properties {
         match property {
             Property::Constant { .. } => continue,
-            Property::UnimplementedAttribute { .. } | Property::UnimplementedOperation { .. }
-                if site != Site::Prototype =>
-            {
-                continue;
-            }
             Property::Attribute { is_static, .. } | Property::Operation { is_static, .. }
                 if *is_static != (site == Site::Constructor) =>
             {
@@ -150,13 +141,6 @@ pub(super) fn registrations(interface: &Interface<'_>, site: Site) -> Registrati
                     ));
                 }
             }
-            Property::UnimplementedAttribute { name } => {
-                let name = Literal(name);
-                attributes.append(&rust!(
-                    "interface::define_unimplemented_property(vm, prototype, $name);"
-                ));
-            }
-            Property::UnimplementedOperation { name } => unimplemented.push(*name),
             Property::Attribute {
                 name,
                 getter,
@@ -217,7 +201,6 @@ pub(super) fn registrations(interface: &Interface<'_>, site: Site) -> Registrati
                 exposure,
                 ..
             } => {
-                operation_names.insert(*name);
                 let mut args = vec![
                     Expr::new("vm"),
                     Expr::new("realm"),
@@ -253,15 +236,6 @@ pub(super) fn registrations(interface: &Interface<'_>, site: Site) -> Registrati
         "#});
     }
 
-    // NB: Record an operation once, and only if all of its overloads are marked [FIXME].
-    for name in unimplemented {
-        if operation_names.insert(name) {
-            let name = Literal(name);
-            operations.append(&rust!(
-                "interface::define_unimplemented_property(vm, prototype, $name);"
-            ));
-        }
-    }
     Registrations { attributes, operations }
 }
 
