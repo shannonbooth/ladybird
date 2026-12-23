@@ -49,8 +49,8 @@ pub fn dictionary_to_js(mapper: &TypeMapper<'_, '_>, name: &str, from_js: bool) 
             let local = Ident::new(local_name(&member.name));
             let field = Expr::new(format!("{prefix}.{}", rust_identifier(&member.name)));
             let value = if borrowed {
-                let sequence = matches!(&ty.kind, TypeKind::Parameterized { name, .. } if name == "sequence" || name == "FrozenArray")
-                    && mapper.holds_cells(&ty);
+                let sequence = matches!(&ty.kind, TypeKind::Parameterized { name, parameters }
+                    if (name == "sequence" || (name == "FrozenArray" && !from_js)) && mapper.holds_cells(&parameters[0]));
                 if sequence && ty.nullable {
                     return Err(format!(
                         "{name}.{}: cannot copy a nullable sequence of cells",
@@ -73,10 +73,14 @@ pub fn dictionary_to_js(mapper: &TypeMapper<'_, '_>, name: &str, from_js: bool) 
             } else {
                 field
             };
-            let conversion = to_js(mapper, &ty, &Expr::new("idl_value")).map_err(|error| {
-                let location = origin.source.location(member.span.start);
-                format!("{location}: {name}.{}: {error}", member.name)
-            })?;
+            let conversion = if from_js && ty.is_frozen_array() {
+                rust!("idl_value.to_js(cx)")
+            } else {
+                to_js(mapper, &ty, &Expr::new("idl_value")).map_err(|error| {
+                    let location = origin.source.location(member.span.start);
+                    format!("{location}: {name}.{}: {error}", member.name)
+                })?
+            };
             body.append(&rust! {r#"
                 //         1. Let key be the identifier of member.
                 let key = const { &PropertyKey::from_constant_string($key) };
@@ -126,6 +130,22 @@ mod tests {
     use super::*;
     use crate::input::SourceFile;
     use crate::resolve::{Model, Module};
+
+    #[test]
+    fn frozen_array_inputs_preserve_identity_on_return() {
+        let modules = [Module::parse(SourceFile {
+            path: "Example/Fixture.idl".to_owned(),
+            text: "dictionary Options { FrozenArray<long> values; };".to_owned(),
+        })
+        .unwrap()];
+        let model = Model::resolve(&modules).unwrap();
+        let mapper = TypeMapper::new(&model);
+        let round_trip = dictionary_to_js(&mapper, "Options", true).unwrap().into_string();
+        assert!(round_trip.contains("idl_value.to_js(cx)"));
+        assert!(!round_trip.contains("frozen_array_to_js"));
+        let output = dictionary_to_js(&mapper, "Options", false).unwrap().into_string();
+        assert!(output.contains("frozen_array_to_js"));
+    }
 
     #[test]
     fn only_present_fields_are_created_in_dictionary_order() {

@@ -1917,6 +1917,41 @@ impl ToJs for FrozenArray {
     }
 }
 
+// https://webidl.spec.whatwg.org/#js-frozen-array
+pub(crate) fn frozen_array_from_js<T, S: SequenceStorage<T> + ToJs>(
+    vm: &Vm,
+    value: Value,
+    sequence: S,
+    element_from_js: impl FnMut(Value) -> ThrowCompletionOr<T>,
+) -> ThrowCompletionOr<FrozenArray> {
+    // 1. Let values be the result of converting V to IDL type sequence<T>.
+    let values = sequence_from_js(vm, value, sequence, element_from_js)?;
+
+    // 2. Return the result of creating a frozen array from values.
+    let realm = vm.current_realm().expect("a conversion runs in a realm");
+    crate::bindings::world::with_call_context(vm, realm, |cx| {
+        frozen_array_to_js(cx, values.to_js(cx)).map(|array| FrozenArray(array.into()))
+    })
+}
+
+// https://webidl.spec.whatwg.org/#create-frozen-array-from-iterable
+pub(crate) fn frozen_array_from_iterable<T, S: SequenceStorage<T> + ToJs>(
+    vm: &Vm,
+    iterable: Value,
+    method: Gc<FunctionObject>,
+    sequence: S,
+    element_from_js: impl FnMut(Value) -> ThrowCompletionOr<T>,
+) -> ThrowCompletionOr<FrozenArray> {
+    // 1. Let values be the result of creating a sequence of type sequence<T> from iterable and method.
+    let values = sequence_from_iterable(vm, iterable, method, sequence, element_from_js)?;
+
+    // 2. Return the result of creating a frozen array from values.
+    let realm = vm.current_realm().expect("a conversion runs in a realm");
+    crate::bindings::world::with_call_context(vm, realm, |cx| {
+        frozen_array_to_js(cx, values.to_js(cx)).map(|array| FrozenArray(array.into()))
+    })
+}
+
 // https://webidl.spec.whatwg.org/#dfn-create-frozen-array
 pub(crate) fn frozen_array_to_js(
     cx: &BrandedCallContext<'_>,
