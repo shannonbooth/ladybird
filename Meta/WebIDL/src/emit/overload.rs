@@ -233,25 +233,30 @@ pub fn overload_resolution_algorithm(
                 "#});
             } else {
                 let mut kinds = Source::default();
-                for &(callable, _, category) in &candidates {
-                    if let Some(InterfaceLike(name)) = category
-                        && !model.interfaces.contains_key(name)
-                        && !matches!(name, "ArrayBuffer" | "SharedArrayBuffer" | "DataView")
+                let mut exhaustive = true;
+                for &name in crate::syntax::TYPED_ARRAY_TYPES {
+                    if let Some(&(callable, _, _)) = candidates
+                        .iter()
+                        .find(|(_, _, category)| *category == Some(InterfaceLike(name)))
                     {
                         let kind = Ident::new(name);
                         kinds.append(&rust!(
                             "libjs_rust::api::TypedArrayKind::$kind => break 'resolve $callable,"
                         ));
+                    } else {
+                        exhaustive = false;
                     }
                 }
-                if !kinds.as_str().is_empty() {
+                if !kinds.is_empty() {
+                    if !exhaustive {
+                        kinds.append(&rust!("_ => {}"));
+                    }
                     tests.append(&rust! {r#"
                         if v.is_object()
                             && let Some(array) = v.as_object().downcast::<libjs_rust::api::TypedArrayBase>()
                         {
                             match array.kind() {
                                 $kinds
-                                _ => {}
                             }
                         }
                     "#});

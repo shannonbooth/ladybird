@@ -197,8 +197,7 @@ impl TypeMapper<'_, '_> {
                     UseSite::DictionaryMember => "StoredValue",
                 }));
             }
-            "Int8Array" | "Uint8Array" | "Uint8ClampedArray" | "Int16Array" | "Uint16Array" | "Int32Array"
-            | "Uint32Array" | "BigInt64Array" | "BigUint64Array" | "Float16Array" | "Float32Array" | "Float64Array" => {
+            _ if crate::syntax::TYPED_ARRAY_TYPES.contains(&name) => {
                 return Ok(RustType::Builtin("Gc<TypedArrayBase>"));
             }
             "ArrayBuffer" | "SharedArrayBuffer" => return Ok(RustType::Builtin("Gc<ArrayBuffer>")),

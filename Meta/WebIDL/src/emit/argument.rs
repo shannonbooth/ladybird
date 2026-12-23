@@ -110,9 +110,11 @@ pub(super) fn conversion(
             }
             .to_owned()
         }
-        "ArrayBuffer" | "SharedArrayBuffer" | "BufferSource" | "ArrayBufferView" | "Int8Array" | "Int16Array"
-        | "Int32Array" | "Uint8Array" | "Uint16Array" | "Uint32Array" | "Uint8ClampedArray" | "BigInt64Array"
-        | "BigUint64Array" | "Float16Array" | "Float32Array" | "Float64Array" => {
+        _ if matches!(
+            name,
+            "ArrayBuffer" | "SharedArrayBuffer" | "BufferSource" | "ArrayBufferView"
+        ) || crate::syntax::TYPED_ARRAY_TYPES.contains(&name) =>
+        {
             let allow_shared = has("AllowShared");
             let allow_resizable = has("AllowResizable");
             let method = match name {
