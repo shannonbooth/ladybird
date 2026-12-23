@@ -111,7 +111,8 @@ class AuditTests(unittest.TestCase):
     }""",
         )
         self.assertEqual(
-            list(audit_steps.comment_blocks(SOURCE, "operation")), list(audit_steps.comment_blocks(host, "operation"))
+            [comments for _, comments, _ in audit_steps.comment_blocks(SOURCE, "operation")],
+            [comments for _, comments, _ in audit_steps.comment_blocks(host, "operation")],
         )
         with TemporaryDirectory() as directory:
             path = Path(directory) / "fixture.rs"
@@ -144,13 +145,82 @@ class AuditTests(unittest.TestCase):
                     )
                     self.assertIn(str(source), errors.getvalue())
 
-    def test_repeated_operation_steps_must_match_the_whole_overload_call(self) -> None:
-        call = ["6. Initialize.", "7. If true:", "1. Set x.", "8. Otherwise, set y.", "9. Return."]
-        steps = ["5. Select.", *call, "6. Return F."]
-        self.assertEqual(audit_steps.collapse_overload_calls(steps, ["5. Select.", *call, *call, *call]), steps[:-1])
-        for malformed in (call[1:], call[:-1], list(reversed(call)), [*call[:-1], "9. Return!"]):
-            comments = ["5. Select.", *call, *malformed]
-            self.assertEqual(audit_steps.collapse_overload_calls(steps, comments), comments)
+    def assert_required_steps(self, anchor: str, steps: list[str], code: str, required: list[str]) -> None:
+        def function(comments: list[str]) -> str:
+            lines = "".join(f"    // {text}\n" for text in comments)
+            return f"// https://webidl.spec.whatwg.org/#{anchor}\nfn example() {{\n{lines}    {code}\n}}\n"
+
+        with TemporaryDirectory() as directory:
+            host = Path(directory) / "host.rs"
+            host.write_text(function(steps), encoding="utf-8")
+            output = Path(directory) / "generated.rs"
+            output.write_text(function(required), encoding="utf-8")
+            self.assertTrue(audit_steps.check_comments([host, output], anchor, steps, specialized=True))
+            for index, step in enumerate(required):
+                with self.subTest(index=index, step=step), redirect_stderr(io.StringIO()) as errors:
+                    output.write_text(function(required[:index] + required[index + 1 :]), encoding="utf-8")
+                    self.assertFalse(audit_steps.check_comments([host, output], anchor, steps, specialized=True))
+                    self.assertIn(str(output), errors.getvalue())
+
+    def test_repeated_operation_steps_and_default_method(self) -> None:
+        anchor = "dfn-create-operation-function"
+        prefix = ["    1. Try.", *[f"        {n}. Prepare." for n in range(1, 6)]]
+        start = "        6. Initialize."
+        default = ["        7. If default:", "            1. Assert.", "            2. Run."]
+        ordinary = "        8. Otherwise."
+        end = "        9. Return."
+        steps = ["1. Name.", "2. Steps:", *prefix, start, *default, ordinary, end]
+        arm = [start, ordinary, end]
+        self.assert_required_steps(anchor, steps, "Implementation::a(); Implementation::b();", prefix + arm * 2)
+        self.assert_required_steps(anchor, steps, "default_to_json(vm)?;", [*prefix, start, *default, end])
+
+    def test_constructor_steps_repeat_per_overload(self) -> None:
+        constructor = [f"    {n}. Construct." for n in range(1, 14)]
+        steps = ["1. Steps:", *constructor]
+        self.assert_required_steps(
+            "create-an-interface-object",
+            steps,
+            "prototype_from_new_target(); prototype_from_new_target();",
+            constructor[:7] + constructor[7:9] * 2 + constructor[9:],
+        )
+
+    def test_each_json_attribute_requires_all_steps(self) -> None:
+        body = ["    1. Key.", "    2. Value.", "    3. Add."]
+        steps = ["4. Begin.", "5. For each:", *body, "6. End."]
+        self.assert_required_steps(
+            "default-tojson-steps",
+            steps,
+            "set_dictionary_member(); set_dictionary_member();",
+            ["4. Begin.", *body, *body, "6. End."],
+        )
+
+    def test_getter_requires_the_selected_receiver_check(self) -> None:
+        prefix = ["    1. Try.", "        1. Initialize.", "        2. If regular:"]
+        prefix.extend(f"            {number}. Check." for number in range(1, 4))
+        checks = ["                1. If lenient.", "                2. Otherwise."]
+        suffix = ["            4. Array.", "            5. Set.", "        3. Get.", "        4. Return."]
+        steps = ["1. Steps:", *prefix, *checks, *suffix]
+        for check, code in zip(checks, ("perform_a_security_check();", "")):
+            self.assert_required_steps(
+                "dfn-attribute-getter", steps, code + "this_implementation();", [*prefix, check, *suffix]
+            )
+
+    def test_setter_requires_steps_through_the_selected_return(self) -> None:
+        prefix = [f"    {number}. Prepare." for number in range(1, 6)]
+        prefix.extend(f"        {number}. Check." for number in range(1, 5))
+        replaceable = ["        5. Replaceable:", "            1. Define.", "            2. Return."]
+        lenient = ["        6. If invalid.", "        7. If lenient."]
+        forward = ["        8. Forward:", "            1. Set.", "            2. Return."]
+        ordinary = ["        9. Set.", "        10. Array.", "    6. Convert.", "    7. Set.", "    8. Return."]
+        steps = ["4. Steps:", *prefix, *replaceable, *lenient, *forward, *ordinary]
+        for code, suffix in (
+            ("create_data_property_or_throw();", replaceable),
+            ("if !valid_this {} let _v = value;", lenient),
+            ("let forward_id = name;", forward[1:]),
+            ("if !valid_this {}", [lenient[0], *ordinary]),
+            ("set_value();", ordinary),
+        ):
+            self.assert_required_steps("dfn-attribute-setter", steps, code, prefix + suffix)
 
     def test_binding_audit_rejects_missing_interface_anchors(self) -> None:
         with TemporaryDirectory() as directory:
@@ -184,7 +254,7 @@ class AuditTests(unittest.TestCase):
                     self.assertFalse(audit_steps.check_comments([path], "operation", steps))
                     self.assertIn(str(path), errors.getvalue())
 
-    def test_specialized_steps_require_an_ordered_subset_and_complete_source(self) -> None:
+    def test_unrecognized_specializations_require_complete_steps(self) -> None:
         steps = audit_steps.extract_steps(HTML, "operation")
         with TemporaryDirectory() as directory:
             source = Path(directory) / "host.rs"
@@ -197,8 +267,8 @@ fn generated() {
 }
 """
             fixture.write_text(body, encoding="utf-8")
-            self.assertTrue(audit_steps.check_comments([source, fixture], "operation", steps, specialized=True))
             with redirect_stderr(io.StringIO()):
+                self.assertFalse(audit_steps.check_comments([source, fixture], "operation", steps, specialized=True))
                 self.assertFalse(audit_steps.check_comments([fixture], "operation", steps, specialized=True))
                 self.assertFalse(audit_steps.check_comments([source, fixture], "operation", steps))
                 fixture.write_text(body.replace("3. Return x.", "2. While i ≥ 0:"), encoding="utf-8")
