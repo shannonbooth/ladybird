@@ -16,6 +16,7 @@ use super::web_gl_object::WebGLObject;
 use crate::bindings::interface::{Inherits, Ref, Wrappable, allocate};
 
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct WebGLShader {
     object: WebGLObject,
     #[gc(untraced)]
@@ -34,6 +35,8 @@ impl Wrappable for WebGLShader {
 }
 
 impl Inherits<WebGLObject> for WebGLShader {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, object) == 0;
+
     fn parent(&self) -> &WebGLObject {
         &self.object
     }

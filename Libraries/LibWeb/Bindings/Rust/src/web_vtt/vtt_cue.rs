@@ -84,6 +84,7 @@ enum WritingDirection {
 
 // https://w3c.github.io/webvtt/#vttcue
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct VTTCue {
     cue: TextTrackCue,
 
@@ -126,6 +127,8 @@ pub(crate) struct VTTCue {
 }
 
 impl Inherits<TextTrackCue> for VTTCue {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, cue) == 0;
+
     fn parent(&self) -> &TextTrackCue {
         &self.cue
     }

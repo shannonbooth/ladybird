@@ -328,6 +328,7 @@ pub(crate) enum NullOrFailureOrBytes<'a> {
 
 // https://xhr.spec.whatwg.org/#xmlhttprequest
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct XMLHttpRequest {
     target: XMLHttpRequestEventTarget,
     realm: Gc<Realm>,
@@ -465,6 +466,8 @@ pub(crate) struct XMLHttpRequest {
 }
 
 impl Inherits<XMLHttpRequestEventTarget> for XMLHttpRequest {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, target) == 0;
+
     fn parent(&self) -> &XMLHttpRequestEventTarget {
         &self.target
     }

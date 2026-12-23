@@ -17,6 +17,7 @@ use super::web_gl_object::WebGLObject;
 use crate::bindings::interface::{Inherits, Ref, Wrappable, allocate};
 
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct WebGLTransformFeedback {
     object: WebGLObject,
     /// NB: The indexed TRANSFORM_FEEDBACK_BUFFER bindings are state of the transform feedback object.
@@ -50,6 +51,8 @@ impl Wrappable for WebGLTransformFeedback {
 }
 
 impl Inherits<WebGLObject> for WebGLTransformFeedback {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, object) == 0;
+
     fn parent(&self) -> &WebGLObject {
         &self.object
     }

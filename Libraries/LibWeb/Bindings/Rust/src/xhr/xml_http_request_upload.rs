@@ -18,11 +18,14 @@ use crate::bindings::interface::{Inherits, Ref, Wrappable, allocate};
 
 // https://xhr.spec.whatwg.org/#xmlhttprequestupload
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct XMLHttpRequestUpload {
     target: XMLHttpRequestEventTarget,
 }
 
 impl Inherits<XMLHttpRequestEventTarget> for XMLHttpRequestUpload {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, target) == 0;
+
     fn parent(&self) -> &XMLHttpRequestEventTarget {
         &self.target
     }

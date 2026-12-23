@@ -20,6 +20,7 @@ use crate::media_source_extensions::media_source::{AnyMediaSource, MediaSource};
 
 // https://w3c.github.io/media-source/#managedmediasource-interface
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct ManagedMediaSource {
     media_source: MediaSource,
 }
@@ -41,6 +42,8 @@ impl GetTheParent for ManagedMediaSource {
 }
 
 impl Inherits<MediaSource> for ManagedMediaSource {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, media_source) == 0;
+
     fn parent(&self) -> &MediaSource {
         &self.media_source
     }

@@ -20,6 +20,7 @@ use crate::media_source_extensions::source_buffer::SourceBuffer;
 
 // https://w3c.github.io/media-source/#managedsourcebuffer-interface
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct ManagedSourceBuffer {
     source_buffer: SourceBuffer,
 }
@@ -47,6 +48,8 @@ impl GetTheParent for ManagedSourceBuffer {
 }
 
 impl Inherits<SourceBuffer> for ManagedSourceBuffer {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, source_buffer) == 0;
+
     fn parent(&self) -> &SourceBuffer {
         &self.source_buffer
     }

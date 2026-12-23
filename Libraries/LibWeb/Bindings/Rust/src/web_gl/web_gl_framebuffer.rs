@@ -27,6 +27,7 @@ pub(crate) struct Attachment {
 }
 
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct WebGLFramebuffer {
     object: WebGLObject,
     attachments: GcRefCell<Vec<Attachment>>,
@@ -39,6 +40,8 @@ impl Wrappable for WebGLFramebuffer {
 }
 
 impl Inherits<WebGLObject> for WebGLFramebuffer {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, object) == 0;
+
     fn parent(&self) -> &WebGLObject {
         &self.object
     }

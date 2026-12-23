@@ -34,6 +34,7 @@ impl VertexArrayState {
 }
 
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct WebGLVertexArrayObject {
     object: WebGLObject,
     pub(crate) state: VertexArrayState,
@@ -46,6 +47,8 @@ impl Wrappable for WebGLVertexArrayObject {
 }
 
 impl Inherits<WebGLObject> for WebGLVertexArrayObject {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, object) == 0;
+
     fn parent(&self) -> &WebGLObject {
         &self.object
     }

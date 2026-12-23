@@ -13,6 +13,7 @@ use super::web_gl_object::{InvalidOperation, WebGLObject};
 use crate::bindings::interface::{Inherits, Ref, Wrappable, allocate};
 
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct WebGLSync {
     object: WebGLObject,
     /// The name of the sync object, which is no GL name of the kind that other objects have.
@@ -27,6 +28,8 @@ impl Wrappable for WebGLSync {
 }
 
 impl Inherits<WebGLObject> for WebGLSync {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, object) == 0;
+
     fn parent(&self) -> &WebGLObject {
         &self.object
     }

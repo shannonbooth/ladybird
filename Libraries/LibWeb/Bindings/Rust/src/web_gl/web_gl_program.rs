@@ -16,6 +16,7 @@ use super::web_gl_shader::WebGLShader;
 use crate::bindings::interface::{Inherits, Ref, Wrappable, allocate};
 
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct WebGLProgram {
     object: WebGLObject,
     pub(crate) attached_vertex_shader: Cell<Option<Ref<WebGLShader>>>,
@@ -36,6 +37,8 @@ impl Wrappable for WebGLProgram {
 }
 
 impl Inherits<WebGLObject> for WebGLProgram {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, object) == 0;
+
     fn parent(&self) -> &WebGLObject {
         &self.object
     }

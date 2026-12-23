@@ -26,12 +26,15 @@ unsafe extern "C" {
 
 // https://w3c.github.io/mediacapture-fromelement/#the-canvascapturemediastreamtrack
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct CanvasCaptureMediaStreamTrack {
     track: MediaStreamTrack,
     canvas: DomNode,
 }
 
 impl Inherits<MediaStreamTrack> for CanvasCaptureMediaStreamTrack {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, track) == 0;
+
     fn parent(&self) -> &MediaStreamTrack {
         &self.track
     }

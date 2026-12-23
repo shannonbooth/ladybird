@@ -14,6 +14,7 @@ use super::web_gl_vertex_array_object::VertexArrayState;
 use crate::bindings::interface::{Inherits, Ref, Wrappable, allocate};
 
 #[derive(Trace)]
+#[repr(C)]
 pub(crate) struct WebGLVertexArrayObjectOES {
     object: WebGLObject,
     pub(crate) state: VertexArrayState,
@@ -26,6 +27,8 @@ impl Wrappable for WebGLVertexArrayObjectOES {
 }
 
 impl Inherits<WebGLObject> for WebGLVertexArrayObjectOES {
+    const PARENT_IS_AT_START: bool = core::mem::offset_of!(Self, object) == 0;
+
     fn parent(&self) -> &WebGLObject {
         &self.object
     }
