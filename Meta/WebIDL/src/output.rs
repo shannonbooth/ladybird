@@ -12,18 +12,18 @@ use indexmap::IndexMap;
 use serde_json::{Value, json};
 
 use crate::bindings::Bindings;
-use crate::emit::{Source, declarations, event_handlers, interface::interface, registry};
+use crate::emit::{Source, declarations, interface::interface, registry};
 use crate::resolve::Module;
 use crate::usage::DefinitionUsage;
 
 pub fn shared(bindings: &Bindings<'_, '_>) -> Result<Value, String> {
-    let model = bindings.model;
-    let mapper = &bindings.mapper;
-    let usage = DefinitionUsage::collect(mapper)?;
-    let mut shared = registry::registry(model)?;
-    shared["event_handler_attributes"] = event_handlers::event_handler_attributes(model).into_string().into();
+    shared_sections(bindings, &DefinitionUsage::collect(&bindings.mapper)?)
+}
+
+fn shared_sections(bindings: &Bindings<'_, '_>, usage: &DefinitionUsage) -> Result<Value, String> {
+    let mut shared = registry::registry(bindings.model)?;
     shared["reflected_attributes"] = bindings.reflected_attributes()?.into_string().into();
-    shared["definitions"] = declarations::definitions(mapper, &usage)?.into_string().into();
+    shared["definitions"] = declarations::definitions(&bindings.mapper, usage)?.into_string().into();
     Ok(shared)
 }
 
@@ -78,7 +78,8 @@ impl Output {
             output.files.insert(format!("modules/{file}"), contents);
         }
 
-        let Value::Object(sections) = shared(bindings)? else {
+        let usage = DefinitionUsage::collect(&bindings.mapper)?;
+        let Value::Object(sections) = shared_sections(bindings, &usage)? else {
             return Err("expected named shared sections".into());
         };
         let mut shared = serde_json::Map::new();
@@ -101,7 +102,7 @@ impl Output {
             });
         }
         output.add_manifest(
-            json!({"inputs": inputs, "modules": names, "deferred": deferred, "shared": shared, "native": native}),
+            json!({"inputs": inputs, "modules": names, "deferred": deferred, "shared": shared, "usage": usage.inventory(), "native": native}),
         )?;
         Ok(output)
     }
