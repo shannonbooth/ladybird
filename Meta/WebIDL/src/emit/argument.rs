@@ -433,6 +433,14 @@ pub(crate) fn default_value(
                 format!("{value}_{native}")
             }
             "float" | "unrestricted float" | "double" | "unrestricted double" => {
+                let digits = literal.strip_prefix('-').unwrap_or(literal);
+                if digits.starts_with("0x")
+                    || digits.starts_with("0X")
+                    || (digits.starts_with('0') && digits.len() > 1 && !digits.contains(['.', 'E', 'e']))
+                {
+                    let value = crate::integer::integer_token_value(literal)?;
+                    return Ok(Expr::new(format!("{value}.0_{native}")));
+                }
                 let value = literal.parse::<f64>().map_err(|_| invalid())?;
                 if !value.is_finite() {
                     return Err(invalid());
@@ -792,6 +800,18 @@ mod tests {
         assert!(source.contains("crate::encoding::codec::Kind::AB"));
         assert!(source.contains("Some(conversions::nullable_from_js(v, false, || conversions::to_long(vm, v))?)"));
         assert!(source.contains("conversions::FromJs::from_js(vm, v)?"));
+    }
+
+    #[test]
+    fn floating_point_defaults_respect_the_base_of_integer_tokens() {
+        let source = emit(
+            "",
+            "optional double x = 010, optional float y = -0x1E, optional double z = 0.125",
+        )
+        .unwrap();
+        assert!(source.contains("8.0_f64"));
+        assert!(source.contains("-30.0_f32"));
+        assert!(source.contains("0.125_f64"));
     }
 
     #[test]
