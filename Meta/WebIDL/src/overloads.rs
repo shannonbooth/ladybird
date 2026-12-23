@@ -302,6 +302,9 @@ pub fn distinguishable(model: &Model<'_>, a: &Type, b: &Type) -> bool {
         (Numeric, BigInt) | (BigInt, Numeric) => true,
         // c. A callback function that does not have [LegacyTreatNonObjectAsNull] extended attribute is distinguishable
         //    from a type in the dictionary-like category.
+        // Note: For example, when converting an ECMAScript value to union type which includes a callback function and
+        //       a dictionary-like type, if the value is callable, then it is converted to a callback function.
+        //       Otherwise, it is converted to a dictionary-like type.
         (CallbackFunction(attributes), DictionaryLike) | (DictionaryLike, CallbackFunction(attributes)) => {
             !attributes.contains("LegacyTreatNonObjectAsNull")
         }

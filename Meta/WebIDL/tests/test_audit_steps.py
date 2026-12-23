@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+
+# Copyright (c) 2026-present, the Ladybird developers.
+#
+# SPDX-License-Identifier: BSD-2-Clause
+
+import io
+import sys
+import unittest
+
+from contextlib import redirect_stderr
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+sys.path.append(str(Path(__file__).resolve().parents[1]))
+
+import audit_steps
+
+HTML = """
+<p>To <dfn id="operation">do something</dfn>:</p>
+<div class="example"><ol><li>Ignore.</li></ol></div>
+<ol>
+  <li><p>Let <var>x</var> be <a href="#value">« »</a>.<a class="self-link">¶</a></p>
+      <p class="note"><span class="marker">Note:</span> An empty list.</p></li>
+  <li><p>While <var>i</var> ≥ 0:</p>
+    <ol start="3">
+      <li><p>Set i to i − 1.</p></li>
+      <li value="5">If x is <em>true</em>, then:</li>
+    </ol>
+    <ol type="a"><li>Return “a&amp;b”.</li></ol>
+  </li>
+  <li>Return <code>x</code>.</li>
+</ol>
+<ol><li>Unrelated.</li></ol>
+"""
+
+SOURCE = """
+// https://webidl.spec.whatwg.org/#operation
+pub fn operation() {
+    // 1. Let x be
+    //    « ».
+    // Note: An empty list.
+    let x = Vec::new();
+
+    // 2. While i ≥ 0:
+    while i >= 0 {
+        // 3. Set i to i − 1.
+        i -= 1;
+
+        // FIXME: 5. If x is true, then:
+        // FIXME: a. Return “a&b”.
+    }
+    // 3. Return x.
+    x
+}
+
+fn unrelated() {
+    // 1. Ignore this.
+}
+"""
+
+
+class AuditTests(unittest.TestCase):
+    def test_extracts_steps_with_nested_numbering_and_inline_markup(self) -> None:
+        self.assertEqual(
+            audit_steps.extract_steps(HTML, "operation"),
+            [
+                "1. Let x be « ».",
+                "Note: An empty list.",
+                "2. While i ≥ 0:",
+                "    3. Set i to i − 1.",
+                "    5. If x is true, then:",
+                "    a. Return “a&b”.",
+                "3. Return x.",
+            ],
+        )
+
+    def test_retains_unordered_conditions_and_notes(self) -> None:
+        html = """
+        <ol id="step"><li><p>If one of:</p><ul><li>x</li><li>y</li></ul>
+        <p>then return.</p><div class="note" role="note">A note.</div></li></ol>
+        """
+        self.assertEqual(audit_steps.extract_steps(html, "step"), ["1. If one of: x y then return.", "Note: A note."])
+
+    def test_missing_algorithm(self) -> None:
+        with self.assertRaises(ValueError):
+            audit_steps.extract_steps(HTML, "missing")
+        with self.assertRaises(ValueError):
+            audit_steps.extract_steps('<p id="prose">Prose.</p><h2>Next</h2><ol><li>Ignore.</li></ol>', "prose")
+
+    def test_checks_every_linked_function(self) -> None:
+        steps = audit_steps.extract_steps(HTML, "operation")
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "fixture.rs"
+            path.write_text(SOURCE, encoding="utf-8")
+            self.assertTrue(audit_steps.check_comments(path, "operation", steps))
+            for change in (
+                SOURCE.replace("−", "-"),
+                SOURCE.replace("5.", "4."),
+                SOURCE.replace("Return x.", "Return x"),
+                SOURCE.replace("// Note: An empty list.", ""),
+                SOURCE + SOURCE.replace("“a&b”", '"a&b"'),
+                SOURCE.replace("#operation", "#unrelated"),
+            ):
+                path.write_text(change, encoding="utf-8")
+                with redirect_stderr(io.StringIO()) as errors:
+                    self.assertFalse(audit_steps.check_comments(path, "operation", steps))
+                    self.assertIn(str(path), errors.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()
