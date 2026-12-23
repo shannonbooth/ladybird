@@ -24,8 +24,43 @@ pub struct DirectGetter {
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct DirectGetterClass {
     pub ids: ClassIdRange,
-    pub host: u64,
+    pub host: HostClassAddress,
     pub subclasses: bool,
+}
+
+impl DirectGetterClass {
+    pub const fn for_host(host: *const (), subclasses: bool) -> Self {
+        Self {
+            ids: ClassIdRange {
+                offset: 0,
+                first: 0,
+                last: 0,
+            },
+            host: HostClassAddress(host),
+            subclasses,
+        }
+    }
+}
+
+/// Keep the pointer as a relocation in static descriptors until the JIT needs its address.
+#[repr(transparent)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct HostClassAddress(*const ());
+
+const _: () = {
+    assert!(size_of::<HostClassAddress>() == size_of::<u64>());
+    assert!(align_of::<HostClassAddress>() == align_of::<u64>());
+};
+
+// SAFETY: The address is only compared, never dereferenced.
+unsafe impl Send for HostClassAddress {}
+// SAFETY: Sharing the address does not give access to its pointee.
+unsafe impl Sync for HostClassAddress {}
+
+impl HostClassAddress {
+    pub fn address(self) -> u64 {
+        self.0.addr() as u64
+    }
 }
 
 /// The implementation's class id is in the inclusive range first..=last. Zero means no id check.

@@ -1111,11 +1111,7 @@ pub(crate) fn node_direct_getter(class: NodeClassId, field: Field) -> DirectGett
 pub(crate) fn wrappable_direct_getter(class: &'static JSHostClass, field: Field) -> DirectGetter {
     DirectGetter {
         wrapper_implementation: JS_HOST_OBJECT_WRAPPABLE_OFFSET as u32,
-        class: DirectGetterClass {
-            host: core::ptr::from_ref(class) as u64,
-            subclasses: true,
-            ..Default::default()
-        },
+        class: DirectGetterClass::for_host(core::ptr::from_ref(class).cast(), true),
         field,
         wrappers: WRAPPERS,
         receiver_wrapper: None,
@@ -1128,11 +1124,7 @@ pub(crate) fn rust_direct_getter<T: Interface>(mut field: Field, subclasses: boo
     field.offset = u32::try_from(offset).expect("a field offset fits in u32");
     DirectGetter {
         wrapper_implementation: JS_HOST_OBJECT_HOST_DATA_OFFSET as u32,
-        class: DirectGetterClass {
-            host: core::ptr::from_ref(T::wrapper_class()) as u64,
-            subclasses,
-            ..Default::default()
-        },
+        class: DirectGetterClass::for_host(core::ptr::from_ref(T::wrapper_class()).cast(), subclasses),
         field,
         wrappers: WRAPPERS,
         receiver_wrapper: Some(direct_getters::RUST_MAIN_WORLD_WRAPPER_OFFSET as u32),

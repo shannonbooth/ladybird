@@ -3547,11 +3547,7 @@ fn cached_direct_getters_need_a_current_value_or_a_fixed_field() {
         };
         let fields = DirectGetter {
             wrapper_implementation: 80,
-            class: DirectGetterClass {
-                host: storage.classes[0],
-                subclasses: true,
-                ..Default::default()
-            },
+            class: DirectGetterClass::for_host(core::ptr::without_provenance(storage.classes[0] as usize), true),
             field: DirectGetterField::new(8, FieldKind::IndexedLength),
             wrappers: Default::default(),
             receiver_wrapper: None,
@@ -3595,10 +3591,7 @@ fn floating_point_getters_box_numbers_just_like_arithmetic() {
     ] {
         let fields = DirectGetter {
             wrapper_implementation: 80,
-            class: crate::snapshot::DirectGetterClass {
-                host: 0x1234,
-                ..Default::default()
-            },
+            class: crate::snapshot::DirectGetterClass::for_host(core::ptr::without_provenance(0x1234), false),
             field: DirectGetterField::new(0, value),
             wrappers: Default::default(),
             receiver_wrapper: None,
@@ -3632,11 +3625,7 @@ fn direct_getters_check_the_host_class_and_unsigned_range() {
     let read = |class: &[u64], subclasses: bool, field, exit| {
         let fields = DirectGetter {
             wrapper_implementation: 80,
-            class: DirectGetterClass {
-                host: class.as_ptr() as u64,
-                subclasses,
-                ..Default::default()
-            },
+            class: DirectGetterClass::for_host(class.as_ptr().cast(), subclasses),
             field,
             wrappers: Default::default(),
             receiver_wrapper: None,
@@ -3730,10 +3719,7 @@ fn get_by_id_reads_direct_getter_wrappers_inline_from(compressed_field: bool, re
     fake.object[10] = implementation.as_ptr() as u64;
     let fields = DirectGetter {
         wrapper_implementation: 80,
-        class: crate::snapshot::DirectGetterClass {
-            host: 0x1234,
-            ..Default::default()
-        },
+        class: crate::snapshot::DirectGetterClass::for_host(core::ptr::without_provenance(0x1234), false),
         field: if compressed_field {
             DirectGetterField::new(20, FieldKind::CompressedPointer)
         } else {

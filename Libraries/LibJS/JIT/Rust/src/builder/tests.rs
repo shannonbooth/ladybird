@@ -1229,10 +1229,10 @@ pub(crate) mod property_access {
                 direct_getter: direct.then(|| {
                     &*crate::test_zone().alloc(DirectGetter {
                         wrapper_implementation: 8,
-                        class: crate::snapshot::DirectGetterClass {
-                            host: 0x1234,
-                            ..Default::default()
-                        },
+                        class: crate::snapshot::DirectGetterClass::for_host(
+                            core::ptr::without_provenance(0x1234),
+                            false,
+                        ),
                         field: crate::snapshot::DirectGetterField::new(16, crate::snapshot::FieldKind::Pointer),
                         wrappers: crate::snapshot::WrapperOffsets {
                             main_world_wrapper: 24,

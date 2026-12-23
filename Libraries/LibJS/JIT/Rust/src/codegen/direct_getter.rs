@@ -74,7 +74,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
             .load64(scratch, &Address::new(receiver, layout.host_object_host_class as i32));
         if !class.subclasses {
             self.masm
-                .branch64_imm(Condition::NotEqual, scratch, class.host as i64, slow);
+                .branch64_imm(Condition::NotEqual, scratch, class.host.address() as i64, slow);
             return;
         }
 
@@ -83,7 +83,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
         let valid = self.masm.new_label();
         self.masm.bind(check);
         self.masm
-            .branch64_imm(Condition::Equal, scratch, class.host as i64, valid);
+            .branch64_imm(Condition::Equal, scratch, class.host.address() as i64, valid);
         self.masm
             .load64(scratch, &Address::new(scratch, layout.host_class_parent as i32));
         self.masm.branch64_imm(Condition::NotEqual, scratch, 0, check);
@@ -281,7 +281,7 @@ impl<M: PortableMacroAssembler> Codegen<'_, '_, M> {
                         .runtime
                         .direct_indexed_getter
                         .expect("an indexed length needs indexed storage");
-                    assert!(getter.classes.contains(&descriptor.class.host));
+                    assert!(getter.classes.contains(&descriptor.class.host.address()));
                     assert_eq!(descriptor.field.offset, getter.length);
                     self.load_indexed_storage(getter, implementation, None, output, slow);
                 } else {

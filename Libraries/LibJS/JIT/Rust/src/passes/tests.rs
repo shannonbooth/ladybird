@@ -423,10 +423,7 @@ fn loads_of_slots_that_nothing_writes_move_out_of_loops_that_call() {
 
 fn direct_getter(field: crate::snapshot::DirectGetterField) -> &'static crate::snapshot::DirectGetter {
     crate::test_zone().alloc(crate::snapshot::DirectGetter {
-        class: crate::snapshot::DirectGetterClass {
-            host: 0x1234,
-            ..Default::default()
-        },
+        class: crate::snapshot::DirectGetterClass::for_host(core::ptr::without_provenance(0x1234), false),
         wrapper_implementation: 8,
         wrappers: Default::default(),
         receiver_wrapper: None,

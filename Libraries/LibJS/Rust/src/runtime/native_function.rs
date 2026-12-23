@@ -994,7 +994,7 @@ impl DirectGetterFunction {
         let ids = descriptor.class.ids;
         assert_ne!(
             ids.first != 0,
-            descriptor.class.host != 0,
+            descriptor.class.host.address() != 0,
             "a getter requires one receiver check"
         );
         assert!(ids.offset.is_multiple_of(2) && ids.first <= ids.last);
@@ -1002,7 +1002,7 @@ impl DirectGetterFunction {
         // Flap handles only plain links and the most frequent scalar loads, all from wrappables.
         use FieldKind::*;
         if descriptor.wrapper_implementation == crate::layout::host_object::JS_HOST_OBJECT_WRAPPABLE_OFFSET as u32
-            && (descriptor.class.host == 0 || descriptor.class.subclasses)
+            && (descriptor.class.host.address() == 0 || descriptor.class.subclasses)
             && matches!(descriptor.field.kind, Pointer | CompressedPointer | Uint16 | Flag)
             && descriptor.field.link == WrapperLink::Plain
         {
