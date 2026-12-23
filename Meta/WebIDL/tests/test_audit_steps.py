@@ -115,13 +115,34 @@ class AuditTests(unittest.TestCase):
         )
         with TemporaryDirectory() as directory:
             path = Path(directory) / "fixture.rs"
+            implementation = Path(directory) / "host.rs"
+            implementation.write_text(SOURCE, encoding="utf-8")
             steps = audit_steps.extract_steps(HTML, "operation")
             path.write_text(
                 SOURCE + SOURCE.replace("// 3. Return x.", "// 1. Convert.\n    // 3. Return x."), encoding="utf-8"
             )
-            self.assertTrue(audit_steps.check_comments([path], "operation", steps, True, {"1. Convert."}))
+            self.assertTrue(
+                audit_steps.check_comments([implementation, path], "operation", steps, True, {"1. Convert."})
+            )
             with redirect_stderr(io.StringIO()):
-                self.assertFalse(audit_steps.check_comments([path], "operation", steps, True, {"1. Convert!"}))
+                self.assertFalse(
+                    audit_steps.check_comments([implementation, path], "operation", steps, True, {"1. Convert!"})
+                )
+
+    def test_complete_specialization_cannot_hide_a_missing_host_step(self) -> None:
+        steps = audit_steps.extract_steps(HTML, "operation")
+        with TemporaryDirectory() as directory:
+            source = Path(directory) / "host.rs"
+            generated = Path(directory) / "generated.rs"
+            generated.write_text(SOURCE, encoding="utf-8")
+            incomplete = SOURCE.replace("// 3. Return x.", "")
+            for host in (incomplete, SOURCE + incomplete):
+                source.write_text(host, encoding="utf-8")
+                with redirect_stderr(io.StringIO()) as errors:
+                    self.assertFalse(
+                        audit_steps.check_comments([source, generated], "operation", steps, specialized=True)
+                    )
+                    self.assertIn(str(source), errors.getvalue())
 
     def test_repeated_operation_steps_must_match_the_whole_overload_call(self) -> None:
         call = ["6. Initialize.", "7. If true:", "1. Set x.", "8. Otherwise, set y.", "9. Return."]
