@@ -7,7 +7,7 @@
 use super::*;
 use crate::emit::member::operation_call;
 use crate::emit::overload::overload_resolution_algorithm;
-use crate::overloads::same_type;
+use crate::overloads::{Optionality, same_type, validate_overloads};
 
 struct Overload<'a> {
     method: String,
@@ -220,12 +220,34 @@ impl<'a> Bindings<'_, 'a> {
             calls.push(call);
         }
         let f: Vec<_> = overloads.iter().map(|overload| overload.parameters).collect();
+        let mut s = compute_the_effective_overload_set(&f, 0);
+        // AD-HOC: URLPattern's two-argument constructors disagree about the optionality of input.
+        if constructor
+            && name == "URLPattern"
+            && let [[input, base_url, _], [default_input, options]] = f.as_slice()
+            && input.ty.is_named("URLPatternInput")
+            && !input.optional
+            && same_type(&input.ty, &default_input.ty)
+            && default_input.optional
+            && default_input.default_value.as_deref() == Some("{}")
+            && base_url.ty.is_named("USVString")
+            && options.ty.is_named("URLPatternOptions")
+        {
+            for entry in &mut s {
+                if entry.types.len() == 2 && entry.callable == 1 {
+                    entry.optionality_values[0] = Optionality::Required;
+                }
+            }
+        }
+        for size in 0..=s.iter().map(|entry| entry.types.len()).max().unwrap() {
+            validate_overloads(self.model, &s, size)
+                .map_err(|error| format!("{name} with {size} arguments: {error}"))?;
+        }
         let dispatch = overload_resolution_algorithm(self.model, &self.mapper, &f, name, &calls)?;
         imports.conversions = true;
         imports.errors |= dispatch.uses_errors;
         let dispatch = dispatch.body;
         if constructor {
-            let s = compute_the_effective_overload_set(&f, 0);
             let length = s.iter().map(|entry| entry.types.len()).min().unwrap();
             output.constructor = Some(Constructor::Overloaded { length, dispatch });
             return Ok(true);
@@ -335,6 +357,16 @@ mod tests {
     #[test]
     fn inconsistent_groups_report_errors() {
         for (members, reason) in [
+            (
+                "[ImplementedAs=f] undefined f(long a, DOMString b);
+                 [ImplementedAs=g] undefined f(short a, long b);",
+                "different types or optionality",
+            ),
+            (
+                "[ImplementedAs=f] constructor(long a, DOMString b);
+                 [ImplementedAs=g] constructor(optional long a, optional long b);",
+                "different types or optionality",
+            ),
             ("undefined f(); undefined f(long value);", "no [ImplementedAs]"),
             (
                 "[ImplementedAs=f] undefined f(long x); [ImplementedAs=f] undefined f(DOMString x);",
