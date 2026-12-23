@@ -633,31 +633,25 @@ fn create_a_namespace_object(interface: &Interface<'_>, namespace: &Namespace, c
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::emit::Bindings;
+    use crate::input::SourceFile;
+    use crate::resolve::{Model, Module};
 
-    fn example() -> Interface<'static> {
-        Interface {
-            module: Ident::new("example"),
-            namespace: None,
-            name: "Example",
-            qualified_name: "Example".into(),
-            implementation: Path::new("crate::example::Example"),
-            id: 17,
-            wrapper: Ident::new("EXAMPLE"),
-            inheritance: Inheritance::default(),
-            layout: Layout::default(),
-            collections: Collections::default(),
-            natives: Source::default(),
-            properties: Vec::new(),
-            constructor: None,
-        }
+    fn emit(text: &str) -> String {
+        let modules = [Module::parse(SourceFile {
+            path: "DOM/Example.idl".into(),
+            text: text.into(),
+        })
+        .unwrap()];
+        let model = Model::resolve(&modules).unwrap();
+        Bindings::new(&model).interface("Example").unwrap().into_string()
     }
 
     #[test]
     fn empty_interface_has_no_constructor_steps_or_receiver() {
-        let module = interface(&example()).into_string();
-        assert!(module.contains("use crate::example::Example as Implementation;"));
-        assert!(module.contains("pub(crate) const INTERFACE_NAME: u16 = 17;"));
+        let module = emit("[ImplementedIn=Rust] interface Example {};");
+        assert!(module.contains("use crate::dom::example::Example as Implementation;"));
+        assert!(module.contains("pub(crate) const INTERFACE_NAME: u16 = 1;"));
         assert!(module.contains("&super::wrapper_classes::EXAMPLE"));
         assert!(module.contains("interface::set_interface_prototype_object_prototype(vm, realm, prototype, None);"));
         assert!(!module.contains("interface_object_construct_steps"));
@@ -667,62 +661,28 @@ mod tests {
 
     #[test]
     fn legacy_namespace_is_part_of_the_interface_prototype_class_string() {
-        use crate::emit::Bindings;
-        use crate::input::SourceFile;
-        use crate::resolve::{Model, Module};
-
-        let modules = [Module::parse(SourceFile {
-            path: "Example/Item.idl".into(),
-            text: "[ImplementedIn=Rust, Exposed=*, LegacyNamespace=Example] interface Item {};".into(),
-        })
-        .unwrap()];
-        let model = Model::resolve(&modules).unwrap();
-        let module = Bindings::new(&model).interface("Item").unwrap().into_string();
-        assert!(module.contains(r#"define_to_string_tag(vm, prototype, "Example.Item")"#));
-        assert!(module.contains("pub(crate) mod item {"));
+        let module = emit("[ImplementedIn=Rust, Exposed=*, LegacyNamespace=Group] interface Example {};");
+        assert!(module.contains(r#"define_to_string_tag(vm, prototype, "Group.Example")"#));
+        assert!(module.contains("pub(crate) mod example {"));
     }
 
     #[test]
     fn attributes_are_installed_before_operations() {
-        let mut input = example();
-        input.constructor = Some(Constructor::Single {
-            brands: Source::default(),
-            method: Ident::new("construct"),
-            length: 0,
-            conversions: Source::default(),
-            arguments: Vec::new(),
-        });
-        input.inheritance.parent_id = Some(Path::new("super::parent::INTERFACE_NAME"));
-        input.natives = rust!("fn example_native() {}");
-        input.properties = vec![
-            Property::Operation {
-                is_static: false,
-                exposure: Exposure::default(),
-                name: "run",
-                function: Ident::new("run"),
-                length: 1,
-            },
-            Property::Attribute {
-                is_static: false,
-                exposure: Exposure::default(),
-                name: "key",
-                getter: Ident::new("key_getter"),
-                setter: Some(Ident::new("key_setter")),
-            },
-            Property::Attribute {
-                is_static: false,
-                exposure: Exposure::default(),
-                name: "value",
-                getter: Ident::new("value_getter"),
-                setter: None,
-            },
-        ];
-        let module = interface(&input).into_string();
-        assert!(module.contains("fn example_native() {}"));
+        let module = emit(
+            "
+            [ImplementedIn=Rust] interface Parent {};
+            [ImplementedIn=Rust] interface Example : Parent {
+                constructor();
+                undefined run(long count);
+                attribute DOMString key;
+                readonly attribute long value;
+            };",
+        );
+        assert!(module.contains("fn run_function("));
         assert!(module.contains("Some(super::parent::INTERFACE_NAME)"));
         assert!(module.contains("web_native!(key_getter), web_native!(key_setter)"));
         assert!(module.contains("web_native!(value_getter), None"));
-        assert!(module.contains("web_native!(run), 1"));
+        assert!(module.contains("web_native!(run_function), 1"));
         assert!(module.rfind("define_attribute").unwrap() < module.find("define_operation").unwrap());
         assert!(module.contains("fn interface_object_construct_steps("));
         assert!(module.contains("Implementation::construct(cx)"));
@@ -731,66 +691,21 @@ mod tests {
 
     #[test]
     fn static_calls_use_the_current_realm_and_pass_only_the_context_and_arguments() {
-        use crate::emit::Return;
-        use crate::emit::Target;
-        use crate::emit::member::{Getter, Operation, attribute_getter, create_operation_function};
-
-        let getter = attribute_getter(
-            Target::Static("enabled"),
-            &Ident::new("enabled_getter"),
-            Getter::Method(Path::new("Implementation::enabled"), Return::Convert),
+        let module = emit(
+            "
+            [ImplementedIn=Rust] interface Example {
+                static undefined create(long value);
+                static readonly attribute boolean enabled;
+            };",
         );
-        assert!(getter.as_str().contains("vm.current_realm()"));
-        assert!(getter.as_str().contains("Implementation::enabled(cx)"));
-        assert!(!getter.as_str().contains("this_implementation("));
-
-        let target = Target::Static("create");
-        let model = crate::resolve::Model::resolve(&[]).unwrap();
-        let mapper = crate::types::TypeMapper::new(&model);
-        let (operation, _) = create_operation_function(
-            &mapper,
-            target,
-            &Ident::new("static_create"),
-            &[&[]],
-            rust!("let value = convert(vm)?;"),
-            vec![Operation::Method {
-                method: Path::new("Implementation::create"),
-                arguments: vec![Expr::new("value")],
-                brands: Source::default(),
-                result: Return::Convert,
-                ce_reactions: false,
-            }],
-            false,
-        )
-        .unwrap();
-        let code = operation.as_str();
+        let getter = module.split_once("fn enabled_getter(").unwrap().1;
+        assert!(getter.contains("vm.current_realm()"));
+        assert!(getter.contains("Implementation::enabled(cx)"));
+        let code = module.split_once("fn static_create_function(").unwrap().1;
         let realm = code.find("vm.current_realm()").unwrap();
-        let conversion = code.find("let value = convert(vm)?;").unwrap();
-        let call = code.find("Implementation::create(cx, value)").unwrap();
+        let conversion = code.find("let idl_value =").unwrap();
+        let call = code.find("Implementation::create(cx, idl_value)").unwrap();
         assert!(realm < conversion && conversion < call);
-        assert!(!code.contains("this_implementation("));
-    }
-
-    #[test]
-    fn static_members_are_installed_on_the_constructor_without_a_receiver() {
-        let mut input = example();
-        input.properties = vec![
-            Property::Operation {
-                is_static: true,
-                exposure: Exposure::default(),
-                name: "create",
-                function: Ident::new("static_create"),
-                length: 1,
-            },
-            Property::Attribute {
-                is_static: true,
-                exposure: Exposure::default(),
-                name: "enabled",
-                getter: Ident::new("enabled_getter"),
-                setter: None,
-            },
-        ];
-        let module = interface(&input).into_string();
         let attribute = module
             .find(r#"define_attribute(vm, realm, constructor, "enabled""#)
             .unwrap();
@@ -804,16 +719,8 @@ mod tests {
 
     #[test]
     fn namespace_initialization_runs_after_installing_its_regular_members() {
-        let mut input = example();
-        input.namespace = Some(Namespace { with_initializer: true });
-        input.properties.push(Property::Operation {
-            is_static: false,
-            exposure: Exposure::default(),
-            name: "escape",
-            function: Ident::new("escape_function"),
-            length: 1,
-        });
-        let module = interface(&input).into_string();
+        let module =
+            emit("[ImplementedIn=Rust, WithInitializer] namespace Example { DOMString escape(DOMString s); };");
         assert!(module.contains("pub(crate) fn initialize_namespace("));
         let operation = module.find(r#"define_operation(vm, realm, object, "escape""#).unwrap();
         let initializer = module.find("Implementation::initialize(cx, object)").unwrap();
@@ -825,40 +732,23 @@ mod tests {
 
     #[test]
     fn receivers_follow_each_intermediate_parent() {
-        let mut input = example();
-        input.inheritance.descendants.push(crate::inheritance::Descendant {
-            name: Ident::new("Leaf"),
-            implementation: Path::new("crate::example::Leaf"),
-            intermediate_parents: vec![Path::new("crate::example::Derived")],
-        });
-        input.properties.push(Property::Attribute {
-            is_static: false,
-            exposure: Exposure::default(),
-            name: "value",
-            getter: Ident::new("value_getter"),
-            setter: None,
-        });
-        let module = interface(&input).into_string();
-        assert!(module.contains("Leaf(Ref<crate::example::Leaf>)"));
-        assert!(module.contains("interface::implementation_if::<crate::example::Leaf>(object)"));
-        assert!(module.contains("let object: &crate::example::Derived = Inherits::parent(object);"));
-        assert_eq!(module.matches("Inherits::parent(object)").count(), 2);
+        let module = emit(
+            "
+            [ImplementedIn=Rust] interface Example { readonly attribute long value; };
+            [ImplementedIn=Rust] interface Derived : Example {};
+            [ImplementedIn=Rust] interface Leaf : Derived {};
+        ",
+        );
+        assert!(module.contains("Leaf(Ref<crate::dom::example::Leaf>)"));
+        assert!(module.contains("interface::implementation_if::<crate::dom::example::Leaf>(object)"));
+        assert!(module.contains("let object: &crate::dom::example::Derived = Inherits::parent(object);"));
+        assert_eq!(module.matches("Inherits::parent(object)").count(), 3);
     }
 
     #[test]
     fn constants_share_one_table_and_need_no_receiver() {
-        let mut input = example();
-        input.properties = vec![
-            Property::Constant {
-                name: "FIRST",
-                value: -1,
-            },
-            Property::Constant {
-                name: "SECOND",
-                value: 255,
-            },
-        ];
-        let module = interface(&input).into_string();
+        let module =
+            emit("[ImplementedIn=Rust] interface Example { const long FIRST = -1; const long SECOND = 255; };");
         assert_eq!(module.matches("static CONSTANTS: [(&str, f64); 2]").count(), 1);
         assert!(module.contains(r#"("FIRST", -1.0),"#));
         assert!(module.contains(r#"("SECOND", 255.0),"#));
@@ -870,15 +760,7 @@ mod tests {
 
     #[test]
     fn constructor_reads_prototype_after_converting_arguments() {
-        let mut input = example();
-        input.constructor = Some(Constructor::Single {
-            brands: Source::default(),
-            method: Ident::new("construct"),
-            length: 1,
-            conversions: rust!("let idl_name = to_dom_string(vm, vm.argument(0))?;"),
-            arguments: vec![Expr::new("idl_name")],
-        });
-        let module = interface(&input).into_string();
+        let module = emit("[ImplementedIn=Rust] interface Example { constructor(DOMString name); };");
         let lookup = module.find("interface::prototype_from_new_target(").unwrap();
         let conversion = module.find("let idl_name =").unwrap();
         let call = module.find("Implementation::construct(cx, idl_name)").unwrap();
