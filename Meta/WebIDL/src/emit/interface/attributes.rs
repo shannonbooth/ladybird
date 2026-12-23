@@ -131,7 +131,8 @@ impl<'a> Bindings<'a> {
         } else {
             let result = self.result(receiver, usage, ty)?;
             let get = if *inherit {
-                self.inherited_getter(receiver, name, result)?
+                let (object, method) = self.inherited_getter(receiver, name)?;
+                Getter::Inherited(object, method, result)
             } else {
                 Getter::Method(Path::new(format!("Implementation::{method}")), result)
             };
@@ -249,12 +250,11 @@ impl<'a> Bindings<'a> {
     }
 
     // https://webidl.spec.whatwg.org/#dfn-inherit-getter
-    fn inherited_getter(
+    pub(super) fn inherited_getter(
         &self,
         receiver: &resolve::Interface<'a>,
         name: &str,
-        result: Return,
-    ) -> Result<Getter, String> {
+    ) -> Result<(Expr, Path), String> {
         let mut path = "Implementation".to_owned();
         let mut object = "&*implementation".to_owned();
         for base in self.model.inheritance_stack(receiver).into_iter().skip(1) {
@@ -264,7 +264,7 @@ impl<'a> Bindings<'a> {
                 matches!(&usage.member.kind, MemberKind::Attribute {name: id, inherit: false, is_static: false, ..} if id == name)
             }) {
                 let method = method_name(&usage.extended_attributes, name)?;
-                return Ok(Getter::Inherited(Expr::new(object), Path::new(format!("{parent}::{method}")), result));
+                return Ok((Expr::new(object), Path::new(format!("{parent}::{method}"))));
             }
             path = parent;
         }

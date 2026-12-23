@@ -244,15 +244,9 @@ pub fn create_operation_function(
         //             4. Set idlObject to the IDL interface type value that represents a reference to jsValue.
     "#};
     if target.is_instance() {
-        let (implementation, context, caller_realm) = match operations.as_slice() {
-            [Operation::DefaultToJson] => (Expr::new("_"), Expr::new("_"), Source::default()),
-            _ => {
-                let (context, caller_realm) = receiver_context(target, Expr::new("cx"));
-                (Expr::new("implementation"), context, caller_realm)
-            }
-        };
+        let (context, caller_realm) = receiver_context(target, Expr::new("cx"));
         receiver.append(&rust! {r#"
-            let ($implementation, $context) = Implementation::this_implementation(vm, $id, SecurityCheckType::Method)?;
+            let (implementation, $context) = Implementation::this_implementation(vm, $id, SecurityCheckType::Method)?;
             $caller_realm
         "#});
     } else {
@@ -281,7 +275,7 @@ pub fn create_operation_function(
         "#};
         let (call, conversion, brands) = match operation {
             Operation::DefaultToJson => (
-                rust!("let result = default_to_json(vm)?;"),
+                rust!("let result = default_to_json(&implementation, cx)?;"),
                 rust!("Ok(Value::from_object(result))"),
                 None,
             ),
