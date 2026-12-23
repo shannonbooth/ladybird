@@ -180,68 +180,70 @@ impl<'a> Bindings<'a> {
             unreachable!()
         };
         let attributes = &usage.extended_attributes;
-        Ok(
-            if attributes.contains("Replaceable") || attributes.contains("LegacyLenientSetter") {
-                if !*readonly || !target.is_instance() {
-                    return Err("[Replaceable] and [LegacyLenientSetter] require a read only regular attribute".into());
-                }
-                if attributes.contains("PutForwards")
-                    || (attributes.contains("Replaceable") && attributes.contains("LegacyLenientSetter"))
-                {
-                    return Err("conflicting read only attribute setters".into());
-                }
-                let (attribute, implementation) = if attributes.contains("Replaceable") {
-                    ("Replaceable", Setter::Replaceable)
-                } else {
-                    ("LegacyLenientSetter", Setter::LegacyLenientSetter)
-                };
-                if attributes.get(attribute) != Some("") {
-                    return Err(format!("[{attribute}] takes no arguments"));
-                }
-                Some(implementation)
-            } else if let Some(forward_id) = attributes.get("PutForwards") {
-                let ty = self.model.resolve_type(ty);
-                let TypeKind::Named(target_name) = &ty.kind else {
-                    return Err("expected interface type for [PutForwards]".into());
-                };
-                let Some(forward) = self.model.interfaces.get(target_name.as_str()) else {
-                    return Err(format!("unknown [PutForwards] interface {target_name}"));
-                };
-                if !*readonly
-                    || !target.is_instance()
-                    || !self.model.inheritance_stack(forward).iter().any(|base| {
-                        base.members.iter().any(|usage| {
-                            matches!(&usage.member.kind,
-                            MemberKind::Attribute {name, is_static: false, ..} if name == forward_id)
-                        })
-                    })
-                {
-                    return Err(format!("invalid [PutForwards] target {target_name}.{forward_id}"));
-                }
-                Some(Setter::PutForwards(forward_id.to_owned()))
-            } else if *readonly {
-                None
+        let setter = if attributes.contains("Replaceable") || attributes.contains("LegacyLenientSetter") {
+            if !*readonly || !target.is_instance() {
+                return Err("[Replaceable] and [LegacyLenientSetter] require a read only regular attribute".into());
+            }
+            if attributes.contains("PutForwards")
+                || (attributes.contains("Replaceable") && attributes.contains("LegacyLenientSetter"))
+            {
+                return Err("conflicting read only attribute setters".into());
+            }
+            let (attribute, implementation) = if attributes.contains("Replaceable") {
+                ("Replaceable", Setter::Replaceable)
             } else {
-                let value = self.model.resolve_type(ty);
-                let brand = if value.is_named("any") {
-                    rust! {r#"
-                            // SAFETY: The first argument belongs to the world of the current native call.
-                            let idl_value = unsafe { cx.argument_unchecked(idl_value) };
-                        "#}
-                } else {
-                    Source::default()
-                };
-                let conversion = setter_value(self.model, &self.mapper, ty, attributes, name)?;
-                let path = Path::new(format!("Implementation::set_{}", stem(method)));
-                Some(Setter::Method {
-                    method: path,
-                    conversion,
-                    brand,
-                    ce_reactions: attributes.contains("CEReactions"),
+                ("LegacyLenientSetter", Setter::LegacyLenientSetter)
+            };
+            if attributes.get(attribute) != Some("") {
+                return Err(format!("[{attribute}] takes no arguments"));
+            }
+            Some(implementation)
+        } else if let Some(forward_id) = attributes.get("PutForwards") {
+            let ty = self.model.resolve_type(ty);
+            let TypeKind::Named(target_name) = &ty.kind else {
+                return Err("expected interface type for [PutForwards]".into());
+            };
+            let Some(forward) = self.model.interfaces.get(target_name.as_str()) else {
+                return Err(format!("unknown [PutForwards] interface {target_name}"));
+            };
+            if !*readonly
+                || !target.is_instance()
+                || !self.model.inheritance_stack(forward).iter().any(|base| {
+                    base.members.iter().any(|usage| {
+                        matches!(
+                            &usage.member.kind,
+                            MemberKind::Attribute { name, is_static: false, .. } if name == forward_id
+                        )
+                    })
                 })
-            },
-        )
+            {
+                return Err(format!("invalid [PutForwards] target {target_name}.{forward_id}"));
+            }
+            Some(Setter::PutForwards(forward_id.to_owned()))
+        } else if *readonly {
+            None
+        } else {
+            let value = self.model.resolve_type(ty);
+            let brand = if value.is_named("any") {
+                rust! {r#"
+                    // SAFETY: The first argument belongs to the world of the current native call.
+                    let idl_value = unsafe { cx.argument_unchecked(idl_value) };
+                "#}
+            } else {
+                Source::default()
+            };
+            let conversion = setter_value(self.model, &self.mapper, ty, attributes, name)?;
+            let path = Path::new(format!("Implementation::set_{}", stem(method)));
+            Some(Setter::Method {
+                method: path,
+                conversion,
+                brand,
+                ce_reactions: attributes.contains("CEReactions"),
+            })
+        };
+        Ok(setter)
     }
+
     // https://webidl.spec.whatwg.org/#dfn-inherit-getter
     fn inherited_getter(
         &self,
