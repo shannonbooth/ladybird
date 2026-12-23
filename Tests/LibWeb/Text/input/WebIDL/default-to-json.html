@@ -22,5 +22,18 @@
         } catch (error) {
             println(`Invalid receiver: ${error.name}`);
         }
+
+        const frame = document.createElement("iframe");
+        document.body.append(frame);
+        const other = frame.contentWindow;
+        const remote = other.DOMPointReadOnly.prototype.toJSON.call(point);
+        println(`Foreign method realm: ${Object.getPrototypeOf(remote) === other.Object.prototype && remote.x === 5}`);
+
+        const mark = new other.PerformanceMark("checkpoint", { startTime: 42, detail: "extra" });
+        Object.defineProperty(mark, "name", { value: "shadow" });
+        const local = PerformanceEntry.prototype.toJSON.call(mark);
+        println(`Local method realm: ${Object.getPrototypeOf(local) === Object.prototype}`);
+        println(JSON.stringify(local));
+        frame.remove();
     });
 </script>

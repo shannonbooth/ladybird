@@ -3,3 +3,6 @@ Ordinary object: true
 Fresh snapshot: true
 {"x":5,"y":2,"z":3,"w":4}
 Invalid receiver: TypeError
+Foreign method realm: true
+Local method realm: true
+{"name":"checkpoint","entryType":"mark","startTime":42,"duration":0}
