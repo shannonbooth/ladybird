@@ -199,12 +199,7 @@ pub(super) fn module(mapper: &TypeMapper<'_, '_>, interface: &Interface<'_>) -> 
         methods.newline();
     }
     if has_receiver && !has_descendants && !interface.layout.location {
-        methods.append(&rust! {r#"
-            use interface::LeafInterface;
-
-            // SAFETY: No interface inherits from this interface.
-            unsafe impl LeafInterface for Implementation {}
-        "#});
+        methods.append(&rust!("use interface::ExactReceiver;"));
         methods.newline();
     } else if has_receiver {
         let (receiver, ty, get) = if interface.inheritance.descendants.is_empty() {
@@ -911,7 +906,7 @@ mod tests {
     #[test]
     fn leaf_receivers_share_the_checked_implementation() {
         let module = emit("[ImplementedIn=Rust] interface Example { readonly attribute long value; };");
-        assert!(module.contains("unsafe impl LeafInterface for Implementation {}"));
+        assert!(module.contains("use interface::ExactReceiver;"));
         assert!(module.contains("Implementation::this_implementation(vm,"));
         assert!(!module.contains("fn this_implementation("));
         assert!(!module.contains("interface::implementation_of(object)"));
@@ -931,7 +926,7 @@ mod tests {
         assert!(module.contains("const _: () = assert!(SUBCLASSES_SHARE_LAYOUT);"));
         assert!(module.contains("unsafe { Receiver::from_wrapper(object) }"));
         assert!(module.contains("AD-HOC: Bindings use the receiver’s realm"));
-        assert!(!module.contains("impl LeafInterface"));
+        assert!(!module.contains("use interface::ExactReceiver;"));
         assert!(!module.contains("implementation_if::<"));
     }
 

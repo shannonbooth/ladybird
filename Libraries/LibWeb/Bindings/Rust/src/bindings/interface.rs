@@ -345,22 +345,22 @@ impl<T: Interface> EmbedderValue for Wrapped<T> {
     const CLASS: &'static EmbedderClass<Self> = T::CELL_CLASS;
 }
 
-/// # Safety
-/// Every wrapper accepted by the host class must hold a cell of exactly this interface.
-pub(in crate::bindings) unsafe trait LeafInterface: Interface {
+pub(in crate::bindings) trait ExactReceiver: Interface {
     fn this_implementation<'vm>(
         vm: &'vm Vm,
         identifier: &str,
         check_type: SecurityCheckType,
     ) -> ThrowCompletionOr<(Ref<Self>, CallContext<'vm>)> {
         // AD-HOC: Bindings use the receiver’s realm unless [NeedsCallerRealm] requests the current realm.
-        let (object, realm) = this_object(vm, Self::wrapper_class(), Self::NAME, identifier, check_type)?;
-        let cell = host_data_of(&object).expect("a wrapper holds the cell of its object");
-        // SAFETY: this_object checked the wrapper class, which has no subclasses.
+        let (object, realm) = this_host_object::<true>(vm, Self::wrapper_class(), Self::NAME, identifier, check_type)?;
+        let cell = object.host_data.get().expect("a wrapper holds the cell of its object");
+        // SAFETY: Only the exact WrapperClass<Self> matched, and its host data is a live cell of Self.
         let implementation = unsafe { Gc::from_non_null(cell.cast()) };
         Ok((implementation, CallContext::new(vm, realm)))
     }
 }
+
+impl<T: Interface> ExactReceiver for T {}
 
 impl<T: Wrappable + Trace> ExternalMemorySize for Wrapped<T> {
     fn external_memory_size(&self) -> usize {
@@ -487,10 +487,7 @@ pub(crate) fn wrapper_id(object: &Object) -> Option<u16> {
 }
 
 #[inline]
-fn has_wrapper_class(object: &Object, expected: &'static JSHostClass) -> bool {
-    let Some(actual) = host_class_of(object) else {
-        return false;
-    };
+fn has_wrapper_class(actual: &'static JSHostClass, expected: &'static JSHostClass) -> bool {
     if core::ptr::eq(actual, expected) {
         return true;
     }
@@ -503,7 +500,7 @@ fn has_wrapper_class(object: &Object, expected: &'static JSHostClass) -> bool {
 
 #[inline]
 pub(crate) fn is_wrapper_of<T: Interface>(object: &Object) -> bool {
-    has_wrapper_class(object, T::wrapper_class())
+    host_class_of(object).is_some_and(|class| has_wrapper_class(class, T::wrapper_class()))
 }
 
 /// The object an attribute or an operation of an interface runs on, if it is a wrapper of the interface or of an
@@ -516,14 +513,31 @@ pub(crate) fn this_object(
     identifier: &str,
     check_type: SecurityCheckType,
 ) -> ThrowCompletionOr<(Gc<Object>, Gc<Realm>)> {
+    this_host_object::<false>(vm, wrapper_class, interface_name, identifier, check_type)
+        .map(|(object, realm)| (object.upcast(), realm))
+}
+
+fn this_host_object<const EXACT: bool>(
+    vm: &Vm,
+    wrapper_class: &'static JSHostClass,
+    interface_name: &str,
+    identifier: &str,
+    check_type: SecurityCheckType,
+) -> ThrowCompletionOr<(Gc<HostObject>, Gc<Realm>)> {
     let mut this_value = vm.this_value();
     if this_value.is_nullish() {
         let current_realm = vm.current_realm().expect("a native function runs in a realm");
         this_value = Value::from_object(current_realm.global_object());
     }
-    if this_value.is_object() {
-        let object = this_value.as_object();
-        if has_wrapper_class(&object, wrapper_class) {
+    if this_value.is_object()
+        && let Some(object) = this_value.as_object().downcast::<HostObject>()
+    {
+        let matches = if EXACT {
+            core::ptr::eq(object.host_class, wrapper_class)
+        } else {
+            has_wrapper_class(object.host_class, wrapper_class)
+        };
+        if matches {
             return Ok((object, object.shape().realm()));
         }
     }
@@ -606,16 +620,16 @@ pub(crate) fn implementation_of<T: Interface>(wrapper: Gc<Object>) -> Ref<T> {
 /// The object that the wrapper of an interface implemented in Rust wraps, if it is an object of exactly this
 /// interface and not of one that inherits from it.
 pub(crate) fn implementation_if<T: Interface>(wrapper: Gc<Object>) -> Option<Ref<T>> {
-    let host_data = host_data_of(&wrapper).expect("a wrapper holds the cell of its object");
-    // SAFETY: The wrapper is a host object of the wrapper class of an interface implemented in Rust, whose host data
-    //         the bindings set to the cell of an object of such an interface.
+    let object = wrapper.downcast::<HostObject>()?;
+    if !core::ptr::eq(object.host_class, T::wrapper_class()) {
+        return None;
+    }
+    let host_data = object.host_data.get()?;
+    // SAFETY: This exact wrapper class stores a live Rust embedder cell.
     unsafe { T::CELL_CLASS.downcast(host_data) }
 }
 
-/// The object of the interface that the object is a wrapper of, if it is one.
-pub(crate) fn implementation_if_wrapper<T: Interface>(object: Gc<Object>) -> Option<Ref<T>> {
-    is_exact_wrapper::<T>(object).then(|| implementation_of(object))
-}
+pub(crate) use implementation_if as implementation_if_wrapper;
 
 /// Whether the object is a wrapper of exactly this interface, and not of one that inherits from it.
 pub(crate) fn is_exact_wrapper<T: Interface>(object: Gc<Object>) -> bool {
