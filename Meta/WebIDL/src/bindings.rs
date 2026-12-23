@@ -1,0 +1,344 @@
+/*
+ * Copyright (c) 2026-present, the Ladybird developers.
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+use indexmap::IndexSet;
+
+use crate::emit::argument::{argument, setter_value};
+use crate::emit::interface::{Constructor, Interface, Property};
+use crate::emit::member::{attribute_getter, attribute_setter, create_operation_function};
+use crate::emit::{Expr, Ident, Literal, Path, Return, Source, rust};
+use crate::names::{implementation_path, local_name, module_name, rust_identifier, wrapper_host_class};
+use crate::overloads::compute_the_effective_overload_set;
+use crate::resolve::{self, MemberUse, Model};
+use crate::syntax::{Argument, DeclarationKind, ExtendedAttributes, InterfaceKind, MemberKind, Type, TypeKind};
+use crate::types::TypeMapper;
+
+fn check_attributes(attributes: &ExtendedAttributes, supported: &[&str]) -> Result<(), String> {
+    for attribute in &attributes.0 {
+        if !supported.contains(&attribute.name.as_str()) {
+            return Err(format!("unsupported [{}]", attribute.name));
+        }
+    }
+    Ok(())
+}
+
+fn method_name(attributes: &ExtendedAttributes, name: &str) -> Result<String, String> {
+    let name = attributes.get("ImplementedAs").unwrap_or(name);
+    if !name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        || !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+        || name == "_"
+    {
+        return Err(format!("invalid Rust method name {name:?}"));
+    }
+    Ok(rust_identifier(name))
+}
+
+fn stem(name: &str) -> &str {
+    let name = name.strip_prefix("r#").unwrap_or(name);
+    name.strip_suffix('_').unwrap_or(name)
+}
+
+fn arity_check(name: &str, required: usize) -> Source {
+    let name = Literal(name);
+    let error = match required {
+        0 => return Source::default(),
+        1 => rust!("return vm.throw_completion(ErrorKind::TypeError, ErrorType::BadArgCountOne, &[&$name]);"),
+        _ => rust! {r#"
+            return vm.throw_completion(
+                ErrorKind::TypeError,
+                ErrorType::BadArgCountMany,
+                &[&$name, &$required],
+            );
+        "#},
+    };
+    rust! {r#"
+        if vm.argument_count() < $required {
+            $error
+        }
+    "#}
+}
+
+pub struct Bindings<'m, 'a> {
+    pub model: &'m Model<'a>,
+    pub mapper: TypeMapper<'m, 'a>,
+}
+
+#[derive(Default)]
+struct Imports {
+    conversions: bool,
+    to_js: bool,
+    errors: bool,
+}
+
+impl Imports {
+    fn emit(&self) -> Source {
+        let mut imports = Source::default();
+        if self.errors {
+            imports.append(&rust!("use libjs_rust::api::{ErrorKind, ErrorType};"));
+        }
+        match (self.conversions, self.to_js) {
+            (true, true) => imports.append(&rust!("use crate::bindings::conversions::{self, ToJs};")),
+            (true, false) => imports.append(&rust!("use crate::bindings::conversions;")),
+            (false, true) => imports.append(&rust!("use crate::bindings::conversions::ToJs;")),
+            _ => {}
+        }
+        imports
+    }
+}
+
+impl<'m, 'a> Bindings<'m, 'a> {
+    pub fn new(model: &'m Model<'a>) -> Self {
+        Self {
+            model,
+            mapper: TypeMapper::new(model),
+        }
+    }
+
+    fn result(
+        &self,
+        receiver: &resolve::Interface<'_>,
+        usage: &MemberUse<'_>,
+        ty: &Type,
+        imports: &mut Imports,
+    ) -> Result<Return, String> {
+        let native = self.mapper.result(receiver, usage)?;
+        let ty = self.model.resolve_type(ty);
+        if matches!(&ty.kind, TypeKind::Parameterized { name, .. } if name == "Promise") {
+            return Err("promise rejection boundary".into());
+        }
+        if usage.extended_attributes.contains("ReturnsJSValue") {
+            return Ok(if matches!(native, crate::types::RustType::Builtin("Value<'w>")) {
+                Return::Branded
+            } else {
+                Return::Value
+            });
+        }
+        if ty.is_named("undefined") {
+            return Ok(Return::Undefined);
+        }
+        if ty.is_named("WindowProxy") || !matches!(ty.kind, TypeKind::Named(_)) {
+            return Err("special result conversion".into());
+        }
+        if self.mapper.brands(&ty) {
+            if !ty.nullable && (ty.is_named("any") || ty.is_named("object")) {
+                return Ok(Return::Branded);
+            }
+            return Err("branded result".into());
+        }
+        imports.to_js = true;
+        Ok(if ty.nullable { Return::Nullable } else { Return::Convert })
+    }
+
+    fn arguments(
+        &self,
+        receiver: &resolve::Interface<'_>,
+        name: &str,
+        parameters: &[Argument],
+        imports: &mut Imports,
+    ) -> Result<(Source, Vec<Expr>, usize), String> {
+        let s = compute_the_effective_overload_set(&[parameters], 0);
+        let length = s.iter().map(|entry| entry.types.len()).min().unwrap();
+        imports.errors |= length != 0;
+        let mut conversions = arity_check(name, length);
+        let mut arguments = Vec::new();
+        let mut locals = IndexSet::new();
+        for (index, parameter) in parameters.iter().enumerate() {
+            self.mapper.parameter_for(receiver, parameter)?;
+            if self.mapper.brands(&parameter.ty) {
+                return Err(format!("branded argument {}", parameter.name));
+            }
+            let local = local_name(&parameter.name);
+            if !locals.insert(local.clone()) {
+                return Err(format!("duplicate argument local {local}"));
+            }
+            imports.conversions = true;
+            conversions.append(&argument(self.model, &self.mapper, parameter, index)?);
+            arguments.push(Expr::new(local));
+        }
+        Ok((conversions, arguments, length))
+    }
+
+    pub fn interface(&self, name: &str) -> Result<Interface<'a>, String> {
+        let receiver = self
+            .model
+            .interfaces
+            .get(name)
+            .ok_or_else(|| format!("unknown interface {name}"))?;
+        let location = receiver
+            .definition
+            .source
+            .location(receiver.definition.declaration.span.start);
+        if !receiver.implemented_in_rust() {
+            return Err(format!("{location}: {name} is not implemented in Rust"));
+        }
+        if receiver.kind != InterfaceKind::Interface {
+            return Err(format!("{location}: {name}: unsupported {:?}", receiver.kind));
+        }
+        if receiver.parent.is_some() || self.model.descendants.contains_key(name) {
+            return Err(format!("{location}: {name}: interface inheritance"));
+        }
+        check_attributes(
+            &receiver.extended_attributes,
+            &["ImplementedIn", "Exposed", "SecureContext", "Experimental"],
+        )
+        .map_err(|error| format!("{location}: {name}: {error}"))?;
+        let mut output = Interface {
+            name: receiver.name,
+            module: Ident::new(module_name(name)),
+            id: receiver.id.unwrap(),
+            wrapper: Ident::new(wrapper_host_class(name)),
+            implementation: Path::new(implementation_path(name, &receiver.definition.source.path)),
+            parent_id: None,
+            imports: Source::default(),
+            natives: Source::default(),
+            properties: Vec::new(),
+            constructor: None,
+        };
+        let mut imports = Imports::default();
+        let mut functions = IndexSet::new();
+        for usage in &receiver.members {
+            self.member(receiver, usage, &mut output, &mut imports, &mut functions)
+                .map_err(|error| {
+                    let source = usage.origin.source;
+                    let span = usage.member.span;
+                    let location = source.location(span.start);
+                    format!("{location}: {name}: {error} in {}", &source.text[span.start..span.end])
+                })?;
+        }
+        output.imports = imports.emit();
+        Ok(output)
+    }
+
+    fn member(
+        &self,
+        receiver: &resolve::Interface<'a>,
+        usage: &MemberUse<'a>,
+        output: &mut Interface<'a>,
+        imports: &mut Imports,
+        functions: &mut IndexSet<String>,
+    ) -> Result<(), String> {
+        let attributes = &usage.extended_attributes;
+        let mut add_native = |function: &Ident, source: Source| -> Result<(), String> {
+            if !functions.insert(function.to_string()) {
+                return Err(format!("overloaded or duplicate function {function}"));
+            }
+            if functions.len() > 1 {
+                output.natives.line(0);
+            }
+            output.natives.append(&source);
+            Ok(())
+        };
+        match &usage.member.kind {
+            MemberKind::Constant { name, ty, value } => {
+                check_attributes(attributes, &[])?;
+                let TypeKind::Named(ty) = self.model.resolve_type(ty).kind else {
+                    return Err("unsupported constant type".into());
+                };
+                let value = crate::integer::integer_value(&ty, value)?;
+                output.properties.push(Property::Constant { name, value });
+            }
+            MemberKind::Attribute {
+                name, is_static: false, ..
+            } if attributes.contains("FIXME") => {
+                check_attributes(attributes, &["FIXME"])?;
+                output.properties.push(Property::UnimplementedAttribute { name });
+            }
+            MemberKind::Operation {
+                name: Some(name),
+                is_static: false,
+                ..
+            } if attributes.contains("FIXME") => {
+                check_attributes(attributes, &["FIXME"])?;
+                output.properties.push(Property::UnimplementedOperation { name });
+            }
+            MemberKind::Constructor { arguments } => {
+                check_attributes(attributes, &[])?;
+                if output.constructor.is_some() {
+                    return Err("overloaded constructor".into());
+                }
+                let (conversions, arguments, length) = self.arguments(receiver, receiver.name, arguments, imports)?;
+                output.constructor = Some(Constructor {
+                    method: Ident::new("construct"),
+                    conversions,
+                    arguments,
+                    length,
+                });
+            }
+            MemberKind::Attribute {
+                name,
+                ty,
+                readonly,
+                inherit: false,
+                is_static: false,
+                stringifier: false,
+            } => {
+                check_attributes(
+                    attributes,
+                    &[
+                        "ImplementedAs",
+                        "SameObject",
+                        "NewObject",
+                        "ReturnsJSValue",
+                        "Clamp",
+                        "EnforceRange",
+                        "LegacyNullToEmptyString",
+                    ],
+                )?;
+                let method = method_name(attributes, name)?;
+                let identifier = rust_identifier(name);
+                let getter = Ident::new(format!("{}_getter", stem(&identifier)));
+                let result = self.result(receiver, usage, ty, imports)?;
+                let path = Path::new(format!("Implementation::{method}"));
+                add_native(&getter, attribute_getter(name, &getter, &path, result))?;
+                let setter = if *readonly {
+                    None
+                } else {
+                    self.mapper.setter(ty)?;
+                    if self.mapper.brands(ty) {
+                        return Err("branded setter".into());
+                    }
+                    if let TypeKind::Named(ty) = &self.model.resolve_type(ty).kind
+                        && self.model.definitions.get(ty.as_str()).is_some_and(|definition| {
+                            matches!(definition.declaration.kind, DeclarationKind::Enumeration(_))
+                        })
+                    {
+                        return Err("enumeration setter".into());
+                    }
+                    imports.conversions = true;
+                    let conversion = setter_value(self.model, &self.mapper, ty, attributes, name)?;
+                    let setter = Ident::new(format!("{}_setter", stem(&identifier)));
+                    let path = Path::new(format!("Implementation::set_{}", stem(&method)));
+                    add_native(&setter, attribute_setter(name, &setter, &path, &conversion))?;
+                    Some(setter)
+                };
+                output.properties.push(Property::Attribute { name, getter, setter });
+            }
+            MemberKind::Operation {
+                name: Some(name),
+                return_type,
+                arguments,
+                special: None,
+                is_static: false,
+            } => {
+                check_attributes(
+                    attributes,
+                    &["ImplementedAs", "SameObject", "NewObject", "ReturnsJSValue"],
+                )?;
+                let method = method_name(attributes, name)?;
+                let path = Path::new(format!("Implementation::{method}"));
+                let function = Ident::new(format!("{}_function", stem(&rust_identifier(name))));
+                let result = self.result(receiver, usage, return_type, imports)?;
+                let (conversions, values, _) = self.arguments(receiver, name, arguments, imports)?;
+                let (native, length) =
+                    create_operation_function(name, &function, &path, arguments, &conversions, &values, result);
+                add_native(&function, native)?;
+                output.properties.push(Property::Operation { name, function, length });
+            }
+            _ => return Err("unsupported member".into()),
+        }
+        Ok(())
+    }
+}
