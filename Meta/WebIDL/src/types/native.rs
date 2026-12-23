@@ -44,18 +44,46 @@ impl RustType {
     }
 
     pub fn with_vm_lifetime(&self, lifetime: &str) -> String {
+        self.render(lifetime, false)
+    }
+
+    pub fn declaration_type(&self) -> String {
+        self.render("'vm", true)
+    }
+
+    fn render(&self, lifetime: &str, qualified: bool) -> String {
+        let path = |module: &str, name: &str| {
+            if qualified {
+                format!("{module}::{name}")
+            } else {
+                name.to_owned()
+            }
+        };
         match self {
+            Self::Builtin(name) if qualified => match *name {
+                "Utf16String" | "Utf16FlyString" => format!("ak::{name}"),
+                "ArrayBufferView" | "BufferSource" | "ByteString" | "UsvString" => {
+                    format!("crate::bindings::conversions::{name}")
+                }
+                "CallbackInterface" | "CallbackFunction" | "PromiseCallbackFunction" => {
+                    format!("crate::bindings::callback::{name}")
+                }
+                "StoredValue" => "crate::bindings::world::StoredValue".to_owned(),
+                "Gc<TypedArrayBase>" => "libjs_rust::api::Gc<libjs_rust::api::TypedArrayBase>".to_owned(),
+                "Gc<ArrayBuffer>" => "libjs_rust::api::Gc<libjs_rust::api::ArrayBuffer>".to_owned(),
+                _ => (*name).to_owned(),
+            },
             Self::Builtin(name) => (*name).to_owned(),
             Self::Definition { path, borrows_vm: true } => format!("{path}<{lifetime}>"),
             Self::Definition { path, .. } | Self::Polymorphic(path) => path.clone(),
-            Self::Exact(path) => format!("Ref<{path}>"),
-            Self::CppInterface => "CppInterface".to_owned(),
-            Self::DomNode { .. } => "DomNode".to_owned(),
-            Self::Optional(inner) => format!("Option<{}>", inner.with_vm_lifetime(lifetime)),
+            Self::Exact(target) => format!("{}<{target}>", path("crate::bindings::interface", "Ref")),
+            Self::CppInterface => path("crate::bindings::conversions", "CppInterface"),
+            Self::DomNode { .. } => path("crate::bindings::dom_node", "DomNode"),
+            Self::Optional(inner) => format!("Option<{}>", inner.render(lifetime, qualified)),
             Self::Sequence { element, rooted } => {
-                let element = element.with_vm_lifetime(lifetime);
+                let element = element.render(lifetime, qualified);
                 if *rooted {
-                    format!("MarkedVec<{lifetime}, {element}>")
+                    format!("{}<{lifetime}, {element}>", path("libjs_rust::api", "MarkedVec"))
                 } else {
                     format!("Vec<{element}>")
                 }
@@ -63,13 +91,16 @@ impl RustType {
             Self::Pair(key, value) => {
                 format!(
                     "({}, {})",
-                    key.with_vm_lifetime(lifetime),
-                    value.with_vm_lifetime(lifetime)
+                    key.render(lifetime, qualified),
+                    value.render(lifetime, qualified)
                 )
             }
             Self::TypedCallback { result, interface } => {
                 let kind = if *interface { "Interface" } else { "Function" };
-                format!("crate::bindings::callback::TypedCallback{kind}<{result}>")
+                format!(
+                    "crate::bindings::callback::TypedCallback{kind}<{}>",
+                    result.render(lifetime, qualified)
+                )
             }
         }
     }

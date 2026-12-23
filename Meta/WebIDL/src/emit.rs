@@ -5,6 +5,7 @@
  */
 
 pub mod argument;
+pub mod declarations;
 pub mod interface;
 pub mod member;
 mod source;
