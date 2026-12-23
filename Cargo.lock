@@ -4496,6 +4496,7 @@ name = "webidl"
 version = "0.1.0"
 dependencies = [
  "indexmap",
+ "libcore_rust",
  "serde_json",
  "tempfile",
  "webidl_template",
