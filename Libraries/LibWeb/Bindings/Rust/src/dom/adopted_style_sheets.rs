@@ -31,7 +31,7 @@ use crate::bindings::world::BrandedCallContext;
 use crate::bindings::world::with_call_context;
 use crate::css::css_style_sheet::CSSStyleSheet;
 use crate::webidl::observable_array::{
-    ObservableArrayType, append, clear, element_value, observable_array_class, observable_array_hooks,
+    ObservableArrayType, append, clear, element_value, observable_array_class, observable_array_hooks, set_the_length,
 };
 use libweb_rust::NativeStyleSheetFlag;
 use libweb_rust::dom::bindings::OnMainThreadByContract;
@@ -365,7 +365,7 @@ pub(crate) fn set_adopted_style_sheets(
     let oa = adopted_style_sheets_for_world_of_call(cx, node);
 
     //     3. Set the length of oa.[[ProxyHandler]] to 0.
-    clear::<AdoptedStyleSheets>(vm, oa);
+    set_the_length::<AdoptedStyleSheets>(vm, oa, Value::from_i32(0))?;
 
     //     4. Let i be 0.
     //     5. While i < newValues’s size:

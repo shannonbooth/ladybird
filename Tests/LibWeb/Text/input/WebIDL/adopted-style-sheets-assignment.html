@@ -26,6 +26,11 @@
             root.adoptedStyleSheets = sheets;
             println(`self-assignment preserved: ${sheets === root.adoptedStyleSheets && sheets.length === 1 && sheets[0] === original}`);
 
+            root.adoptedStyleSheets = [original, replacement, original];
+            root.adoptedStyleSheets = [];
+            println(`cleared repeated sheets: ${sheets.length === 0}`);
+
+            root.adoptedStyleSheets = [original];
             function* replacements() {
                 println(`before yield: ${sheets[0] === original}`);
                 yield replacement;
