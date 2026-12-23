@@ -63,7 +63,7 @@ impl TypeMapper<'_, '_> {
                 "ArrayBufferView" if members.array_buffer_view.is_none() => members.array_buffer_view = Some(ty),
                 "object" if !members.object => members.object = true,
                 "boolean" if !members.boolean => members.boolean = true,
-                "ByteString" | "USVString" | "DOMString" | "CSSOMString" if members.string.is_none() => {
+                "ByteString" | "USVString" | "DOMString" if members.string.is_none() => {
                     members.string = Some(ty);
                 }
                 "byte"

@@ -206,7 +206,7 @@ pub(crate) fn category<'a>(model: &'a Model<'_>, ty: &'a Type) -> Option<Categor
         | "double"
         | "unrestricted double" => Numeric,
         "bigint" => BigInt,
-        "DOMString" | "USVString" | "ByteString" | "CSSOMString" => String,
+        "DOMString" | "USVString" | "ByteString" => String,
         "object" => Object,
         "symbol" => Symbol,
         "ArrayBuffer" | "SharedArrayBuffer" | "DataView" => InterfaceLike(name),
@@ -514,6 +514,7 @@ mod tests {
             callback interface Handler { undefined call(); };
             callback Callback = undefined();
             [LegacyTreatNonObjectAsNull] callback LegacyCallback = undefined();
+            typedef DOMString Label;
             typedef (D or long) Options;
             typedef (DOMString or boolean?) Value;
         "#;
@@ -538,7 +539,8 @@ mod tests {
             ("async_sequence<long>", "ByteString", true),
             ("object", "Callback", false),
             ("long", "bigint", true),
-            ("CSSOMString", "long", true),
+            ("Label", "long", true),
+            ("Label", "USVString", false),
         ] {
             let modules = parse(&format!(
                 "{declarations} interface A {{ undefined f({left} a, {right} b); }};"

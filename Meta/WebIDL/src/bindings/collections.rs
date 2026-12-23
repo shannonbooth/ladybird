@@ -177,7 +177,7 @@ impl<'a> Bindings<'_, 'a> {
                 let value = self.model.resolve_type(value_type);
                 let (native, registration) = if let MemberKind::Maplike { key_type, .. } = &usage.member.kind {
                     let key = self.model.resolve_type(key_type);
-                    if key.nullable || !(key.is_named("DOMString") || key.is_named("CSSOMString")) {
+                    if key.nullable || !key.is_named("DOMString") {
                         return Err("maplike keys must be DOMString".into());
                     }
                     let set = writable("set");

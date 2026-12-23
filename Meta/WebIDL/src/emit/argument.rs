@@ -37,7 +37,7 @@ pub(super) fn conversion(
         },
         TypeKind::Parameterized { name, .. } => name.as_str(),
     };
-    if has("LegacyNullToEmptyString") && (ty.nullable || !matches!(name, "DOMString" | "CSSOMString")) {
+    if has("LegacyNullToEmptyString") && (ty.nullable || name != "DOMString") {
         return Err(format!(
             "[LegacyNullToEmptyString] requires a non-nullable DOMString for {identifier}"
         ));
@@ -71,10 +71,8 @@ pub(super) fn conversion(
         }
         "unrestricted float" => "conversions::to_unrestricted_float".to_owned(),
         "unrestricted double" => "conversions::to_unrestricted_double".to_owned(),
-        "DOMString" | "CSSOMString" if has("LegacyNullToEmptyString") => {
-            "conversions::to_dom_string_treating_null_as_empty".to_owned()
-        }
-        "DOMString" | "CSSOMString" => "conversions::to_dom_string".to_owned(),
+        "DOMString" if has("LegacyNullToEmptyString") => "conversions::to_dom_string_treating_null_as_empty".to_owned(),
+        "DOMString" => "conversions::to_dom_string".to_owned(),
         "USVString" => "conversions::to_usv_string".to_owned(),
         "ByteString" => "conversions::to_byte_string".to_owned(),
         "any" => {
@@ -297,7 +295,7 @@ pub(crate) fn default_value(
     let invalid = || format!("unsupported default {literal} for {native}");
     let expression = match &ty.kind {
         TypeKind::Named(name) => match name.as_str() {
-            "DOMString" | "CSSOMString" | "USVString" | "ByteString" => {
+            "DOMString" | "USVString" | "ByteString" => {
                 let text = string.filter(|s| s.is_ascii()).ok_or_else(invalid)?;
                 match name.as_str() {
                     "USVString" => format!("conversions::UsvString::from_ascii(b{text:?})"),
@@ -607,6 +605,19 @@ mod tests {
             source.append(&argument(&model, &mapper, parameter, index)?);
         }
         Ok(source.into_string())
+    }
+
+    #[test]
+    fn string_conversions_follow_typedefs() {
+        let aliases = "typedef DOMString Text; typedef Text Label;";
+        let parameters = r#"[LegacyNullToEmptyString] Label value, optional Label suffix = """#;
+        assert_eq!(
+            emit(aliases, parameters).unwrap(),
+            emit("", &parameters.replace("Label", "DOMString")).unwrap(),
+        );
+        assert!(emit("", parameters).unwrap_err().contains("unknown type Label"));
+        let changed = emit("typedef USVString Label;", "Label value").unwrap();
+        assert!(changed.contains("conversions::to_usv_string("));
     }
 
     #[test]

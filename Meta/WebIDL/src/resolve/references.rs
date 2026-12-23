@@ -35,7 +35,6 @@ fn is_builtin(name: &str) -> bool {
                 | "ArrayBuffer"
                 | "SharedArrayBuffer"
                 | "DataView"
-                | "CSSOMString"
                 | "WindowProxy"
         )
 }

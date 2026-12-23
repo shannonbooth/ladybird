@@ -108,7 +108,7 @@ pub fn setlike(
         "value",
         &Ident::new("value"),
     )?;
-    let convert = if value.is_named("DOMString") || value.is_named("CSSOMString") {
+    let convert = if value.is_named("DOMString") {
         rust! {r#"
             let converted = $function$arguments?;
             Ok(Value::from_string(libjs_rust::api::PrimitiveString::create(vm, converted)))

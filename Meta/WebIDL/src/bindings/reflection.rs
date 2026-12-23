@@ -52,7 +52,7 @@ fn reflection_function(owner: &str, ty: &Type, attributes: &ExtendedAttributes) 
     for attr in &attributes.0 {
         let supported = match attr.name.as_str() {
             "CEReactions" | "Reflect" | "Unscopable" => true,
-            "Enumerated" | "LegacyNullToEmptyString" => ty.is_named("DOMString") || ty.is_named("CSSOMString"),
+            "Enumerated" | "LegacyNullToEmptyString" => ty.is_named("DOMString"),
             "URL" => ty.is_named("USVString"),
             "ReflectDefault" => ty.is_named("long") || ty.is_named("unsigned long"),
             "ReflectRange" | "ReflectPositive" | "ReflectPositiveWithFallback" => ty.is_named("unsigned long"),
@@ -66,11 +66,11 @@ fn reflection_function(owner: &str, ty: &Type, attributes: &ExtendedAttributes) 
 
     let TypeKind::Named(name) = &ty.kind else { return None };
     Some(match name.as_str() {
-        "DOMString" | "CSSOMString" if has("Enumerated") && ty.nullable => "nullable_enumerated",
-        "DOMString" | "CSSOMString" if has("Enumerated") => "enumerated",
-        "DOMString" | "CSSOMString" if has("LegacyNullToEmptyString") => "string_treating_null_as_empty",
+        "DOMString" if has("Enumerated") && ty.nullable => "nullable_enumerated",
+        "DOMString" if has("Enumerated") => "enumerated",
+        "DOMString" if has("LegacyNullToEmptyString") => "string_treating_null_as_empty",
         "DOMString" if ty.nullable => "nullable_string",
-        "DOMString" | "CSSOMString" => "string",
+        "DOMString" => "string",
         "USVString" if has("URL") => "url",
         "USVString" => "usv_string",
         "boolean" => "boolean",
