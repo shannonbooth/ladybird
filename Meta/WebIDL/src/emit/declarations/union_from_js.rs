@@ -73,11 +73,26 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type) -> Result<Source, S
     let path = Path::new(path);
     let model = mapper.model;
 
-    // FIXME: 1. If the union type includes undefined and V is undefined, then return the unique undefined value.
-    // FIXME: 2. If the union type includes a nullable type and V is null or undefined, then return the IDL value null.
-    // 3. Let types be the flattened member types of the union type.
     let types = mapper.classify_union(ty)?;
     let mut steps = Source::default();
+    if types.undefined {
+        steps.append(&rust! {r#"
+            // 1. If the union type includes undefined and V is undefined, then return the unique undefined value.
+            if v.is_undefined() {
+                return Ok(Self::Undefined);
+            }
+        "#});
+    }
+    if types.nullable {
+        steps.append(&rust! {r#"
+            // 2. If the union type includes a nullable type and V is null or undefined, then return the IDL value null.
+            if v.is_nullish() {
+                return Ok(Self::Null);
+            }
+        "#});
+    }
+
+    // 3. Let types be the flattened member types of the union type.
     let mut objects = Source::default();
     let dictionary = if let Some(ty) = &types.dictionary {
         let variant = Ident::new(mapper.union_variant(ty)?);
@@ -146,13 +161,21 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type) -> Result<Source, S
         "#});
     }
     //     2. If types includes object, then return the IDL value that is a reference to the object V.
-    if view.is_some() {
+    if view.is_some() || types.data_view.is_some() {
         objects.append(&rust! {r#"
             // 8. If V is an Object and V has a [[DataView]] internal slot, then:
             //     1. If types includes DataView, then return the result of converting V to DataView.
         "#});
     }
     //     2. If types includes object, then return the IDL value that is a reference to the object V.
+    if let Some(ty) = &types.data_view {
+        let Conversion { function, arguments } = member_conversion(mapper, ty)?;
+        objects.append(&rust! {r#"
+            if v.as_object().is::<libjs_rust::api::DataView>() {
+                return Ok(Self::DataView($function$arguments?));
+            }
+        "#});
+    }
     if view.is_some() || !types.typed_arrays.is_empty() {
         objects.append(&rust! {r#"
             // 9. If V is an Object and V has a [[TypedArrayName]] internal slot, then:
@@ -200,7 +223,12 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type) -> Result<Source, S
         "#});
     }
     //     2. If types includes object, then return the IDL value that is a reference to the object V.
-    if types.sequence_element.is_some() || dictionary.is_some() || types.record.is_some() || types.object {
+    if types.sequence_element.is_some()
+        || dictionary.is_some()
+        || types.record.is_some()
+        || types.callback_interface.is_some()
+        || types.object
+    {
         objects.append(&rust! {r#"
             // 11. If V is an Object, then:
         "#});
@@ -243,8 +271,14 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type) -> Result<Source, S
             //     5. If types includes a record type, then return the result of converting V to that record type.
             return Ok(Self::Record($record?));
         "#});
+    } else if let Some(ty) = &types.callback_interface {
+        let variant = Ident::new(mapper.union_variant(ty)?);
+        let Conversion { function, arguments } = member_conversion(mapper, ty)?;
+        objects.append(&rust! {r#"
+            //     6. If types includes a callback interface type, then return the result of converting V to that callback interface type.
+            return Ok(Self::$variant($function$arguments?));
+        "#});
     } else if types.object {
-        // FIXME:     6. If types includes a callback interface type, then return the result of converting V to that callback interface type.
         objects.append(&rust! {r#"
             //     7. If types includes object, then return the IDL value that is a reference to the object V.
             return Ok(Self::Object(crate::bindings::world::StoredValue::from(v)));
@@ -287,8 +321,15 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type) -> Result<Source, S
     } else {
         None
     };
-    // FIXME: 14. If V is a BigInt, then:
-    // FIXME:     1. If types includes bigint, then return the result of converting V to bigint
+    if types.bigint {
+        steps.append(&rust! {r#"
+            // 14. If V is a BigInt, then:
+            if v.is_bigint() {
+                //     1. If types includes bigint, then return the result of converting V to bigint
+                return Ok(Self::BigInt(v.as_bigint()));
+            }
+        "#});
+    }
     if let Some(ty) = types.string.as_ref().or(types.enumeration.as_ref()) {
         let variant = Ident::new(mapper.union_variant(ty)?);
         let Conversion { function, arguments } = member_conversion(mapper, ty)?;
@@ -296,8 +337,15 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type) -> Result<Source, S
             // 15. If types includes a string type, then return the result of converting V to that type.
             Ok(Self::$variant($function$arguments?))
         "#});
+    } else if let Some(result) = &numeric
+        && types.bigint
+    {
+        let conversion = bigint_or_numeric(result);
+        steps.append(&rust! {r#"
+            // 16. If types includes a numeric type and bigint, then return the result of converting V to either that numeric type or bigint.
+            $conversion
+        "#});
     } else if let Some(result) = numeric {
-        // FIXME: 16. If types includes a numeric type and bigint, then return the result of converting V to either that numeric type or bigint.
         steps.append(&rust! {r#"
             // 17. If types includes a numeric type, then return the result of converting V to that numeric type.
             $result
@@ -307,8 +355,12 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type) -> Result<Source, S
             // 18. If types includes boolean, then return the result of converting V to boolean.
             Ok(Self::Boolean(v.to_boolean()))
         "#});
+    } else if types.bigint {
+        steps.append(&rust! {r#"
+            // 19. If types includes bigint, then return the result of converting V to bigint.
+            Ok(Self::BigInt(conversions::FromJs::from_js(vm, v)?))
+        "#});
     } else {
-        // FIXME: 19. If types includes bigint, then return the result of converting V to bigint.
         steps.append(&rust! {r#"
             // 20. Throw a TypeError.
             conversions::throw_no_union_types_matched(vm)
@@ -337,8 +389,14 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type) -> Result<Source, S
             }
         "#})
     } else {
+        let includes_undefined = if types.undefined {
+            rust!("const INCLUDES_UNDEFINED: bool = true;")
+        } else {
+            Source::default()
+        };
         Ok(rust! {r#"
             impl conversions::FromJs for $path {
+                $includes_undefined
                 // https://webidl.spec.whatwg.org/#js-to-union
                 fn from_js(vm: &Vm, v: Value) -> ThrowCompletionOr<Self> {
                     $steps
@@ -346,6 +404,28 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type) -> Result<Source, S
             }
         "#})
     }
+}
+
+// https://webidl.spec.whatwg.org/#js-to-bigint-or-numeric
+fn bigint_or_numeric(numeric: &Source) -> Source {
+    rust! {r#"
+        // https://webidl.spec.whatwg.org/#js-to-bigint-or-numeric
+        // 1. Let x be ? ToNumeric(V).
+        let x = v.to_numeric(vm)?;
+
+        // 2. If x is a BigInt, then
+        if x.is_bigint() {
+            //     1. Return the IDL bigint value that represents the same numeric value as x.
+            return Ok(Self::BigInt(x.as_bigint()));
+        }
+
+        // 3. Assert: x is a Number.
+        debug_assert!(x.is_number());
+
+        // 4. Return the result of converting x to T.
+        let v = x;
+        $numeric
+    "#}
 }
 
 #[cfg(test)]
@@ -405,6 +485,39 @@ mod tests {
         assert!(numeric < step && step < enumeration);
         assert!(source.contains("Auto as conversions::FromJs>::from_js(vm, v)?"));
         assert!(!source.contains("v.is_string()"));
+    }
+
+    #[test]
+    fn undefined_takes_precedence_over_a_nullable_member() {
+        let source = emit("typedef (DOMString? or boolean or undefined) Choice;");
+        assert!(source.contains("const INCLUDES_UNDEFINED: bool = true;"));
+        let undefined = source.find("return Ok(Self::Undefined)").unwrap();
+        let null = source.find("return Ok(Self::Null)").unwrap();
+        let boolean = source.find("if v.is_boolean()").unwrap();
+        assert!(undefined < null && null < boolean);
+    }
+
+    #[test]
+    fn numeric_fallback_coerces_once_and_dispatches_on_the_primitive() {
+        let source = emit("typedef (long or bigint) Choice;");
+        let exact = source.find("if v.is_bigint()").unwrap();
+        let fallback = source.find("let x = v.to_numeric(vm)?").unwrap();
+        let bigint = source.find("Self::BigInt(x.as_bigint())").unwrap();
+        let number = source.find("let v = x;").unwrap();
+        assert!(exact < fallback && fallback < bigint && bigint < number);
+        assert_eq!(source.matches("to_numeric").count(), 1);
+        assert!(!emit("typedef (DOMString or long or bigint) Choice;").contains("to_numeric"));
+        assert!(emit("typedef (bigint or DataView) Choice;").contains("Self::BigInt(conversions::FromJs::from_js"));
+    }
+
+    #[test]
+    fn a_data_view_precedes_a_callback_interface() {
+        let source =
+            emit("callback interface Listener { undefined handle(); }; typedef (DataView or Listener) Choice;");
+        let view = source.find("Self::DataView(conversions::to_data_view").unwrap();
+        let listener = source.find("Self::Listener(").unwrap();
+        assert!(view < listener);
+        assert!(!source.contains("TypedArrayBase"));
     }
 
     #[test]
