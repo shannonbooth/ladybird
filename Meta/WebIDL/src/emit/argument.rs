@@ -377,6 +377,14 @@ pub(super) fn converter(
     stored: bool,
     callback: bool,
 ) -> Result<Expr, String> {
+    if let TypeKind::Named(dictionary) = &ty.kind
+        && mapper.model.dictionaries.contains_key(dictionary.as_str())
+        && mapper.dictionary_borrows_vm(dictionary)
+    {
+        return Err(format!(
+            "cannot use dictionary {dictionary} containing rooted collections as an element in {identifier}"
+        ));
+    }
     if matches!(&ty.kind, TypeKind::Parameterized { name, .. } if matches!(name.as_str(), "sequence" | "record"))
         && mapper.holds_cells(ty)
         && !stored
@@ -1069,6 +1077,26 @@ mod tests {
         assert!(source.contains("TypedCallbackInterface::from_js("));
         assert!(source.contains(r#""test""#));
         assert!(source.contains("|_vm, value| conversions::to_boolean(value)"));
+    }
+
+    #[test]
+    fn collection_elements_cannot_borrow_the_conversion_vm() {
+        let error = emit(
+            "dictionary Options { sequence<object> list; };",
+            "sequence<Options> entries",
+        )
+        .unwrap_err();
+        assert!(
+            error.contains("dictionary Options containing rooted collections"),
+            "{error}"
+        );
+        assert!(
+            emit(
+                "dictionary Options { sequence<long> list; };",
+                "sequence<Options> entries"
+            )
+            .is_ok()
+        );
     }
 
     #[test]

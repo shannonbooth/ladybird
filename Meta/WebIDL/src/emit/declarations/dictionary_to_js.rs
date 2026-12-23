@@ -49,6 +49,15 @@ pub fn dictionary_to_js(mapper: &TypeMapper<'_, '_>, name: &str, from_js: bool) 
             let local = Ident::new(local_name(&member.name));
             let field = Expr::new(format!("{prefix}.{}", rust_identifier(&member.name)));
             let value = if borrowed {
+                if let TypeKind::Named(nested) = &ty.kind
+                    && model.dictionaries.contains_key(nested.as_str())
+                    && mapper.dictionary_borrows_vm(nested)
+                {
+                    return Err(format!(
+                        "{name}.{}: cannot copy nested dictionary {nested} containing rooted collections",
+                        member.name
+                    ));
+                }
                 let sequence = match &ty.kind {
                     TypeKind::Parameterized { name, parameters } if name == "record" => {
                         mapper.holds_cells(&parameters[1])
@@ -154,6 +163,25 @@ mod tests {
         assert!(!round_trip.contains("frozen_array_to_js"));
         let output = dictionary_to_js(&mapper, "Options", false).unwrap().into_string();
         assert!(output.contains("frozen_array_to_js"));
+    }
+
+    #[test]
+    fn copying_a_nested_dictionary_cannot_lose_sequence_roots() {
+        let modules = [Module::parse(SourceFile {
+            path: "Example/Fixture.idl".to_owned(),
+            text: "dictionary Inner { sequence<object> list; };
+                   dictionary Outer { required Inner inner; };"
+                .to_owned(),
+        })
+        .unwrap()];
+        let model = Model::resolve(&modules).unwrap();
+        let mapper = TypeMapper::new(&model);
+        let error = dictionary_to_js(&mapper, "Outer", false).unwrap_err();
+        assert!(
+            error.contains("Outer.inner: cannot copy nested dictionary Inner"),
+            "{error}"
+        );
+        assert!(dictionary_to_js(&mapper, "Inner", false).is_ok());
     }
 
     #[test]
