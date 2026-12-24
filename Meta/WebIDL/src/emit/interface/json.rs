@@ -6,10 +6,13 @@
 
 use indexmap::IndexMap;
 
-use super::*;
-use crate::emit::{Literal, native_call};
-use crate::names::implementation_path;
+use super::properties::Exposure;
+use super::{Bindings, method_name};
+use crate::emit::{Expr, Ident, Literal, Path, Source, native_call, rust};
+use crate::names::{implementation_path, module_name};
 use crate::overloads::{Category, category};
+use crate::resolve::{self, Model};
+use crate::syntax::{AttributeModifier, MemberKind, Type, TypeKind};
 
 struct Attribute {
     getter: Source,

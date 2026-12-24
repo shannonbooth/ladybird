@@ -160,6 +160,24 @@ impl Inline for Literal<'_> {
     }
 }
 
+impl Inline for bool {
+    fn write_to(&self, line: &mut String) {
+        line.push_str(if *self { "true" } else { "false" });
+    }
+}
+
+impl<T: Inline> Inline for Option<T> {
+    fn write_to(&self, line: &mut String) {
+        if let Some(value) = self {
+            line.push_str("Some(");
+            value.write_to(line);
+            line.push(')');
+        } else {
+            line.push_str("None");
+        }
+    }
+}
+
 impl Inline for usize {
     fn write_to(&self, line: &mut String) {
         line.push_str(&self.to_string());

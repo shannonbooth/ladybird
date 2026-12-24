@@ -142,15 +142,11 @@ pub(super) fn exposure_tables(model: &Model<'_>) -> Result<Source, String> {
         }
 
         let ids = Expr::new(format!("&[{}]", ids.join(", ")));
-        let secure = Expr::new(attributes.contains("SecureContext").to_string());
-        let experimental = if attributes.contains("Experimental") {
-            Expr::new(format!("Some({:?})", interface.name))
-        } else {
-            Expr::new("None")
-        };
+        let secure = attributes.contains("SecureContext");
+        let experimental = attributes.contains("Experimental").then_some(Literal(interface.name));
         let mode = match attributes.get("NavigatorCompatibilityMode") {
             Some(mode @ ("Chrome" | "Gecko" | "WebKit")) => {
-                Expr::new(format!("Some(NavigatorCompatibilityMode::{mode})"))
+                Some(Expr::new(format!("NavigatorCompatibilityMode::{mode}")))
             }
             Some(mode) => {
                 return Err(format!(
@@ -158,7 +154,7 @@ pub(super) fn exposure_tables(model: &Model<'_>) -> Result<Source, String> {
                     interface.name
                 ));
             }
-            None => Expr::new("None"),
+            None => None,
         };
         rust! {exposures, r#"
             InterfaceExposure {

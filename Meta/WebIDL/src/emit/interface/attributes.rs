@@ -4,15 +4,17 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use super::*;
-use crate::emit::Literal;
+use super::objects::{Interface, Property};
+use super::{Bindings, NativeMember, check_attributes, layout, member_target, method_name, reflect, stem};
 use crate::emit::argument::{self, setter_value};
-use crate::emit::member::{attribute_getter, attribute_setter};
-use crate::names::implementation_path;
-use crate::syntax::TypeName;
+use crate::emit::member::{Getter, Setter, attribute_getter, attribute_setter};
+use crate::emit::{Expr, Ident, Literal, Path, Source, Target, rust};
+use crate::names::{implementation_path, rust_identifier};
+use crate::resolve::{self, MemberUse, Model};
+use crate::syntax::{AttributeModifier, MemberKind, Type, TypeKind, TypeName};
 use crate::types::UseSite;
 
-fn first_descriptor_alias<'a>(
+fn first_attribute_sharing_accessors<'a>(
     model: &Model<'_>,
     receiver: &resolve::Interface<'a>,
     usage: &MemberUse<'_>,
@@ -110,7 +112,6 @@ impl<'a> Bindings<'a> {
         {
             return Err(format!("invalid attribute callback name {callback:?}"));
         }
-        let getter = Ident::new(format!("{callback}_getter"));
 
         let resolved = self.model.resolve_type(ty);
         let mut observable_array = None;
@@ -160,23 +161,26 @@ impl<'a> Bindings<'a> {
             };
             (get, self.setter(usage, target, &method)?)
         };
-        let alias = first_descriptor_alias(self.model, receiver, usage)
+        let first = first_attribute_sharing_accessors(self.model, receiver, usage)
             .filter(|_| matches!(target, Target::Instance(_)) && !output.layout.location);
-        let getter_steps = alias.map(|_| Ident::new(format!("shared_{}_getter", stem(&method))));
-        let steps = getter_steps.as_ref().unwrap_or(&getter);
-        let (getter_target, getter) = output.native_entry(target, usage, &getter, steps, NativeMember::Getter(&get));
-        if alias.is_none_or(|first| first == name) {
-            output.add_native(steps, attribute_getter(&self.mapper, getter_target, steps, get)?)?;
+        // CSS property aliases have distinct native entries but share the accessor bodies.
+        let accessor_entry = |output: &mut Interface<'a>, suffix: &str, member: NativeMember<'_>| {
+            let function = Ident::new(format!("{callback}_{suffix}"));
+            let steps = match first {
+                Some(_) => Ident::new(format!("shared_{}_{suffix}", stem(&method))),
+                None => function.clone(),
+            };
+            let (target, entry) = output.native_entry(target, usage, &function, &steps, member);
+            (target, entry, first.is_none_or(|first| first == name).then_some(steps))
+        };
+        let (getter_target, getter, steps) = accessor_entry(output, "getter", NativeMember::Getter(&get));
+        if let Some(steps) = steps {
+            output.add_native(&steps, attribute_getter(&self.mapper, getter_target, &steps, get)?)?;
         }
-
         let setter = if let Some(set) = set {
-            let setter = Ident::new(format!("{callback}_setter"));
-            let setter_steps = alias.map(|_| Ident::new(format!("shared_{}_setter", stem(&method))));
-            let steps = setter_steps.as_ref().unwrap_or(&setter);
-            let (setter_target, setter) =
-                output.native_entry(target, usage, &setter, steps, NativeMember::Setter(&set));
-            if alias.is_none_or(|first| first == name) {
-                output.add_native(steps, attribute_setter(setter_target, steps, set))?;
+            let (setter_target, setter, steps) = accessor_entry(output, "setter", NativeMember::Setter(&set));
+            if let Some(steps) = steps {
+                output.add_native(&steps, attribute_setter(setter_target, &steps, set))?;
             }
             setter
         } else {

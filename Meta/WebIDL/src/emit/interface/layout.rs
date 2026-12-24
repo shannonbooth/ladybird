@@ -4,10 +4,11 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use super::{Exposure, Interface, MemberUse};
+use super::objects::Interface;
+use super::properties::Exposure;
 use crate::emit::{Expr, HostReceiver, Ident, Literal, Source, rust};
 use crate::names::module_name;
-use crate::resolve::{self, Model};
+use crate::resolve::{self, MemberUse, Model};
 use crate::syntax::{AttributeModifier, InterfaceKind, MemberKind, Type, TypeKind, TypeName};
 
 pub struct Layout {
@@ -167,7 +168,7 @@ pub(super) fn direct_getters(interface: &Interface<'_>) -> Source {
     let getters = interface
         .property_layouts()
         .filter_map(|(name, layout)| layout.direct_getter.as_ref().map(|getter| (name, getter)));
-    let subclasses = Expr::new((!interface.inheritance.descendants.is_empty()).to_string());
+    let subclasses = !interface.inheritance.descendants.is_empty();
     for (name, getter) in getters {
         let descriptor = &getter.descriptor;
         let field = &getter.field;

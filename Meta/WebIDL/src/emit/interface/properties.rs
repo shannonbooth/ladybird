@@ -166,11 +166,8 @@ pub(super) fn define_the_attributes(interface: &Interface<'_>, site: Site) -> So
 
         //     7. Perform ! DefinePropertyOrThrow(target, id, desc).
         let mut definition = if site == Site::Unforgeable {
-            let cached = Expr::new(layout.cached_attribute.to_string());
-            let descriptor = match direct {
-                Some(direct) => Expr::new(format!("Some(&*{})", direct.descriptor)),
-                None => Expr::new("None"),
-            };
+            let cached = layout.cached_attribute;
+            let descriptor = direct.map(|direct| Expr::new(format!("&*{}", direct.descriptor)));
             rust!(
                 "crate::bindings::intrinsics::define_unforgeable_attribute(vm, realm, $target, INTERFACE_NAME, $id, $getter, $setter, $cached, $descriptor);"
             )

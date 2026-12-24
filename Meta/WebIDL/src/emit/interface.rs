@@ -15,15 +15,14 @@ mod reflect;
 
 use indexmap::IndexSet;
 
-use crate::emit::member::{Getter, Operation, Setter, create_operation_function};
+use crate::emit::member::{Getter, Operation, Setter};
 use crate::emit::overload::Overload;
-use crate::emit::{Expr, Ident, Path, Source, Target, rust};
-use crate::names::{local_name, module_name, rust_identifier};
+use crate::emit::{Expr, Ident, Source, Target, rust};
+use crate::names::{module_name, rust_identifier};
 use crate::resolve::{self, MemberUse, Model};
-use crate::syntax::{ArgumentKind, AttributeModifier, ExtendedAttributes, InterfaceKind, MemberKind, Type, TypeKind};
+use crate::syntax::{ExtendedAttributes, InterfaceKind, MemberKind, TypeKind};
 use crate::types::TypeMapper;
-use objects::{Constructor, Interface, Property};
-use properties::Exposure;
+use objects::{Interface, Property};
 
 fn member_target<'a>(
     receiver: &resolve::Interface<'_>,

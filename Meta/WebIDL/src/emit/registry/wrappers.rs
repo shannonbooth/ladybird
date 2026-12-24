@@ -114,72 +114,57 @@ fn wrapper_class(model: &Model<'_>, interface: &Interface<'_>) -> Source {
     let indexed = owner(PropertyKey::Indexed);
     let named = owner(PropertyKey::Named);
 
-    let (hooks, flags) = if interface.extended_attributes.contains("Global") {
-        let flags = if named.is_some() || indexed.is_some() {
-            rust! {r#"
-                PLATFORM_OBJECT_HOST_CLASS_FLAGS
-                    | JS_HOST_CLASS_IS_GLOBAL_OBJECT
-                    | JS_HOST_CLASS_IMMUTABLE_PROTOTYPE
-                    | JS_HOST_CLASS_NOT_CACHEABLE_FOR_PROPERTY_ABSENCE,
-            "#}
-        } else {
-            rust!(
-                "PLATFORM_OBJECT_HOST_CLASS_FLAGS | JS_HOST_CLASS_IS_GLOBAL_OBJECT | JS_HOST_CLASS_IMMUTABLE_PROTOTYPE,"
-            )
-        };
-        ("web_bindings_global_platform_object_hooks", flags)
-    } else if named.is_some() {
-        let hooks = if indexed.is_some() {
-            "web_bindings_indexed_legacy_platform_object_hooks"
-        } else {
-            "web_bindings_legacy_platform_object_hooks"
-        };
-        let flags = if interface.name == "HTMLAllCollection" {
-            rust! {r#"
-                PLATFORM_OBJECT_HOST_CLASS_FLAGS
-                    | JS_HOST_CLASS_NOT_CACHEABLE_FOR_PROPERTY_ABSENCE
-                    | JS_HOST_CLASS_IS_HTMLDDA,
-            "#}
-        } else {
-            rust!("PLATFORM_OBJECT_HOST_CLASS_FLAGS | JS_HOST_CLASS_NOT_CACHEABLE_FOR_PROPERTY_ABSENCE,")
-        };
-        (hooks, flags)
+    let global = interface.extended_attributes.contains("Global");
+    let location = interface.name == "Location";
+    let hooks = if global {
+        "web_bindings_global_platform_object_hooks"
     } else if indexed.is_some() {
-        (
-            "web_bindings_indexed_legacy_platform_object_hooks",
-            rust!("PLATFORM_OBJECT_HOST_CLASS_FLAGS | JS_HOST_CLASS_NOT_CACHEABLE_FOR_INDEXED_PROPERTY_ABSENCE,"),
-        )
-    } else if interface.name == "Location" {
-        (
-            "web_html_location_wrapper_hooks",
-            rust! {r#"
-                PLATFORM_OBJECT_HOST_CLASS_FLAGS
-                    | JS_HOST_CLASS_MAY_INTERFERE_WITH_INDEXED_PROPERTY_ACCESS
-                    | JS_HOST_CLASS_NOT_CACHEABLE_ACROSS_REALMS
-                    | JS_HOST_CLASS_NOT_CACHEABLE_FOR_PROPERTY_ABSENCE,
-            "#},
-        )
-    } else {
+        "web_bindings_indexed_legacy_platform_object_hooks"
+    } else if named.is_some() {
+        "web_bindings_legacy_platform_object_hooks"
+    } else if location {
+        "web_html_location_wrapper_hooks"
+    } else if chain.iter().any(|ancestor| ancestor.name == "DOMException") {
         // https://webidl.spec.whatwg.org/#js-DOMException-specialness
-        let hooks = if chain.iter().any(|ancestor| ancestor.name == "DOMException") {
-            "web_bindings_dom_exception_wrapper_hooks"
-        } else {
-            "web_bindings_platform_object_hooks"
-        };
-        let flags = if chain.iter().any(|ancestor| !ancestor.implemented_in_rust()) {
-            rust!("PLATFORM_OBJECT_HOST_CLASS_FLAGS,")
-        } else {
-            rust!("JS_HOST_CLASS_IS_PLATFORM_OBJECT | JS_HOST_CLASS_REQUIRES_SLOW_ADD_OWN_PROPERTY,")
-        };
-        (hooks, flags)
+        "web_bindings_dom_exception_wrapper_hooks"
+    } else {
+        "web_bindings_platform_object_hooks"
     };
+
+    let ordinary = !global && indexed.is_none() && named.is_none() && !location;
+    let mut flags = if ordinary && chain.iter().all(|ancestor| ancestor.implemented_in_rust()) {
+        vec![
+            "JS_HOST_CLASS_IS_PLATFORM_OBJECT",
+            "JS_HOST_CLASS_REQUIRES_SLOW_ADD_OWN_PROPERTY",
+        ]
+    } else {
+        vec!["PLATFORM_OBJECT_HOST_CLASS_FLAGS"]
+    };
+    if global {
+        flags.extend(["JS_HOST_CLASS_IS_GLOBAL_OBJECT", "JS_HOST_CLASS_IMMUTABLE_PROTOTYPE"]);
+    }
+    if named.is_some() || (global && indexed.is_some()) {
+        flags.push("JS_HOST_CLASS_NOT_CACHEABLE_FOR_PROPERTY_ABSENCE");
+        if !global && interface.name == "HTMLAllCollection" {
+            flags.push("JS_HOST_CLASS_IS_HTMLDDA");
+        }
+    } else if indexed.is_some() {
+        flags.push("JS_HOST_CLASS_NOT_CACHEABLE_FOR_INDEXED_PROPERTY_ABSENCE");
+    } else if location && !global {
+        flags.extend([
+            "JS_HOST_CLASS_MAY_INTERFERE_WITH_INDEXED_PROPERTY_ACCESS",
+            "JS_HOST_CLASS_NOT_CACHEABLE_ACROSS_REALMS",
+            "JS_HOST_CLASS_NOT_CACHEABLE_FOR_PROPERTY_ABSENCE",
+        ]);
+    }
+    let flags = Expr::new(flags.join(" | "));
     let hooks = Ident::new(hooks);
     let arguments = rust! {r#"
         JS_HOST_CLASS_OBJECT,
         $name,
         Some($parent),
         (&raw const $hooks).cast(),
-        $flags
+        $flags,
     "#};
     if indexed.is_none() && named.is_none() {
         return rust! {r#"

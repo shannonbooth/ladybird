@@ -128,11 +128,6 @@ pub(super) fn module(mapper: &TypeMapper<'_, '_>, interface: &Interface<'_>) -> 
     }
     let natives = &interface.natives;
 
-    let parent = match &interface.inheritance.parent_id {
-        Some(id) => Expr::new(format!("Some({id})")),
-        None => Expr::new("None"),
-    };
-
     let unforgeable_members = match &interface.inheritance.unforgeable_members {
         Some(id) => rust!("const UNFORGEABLE: Option<u16> = Some($id);"),
         None => Source::default(),
@@ -207,46 +202,46 @@ pub(super) fn module(mapper: &TypeMapper<'_, '_>, interface: &Interface<'_>) -> 
         methods.append(&direct_getters);
         methods.newline();
     }
-    if has_receiver && !has_descendants && !interface.layout.location {
-        rust!(methods, "#[allow(unused_imports)]\nuse interface::ExactReceiver;");
-        methods.newline();
-    } else if has_receiver && has_descendants {
-        rust! {methods, r#"
-            type Receiver = interface::Receiver<Implementation>;
+    if has_receiver {
+        if !has_descendants && !interface.layout.location {
+            rust!(methods, "#[allow(unused_imports)]\nuse interface::ExactReceiver;");
+        } else if has_descendants {
+            rust! {methods, r#"
+                type Receiver = interface::Receiver<Implementation>;
 
-            impl Implementation {
-                fn this_implementation<'vm>(
-                    vm: &'vm Vm,
-                    identifier: &str,
-                    check_type: SecurityCheckType,
-                ) -> ThrowCompletionOr<(Receiver, CallContext<'vm>)> {
-                    Receiver::this_implementation(vm, identifier, check_type)
+                impl Implementation {
+                    fn this_implementation<'vm>(
+                        vm: &'vm Vm,
+                        identifier: &str,
+                        check_type: SecurityCheckType,
+                    ) -> ThrowCompletionOr<(Receiver, CallContext<'vm>)> {
+                        Receiver::this_implementation(vm, identifier, check_type)
+                    }
                 }
-            }
-        "#}
-        methods.newline();
-    } else if has_receiver {
-        rust! {methods, r#"
-            impl Implementation {
-                fn this_implementation<'vm>(
-                    vm: &'vm Vm,
-                    identifier: &str,
-                    check_type: SecurityCheckType,
-                ) -> ThrowCompletionOr<(Ref<Implementation>, CallContext<'vm>)> {
-                    // AD-HOC: Bindings use the receiver’s realm unless [NeedsCallerRealm] requests the current realm.
-                    let (object, realm) = this_object(
-                        vm,
-                        Implementation::wrapper_class(),
-                        Implementation::NAME,
-                        identifier,
-                        check_type,
-                    )?;
-                    interface::perform_a_security_check(vm, Value::from_object(object), identifier, check_type)?;
-                    Ok((interface::implementation_of(object), CallContext::new(vm, realm)))
+            "#}
+        } else {
+            rust! {methods, r#"
+                impl Implementation {
+                    fn this_implementation<'vm>(
+                        vm: &'vm Vm,
+                        identifier: &str,
+                        check_type: SecurityCheckType,
+                    ) -> ThrowCompletionOr<(Ref<Implementation>, CallContext<'vm>)> {
+                        // AD-HOC: Bindings use the receiver’s realm unless [NeedsCallerRealm] requests the current realm.
+                        let (object, realm) = this_object(
+                            vm,
+                            Implementation::wrapper_class(),
+                            Implementation::NAME,
+                            identifier,
+                            check_type,
+                        )?;
+                        interface::perform_a_security_check(vm, Value::from_object(object), identifier, check_type)?;
+                        Ok((interface::implementation_of(object), CallContext::new(vm, realm)))
+                    }
                 }
-            }
 
-        "#}
+            "#}
+        }
         methods.newline();
     }
     if !natives.is_empty() {
@@ -276,8 +271,8 @@ pub(super) fn module(mapper: &TypeMapper<'_, '_>, interface: &Interface<'_>) -> 
         methods.append(&internally_create_a_new_object_implementing_the_interface(interface));
         methods.newline();
     }
-    let prototype = create_an_interface_prototype_object(interface, &parent, count, named_properties);
-    let object = create_an_interface_object(mapper, interface, &parent, count)?;
+    let prototype = create_an_interface_prototype_object(interface, count, named_properties);
+    let object = create_an_interface_object(mapper, interface, count)?;
     Ok(rust! {r#"
         pub(crate) mod $module {
             $imports
@@ -419,7 +414,6 @@ fn internally_create_a_new_object_implementing_the_interface(interface: &Interfa
 // https://webidl.spec.whatwg.org/#create-an-interface-prototype-object
 fn create_an_interface_prototype_object(
     interface: &Interface<'_>,
-    parent: &Expr,
     constant_count: usize,
     named_properties: bool,
 ) -> Source {
@@ -433,6 +427,7 @@ fn create_an_interface_prototype_object(
     } else if interface.inheritance.error_prototype {
         rust!("prototype.set_prototype(vm, Some(realm.intrinsics().error_prototype(vm)));")
     } else {
+        let parent = &interface.inheritance.parent_id;
         rust!("interface::set_interface_prototype_object_prototype(vm, realm, prototype, $parent);")
     };
     let mut unscopables = Source::default();
@@ -538,7 +533,6 @@ fn create_an_interface_prototype_object(
 fn create_an_interface_object(
     mapper: &TypeMapper<'_, '_>,
     interface: &Interface<'_>,
-    parent: &Expr,
     constant_count: usize,
 ) -> Result<Source, String> {
     // 1. Let steps be I’s overridden constructor steps if they exist, or the following steps otherwise:
@@ -637,7 +631,7 @@ fn create_an_interface_object(
     // 2. Let constructorProto be realm.[[Intrinsics]].[[%Function.prototype%]].
     // 3. If I inherits from some other interface P, then set constructorProto to the interface object of P in realm.
     // NB: The runtime selects the prototype from the inherited interface ID.
-    let constructor_proto = parent.clone();
+    let constructor_proto = &interface.inheritance.parent_id;
 
     // 4. Let length be 0.
     let mut length = 0_usize;

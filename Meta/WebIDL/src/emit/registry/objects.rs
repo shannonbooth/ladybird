@@ -41,8 +41,8 @@ pub(super) fn interface_objects(model: &Model<'_>) -> Result<Source, String> {
         objects.newline();
         if let Some(iterator) = iterator_prototype(interface) {
             let (is_async, initialize) = match iterator {
-                IteratorPrototype::Pair => (Expr::new("false"), Ident::new("initialize_iterator_prototype")),
-                IteratorPrototype::Async => (Expr::new("true"), Ident::new("initialize_async_iterator_prototype")),
+                IteratorPrototype::Pair => (false, Ident::new("initialize_iterator_prototype")),
+                IteratorPrototype::Async => (true, Ident::new("initialize_async_iterator_prototype")),
             };
             rust! {iterators, r#"
                 $id => &IteratorPrototypeDefinition {
@@ -125,26 +125,16 @@ fn interface_definition(
                 .iter()
                 .any(|name| model.interfaces[name].extended_attributes.contains("Global"))
         });
-    let immutable = Expr::new(immutable.to_string());
-    let named_properties = if global && interface.has_property_getter(PropertyKey::Named) {
-        Expr::new(format!("Some(super::{module}::create_named_properties_object)"))
-    } else {
-        Expr::new("None")
-    };
-    let construct = if interface
+    let named_properties = (global && interface.has_property_getter(PropertyKey::Named))
+        .then(|| Expr::new(format!("super::{module}::create_named_properties_object")));
+    let construct = interface
         .members
         .iter()
         .any(|usage| matches!(usage.member.kind, MemberKind::Constructor { .. }))
-    {
-        Expr::new(format!("Some(super::{module}::interface_object_construct_steps)"))
-    } else {
-        Expr::new("None")
-    };
-    let unforgeable = if interface.declares_unforgeable_members() {
-        Expr::new(format!("Some(super::{module}::define_unforgeable_members)"))
-    } else {
-        Expr::new("None")
-    };
+        .then(|| Expr::new(format!("super::{module}::interface_object_construct_steps")));
+    let unforgeable = interface
+        .declares_unforgeable_members()
+        .then(|| Expr::new(format!("super::{module}::define_unforgeable_members")));
     Ok(rust! {r#"
         static $metadata: InterfaceObjectMetadata = InterfaceObjectMetadata {
             namespaced_name: $namespaced_name,

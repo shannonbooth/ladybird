@@ -4,7 +4,11 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use super::*;
+use indexmap::IndexSet;
+
+use super::objects::Interface;
+use super::properties::Exposure;
+use super::{Bindings, check_attributes, method_name};
 use crate::emit::argument::property_setter_value;
 use crate::emit::collections;
 use crate::emit::collections::async_iterable::{
@@ -12,9 +16,10 @@ use crate::emit::collections::async_iterable::{
 };
 use crate::emit::collections::iterable::{IteratorKind, define_the_iteration_methods, iterator_prototype};
 use crate::emit::collections::legacy::{self, IndexedGetter, LegacyProperties, NamedGetter};
-use crate::resolve::PropertyKey;
-use crate::syntax::SpecialOperation;
-use crate::syntax::TypeName;
+use crate::emit::{Expr, Ident};
+use crate::names::local_name;
+use crate::resolve::{self, MemberUse, PropertyKey};
+use crate::syntax::{ArgumentKind, AttributeModifier, MemberKind, SpecialOperation, TypeName};
 
 #[derive(Default)]
 struct Declarations {
@@ -330,7 +335,7 @@ impl<'a> Bindings<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::resolve::Module;
+    use crate::resolve::{Model, Module};
 
     fn emit(members: &str) -> Result<String, String> {
         emit_with_attributes("", members)

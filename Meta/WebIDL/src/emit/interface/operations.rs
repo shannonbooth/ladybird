@@ -4,8 +4,16 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use super::*;
-use crate::syntax::TypeName;
+use indexmap::IndexSet;
+
+use super::objects::{Constructor, Interface, Property};
+use super::{Bindings, NativeMember, check_attributes, layout, member_target, method_name, stem};
+use crate::emit::member::{Operation, create_operation_function};
+use crate::emit::overload::Overload;
+use crate::emit::{Expr, Ident, Path};
+use crate::names::{local_name, rust_identifier};
+use crate::resolve::MemberUse;
+use crate::syntax::{MemberKind, TypeName};
 
 impl<'a> Bindings<'a> {
     pub(super) fn operation(
@@ -174,7 +182,7 @@ impl<'a> Bindings<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::resolve::Module;
+    use crate::resolve::{Model, Module};
 
     fn emit(declarations: &str, members: &str) -> Result<String, String> {
         let modules = [Module::fixture(

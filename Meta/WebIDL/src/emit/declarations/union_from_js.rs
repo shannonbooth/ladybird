@@ -11,14 +11,11 @@ use crate::names::{definition_path, implementation_path, module_name};
 use crate::syntax::Type;
 use crate::types::{RustType, TypeMapper, UnionMembers, UseSite};
 
-fn buffer_rules(ty: Option<&Type>) -> Expr {
-    let Some(ty) = ty else {
-        return Expr::new("None");
-    };
+fn buffer_rules(ty: &Type) -> Expr {
     let shared = ty.extended_attributes.contains("AllowShared");
     let resizable = ty.extended_attributes.contains("AllowResizable");
     Expr::new(format!(
-        "Some(&BufferSourceRules {{ allow_shared: {shared}, allow_resizable: {resizable} }})"
+        "&BufferSourceRules {{ allow_shared: {shared}, allow_resizable: {resizable} }}"
     ))
 }
 
@@ -72,14 +69,18 @@ fn member_conversion(mapper: &TypeMapper<'_, '_>, ty: &Type) -> Result<Expr, Str
 }
 
 // https://webidl.spec.whatwg.org/#js-to-union
-pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type, distinguishes_overloads: bool) -> Result<Source, String> {
-    let RustType::Definition { path, borrows_vm } = mapper.rust_type(ty, UseSite::Conversion)? else {
+pub fn union_from_js(
+    mapper: &TypeMapper<'_, '_>,
+    union: &Type,
+    distinguishes_overloads: bool,
+) -> Result<Source, String> {
+    let RustType::Definition { path, borrows_vm } = mapper.rust_type(union, UseSite::Conversion)? else {
         return Err("expected a union with its own enum".to_owned());
     };
     let path = Path::new(path);
     let model = mapper.model;
 
-    let types = mapper.classify_union(ty)?;
+    let types = mapper.classify_union(union)?;
     let mut steps = Source::default();
     if types.undefined {
         rust! {steps, r#"
@@ -100,9 +101,9 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type, distinguishes_overl
 
     // 3. Let types be the flattened member types of the union type.
     let mut objects = Source::default();
-    let dictionary = if let Some(ty) = &types.dictionary {
-        let variant = Ident::new(mapper.union_variant(ty)?);
-        let convert = member_conversion(mapper, ty)?;
+    let dictionary = if let Some(dictionary_type) = &types.dictionary {
+        let variant = Ident::new(mapper.union_variant(dictionary_type)?);
+        let convert = member_conversion(mapper, dictionary_type)?;
         let result = rust!("return Ok(Self::$variant($convert?));");
         rust! {steps, r#"
             // 4. If V is null or undefined, then:
@@ -194,8 +195,8 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type, distinguishes_overl
         "#}
     }
     //     2. If types includes object, then return the IDL value that is a reference to the object V.
-    if let Some(ty) = &types.data_view {
-        let convert = member_conversion(mapper, ty)?;
+    if let Some(data_view) = &types.data_view {
+        let convert = member_conversion(mapper, data_view)?;
         rust! {objects, r#"
             if v.as_object().is::<libjs_rust::api::DataView>() {
                 return Ok(Self::DataView($convert?));
@@ -210,9 +211,9 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type, distinguishes_overl
     }
     //     2. If types includes object, then return the IDL value that is a reference to the object V.
     if array_buffer.is_some() || shared_buffer.is_some() || view.is_some() {
-        let array_buffer = buffer_rules(array_buffer);
-        let shared_buffer = buffer_rules(shared_buffer);
-        let view = buffer_rules(view);
+        let array_buffer = array_buffer.map(buffer_rules);
+        let shared_buffer = shared_buffer.map(buffer_rules);
+        let view = view.map(buffer_rules);
         let result = buffer_variants(&types);
         rust! {objects, r#"
             let buffer_types = BufferSourceTypes {
@@ -227,9 +228,9 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type, distinguishes_overl
             }
         "#}
     }
-    for ty in &types.typed_arrays {
-        let name = Ident::new(mapper.union_variant(ty)?);
-        let convert = member_conversion(mapper, ty)?;
+    for typed_array in &types.typed_arrays {
+        let name = Ident::new(mapper.union_variant(typed_array)?);
+        let convert = member_conversion(mapper, typed_array)?;
         rust! {objects, r#"
             let typed_array = v.as_object().downcast::<TypedArrayBase>();
             if typed_array.is_some_and(|array| array.kind() == TypedArrayKind::$name) {
@@ -237,9 +238,9 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type, distinguishes_overl
             }
         "#}
     }
-    if let Some(ty) = &types.callback_function {
-        let variant = Ident::new(mapper.union_variant(ty)?);
-        let convert = member_conversion(mapper, ty)?;
+    if let Some(callback) = &types.callback_function {
+        let variant = Ident::new(mapper.union_variant(callback)?);
+        let convert = member_conversion(mapper, callback)?;
         rust! {objects, r#"
             // 10. If IsCallable(V) is true, then:
             if v.as_object().is_function() {
@@ -345,11 +346,11 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type, distinguishes_overl
             //     4. If types includes a dictionary type, then return the result of converting V to that dictionary type.
             $result
         "#}
-    } else if let Some(ty) = &types.record {
+    } else if let Some(record_type) = &types.record {
         let record = converted_value(
             mapper,
-            ty,
-            &ty.extended_attributes,
+            record_type,
+            &record_type.extended_attributes,
             &Expr::string_literal("value"),
             "v",
             UseSite::Conversion,
@@ -358,9 +359,9 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type, distinguishes_overl
             //     5. If types includes a record type, then return the result of converting V to that record type.
             return Ok(Self::Record($record?));
         "#}
-    } else if let Some(ty) = &types.callback_interface {
-        let variant = Ident::new(mapper.union_variant(ty)?);
-        let convert = member_conversion(mapper, ty)?;
+    } else if let Some(callback) = &types.callback_interface {
+        let variant = Ident::new(mapper.union_variant(callback)?);
+        let convert = member_conversion(mapper, callback)?;
         rust! {objects, r#"
             //     6. If types includes a callback interface type, then return the result of converting V to that callback interface type.
             return Ok(Self::$variant($convert?));
@@ -388,14 +389,20 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type, distinguishes_overl
             }
         "#}
     }
-    let numeric = if let Some(ty) = &types.numeric {
-        let variant = Ident::new(mapper.union_variant(ty)?);
+    let numeric = if let Some(numeric_type) = &types.numeric {
+        let variant = Ident::new(mapper.union_variant(numeric_type)?);
         let identifier = if types.requires_identifier() {
             Expr::new("identifier")
         } else {
             Expr::string_literal("value")
         };
-        let convert = conversion(mapper, ty, &ty.extended_attributes, &identifier, &Ident::new("v"))?;
+        let convert = conversion(
+            mapper,
+            numeric_type,
+            &numeric_type.extended_attributes,
+            &identifier,
+            &Ident::new("v"),
+        )?;
         // NB: With no intervening alternative, step 17 performs the same conversion.
         if types.string.is_some() || types.enumeration.is_some() || types.bigint {
             rust! {steps, r#"
@@ -419,9 +426,9 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type, distinguishes_overl
             }
         "#}
     }
-    if let Some(ty) = types.string.as_ref().or(types.enumeration.as_ref()) {
-        let variant = Ident::new(mapper.union_variant(ty)?);
-        let convert = member_conversion(mapper, ty)?;
+    if let Some(string_type) = types.string.as_ref().or(types.enumeration.as_ref()) {
+        let variant = Ident::new(mapper.union_variant(string_type)?);
+        let convert = member_conversion(mapper, string_type)?;
         rust! {steps, r#"
             // 15. If types includes a string type, then return the result of converting V to that type.
             Ok(Self::$variant($convert?))
@@ -456,6 +463,22 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type, distinguishes_overl
         "#}
     }
 
+    Ok(conversion_entry_points(
+        &path,
+        &types,
+        borrows_vm,
+        iterable && distinguishes_overloads,
+        steps,
+    ))
+}
+
+fn conversion_entry_points(
+    path: &Path,
+    types: &UnionMembers,
+    borrows_vm: bool,
+    with_method: bool,
+    steps: Source,
+) -> Source {
     let implementation = if borrows_vm {
         Expr::new(format!("impl<'vm> {path}<'vm>"))
     } else {
@@ -463,8 +486,8 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type, distinguishes_overl
     };
     let vm = Expr::new(if borrows_vm { "vm: &'vm Vm" } else { "vm: &Vm" });
     let mut output = Source::default();
-    let mut link = rust!("// https://webidl.spec.whatwg.org/#js-to-union");
-    if iterable && distinguishes_overloads {
+    let link = rust!("// https://webidl.spec.whatwg.org/#js-to-union");
+    let (entry_link, body) = if with_method {
         let method = if types.async_sequence_element.is_some() {
             "crate::bindings::async_sequence::Method"
         } else {
@@ -490,38 +513,37 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type, distinguishes_overl
             }
         "#}
         let arguments = Arguments::new(arguments);
-        steps = rust!("Self::from_js_with_method$arguments");
-        link = Source::default();
-    }
-    if types.requires_identifier() {
-        rust! {output, r#"
-            $implementation {
-                $link
-                pub(crate) fn from_js_with_identifier($vm, v: Value, identifier: &str) -> ThrowCompletionOr<Self> {
-                    $steps
-                }
-            }
-        "#}
-    } else if borrows_vm {
-        rust! {output, r#"
-            $implementation {
-                $link
-                pub(crate) fn from_js($vm, v: Value) -> ThrowCompletionOr<Self> {
-                    $steps
-                }
-            }
-        "#}
+        (Source::default(), rust!("Self::from_js_with_method$arguments"))
     } else {
-        rust! {output, r#"
-            impl conversions::FromJs for $path {
-                $link
-                fn from_js(vm: &Vm, v: Value) -> ThrowCompletionOr<Self> {
-                    $steps
-                }
+        (link, steps)
+    };
+    let (entry_impl, signature) = if types.requires_identifier() {
+        (
+            implementation,
+            Expr::new(format!(
+                "pub(crate) fn from_js_with_identifier({vm}, v: Value, identifier: &str)"
+            )),
+        )
+    } else if borrows_vm {
+        (
+            implementation,
+            Expr::new(format!("pub(crate) fn from_js({vm}, v: Value)")),
+        )
+    } else {
+        (
+            Expr::new(format!("impl conversions::FromJs for {path}")),
+            Expr::new("fn from_js(vm: &Vm, v: Value)"),
+        )
+    };
+    rust! {output, r#"
+        $entry_impl {
+            $entry_link
+            $signature -> ThrowCompletionOr<Self> {
+                $body
             }
-        "#}
-    }
-    Ok(output)
+        }
+    "#}
+    output
 }
 
 // https://webidl.spec.whatwg.org/#js-to-bigint-or-numeric

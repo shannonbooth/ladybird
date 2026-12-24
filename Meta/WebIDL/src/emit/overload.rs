@@ -36,7 +36,6 @@ pub fn overload_resolution_algorithm(
     name: &str,
 ) -> Result<Source, String> {
     let model = mapper.model;
-    use Category::*;
 
     if f.is_empty() {
         return Err(format!("{name}: empty overload group"));
@@ -192,7 +191,7 @@ pub fn overload_resolution_algorithm(
                 cases.entry(callable).or_default().push(test);
             }
 
-            let mut objects: IndexMap<usize, Vec<std::string::String>> = IndexMap::new();
+            let mut objects: IndexMap<usize, Vec<String>> = IndexMap::new();
 
             //     4. Otherwise: if V is a platform object, and there is an entry in S that has one of the following types
             //        at position i of its type list, an interface type that V implements object a nullable version of any
@@ -201,7 +200,7 @@ pub fn overload_resolution_algorithm(
             //        types then remove from S all other entries.
             // NB: An object argument cannot compete with another object category. Step 11 covers it.
             for &(callable, _, category) in &candidates {
-                if let Some(InterfaceLike(name)) = category
+                if let Some(Category::InterfaceLike(name)) = category
                     && let Some(interface) = model.interfaces.get(name)
                 {
                     let path = definition_path(name, &interface.definition.source.path);
@@ -216,7 +215,8 @@ pub fn overload_resolution_algorithm(
             //        object a nullable version of either of the above types an annotated type whose inner type is one of
             //        the above types a union type, nullable union type, or annotated union type that has one of the above
             //        types in its flattened member types then remove from S all other entries.
-            if let Some(callable) = find(|c| matches!(c, InterfaceLike("ArrayBuffer" | "SharedArrayBuffer"))) {
+            if let Some(callable) = find(|c| matches!(c, Category::InterfaceLike("ArrayBuffer" | "SharedArrayBuffer")))
+            {
                 objects
                     .entry(callable)
                     .or_default()
@@ -228,7 +228,7 @@ pub fn overload_resolution_algorithm(
             //        either of the above types an annotated type whose inner type is one of the above types a union type,
             //        nullable union type, or annotated union type that has one of the above types in its flattened member
             //        types then remove from S all other entries.
-            if let Some(callable) = find(|c| matches!(c, InterfaceLike("DataView"))) {
+            if let Some(callable) = find(|c| matches!(c, Category::InterfaceLike("DataView"))) {
                 objects
                     .entry(callable)
                     .or_default()
@@ -245,7 +245,7 @@ pub fn overload_resolution_algorithm(
             for &name in crate::syntax::TYPED_ARRAY_TYPES {
                 if let Some(&(callable, _, _)) = candidates
                     .iter()
-                    .find(|(_, _, category)| *category == Some(InterfaceLike(name)))
+                    .find(|(_, _, category)| *category == Some(Category::InterfaceLike(name)))
                 {
                     kinds.entry(callable).or_default().push(name);
                 }
@@ -279,7 +279,7 @@ pub fn overload_resolution_algorithm(
             //        above types an annotated type whose inner type is one of the above types a union type, nullable
             //        union type, or annotated union type that has one of the above types in its flattened member types
             //        then remove from S all other entries.
-            let callback = find(|c| matches!(c, CallbackFunction(_)));
+            let callback = find(|c| matches!(c, Category::CallbackFunction(_)));
             if let Some(callable) = callback {
                 tests.push((callable, Expr::new("v.is_function()")));
             }
@@ -307,8 +307,8 @@ pub fn overload_resolution_algorithm(
             //        string type an annotated type whose inner type is a string type a union type, nullable union
             //        type, or annotated union type that has one of the above types in its flattened member types
             //        and after performing the following steps,
-            if let Some(callable) = find(|c| c == AsyncSequence) {
-                let eligible = if find(|c| c == String).is_some() {
+            if let Some(callable) = find(|c| c == Category::AsyncSequence) {
+                let eligible = if find(|c| c == Category::String).is_some() {
                     "v.is_object() && !v.as_object().is::<libjs_rust::api::StringObject>()"
                 } else {
                     "v.is_object()"
@@ -329,7 +329,7 @@ pub fn overload_resolution_algorithm(
             //         annotated union type that has one of the above types in its flattened member types and after
             //         performing the following steps,
             // AD-HOC: The distinguishability table also puts frozen arrays in the sequence-like category.
-            if let Some(callable) = find(|c| c == SequenceLike) {
+            if let Some(callable) = find(|c| c == Category::SequenceLike) {
                 //         1. Let method be ? GetMethod(V, %Symbol.iterator%).
                 //     method is not undefined, then remove from S all other entries.
                 iterator(callable, "v.is_object()", "conversions::iterator_method(vm, v)");
@@ -340,7 +340,7 @@ pub fn overload_resolution_algorithm(
             //         nullable version of any of the above types an annotated type whose inner type is one of the above
             //         types a union type, nullable union type, or annotated union type that has one of the above types in
             //         its flattened member types then remove from S all other entries.
-            let object = find(|c| matches!(c, DictionaryLike | Object));
+            let object = find(|c| matches!(c, Category::DictionaryLike | Category::Object));
             if let Some(callable) = object {
                 cases.entry(callable).or_default().push("v.is_object()");
             }
@@ -349,7 +349,7 @@ pub fn overload_resolution_algorithm(
             //         position i of its type list, boolean a nullable boolean an annotated type whose inner type is one
             //         of the above types a union type, nullable union type, or annotated union type that has one of the
             //         above types in its flattened member types then remove from S all other entries.
-            if let Some(callable) = find(|c| c == Boolean) {
+            if let Some(callable) = find(|c| c == Category::Boolean) {
                 cases.entry(callable).or_default().push("v.is_boolean()");
             }
 
@@ -357,7 +357,7 @@ pub fn overload_resolution_algorithm(
             //         position i of its type list, a numeric type a nullable numeric type an annotated type whose inner
             //         type is one of the above types a union type, nullable union type, or annotated union type that has
             //         one of the above types in its flattened member types then remove from S all other entries.
-            if let Some(callable) = find(|c| c == Numeric) {
+            if let Some(callable) = find(|c| c == Category::Numeric) {
                 cases.entry(callable).or_default().push("v.is_number()");
             }
 
@@ -365,7 +365,7 @@ pub fn overload_resolution_algorithm(
             //         position i of its type list, bigint a nullable bigint an annotated type whose inner type is one of
             //         the above types a union type, nullable union type, or annotated union type that has one of the
             //         above types in its flattened member types then remove from S all other entries.
-            if let Some(callable) = find(|c| c == BigInt) {
+            if let Some(callable) = find(|c| c == Category::BigInt) {
                 cases.entry(callable).or_default().push("v.is_bigint()");
             }
 
@@ -373,25 +373,25 @@ pub fn overload_resolution_algorithm(
             //         list, a string type a nullable version of any of the above types an annotated type whose inner type
             //         is one of the above types a union type, nullable union type, or annotated union type that has one
             //         of the above types in its flattened member types then remove from S all other entries.
-            fallback = if let Some(callable) = find(|c| c == String) {
+            fallback = if let Some(callable) = find(|c| c == Category::String) {
                 Some(callable)
             //     16. Otherwise: if there is an entry in S that has one of the following types at position i of its type
             //         list, a numeric type a nullable numeric type an annotated type whose inner type is one of the above
             //         types a union type, nullable union type, or annotated union type that has one of the above types in
             //         its flattened member types then remove from S all other entries.
-            } else if let Some(callable) = find(|c| c == Numeric) {
+            } else if let Some(callable) = find(|c| c == Category::Numeric) {
                 Some(callable)
             //     17. Otherwise: if there is an entry in S that has one of the following types at position i of its type
             //         list, boolean a nullable boolean an annotated type whose inner type is one of the above types a
             //         union type, nullable union type, or annotated union type that has one of the above types in its
             //         flattened member types then remove from S all other entries.
-            } else if let Some(callable) = find(|c| c == Boolean) {
+            } else if let Some(callable) = find(|c| c == Category::Boolean) {
                 Some(callable)
             //     18. Otherwise: if there is an entry in S that has one of the following types at position i of its type
             //         list, bigint a nullable bigint an annotated type whose inner type is one of the above types a union
             //         type, nullable union type, or annotated union type that has one of the above types in its flattened
             //         member types then remove from S all other entries.
-            } else if let Some(callable) = find(|c| c == BigInt) {
+            } else if let Some(callable) = find(|c| c == Category::BigInt) {
                 Some(callable)
             //     19. Otherwise: if there is an entry in S that has any at position i of its type list, then remove from
             //         S all other entries.

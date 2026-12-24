@@ -86,7 +86,6 @@ fn async_iterator_prototype(name: &str, pair: bool, defines_return: bool) -> Sou
         "{}_ASYNC_ITERATOR_HOST_CLASS",
         module_name(name).to_ascii_uppercase()
     ));
-    let pair = Expr::new(pair.to_string());
     let tag = Literal(&format!("{name} AsyncIterator"));
     let return_method = if defines_return {
         rust! {r#"
