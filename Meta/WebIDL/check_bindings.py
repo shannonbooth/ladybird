@@ -127,6 +127,48 @@ def native_assertions(directory: Optional[Path]) -> str:
     return result.stdout
 
 
+def check_invalid_bindings(bindings: Path) -> None:
+    """Check that the runtime rejects each misuse, including diagnostics inside field macros."""
+    fixture = Path(__file__).resolve().parent / "tests/fixtures/invalid_bindings.rs"
+    expected = {
+        (number, line.split("//~ ")[1])
+        for number, line in enumerate(fixture.read_text(encoding="utf-8").splitlines(), 1)
+        if "//~ " in line
+    }
+    with bindings.open("a", encoding="utf-8") as file:
+        file.write(f'\n#[path = "{fixture}"] mod invalid_bindings;\n')
+
+    result = subprocess.run(
+        [
+            "cargo",
+            "check",
+            "--locked",
+            "-p",
+            "libweb_bindings_rust",
+            "--target-dir",
+            ROOT / "Build/webidl-check",
+            "--message-format=json",
+        ],
+        cwd=ROOT,
+        env={**os.environ, "LIBWEB_RUST_BINDINGS": str(bindings)},
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    for line in result.stdout.splitlines():
+        diagnostic = json.loads(line).get("message")
+        if not diagnostic or diagnostic["level"] != "error":
+            continue
+        error = diagnostic["code"]["code"] if diagnostic["code"] else diagnostic["message"]
+        for span in diagnostic["spans"]:
+            while span:
+                if Path(span["file_name"]) == fixture:
+                    expected.discard((span["line_start"], error))
+                    break
+                span = span["expansion"]["span"] if span["expansion"] else None
+    if not result.returncode or expected:
+        raise ValueError(f"Expected compiler errors in {fixture.name} at {sorted(expected)}")
+
+
 def check_bindings(
     directory: Optional[Path],
     spec: Optional[Path] = None,
@@ -178,7 +220,7 @@ def check_bindings(
             print(f"Wrote {write_bindings} with {len(overrides)} Rust modules", flush=True)
             return 0
         print(f"Checking {', '.join(selected)} against LibWeb", flush=True)
-        return subprocess.run(
+        result = subprocess.run(
             [
                 "cargo",
                 "build" if full else "check",
@@ -190,7 +232,10 @@ def check_bindings(
             ],
             cwd=ROOT,
             env={**os.environ, "LIBWEB_RUST_BINDINGS": str(bindings)},
-        ).returncode
+        )
+        if result.returncode == 0 and full and check_native_types:
+            check_invalid_bindings(bindings)
+        return result.returncode
 
 
 def check_full_build(
