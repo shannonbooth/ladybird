@@ -169,9 +169,6 @@ pub(super) fn exposure_tables(model: &Model<'_>) -> Result<Source, String> {
             ];
         "#}
         tables.newline();
-        if global.interface == "Window" {
-            continue;
-        }
         let module = Ident::new(module_name(global.interface));
         if model.interfaces[global.interface].implemented_in_rust() {
             rust!(
@@ -193,7 +190,7 @@ pub(super) fn exposure_tables(model: &Model<'_>) -> Result<Source, String> {
         pub(crate) fn initialize_global_object(vm: &Vm, realm: Gc<Realm>, global: Gc<Object>, interface_name: u16) {
             match interface_name {
                 $initialize
-                _ => unreachable!("the interface is that of a global other than a window"),
+                _ => unreachable!("the interface is that of a global"),
             }
         }
     "#})

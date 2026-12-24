@@ -79,6 +79,10 @@ mod tests {
             model.interfaces.values().filter(|i| i.id.is_some()).count() + 1
         );
         assert!(tables.contains("IntrinsicDefinition::Interface(&WINDOW)"));
+        assert!(tables.contains(&format!(
+            "{} => initialize_window_global_object(vm, realm, global),",
+            id("Window")
+        )));
         assert!(!tables.contains("static WINDOW: InterfaceDefinition"));
         assert!(tables.contains("IntrinsicDefinition::Namespace(&WEB_ASSEMBLY)"));
         assert!(tables.contains(r#"namespaced_name: "WebAssembly.Module""#));
