@@ -252,6 +252,18 @@ class AuditTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             audit_steps.extract_steps('<p id="prose">Prose.</p><h2>Next</h2><ol><li>Ignore.</li></ol>', "prose")
 
+    def test_rust_blocks_can_supply_the_step_nesting(self) -> None:
+        source = SOURCE.replace("//     ", "// ").replace("FIXME:     ", "FIXME: ")
+        steps = audit_steps.extract_steps(HTML, "operation")
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "fixture.rs"
+            path.write_text(source, encoding="utf-8")
+            self.assertTrue(audit_steps.check_comments([path], "operation", steps))
+
+            path.write_text(source.replace("        // 3. Set", "    // 3. Set"), encoding="utf-8")
+            with redirect_stderr(io.StringIO()):
+                self.assertFalse(audit_steps.check_comments([path], "operation", steps))
+
     def test_checks_every_linked_function(self) -> None:
         steps = audit_steps.extract_steps(HTML, "operation")
         with TemporaryDirectory() as directory:

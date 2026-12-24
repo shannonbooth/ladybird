@@ -2008,14 +2008,14 @@ pub(crate) fn record_to_js<K: Into<Utf16String>, V>(
 
     // 2. For each key → value of D:
     for (key, value) in record {
-        //     1. Let jsKey be key converted to a JavaScript value.
+        // 1. Let jsKey be key converted to a JavaScript value.
         let key = PropertyKey::from_utf16_string(&key.into());
 
-        //     2. Let jsValue be value converted to a JavaScript value.
+        // 2. Let jsValue be value converted to a JavaScript value.
         let value = value_to_js(value)?;
 
-        //     3. Let created be ! CreateDataProperty(result, jsKey, jsValue).
-        //     4. Assert: created is true.
+        // 3. Let created be ! CreateDataProperty(result, jsKey, jsValue).
+        // 4. Assert: created is true.
         result.create_data_property(cx.vm(), &key, value, None, None)?;
     }
 

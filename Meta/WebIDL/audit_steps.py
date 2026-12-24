@@ -170,6 +170,7 @@ def comment_blocks(source: str, anchor: str) -> Iterator[tuple[int, list[str], s
             continue
         indent = match[1]
         comments = []
+        columns = []
         code = []
         for index, line in enumerate(lines[line_number:], start=line_number + 1):
             if line == indent + "}" or line.startswith(indent + "// https://"):
@@ -182,9 +183,14 @@ def comment_blocks(source: str, anchor: str) -> Iterator[tuple[int, list[str], s
             text = comment.removeprefix("//").removeprefix(" ").removeprefix("FIXME: ")
             if re.match(r"(?:(?:[0-9]+|[a-zA-Z])\.|Note:|And then,|method is not undefined,)\s", text.lstrip()):
                 nesting = text[: len(text) - len(text.lstrip())]
+                columns.append(len(line) - len(comment))
                 comments.append(nesting + normalize(text))
             elif comments and text.startswith(" "):
                 comments[-1] += " " + normalize(text)
+        # Handwritten Rust can express nesting in the code instead of the comment text.
+        if comments and not any(step.startswith(" ") for step in comments):
+            outer = min(columns)
+            comments = [" " * (column - outer) + step for column, step in zip(columns, comments)]
         yield line_number, comments, " ".join(code)
 
 
