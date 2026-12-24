@@ -891,20 +891,7 @@ def implementation_method_signatures(
             written_methods.add(overload.method)
             what = f"{interface.name}.{operation_set.name}()"
             branded = brands_member(interface, operation_value_types(overload.operation), what, context)
-            if overload.implementation_parameters is not None:
-                # NB: The parameters are those of the longest overload, which need not be this one.
-                check_not_branded([parameter.type for parameter in overload.implementation_parameters], what)
-                parameters = "".join(
-                    f", {rust_identifier(parameter.name)}: "
-                    + (
-                        f"Option<{rust_parameter_type(parameter, context, what)}>"
-                        if index == overload.omitted_parameter_index
-                        else rust_parameter_type(parameter, context, what)
-                    )
-                    for index, parameter in enumerate(overload.implementation_parameters)
-                )
-            else:
-                parameters = parameter_list(what, overload.operation.parameters, branded)
+            parameters = parameter_list(what, overload.operation.parameters, branded)
             if "CreatesPromise" in overload.operation.extended_attributes:
                 signatures.append(
                     f"fn {overload.method}{receiver(branded)}, promise: StoredPromise{parameters}) -> WebIdlResult<()>"
@@ -2998,13 +2985,6 @@ def write_rust_operation(
     steps = StringIO()
     arguments = "".join(f", {rust_local_name(parameter.name)}" for parameter in operation.parameters)
     returns_promise = is_promise_type(operation.return_type) and not operation.return_type.nullable
-    if overload.implementation_parameters is not None:
-        arguments = ""
-        for index, parameter in enumerate(overload.implementation_parameters):
-            argument = rust_local_name(parameter.name)
-            if index == overload.omitted_parameter_index:
-                argument = f"Some({argument})" if parameter in operation.parameters else "None"
-            arguments += f", {argument}"
     creates_promise = "CreatesPromise" in operation.extended_attributes
     promise_argument = f", {STORED_PROMISE_ARGUMENT}" if creates_promise else ""
     call = f"Implementation::{overload.method}(&implementation, cx{promise_argument}{arguments})"

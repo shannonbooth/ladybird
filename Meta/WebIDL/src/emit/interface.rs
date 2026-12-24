@@ -19,7 +19,7 @@ use crate::emit::member::{Operation, create_operation_function};
 use crate::emit::{Expr, Ident, Path, Source, Target, rust};
 use crate::names::{local_name, module_name, rust_identifier};
 use crate::resolve::{self, MemberUse, Model};
-use crate::syntax::{Argument, ArgumentKind, ExtendedAttributes, InterfaceKind, MemberKind, Type, TypeKind};
+use crate::syntax::{ArgumentKind, ExtendedAttributes, InterfaceKind, MemberKind, Type, TypeKind};
 use crate::types::TypeMapper;
 use objects::{Constructor, Interface, Property};
 use properties::Exposure;

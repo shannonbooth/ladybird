@@ -6,92 +6,7 @@
 
 use super::*;
 use crate::emit::overload::Overload;
-use crate::overloads::same_type;
 use crate::syntax::TypeName;
-
-struct Signature<'a> {
-    member: &'a MemberUse<'a>,
-    method: String,
-    parameters: &'a [Argument],
-    return_type: Option<&'a Type>,
-}
-
-fn same_parameter(model: &Model<'_>, a: &Argument, b: &Argument) -> bool {
-    a.name == b.name
-        && a.kind == b.kind
-        && a.extended_attributes.0.len() == b.extended_attributes.0.len()
-        && a.extended_attributes
-            .0
-            .iter()
-            .all(|attribute| b.extended_attributes.get(&attribute.name) == Some(&attribute.value))
-        && same_type(&model.resolve_type(&a.ty), &model.resolve_type(&b.ty))
-}
-
-fn native_arguments(
-    model: &Model<'_>,
-    overloads: &[Signature<'_>],
-    index: usize,
-    instance: bool,
-) -> Result<Vec<Expr>, String> {
-    let overload = &overloads[index];
-    let mut arguments: Vec<_> = overload
-        .parameters
-        .iter()
-        .map(|parameter| Expr::new(local_name(&parameter.name)))
-        .collect();
-    let mut shared = overloads[..index]
-        .iter()
-        .chain(&overloads[index + 1..])
-        .filter(|other| other.method == overload.method);
-    let Some(other) = shared.next() else {
-        return Ok(arguments);
-    };
-
-    let method = &overload.method;
-    if overload.member.extended_attributes.contains("CreatesPromise")
-        != other.member.extended_attributes.contains("CreatesPromise")
-    {
-        return Err(format!("overloads sharing {method} disagree on [CreatesPromise]"));
-    }
-    let invalid = || format!("overloads sharing {method} must differ by one required parameter");
-    if !instance || shared.next().is_some() {
-        return Err(invalid());
-    }
-    let (Some(a), Some(b)) = (overload.return_type, other.return_type) else {
-        return Err(invalid());
-    };
-    if !same_type(&model.resolve_type(a), &model.resolve_type(b)) {
-        return Err(invalid());
-    }
-
-    let shorter = overload.parameters.len() < other.parameters.len();
-    let (short, long) = if shorter {
-        (overload.parameters, other.parameters)
-    } else {
-        (other.parameters, overload.parameters)
-    };
-    if long.len() != short.len() + 1 {
-        return Err(invalid());
-    }
-    let mut omitted = (0..long.len()).filter(|&i| {
-        long[i].kind == ArgumentKind::Required
-            && long[..i]
-                .iter()
-                .chain(&long[i + 1..])
-                .zip(short)
-                .all(|(a, b)| same_parameter(model, a, b))
-    });
-    let index = omitted.next().ok_or_else(invalid)?;
-    if omitted.next().is_some() {
-        return Err(invalid());
-    }
-    if shorter {
-        arguments.insert(index, Expr::new("None"));
-    } else {
-        arguments[index] = Expr::new(format!("Some({})", arguments[index]));
-    }
-    Ok(arguments)
-}
 
 impl<'a> Bindings<'a> {
     pub(super) fn operation(
@@ -117,7 +32,8 @@ impl<'a> Bindings<'a> {
 
         let usage = &receiver.members[first];
         let target = member_target(receiver, &usage.extended_attributes, name, is_static);
-        let mut overloads = Vec::new();
+        let mut operations = Vec::new();
+        let mut methods = IndexSet::new();
         for &index in indices {
             let member = &receiver.members[index];
             let attributes = &member.extended_attributes;
@@ -176,7 +92,7 @@ impl<'a> Bindings<'a> {
                     return Err(format!("overloads of {name} have different [{attribute}]"));
                 }
             }
-            let (parameters, return_type) = match &member.member.kind {
+            let parameters = match &member.member.kind {
                 MemberKind::Operation {
                     arguments,
                     return_type,
@@ -195,9 +111,9 @@ impl<'a> Bindings<'a> {
                             return Err("invalid [Default] operation".into());
                         }
                     }
-                    (arguments.as_slice(), Some(return_type))
+                    arguments.as_slice()
                 }
-                MemberKind::Constructor { arguments } => (arguments.as_slice(), None),
+                MemberKind::Constructor { arguments } => arguments.as_slice(),
                 _ => unreachable!(),
             };
             let mut locals = IndexSet::new();
@@ -206,23 +122,17 @@ impl<'a> Bindings<'a> {
                     return Err(format!("duplicate argument {} of {name}", parameter.name));
                 }
             }
-            overloads.push(Signature {
-                member,
-                method: method_name(attributes, if constructor { "construct" } else { name })?,
-                parameters,
-                return_type,
-            });
-        }
-
-        let mut operations = Vec::new();
-        for (index, overload) in overloads.iter().enumerate() {
-            let member = overload.member;
-            let parameters = overload.parameters;
-            let call = if member.extended_attributes.contains("Default") {
+            let call = if attributes.contains("Default") {
                 Operation::DefaultToJson
             } else {
-                let arguments = native_arguments(self.model, &overloads, index, target.is_instance() && !constructor)?;
-                let method = Path::new(format!("Implementation::{}", overload.method));
+                let identifier = method_name(attributes, if constructor { "construct" } else { name })?;
+                let method = Path::new(format!("Implementation::{identifier}"));
+                if indices.len() > 1 && !methods.insert(identifier) {
+                    return Err(format!(
+                        "overloads of {name} must name distinct Rust methods with [ImplementedAs]"
+                    ));
+                }
+                let arguments = locals.into_iter().map(Expr::new).collect();
                 if constructor {
                     output.constructors.push(Constructor {
                         parameters,
@@ -232,7 +142,7 @@ impl<'a> Bindings<'a> {
                     continue;
                 }
                 let result = self.mapper.result(receiver, member)?;
-                let ce_reactions = member.extended_attributes.contains("CEReactions");
+                let ce_reactions = attributes.contains("CEReactions");
                 if ce_reactions && result.is_promise() {
                     return Err("promise-returning operation with [CEReactions]".into());
                 }
@@ -444,23 +354,6 @@ mod tests {
     }
 
     #[test]
-    fn shared_methods_distinguish_omission_from_conversion() {
-        let module = emit(
-            "dictionary Options {}; callback Grant = undefined();",
-            "[ImplementedAs=request] Promise<any> request(DOMString name, Grant callback);
-             [ImplementedAs=request] Promise<any> request(DOMString name, Options options, Grant callback);
-             [ImplementedAs=move_to_directory] Promise<undefined> move(unsigned long parent);
-             [ImplementedAs=move_to_directory] Promise<undefined> move(unsigned long parent, USVString name);",
-        )
-        .unwrap();
-        let calls = module.split_whitespace().collect::<String>().replace(",)", ")");
-        assert!(calls.contains("Implementation::request(&implementation,cx,idl_name,None,idl_callback)"));
-        assert!(calls.contains("Implementation::request(&implementation,cx,idl_name,Some(idl_options),idl_callback)"));
-        assert!(calls.contains("Implementation::move_to_directory(&implementation,cx,idl_parent,None)"));
-        assert!(calls.contains("Implementation::move_to_directory(&implementation,cx,idl_parent,Some(idl_name))"));
-    }
-
-    #[test]
     fn inconsistent_groups_report_errors() {
         for (members, reason) in [
             (
@@ -479,8 +372,8 @@ mod tests {
                 "symbol",
             ),
             (
-                "[ImplementedAs=f] undefined f(long x); [ImplementedAs=f] undefined f(DOMString x);",
-                "one required parameter",
+                "[ImplementedAs=f] undefined f(long x); [ImplementedAs=f] undefined f(long x, long y);",
+                "distinct Rust methods",
             ),
             (
                 "[ImplementedAs=f] undefined f(long x); [ImplementedAs=g, SecureContext] undefined f(DOMString x);",
@@ -497,10 +390,6 @@ mod tests {
             (
                 "[ImplementedAs=f, CreatesPromise] boolean f(long x); [ImplementedAs=g] boolean f(DOMString x);",
                 "requires a promise-returning operation",
-            ),
-            (
-                "[ImplementedAs=f, CreatesPromise] Promise<any> f(long x); [ImplementedAs=f] Promise<any> f(long x, long y);",
-                "disagree on [CreatesPromise]",
             ),
         ] {
             let error = emit("", members).unwrap_err();
