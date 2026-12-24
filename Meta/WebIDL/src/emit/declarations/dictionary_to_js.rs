@@ -39,13 +39,13 @@ pub fn dictionary_to_js(mapper: &TypeMapper<'_, '_>, name: &str, from_js: bool) 
     for (depth, dictionary) in dictionaries.iter().enumerate().rev() {
         let prefix = "self".to_owned() + &".parent".repeat(depth);
         for (origin, member) in &dictionary.members {
-            let ty = model.resolve_type(&member.ty);
+            let idl_type = model.resolve_type(&member.idl_type);
             let always_present = member.required || member.default_value.is_some();
             let key = Literal(&member.name);
             let local = Ident::new(local_name(&member.name));
             let field = Expr::new(format!("{prefix}.{}", rust_identifier(&member.name)));
             let value = if borrowed {
-                if let TypeKind::Named(nested) = &ty.kind
+                if let TypeKind::Named(nested) = &idl_type.kind
                     && model.dictionaries.contains_key(nested.as_str())
                     && mapper.dictionary_borrows_vm(nested.as_str())
                 {
@@ -54,13 +54,13 @@ pub fn dictionary_to_js(mapper: &TypeMapper<'_, '_>, name: &str, from_js: bool) 
                         member.name
                     ));
                 }
-                let sequence = match &ty.kind {
+                let sequence = match &idl_type.kind {
                     TypeKind::Record(pair) => mapper.holds_cells(&pair[1]),
                     TypeKind::Sequence(element) => mapper.holds_cells(element),
                     TypeKind::FrozenArray(element) if !from_js => mapper.holds_cells(element),
                     _ => false,
                 };
-                if sequence && ty.nullable {
+                if sequence && idl_type.nullable {
                     return Err(format!(
                         "{name}.{}: cannot copy a nullable sequence of cells",
                         member.name
@@ -82,10 +82,10 @@ pub fn dictionary_to_js(mapper: &TypeMapper<'_, '_>, name: &str, from_js: bool) 
             } else {
                 field
             };
-            let conversion = if from_js && ty.is_frozen_array() {
+            let conversion = if from_js && idl_type.is_frozen_array() {
                 rust!("idl_value.to_js(cx)")
             } else {
-                to_js(mapper, &ty, &Expr::new("idl_value")).map_err(|error| {
+                to_js(mapper, &idl_type, &Expr::new("idl_value")).map_err(|error| {
                     let location = origin.source.location(member.span.start);
                     format!("{location}: {name}.{}: {error}", member.name)
                 })?

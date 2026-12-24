@@ -37,14 +37,14 @@ pub fn convert_arguments_for_an_asynchronous_iterator_method(
     // 4. While i < argCount:
     while i < arg_count {
         let parameter = &parameters[i];
-        let ty = mapper.model.resolve_type(&parameter.ty);
+        let idl_type = mapper.model.resolve_type(&parameter.idl_type);
         let local = Ident::new(local_name(&parameter.name));
 
         //     1. If i ≥ args’s size, or if args[i] is undefined, then:
         //         1. If the argument to the asynchronously iterable declaration at index i is declared with a default
         //            value, then append that default value to idlArgs.
         let missing = if let Some(literal) = parameter.default_value() {
-            default_value(mapper, &ty, literal, UseSite::Conversion)?
+            default_value(mapper, &idl_type, literal, UseSite::Conversion)?
         //         2. Otherwise, append to idlArgs the special value "missing".
         } else {
             Expr::new("None")
@@ -54,12 +54,12 @@ pub fn convert_arguments_for_an_asynchronous_iterator_method(
         //        asynchronously iterable declaration’s argument list at index i.
         let convert = conversion(
             mapper,
-            &ty,
+            &idl_type,
             &Default::default(),
             &Expr::string_literal(&parameter.name),
             &Ident::new("v"),
         )?;
-        let present = match (ty.nullable, parameter.default_value().is_none()) {
+        let present = match (idl_type.nullable, parameter.default_value().is_none()) {
             (false, false) => rust!("$convert?"),
             (false, true) => rust!("Some($convert?)"),
             (true, false) => rust!("if v.is_null() { None } else { Some($convert?) }"),

@@ -10,16 +10,16 @@ use crate::syntax::Type as IdlType;
 use crate::syntax::TypeName;
 use crate::types::{RustType, TypeMapper, UseSite};
 
-pub fn union_to_js(mapper: &TypeMapper<'_, '_>, ty: &IdlType) -> Result<Source, String> {
-    let RustType::Definition { path, borrows_vm } = mapper.rust_type(ty, UseSite::Conversion)? else {
+pub fn union_to_js(mapper: &TypeMapper<'_, '_>, idl_type: &IdlType) -> Result<Source, String> {
+    let RustType::Definition { path, borrows_vm } = mapper.rust_type(idl_type, UseSite::Conversion)? else {
         return Err("expected a union with its own enum".to_owned());
     };
     let path = Type::new(if borrows_vm { format!("{path}<'_>") } else { path });
     let mut arms = Source::default();
-    if mapper.classify_union(ty)?.nullable {
+    if mapper.classify_union(idl_type)?.nullable {
         rust!(arms, "Self::Null => Ok(Value::NULL),");
     }
-    for member in mapper.union_members(ty) {
+    for member in mapper.union_members(idl_type) {
         if member.is(TypeName::Undefined) {
             rust!(arms, "Self::Undefined => Ok(Value::UNDEFINED),");
             continue;

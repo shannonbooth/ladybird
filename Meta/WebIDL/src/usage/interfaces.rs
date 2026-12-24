@@ -23,13 +23,13 @@ impl DefinitionUsage {
             }
             let returns_js_value = attributes.contains("ReturnsJSValue");
             let arguments = match &usage.member.kind {
-                MemberKind::Attribute { ty, readonly, .. } => {
-                    let ty = model.resolve_type(ty);
-                    let observable_array = ty.observable_array_element().is_some();
+                MemberKind::Attribute { idl_type, readonly, .. } => {
+                    let idl_type = model.resolve_type(idl_type);
+                    let observable_array = idl_type.observable_array_element().is_some();
                     let from_js = !readonly || observable_array;
                     let to_js = !returns_js_value || observable_array;
-                    if !model.is_event_handler(&ty) && (from_js || to_js) {
-                        self.name_type(mapper, &ty, ConversionDirections { from_js, to_js })?;
+                    if !model.is_event_handler(&idl_type) && (from_js || to_js) {
+                        self.name_type(mapper, &idl_type, ConversionDirections { from_js, to_js })?;
                     }
                     continue;
                 }
@@ -46,7 +46,11 @@ impl DefinitionUsage {
                 _ => continue,
             };
             for argument in arguments {
-                self.name_type(mapper, &model.resolve_type(&argument.ty), ConversionDirections::FROM_JS)?;
+                self.name_type(
+                    mapper,
+                    &model.resolve_type(&argument.idl_type),
+                    ConversionDirections::FROM_JS,
+                )?;
             }
         }
         Ok(())

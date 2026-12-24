@@ -20,9 +20,9 @@ struct Attribute {
 }
 
 // https://webidl.spec.whatwg.org/#dfn-json-types
-fn json_type(model: &Model<'_>, ty: &Type, visiting: &mut Vec<String>) -> bool {
-    let ty = model.resolve_type(ty);
-    match &ty.kind {
+fn json_type(model: &Model<'_>, idl_type: &Type, visiting: &mut Vec<String>) -> bool {
+    let idl_type = model.resolve_type(idl_type);
+    match &idl_type.kind {
         TypeKind::Sequence(element) | TypeKind::FrozenArray(element) => json_type(model, element, visiting),
         TypeKind::Record(pair) => json_type(model, &pair[1], visiting),
         TypeKind::Promise(_) | TypeKind::AsyncSequence(_) | TypeKind::ObservableArray(_) => false,
@@ -46,13 +46,13 @@ fn json_type(model: &Model<'_>, ty: &Type, visiting: &mut Vec<String>) -> bool {
                     ancestor
                         .members
                         .iter()
-                        .all(|(_, member)| json_type(model, &member.ty, visiting))
+                        .all(|(_, member)| json_type(model, &member.idl_type, visiting))
                 });
                 visiting.pop();
                 return is_json;
             }
             matches!(
-                category(model, &ty),
+                category(model, &idl_type),
                 Some(Category::Numeric | Category::Boolean | Category::String | Category::Object)
             )
         }
@@ -156,7 +156,13 @@ impl<'a> Bindings<'a> {
                 if attr.extended_attributes.contains("FIXME") {
                     continue;
                 }
-                let MemberKind::Attribute { name, ty, modifier, .. } = &attr.member.kind else {
+                let MemberKind::Attribute {
+                    name,
+                    idl_type,
+                    modifier,
+                    ..
+                } = &attr.member.kind
+                else {
                     continue;
                 };
                 if *modifier == AttributeModifier::Static {
@@ -165,7 +171,7 @@ impl<'a> Bindings<'a> {
                 let exposure = Exposure::new(i.name, name, attr)?;
 
                 //     1. If attr’s type is not a JSON type, then continue.
-                if !json_type(self.model, ty, &mut Vec::new()) {
+                if !json_type(self.model, idl_type, &mut Vec::new()) {
                     continue;
                 }
 

@@ -29,33 +29,33 @@ impl<'a> Unions<'a> {
         unions
     }
 
-    pub fn aliases(&self, ty: &Type) -> &[&'a str] {
-        self.aliases.get(&ty.kind.spelling()).map_or(&[], Vec::as_slice)
+    pub fn aliases(&self, idl_type: &Type) -> &[&'a str] {
+        self.aliases.get(&idl_type.kind.spelling()).map_or(&[], Vec::as_slice)
     }
 
-    pub fn runtime_type(&self, ty: &Type) -> Option<BufferUnion> {
-        if !matches!(ty.kind, TypeKind::Union(_)) {
+    pub fn runtime_type(&self, idl_type: &Type) -> Option<BufferUnion> {
+        if !matches!(idl_type.kind, TypeKind::Union(_)) {
             return None;
         }
-        let aliases = self.aliases(ty);
+        let aliases = self.aliases(idl_type);
         [BufferUnion::ArrayBufferView, BufferUnion::BufferSource]
             .into_iter()
             .find(|alias| aliases.contains(&alias.name()))
     }
 
-    pub fn path(&self, model: &Model<'a>, ty: &Type) -> Result<String, String> {
-        match self.aliases(ty) {
+    pub fn path(&self, model: &Model<'a>, idl_type: &Type) -> Result<String, String> {
+        match self.aliases(idl_type) {
             [name] => Ok(definition_path(name, &model.definitions[name].source.path)),
             [] => Ok(format!(
                 "crate::bindings::anonymous_unions::{}",
-                self.type_name(ty, false)?
+                self.type_name(idl_type, false)?
             )),
             aliases => Err(format!("ambiguous union typedefs: {}", aliases.join(", "))),
         }
     }
 
-    fn type_name(&self, ty: &Type, include_nullable: bool) -> Result<String, String> {
-        let mut name = match &ty.kind {
+    fn type_name(&self, idl_type: &Type, include_nullable: bool) -> Result<String, String> {
+        let mut name = match &idl_type.kind {
             TypeKind::Named(TypeName::BigInt) => "BigInt".to_owned(),
             TypeKind::Named(name) => name
                 .as_str()
@@ -74,7 +74,7 @@ impl<'a> Unions<'a> {
             TypeKind::FrozenArray(element) => format!("{}FrozenArray", self.type_name(element, true)?),
             TypeKind::Promise(element) => format!("{}Promise", self.type_name(element, true)?),
             TypeKind::ObservableArray(_) => return Err("cannot name a union containing ObservableArray".into()),
-            TypeKind::Union(members) => match self.aliases(ty) {
+            TypeKind::Union(members) => match self.aliases(idl_type) {
                 [alias] => (*alias).to_owned(),
                 _ => members
                     .iter()
@@ -83,28 +83,28 @@ impl<'a> Unions<'a> {
                     .join("Or"),
             },
         };
-        if include_nullable && ty.nullable {
+        if include_nullable && idl_type.nullable {
             name.push_str("OrNull");
         }
         Ok(name)
     }
 
-    pub fn variant(&self, ty: &Type) -> Result<String, String> {
-        if let Some(name) = self.runtime_type(ty) {
+    pub fn variant(&self, idl_type: &Type) -> Result<String, String> {
+        if let Some(name) = self.runtime_type(idl_type) {
             return Ok(name.name().to_owned());
         }
-        match ty.kind {
+        match idl_type.kind {
             TypeKind::Sequence(_) => Ok("Sequence".into()),
             TypeKind::AsyncSequence(_) => Ok("AsyncSequence".into()),
             TypeKind::FrozenArray(_) => Ok("FrozenArray".into()),
             TypeKind::Record(_) => Ok("Record".into()),
-            _ => self.type_name(ty, true),
+            _ => self.type_name(idl_type, true),
         }
     }
 
-    pub fn members(&self, ty: &Type) -> Vec<Type> {
+    pub fn members(&self, idl_type: &Type) -> Vec<Type> {
         let mut members = Vec::new();
-        if let TypeKind::Union(types) = &ty.kind {
+        if let TypeKind::Union(types) = &idl_type.kind {
             for member in types {
                 if matches!(member.kind, TypeKind::Union(_)) && self.runtime_type(member).is_none() {
                     members.extend(self.members(member));
@@ -140,10 +140,10 @@ mod tests {
         ];
         let model = Model::resolve(&modules).unwrap();
         let mapper = TypeMapper::new(&model);
-        let MemberKind::Attribute { ty, .. } = &model.interfaces["Sink"].members[0].member.kind else {
+        let MemberKind::Attribute { idl_type, .. } = &model.interfaces["Sink"].members[0].member.kind else {
             panic!()
         };
-        let resolved = model.resolve_type(ty);
+        let resolved = model.resolve_type(idl_type);
         assert_eq!(mapper.union_path(&resolved).unwrap(), "crate::test::sink::Input");
         let members = mapper.union_members(&resolved);
         assert_eq!(members.len(), 2);
@@ -161,14 +161,17 @@ mod tests {
         ];
         let model = Model::resolve(&modules).unwrap();
         let mapper = TypeMapper::new(&model);
-        let MemberKind::Attribute { ty, .. } = &model.interfaces["Sink"].members[0].member.kind else {
+        let MemberKind::Attribute { idl_type, .. } = &model.interfaces["Sink"].members[0].member.kind else {
             panic!()
         };
         assert_eq!(
-            mapper.union_path(ty).unwrap(),
+            mapper.union_path(idl_type).unwrap(),
             "crate::bindings::anonymous_unions::LongOrUnsignedShortSequence"
         );
-        assert_eq!(mapper.union_variant(&mapper.union_members(ty)[1]).unwrap(), "Sequence");
+        assert_eq!(
+            mapper.union_variant(&mapper.union_members(idl_type)[1]).unwrap(),
+            "Sequence"
+        );
     }
 
     #[test]
@@ -182,11 +185,11 @@ mod tests {
         ];
         let model = Model::resolve(&modules).unwrap();
         let mapper = TypeMapper::new(&model);
-        let MemberKind::Attribute { ty, .. } = &model.interfaces["Element"].members[0].member.kind else {
+        let MemberKind::Attribute { idl_type, .. } = &model.interfaces["Element"].members[0].member.kind else {
             panic!()
         };
         assert_eq!(
-            mapper.union_path(ty).unwrap(),
+            mapper.union_path(idl_type).unwrap(),
             "crate::bindings::anonymous_unions::BooleanOrDOMString"
         );
     }
@@ -206,11 +209,11 @@ mod tests {
         let model = Model::resolve(&modules).unwrap();
         let mapper = TypeMapper::new(&model);
         for interface in ["First", "Second"] {
-            let MemberKind::Attribute { ty, .. } = &model.interfaces[interface].members[0].member.kind else {
+            let MemberKind::Attribute { idl_type, .. } = &model.interfaces[interface].members[0].member.kind else {
                 panic!()
             };
             assert_eq!(
-                mapper.union_path(ty).unwrap(),
+                mapper.union_path(idl_type).unwrap(),
                 "crate::bindings::anonymous_unions::LongOrDOMString"
             );
         }

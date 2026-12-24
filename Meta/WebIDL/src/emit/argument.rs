@@ -13,8 +13,8 @@ use crate::syntax::{
 };
 use crate::types::{BufferUnion, RustType, TypeMapper, UseSite};
 
-fn buffer_rules(ty: &Type, attributes: &ExtendedAttributes) -> Expr {
-    let has = |name| ty.extended_attributes.contains(name) || attributes.contains(name);
+fn buffer_rules(idl_type: &Type, attributes: &ExtendedAttributes) -> Expr {
+    let has = |name| idl_type.extended_attributes.contains(name) || attributes.contains(name);
     let shared = has("AllowShared");
     let resizable = has("AllowResizable");
     Expr::new(format!(
@@ -24,26 +24,31 @@ fn buffer_rules(ty: &Type, attributes: &ExtendedAttributes) -> Expr {
 
 pub(super) fn conversion(
     mapper: &TypeMapper<'_, '_>,
-    ty: &Type,
+    idl_type: &Type,
     attributes: &ExtendedAttributes,
     identifier: &Expr,
     value: &Ident,
 ) -> Result<Expr, String> {
-    let has = |name| ty.extended_attributes.contains(name) || attributes.contains(name);
-    ty.check_type_attributes()?;
-    let name = ty.kind.name();
-    if has("LegacyNullToEmptyString") && (ty.nullable || !ty.is(TypeName::DomString)) {
+    let has = |name| idl_type.extended_attributes.contains(name) || attributes.contains(name);
+    idl_type.check_type_attributes()?;
+    let name = idl_type.kind.name();
+    if has("LegacyNullToEmptyString") && (idl_type.nullable || !idl_type.is(TypeName::DomString)) {
         return Err(format!(
             "[LegacyNullToEmptyString] requires a non-nullable DOMString for {identifier}"
         ));
     }
 
     let buffer = |method: &str| {
-        let rules = buffer_rules(ty, attributes);
+        let rules = buffer_rules(idl_type, attributes);
         format!("conversions::{method}(vm, {value}, {rules})")
     };
     let storage = || {
-        if ty.kind.children().iter().any(|ty| mapper.holds_cells(ty)) {
+        if idl_type
+            .kind
+            .children()
+            .iter()
+            .any(|idl_type| mapper.holds_cells(idl_type))
+        {
             "libjs_rust::api::MarkedVec::new(vm)"
         } else {
             "Vec::new()"
@@ -55,10 +60,10 @@ pub(super) fn conversion(
             element,
             identifier,
             name,
-            mapper.element_site(ty, UseSite::Argument),
+            mapper.element_site(idl_type, UseSite::Argument),
         )
     };
-    let expression = match &ty.kind {
+    let expression = match &idl_type.kind {
         TypeKind::Named(n) if n.is_integer() => {
             let suffix = match (has("Clamp"), has("EnforceRange")) {
                 (false, false) => "",
@@ -107,7 +112,7 @@ pub(super) fn conversion(
             .to_owned()
         }
         TypeKind::Sequence(element) | TypeKind::FrozenArray(element) => {
-            let method = if ty.is_frozen_array() {
+            let method = if idl_type.is_frozen_array() {
                 "frozen_array_from_js"
             } else {
                 "sequence_from_js"
@@ -127,21 +132,22 @@ pub(super) fn conversion(
         TypeKind::Named(TypeName::SharedArrayBuffer) => buffer("to_shared_array_buffer"),
         TypeKind::Named(TypeName::DataView) => buffer("to_data_view"),
         TypeKind::Named(TypeName::TypedArray(_)) => {
-            let rules = buffer_rules(ty, attributes);
+            let rules = buffer_rules(idl_type, attributes);
             format!(
                 "conversions::to_typed_array(vm, {value}, libjs_rust::api::TypedArrayKind::{name}, {name:?}, {rules})"
             )
         }
-        _ => match mapper.non_nullable_type(ty, UseSite::Conversion)? {
+        _ => match mapper.non_nullable_type(idl_type, UseSite::Conversion)? {
             RustType::Buffer(BufferUnion::BufferSource) => buffer("to_buffer_source"),
             RustType::Buffer(BufferUnion::ArrayBufferView) => buffer("to_array_buffer_view"),
             RustType::Definition { path, borrows_vm } => {
-                if matches!(ty.kind, TypeKind::Union(_)) && (has("AllowShared") || has("AllowResizable")) {
+                if matches!(idl_type.kind, TypeKind::Union(_)) && (has("AllowShared") || has("AllowResizable")) {
                     return Err(format!(
                         "buffer annotations must be on the union members of {identifier}"
                     ));
                 }
-                if matches!(ty.kind, TypeKind::Union(_)) && mapper.classify_union(ty)?.requires_identifier() {
+                if matches!(idl_type.kind, TypeKind::Union(_)) && mapper.classify_union(idl_type)?.requires_identifier()
+                {
                     format!("{path}::from_js_with_identifier(vm, {value}, {identifier})")
                 } else if borrows_vm {
                     format!("{path}::from_js(vm, {value})")
@@ -177,30 +183,30 @@ pub(super) fn conversion(
 
 pub(super) fn converted_value(
     mapper: &TypeMapper<'_, '_>,
-    ty: &Type,
+    idl_type: &Type,
     attributes: &ExtendedAttributes,
     identifier: &Expr,
     name: &str,
     site: UseSite,
 ) -> Result<Expr, String> {
-    if matches!(ty.kind, TypeKind::Union(_))
-        && ty.member_or_undefined().is_none()
-        && !ty.nullable
+    if matches!(idl_type.kind, TypeKind::Union(_))
+        && idl_type.member_or_undefined().is_none()
+        && !idl_type.nullable
         && (attributes.contains("LegacyNullToEmptyString")
-            || ty.extended_attributes.contains("LegacyNullToEmptyString"))
+            || idl_type.extended_attributes.contains("LegacyNullToEmptyString"))
     {
-        let members = mapper.classify_union(ty)?;
+        let members = mapper.classify_union(idl_type)?;
         if members.dictionary.is_none()
             && let Some(string) = members.string.filter(|member| member.is(TypeName::DomString))
         {
-            let path = mapper.union_path(ty)?;
+            let path = mapper.union_path(idl_type)?;
             let variant = mapper.union_variant(&string)?;
-            let mut ty = ty.clone();
+            let mut idl_type = idl_type.clone();
             let mut attributes = attributes.clone();
-            for list in [&mut ty.extended_attributes, &mut attributes] {
+            for list in [&mut idl_type.extended_attributes, &mut attributes] {
                 list.0.retain(|attribute| attribute.name != "LegacyNullToEmptyString");
             }
-            let conversion = converted_value(mapper, &ty, &attributes, identifier, name, site)?;
+            let conversion = converted_value(mapper, &idl_type, &attributes, identifier, name, site)?;
             // 1. If V is null and the conversion is to an IDL type associated with the [LegacyNullToEmptyString]
             //    extended attribute, then return the DOMString value that represents the empty string.
             return Ok(Expr::new(format!(
@@ -208,24 +214,24 @@ pub(super) fn converted_value(
             )));
         }
     }
-    let mut expression = if let Some(other) = ty.member_or_undefined() {
+    let mut expression = if let Some(other) = idl_type.member_or_undefined() {
         let conversion = converted_value(mapper, other, attributes, identifier, name, UseSite::Conversion)?;
         // 1. If the union type includes undefined and V is undefined, then return the unique undefined value.
         format!("if {name}.is_undefined() {{ Ok(None) }} else {{ {conversion}.map(Some) }}")
     } else {
-        conversion(mapper, ty, attributes, identifier, &Ident::new(name))?.to_string()
+        conversion(mapper, idl_type, attributes, identifier, &Ident::new(name))?.to_string()
     };
-    if site == UseSite::Stored && ty.is(TypeName::Any) {
+    if site == UseSite::Stored && idl_type.is(TypeName::Any) {
         expression.push_str(".map(crate::bindings::world::StoredValue::from)");
-    } else if site == UseSite::Stored && ty.is(TypeName::Object) {
+    } else if site == UseSite::Stored && idl_type.is(TypeName::Object) {
         expression.push_str(
             ".map(|object| crate::bindings::world::StoredValue::from(libjs_rust::api::Value::from_object(object)))",
         );
-    } else if site == UseSite::Stored && matches!(&ty.kind, TypeKind::Promise(_)) {
+    } else if site == UseSite::Stored && matches!(&idl_type.kind, TypeKind::Promise(_)) {
         expression.push_str(".map(crate::bindings::world::StoredPromise::from)");
     }
-    if ty.nullable {
-        let includes_undefined = includes_undefined(ty);
+    if idl_type.nullable {
+        let includes_undefined = includes_undefined(idl_type);
         expression = format!("conversions::nullable_from_js({name}, {includes_undefined}, || {expression})");
     }
     Ok(Expr::new(expression))
@@ -271,12 +277,12 @@ pub(super) fn async_sequence_converter(
 
 fn element_conversion(
     mapper: &TypeMapper<'_, '_>,
-    ty: &Type,
+    idl_type: &Type,
     identifier: &Expr,
     name: &str,
     site: UseSite,
 ) -> Result<Expr, String> {
-    if let TypeKind::Named(dictionary) = &ty.kind
+    if let TypeKind::Named(dictionary) = &idl_type.kind
         && mapper.model.dictionaries.contains_key(dictionary.as_str())
         && mapper.dictionary_borrows_vm(dictionary.as_str())
     {
@@ -284,51 +290,51 @@ fn element_conversion(
             "cannot use dictionary {dictionary} containing rooted collections as an element in {identifier}"
         ));
     }
-    if matches!(&ty.kind, TypeKind::Sequence(_) | TypeKind::Record(_))
-        && mapper.holds_cells(ty)
+    if matches!(&idl_type.kind, TypeKind::Sequence(_) | TypeKind::Record(_))
+        && mapper.holds_cells(idl_type)
         && site != UseSite::Stored
     {
         return Err(format!("nested collection of cells in {identifier}"));
     }
-    converted_value(mapper, ty, &ExtendedAttributes::default(), identifier, name, site)
+    converted_value(mapper, idl_type, &ExtendedAttributes::default(), identifier, name, site)
 }
 
 pub(super) fn converter(
     mapper: &TypeMapper<'_, '_>,
-    ty: &Type,
+    idl_type: &Type,
     identifier: &Expr,
     name: &str,
     site: UseSite,
 ) -> Result<Expr, String> {
-    let expression = element_conversion(mapper, ty, identifier, name, site)?;
+    let expression = element_conversion(mapper, idl_type, identifier, name, site)?;
     Ok(Expr::new(format!("|{name}| {expression}")))
 }
 
-fn callback_converter(mapper: &TypeMapper<'_, '_>, ty: &Type, identifier: &Expr) -> Result<Expr, String> {
-    let expression = element_conversion(mapper, ty, identifier, "value", UseSite::Conversion)?;
-    let vm = if ty.is(TypeName::Boolean) { "_vm" } else { "vm" };
+fn callback_converter(mapper: &TypeMapper<'_, '_>, idl_type: &Type, identifier: &Expr) -> Result<Expr, String> {
+    let expression = element_conversion(mapper, idl_type, identifier, "value", UseSite::Conversion)?;
+    let vm = if idl_type.is(TypeName::Boolean) { "_vm" } else { "vm" };
     Ok(Expr::new(format!("|{vm}, value| {expression}")))
 }
 
 pub(crate) fn default_value(
     mapper: &TypeMapper<'_, '_>,
-    ty: &Type,
+    idl_type: &Type,
     literal: &DefaultValue,
     site: UseSite,
 ) -> Result<Expr, String> {
     let model = mapper.model;
-    if ty.nullable {
+    if idl_type.nullable {
         if matches!(literal, DefaultValue::Null) {
             return Ok(Expr::new("None"));
         }
-        let mut inner = ty.clone();
+        let mut inner = idl_type.clone();
         inner.nullable = false;
         let value = default_value(mapper, &inner, literal, site)?;
         return Ok(Expr::new(format!("Some({value})")));
     }
-    let native = mapper.rust_type(ty, site)?;
+    let native = mapper.rust_type(idl_type, site)?;
     let invalid = || format!("unsupported default {literal:?} for {native}");
-    let expression = match &ty.kind {
+    let expression = match &idl_type.kind {
         TypeKind::Named(name) => match (name, literal) {
             (_, DefaultValue::String(text)) if name.is_string() && text.is_ascii() => match name {
                 TypeName::UsvString => format!("conversions::UsvString::from_ascii(b{text:?})"),
@@ -399,7 +405,7 @@ pub(crate) fn default_value(
             }
         }
         TypeKind::Union(_) => {
-            if let Some(other) = ty.member_or_undefined() {
+            if let Some(other) = idl_type.member_or_undefined() {
                 if matches!(literal, DefaultValue::Undefined) {
                     return Ok(Expr::new("None"));
                 }
@@ -409,14 +415,14 @@ pub(crate) fn default_value(
             let RustType::Definition { path, .. } = &native else {
                 return Err(invalid());
             };
-            if matches!(literal, DefaultValue::Undefined) && includes_undefined(ty) {
+            if matches!(literal, DefaultValue::Undefined) && includes_undefined(idl_type) {
                 return Ok(Expr::new(format!("{path}::Undefined")));
             }
-            if matches!(literal, DefaultValue::Null) && includes_a_nullable_type(ty) {
+            if matches!(literal, DefaultValue::Null) && includes_a_nullable_type(idl_type) {
                 return Ok(Expr::new(format!("{path}::Null")));
             }
             let mut candidates = Vec::new();
-            for member in mapper.union_members(ty) {
+            for member in mapper.union_members(idl_type) {
                 if let Ok(value) = default_value(mapper, &member, literal, UseSite::Conversion) {
                     let variant = mapper.union_variant(&member)?;
                     candidates.push(format!("{path}::{variant}({value})"));
@@ -434,26 +440,26 @@ pub(crate) fn default_value(
 
 pub fn setter_value(
     mapper: &TypeMapper<'_, '_>,
-    ty: &Type,
+    idl_type: &Type,
     attributes: &ExtendedAttributes,
     identifier: &str,
 ) -> Result<Source, String> {
     let model = mapper.model;
-    let mut ty = model.resolve_type(ty);
+    let mut idl_type = model.resolve_type(idl_type);
     // NB: The implementation owns the cached frozen array and accepts its elements.
-    if ty.is_frozen_array_of_objects()
-        && let TypeKind::FrozenArray(element) = ty.kind
+    if idl_type.is_frozen_array_of_objects()
+        && let TypeKind::FrozenArray(element) = idl_type.kind
     {
-        ty.kind = TypeKind::Sequence(element);
+        idl_type.kind = TypeKind::Sequence(element);
     }
-    if ty.is(TypeName::Any) {
+    if idl_type.is(TypeName::Any) {
         return Ok(rust!("let idl_value = v;"));
     }
-    if let TypeKind::Named(name) = &ty.kind
+    if let TypeKind::Named(name) = &idl_type.kind
         && let Some(definition) = model.definitions.get(name.as_str())
         && matches!(definition.declaration.kind, DeclarationKind::Enumeration(_))
     {
-        if ty.nullable {
+        if idl_type.nullable {
             return Err("nullable enumeration setter".into());
         }
         let path = super::Path::new(crate::names::definition_path(name.as_str(), &definition.source.path));
@@ -464,18 +470,18 @@ pub fn setter_value(
             };
         "#});
     }
-    property_setter_value(mapper, &ty, attributes, identifier)
+    property_setter_value(mapper, &idl_type, attributes, identifier)
 }
 
 pub(crate) fn property_setter_value(
     mapper: &TypeMapper<'_, '_>,
-    ty: &Type,
+    idl_type: &Type,
     attributes: &ExtendedAttributes,
     identifier: &str,
 ) -> Result<Source, String> {
     let conversion = converted_value(
         mapper,
-        ty,
+        idl_type,
         attributes,
         &Expr::string_literal(identifier),
         "v",
@@ -486,18 +492,18 @@ pub(crate) fn property_setter_value(
 
 pub(super) fn has_script_arguments(model: &Model<'_>, parameters: &[Argument]) -> bool {
     parameters.iter().any(|argument| {
-        let ty = model.resolve_type(&argument.ty);
-        !argument.is_variadic() && ty.is_any_or_object()
+        let idl_type = model.resolve_type(&argument.idl_type);
+        !argument.is_variadic() && idl_type.is_any_or_object()
     })
 }
 
 pub fn branded_arguments(model: &Model<'_>, parameters: &[Argument]) -> Result<Source, String> {
     let mut bindings = Source::default();
     for parameter in parameters {
-        let ty = model.resolve_type(&parameter.ty);
+        let idl_type = model.resolve_type(&parameter.idl_type);
         let local = Ident::new(local_name(&parameter.name));
-        if matches!(&ty.kind, TypeKind::Promise(_)) {
-            if ty.nullable
+        if matches!(&idl_type.kind, TypeKind::Promise(_)) {
+            if idl_type.nullable
                 || matches!(
                     parameter.kind,
                     ArgumentKind::Optional { default: None } | ArgumentKind::Variadic
@@ -509,7 +515,7 @@ pub fn branded_arguments(model: &Model<'_>, parameters: &[Argument]) -> Result<S
                 bindings,
                 "let $local = crate::bindings::world::StoredPromise::from($local);"
             );
-        } else if parameter.is_variadic() && ty.is(TypeName::Object) {
+        } else if parameter.is_variadic() && idl_type.is(TypeName::Object) {
             return Err(format!("variadic script value {}", parameter.name));
         }
     }
@@ -529,13 +535,13 @@ pub(super) fn argument(
     input: ArgumentValue,
 ) -> Result<Source, String> {
     let model = mapper.model;
-    let ty = model.resolve_type(&argument.ty);
+    let idl_type = model.resolve_type(&argument.idl_type);
     let local = Ident::new(local_name(&argument.name));
-    let script_value = !argument.is_variadic() && ty.is_any_or_object();
+    let script_value = !argument.is_variadic() && idl_type.is_any_or_object();
     let value = if script_value {
-        if ty.is(TypeName::Any) {
+        if idl_type.is(TypeName::Any) {
             Expr::new("argument")
-        } else if ty.nullable {
+        } else if idl_type.nullable {
             Expr::new("if argument.raw().is_nullish() { None } else { Some(argument.to_object(vm)?) }")
         } else {
             Expr::new("argument.to_object(vm)?")
@@ -544,12 +550,12 @@ pub(super) fn argument(
         && !argument.is_variadic()
     {
         value.clone()
-    } else if ty.is(TypeName::Any) && ty.extended_attributes.0.is_empty() {
+    } else if idl_type.is(TypeName::Any) && idl_type.extended_attributes.0.is_empty() {
         Expr::new("crate::bindings::world::StoredValue::from(v)")
     } else {
         let conversion = converted_value(
             mapper,
-            &ty,
+            &idl_type,
             &ExtendedAttributes::default(),
             &Expr::string_literal(&argument.name),
             "v",
@@ -562,7 +568,7 @@ pub(super) fn argument(
         Expr::new(format!("{conversion}?"))
     };
     if argument.is_variadic() {
-        let mut storage = if mapper.holds_cells(&ty) {
+        let mut storage = if mapper.holds_cells(&idl_type) {
             rust!("let $local = libjs_rust::api::MarkedVec::new(vm);")
         } else {
             rust!("let mut $local = Vec::with_capacity(vm.argument_count().saturating_sub($index));")
@@ -599,7 +605,7 @@ pub(super) fn argument(
     };
 
     let (missing, present) = if let Some(literal) = default {
-        let default = default_value(mapper, &ty, literal, UseSite::Argument)?;
+        let default = default_value(mapper, &idl_type, literal, UseSite::Argument)?;
         (default, value)
     } else {
         (Expr::new("None"), Expr::new(format!("Some({value})")))
@@ -766,10 +772,10 @@ mod tests {
         .unwrap()];
         let model = Model::resolve(&modules).unwrap();
         let member = model.interfaces["Codec"].members[0].member;
-        let MemberKind::Attribute { ty, name, .. } = &member.kind else {
+        let MemberKind::Attribute { idl_type, name, .. } = &member.kind else {
             panic!()
         };
-        let setter = setter_value(&TypeMapper::new(&model), ty, &member.extended_attributes, name).unwrap();
+        let setter = setter_value(&TypeMapper::new(&model), idl_type, &member.extended_attributes, name).unwrap();
         assert_eq!(
             setter.as_str(),
             "let idl_value = conversions::to_dom_string_treating_null_as_empty(vm, v)?;\n"
@@ -805,10 +811,10 @@ mod tests {
             2
         );
 
-        for ty in ["(long or USVString)", "(long or DOMString)?", "(Options or DOMString)"] {
+        for idl_type in ["(long or USVString)", "(long or DOMString)?", "(Options or DOMString)"] {
             let error = emit(
                 "dictionary Options { required long id; };",
-                &format!("[LegacyNullToEmptyString] {ty} value"),
+                &format!("[LegacyNullToEmptyString] {idl_type} value"),
             )
             .unwrap_err();
             assert!(error.contains("requires a non-nullable DOMString"), "{error}");
@@ -889,10 +895,10 @@ mod tests {
         .unwrap()];
         let model = Model::resolve(&modules).unwrap();
         let member = model.interfaces["Metadata"].members[0].member;
-        let MemberKind::Attribute { ty, name, .. } = &member.kind else {
+        let MemberKind::Attribute { idl_type, name, .. } = &member.kind else {
             panic!()
         };
-        let output = setter_value(&TypeMapper::new(&model), ty, &member.extended_attributes, name).unwrap();
+        let output = setter_value(&TypeMapper::new(&model), idl_type, &member.extended_attributes, name).unwrap();
         assert!(
             output
                 .as_str()

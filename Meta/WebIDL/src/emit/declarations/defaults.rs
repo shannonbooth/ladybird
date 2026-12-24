@@ -39,7 +39,7 @@ pub fn empty_dictionary(mapper: &TypeMapper<'_, '_>, name: &str) -> Result<Sourc
         let value = match member.default_value.as_ref() {
             None => Expr::new("None"),
             Some(literal) => {
-                let member_type = model.resolve_type(&member.ty);
+                let member_type = model.resolve_type(&member.idl_type);
                 if matches!(literal, DefaultValue::EmptySequence | DefaultValue::EmptyDictionary)
                     && mapper.rust_type(&member_type, UseSite::Stored)?.borrows_vm()
                 {

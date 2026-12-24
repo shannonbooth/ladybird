@@ -84,7 +84,7 @@ mod tests {
         for literal in ["", "+1", "--1", "08", "0X", "0x+1", "0xGG", "1.5", "1_000", "1e2"] {
             assert!(integer_value(&TypeName::Long, literal).is_err(), "{literal:?}");
         }
-        for (ty, literal) in [
+        for (integer_type, literal) in [
             (TypeName::Byte, "-129"),
             (TypeName::Octet, "256"),
             (TypeName::UnsignedShort, "-1"),
@@ -93,7 +93,10 @@ mod tests {
             (TypeName::UnsignedLongLong, "18446744073709551616"),
             (TypeName::Boolean, "1"),
         ] {
-            assert!(integer_value(&ty, literal).is_err(), "{ty} {literal}");
+            assert!(
+                integer_value(&integer_type, literal).is_err(),
+                "{integer_type} {literal}"
+            );
         }
     }
 }

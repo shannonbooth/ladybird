@@ -162,8 +162,8 @@ impl TypeMapper<'_, '_> {
         })
     }
 
-    pub(crate) fn element_site(&self, ty: &Type, site: UseSite) -> UseSite {
-        if site != UseSite::Conversion && stored_collection(ty) {
+    pub(crate) fn element_site(&self, idl_type: &Type, site: UseSite) -> UseSite {
+        if site != UseSite::Conversion && stored_collection(idl_type) {
             UseSite::Stored
         } else if site == UseSite::Argument {
             UseSite::Conversion
@@ -172,9 +172,9 @@ impl TypeMapper<'_, '_> {
         }
     }
 
-    fn named(&self, ty: &Type, name: &TypeName, site: UseSite) -> Result<RustType, String> {
+    fn named(&self, idl_type: &Type, name: &TypeName, site: UseSite) -> Result<RustType, String> {
         let result = site == UseSite::Result;
-        if result && ty.extended_attributes.contains("FlyString") {
+        if result && idl_type.extended_attributes.contains("FlyString") {
             return Ok(RustType::Literal("ak::Utf16FlyString"));
         }
         if let Some(native) = plain_data(name) {
@@ -280,9 +280,9 @@ impl TypeMapper<'_, '_> {
         if result {
             return Ok(RustType::Gc(if interface { "Object" } else { "FunctionObject" }));
         }
-        if let Some((_, ty)) = self.typed_callback_signature(name) {
+        if let Some((_, idl_type)) = self.typed_callback_signature(name) {
             return Ok(RustType::TypedCallback {
-                result: Box::new(self.rust_type(&ty, UseSite::Conversion)?),
+                result: Box::new(self.rust_type(&idl_type, UseSite::Conversion)?),
                 interface,
             });
         }

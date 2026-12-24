@@ -726,7 +726,7 @@ impl<'a> Model<'a> {
                         origin.source.location(member.span.start)
                     ));
                 };
-                let key = self.resolve_type(&identifier.ty);
+                let key = self.resolve_type(&identifier.idl_type);
                 let required = !key.nullable && identifier.kind == ArgumentKind::Required;
                 match key.kind {
                     TypeKind::Named(TypeName::DomString) if required => Some((PropertyKey::Named, *operation)),
@@ -736,7 +736,7 @@ impl<'a> Model<'a> {
                     _ => {
                         return Err(format!(
                             "{}: invalid identifier type for special operation",
-                            origin.source.location(identifier.ty.span.start)
+                            origin.source.location(identifier.idl_type.span.start)
                         ));
                     }
                 }
@@ -758,14 +758,19 @@ impl<'a> Model<'a> {
         let mut visiting = IndexSet::new();
         for index in 0..self.definitions.len() {
             let declaration = self.definitions[index].declaration;
-            if let DeclarationKind::Typedef(ty) = &declaration.kind {
-                self.expand_alias(&declaration.name, ty, &mut visiting)?;
+            if let DeclarationKind::Typedef(idl_type) = &declaration.kind {
+                self.expand_alias(&declaration.name, idl_type, &mut visiting)?;
             }
         }
         Ok(())
     }
 
-    fn expand_alias(&mut self, name: &'a str, ty: &'a Type, visiting: &mut IndexSet<&'a str>) -> Result<(), String> {
+    fn expand_alias(
+        &mut self,
+        name: &'a str,
+        idl_type: &'a Type,
+        visiting: &mut IndexSet<&'a str>,
+    ) -> Result<(), String> {
         if self.typedefs.contains_key(name) {
             return Ok(());
         }
@@ -777,7 +782,7 @@ impl<'a> Model<'a> {
                 self.definitions[name].location()
             ));
         }
-        let mut pending = vec![ty];
+        let mut pending = vec![idl_type];
         while let Some(inner) = pending.pop() {
             match &inner.kind {
                 TypeKind::Named(alias) => {
@@ -791,7 +796,7 @@ impl<'a> Model<'a> {
             }
         }
         visiting.pop();
-        self.typedefs.insert(name, self.resolve_type(ty));
+        self.typedefs.insert(name, self.resolve_type(idl_type));
         Ok(())
     }
 
@@ -812,28 +817,28 @@ impl<'a> Model<'a> {
         .map(|(&name, _)| name)
     }
 
-    pub fn resolve_type(&self, ty: &Type) -> Type {
-        let mut resolved = ty.clone();
+    pub fn resolve_type(&self, idl_type: &Type) -> Type {
+        let mut resolved = idl_type.clone();
         self.resolve_in_place(&mut resolved);
         resolved
     }
 
-    fn resolve_in_place(&self, ty: &mut Type) {
-        match &mut ty.kind {
+    fn resolve_in_place(&self, idl_type: &mut Type) {
+        match &mut idl_type.kind {
             TypeKind::Named(name) => {
                 if let Some(alias) = self.typedefs.get(name.as_str()) {
-                    ty.nullable |= alias.nullable;
-                    ty.extended_attributes.apply_defaults(&alias.extended_attributes);
-                    ty.kind = alias.kind.clone();
+                    idl_type.nullable |= alias.nullable;
+                    idl_type.extended_attributes.apply_defaults(&alias.extended_attributes);
+                    idl_type.kind = alias.kind.clone();
                 }
             }
-            TypeKind::Union(types) => types.iter_mut().for_each(|ty| self.resolve_in_place(ty)),
-            TypeKind::Record(pair) => pair.iter_mut().for_each(|ty| self.resolve_in_place(ty)),
-            TypeKind::Sequence(ty)
-            | TypeKind::AsyncSequence(ty)
-            | TypeKind::FrozenArray(ty)
-            | TypeKind::ObservableArray(ty)
-            | TypeKind::Promise(ty) => self.resolve_in_place(ty),
+            TypeKind::Union(types) => types.iter_mut().for_each(|idl_type| self.resolve_in_place(idl_type)),
+            TypeKind::Record(pair) => pair.iter_mut().for_each(|idl_type| self.resolve_in_place(idl_type)),
+            TypeKind::Sequence(idl_type)
+            | TypeKind::AsyncSequence(idl_type)
+            | TypeKind::FrozenArray(idl_type)
+            | TypeKind::ObservableArray(idl_type)
+            | TypeKind::Promise(idl_type) => self.resolve_in_place(idl_type),
         }
     }
 }

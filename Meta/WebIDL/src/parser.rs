@@ -202,8 +202,8 @@ impl<'a> Parser<'a> {
     // https://webidl.spec.whatwg.org/#prod-Typedef
     fn typedef(&mut self) -> Result<(String, DeclarationKind), ParseError> {
         self.expect("typedef")?;
-        let ty = self.type_with_extended_attributes()?;
-        Ok((self.identifier()?, DeclarationKind::Typedef(ty)))
+        let idl_type = self.type_with_extended_attributes()?;
+        Ok((self.identifier()?, DeclarationKind::Typedef(idl_type)))
     }
 
     // https://webidl.spec.whatwg.org/#prod-IncludesStatement
@@ -246,7 +246,7 @@ impl<'a> Parser<'a> {
         }
         let name = self.identifier()?;
         self.expect("=")?;
-        let return_type = self.ty()?;
+        let return_type = self.idl_type()?;
         let arguments = self.arguments()?;
         Ok((name, DeclarationKind::Callback { return_type, arguments }))
     }
@@ -387,7 +387,7 @@ impl<'a> Parser<'a> {
             self.append_extended_attributes(&mut extended_attributes)?;
         }
         check_attributes(&extended_attributes, "dictionary member", TYPE_ATTRIBUTES)?;
-        let ty = self.ty()?;
+        let idl_type = self.idl_type()?;
         let name = self.identifier()?;
         if required && self.token.text == "=" {
             return Err(self.error("required dictionary member must not have a default value"));
@@ -398,7 +398,7 @@ impl<'a> Parser<'a> {
             span: self.span_from(start),
             extended_attributes,
             name,
-            ty,
+            idl_type,
             required,
             default_value,
         })
@@ -432,8 +432,8 @@ impl<'a> Parser<'a> {
             self.append_extended_attributes(&mut extended_attributes)?;
         }
         check_attributes(&extended_attributes, "argument", TYPE_ATTRIBUTES)?;
-        let mut ty = self.ty()?;
-        ty.extended_attributes = extended_attributes;
+        let mut idl_type = self.idl_type()?;
+        idl_type.extended_attributes = extended_attributes;
         let variadic = !optional && self.consume("...")?;
         let name = if self.token.kind == Kind::ArgumentNameKeyword {
             self.advance()?.to_owned()
@@ -452,7 +452,7 @@ impl<'a> Parser<'a> {
         Ok(Argument {
             span: self.span_from(start),
             name,
-            ty,
+            idl_type,
             kind,
         })
     }

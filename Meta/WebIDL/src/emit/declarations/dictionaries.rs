@@ -53,7 +53,7 @@ pub fn dictionary_from_js(mapper: &TypeMapper<'_, '_>, name: &str) -> Result<Sou
         let key = Literal(&member.name);
         let field = Ident::new(rust_identifier(&member.name));
         let local = Ident::new(local_name(&member.name));
-        let member_type = model.resolve_type(&member.ty);
+        let member_type = model.resolve_type(&member.idl_type);
         let conversion = converted_value(
             mapper,
             &member_type,

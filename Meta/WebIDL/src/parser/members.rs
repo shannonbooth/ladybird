@@ -80,11 +80,11 @@ impl Parser<'_> {
     // https://webidl.spec.whatwg.org/#prod-Const
     fn constant(&mut self) -> Result<MemberKind, ParseError> {
         self.expect("const")?;
-        let ty = self.const_type()?;
+        let idl_type = self.const_type()?;
         let name = self.identifier()?;
         self.expect("=")?;
         let value = self.constant_value()?.to_owned();
-        Ok(MemberKind::Constant { name, ty, value })
+        Ok(MemberKind::Constant { name, idl_type, value })
     }
 
     // https://webidl.spec.whatwg.org/#prod-StaticMember
@@ -110,7 +110,7 @@ impl Parser<'_> {
     // https://webidl.spec.whatwg.org/#prod-AttributeRest
     fn attribute_rest(&mut self, modifier: AttributeModifier, readonly: bool) -> Result<MemberKind, ParseError> {
         self.expect("attribute")?;
-        let ty = self.type_with_extended_attributes()?;
+        let idl_type = self.type_with_extended_attributes()?;
         let name = if self.consume("required")? {
             "required".into()
         } else {
@@ -118,7 +118,7 @@ impl Parser<'_> {
         };
         Ok(MemberKind::Attribute {
             name,
-            ty,
+            idl_type,
             readonly,
             modifier,
         })
@@ -200,7 +200,7 @@ impl Parser<'_> {
 
     // https://webidl.spec.whatwg.org/#prod-RegularOperation
     fn regular_operation(&mut self, kind: OperationKind) -> Result<MemberKind, ParseError> {
-        let return_type = self.ty()?;
+        let return_type = self.idl_type()?;
         let name = if matches!(kind, OperationKind::Special(_)) && self.token.text == "(" {
             None
         } else if self.consume("includes")? {

@@ -7,16 +7,16 @@
 use super::{TypeMapper, native::plain_data};
 use crate::syntax::{DeclarationKind, Type, TypeKind};
 
-pub(super) fn is_promise(ty: &Type) -> bool {
-    matches!(&ty.kind, TypeKind::Promise(_))
+pub(super) fn is_promise(idl_type: &Type) -> bool {
+    matches!(&idl_type.kind, TypeKind::Promise(_))
 }
 
-pub(super) fn is_script_value(ty: &Type) -> bool {
-    is_promise(ty) || ty.is_any_or_object()
+pub(super) fn is_script_value(idl_type: &Type) -> bool {
+    is_promise(idl_type) || idl_type.is_any_or_object()
 }
 
-pub(super) fn stored_collection(ty: &Type) -> bool {
-    match &ty.kind {
+pub(super) fn stored_collection(idl_type: &Type) -> bool {
+    match &idl_type.kind {
         TypeKind::Sequence(element) | TypeKind::FrozenArray(element) => element.is_any_or_object(),
         TypeKind::Record(pair) => is_script_value(&pair[1]),
         _ => false,
@@ -49,9 +49,9 @@ impl Storage {
 }
 
 impl TypeMapper<'_, '_> {
-    pub fn needs_world_brand(&self, ty: &Type) -> bool {
-        let ty = self.model.resolve_type(ty);
-        is_script_value(&ty) || stored_collection(&ty)
+    pub fn needs_world_brand(&self, idl_type: &Type) -> bool {
+        let idl_type = self.model.resolve_type(idl_type);
+        is_script_value(&idl_type) || stored_collection(&idl_type)
     }
 
     pub(crate) fn holds_cells(&self, idl_type: &Type) -> bool {
@@ -62,8 +62,8 @@ impl TypeMapper<'_, '_> {
         self.dictionary_storage(name, &mut Vec::new()).borrows_vm
     }
 
-    fn storage(&self, ty: &Type, enclosing: &mut Vec<String>) -> Storage {
-        match &ty.kind {
+    fn storage(&self, idl_type: &Type, enclosing: &mut Vec<String>) -> Storage {
+        match &idl_type.kind {
             TypeKind::Named(name) if self.model.dictionaries.contains_key(name.as_str()) => {
                 self.dictionary_storage(name.as_str(), enclosing)
             }
@@ -80,7 +80,10 @@ impl TypeMapper<'_, '_> {
             }
             kind @ (TypeKind::Sequence(_) | TypeKind::Record(_)) => {
                 // A collection of cells uses MarkedVec, which borrows the VM.
-                let holds_cells = kind.children().iter().any(|ty| self.storage(ty, enclosing).holds_cells);
+                let holds_cells = kind
+                    .children()
+                    .iter()
+                    .any(|idl_type| self.storage(idl_type, enclosing).holds_cells);
                 Storage {
                     holds_cells,
                     borrows_vm: holds_cells,
@@ -91,7 +94,7 @@ impl TypeMapper<'_, '_> {
             | TypeKind::FrozenArray(_)
             | TypeKind::ObservableArray(_) => Storage::CELL,
             TypeKind::Union(members) => {
-                if self.unions.runtime_type(ty).is_some() {
+                if self.unions.runtime_type(idl_type).is_some() {
                     return Storage::CELL;
                 }
                 Storage::combine(members.iter().map(|member| self.storage(member, enclosing)))
@@ -111,7 +114,7 @@ impl TypeMapper<'_, '_> {
         let members = dictionary
             .members
             .iter()
-            .map(|(_, member)| self.storage(&self.model.resolve_type(&member.ty), enclosing));
+            .map(|(_, member)| self.storage(&self.model.resolve_type(&member.idl_type), enclosing));
         let storage = Storage::combine(parent.into_iter().chain(members));
         enclosing.pop();
         storage

@@ -41,7 +41,7 @@ impl UnionMembers {
             && self
                 .numeric
                 .as_ref()
-                .is_some_and(|ty| ty.is(TypeName::Float) || ty.is(TypeName::Double))
+                .is_some_and(|member_type| member_type.is(TypeName::Float) || member_type.is(TypeName::Double))
     }
 }
 
@@ -55,27 +55,36 @@ impl TypeMapper<'_, '_> {
             ..UnionMembers::default()
         };
         let mut variants = IndexSet::new();
-        for ty in self.unions.members(union) {
+        for member_type in self.unions.members(union) {
             use TypeKind::Named;
-            let variant = self.unions.variant(&ty)?;
+            let variant = self.unions.variant(&member_type)?;
             if (members.nullable && variant == "Null") || !variants.insert(variant.clone()) {
                 return Err(format!("duplicate union variant {variant}"));
             }
-            let invalid = || format!("unsupported or indistinguishable union member {}", ty.kind.name());
-            match ty.kind {
-                Named(ref name) if name.is_numeric() && members.numeric.is_none() => members.numeric = Some(ty),
-                Named(ref name) if name.is_string() && members.string.is_none() => members.string = Some(ty),
+            let invalid = || {
+                format!(
+                    "unsupported or indistinguishable union member {}",
+                    member_type.kind.name()
+                )
+            };
+            match member_type.kind {
+                Named(ref name) if name.is_numeric() && members.numeric.is_none() => {
+                    members.numeric = Some(member_type);
+                }
+                Named(ref name) if name.is_string() && members.string.is_none() => members.string = Some(member_type),
                 Named(TypeName::Undefined) if !members.undefined => members.undefined = true,
                 Named(TypeName::BigInt) if !members.bigint => members.bigint = true,
-                Named(TypeName::ArrayBuffer) if members.array_buffer.is_none() => members.array_buffer = Some(ty),
-                Named(TypeName::SharedArrayBuffer) if members.shared_array_buffer.is_none() => {
-                    members.shared_array_buffer = Some(ty);
+                Named(TypeName::ArrayBuffer) if members.array_buffer.is_none() => {
+                    members.array_buffer = Some(member_type);
                 }
-                Named(TypeName::DataView) if members.data_view.is_none() => members.data_view = Some(ty),
+                Named(TypeName::SharedArrayBuffer) if members.shared_array_buffer.is_none() => {
+                    members.shared_array_buffer = Some(member_type);
+                }
+                Named(TypeName::DataView) if members.data_view.is_none() => members.data_view = Some(member_type),
                 Named(TypeName::Object) if !members.object => members.object = true,
                 Named(TypeName::Boolean) if !members.boolean => members.boolean = true,
-                Named(TypeName::TypedArray(_)) => members.typed_arrays.push(ty),
-                TypeKind::Record(_) if members.record.is_none() => members.record = Some(ty),
+                Named(TypeName::TypedArray(_)) => members.typed_arrays.push(member_type),
+                TypeKind::Record(_) if members.record.is_none() => members.record = Some(member_type),
                 TypeKind::Sequence(element) => {
                     members.sequence_element = Some(*element);
                 }
@@ -85,12 +94,12 @@ impl TypeMapper<'_, '_> {
                 TypeKind::FrozenArray(element) => {
                     members.frozen_array_element = Some(*element);
                 }
-                TypeKind::Union(_) => match self.unions.runtime_type(&ty) {
+                TypeKind::Union(_) => match self.unions.runtime_type(&member_type) {
                     Some(BufferUnion::ArrayBufferView) if members.array_buffer_view.is_none() => {
-                        members.array_buffer_view = Some(ty);
+                        members.array_buffer_view = Some(member_type);
                     }
                     Some(BufferUnion::BufferSource) if members.buffer_source.is_none() => {
-                        members.buffer_source = Some(ty);
+                        members.buffer_source = Some(member_type);
                     }
                     _ => return Err(invalid()),
                 },
@@ -103,22 +112,22 @@ impl TypeMapper<'_, '_> {
                         .declaration;
                     match &declaration.kind {
                         DeclarationKind::Enumeration(_) if members.enumeration.is_none() => {
-                            members.enumeration = Some(ty);
+                            members.enumeration = Some(member_type);
                         }
                         DeclarationKind::Interface {
                             kind: InterfaceKind::Interface,
                             ..
                         } => members.interfaces.push(name.clone()),
                         DeclarationKind::Dictionary { .. } if members.dictionary.is_none() => {
-                            members.dictionary = Some(ty);
+                            members.dictionary = Some(member_type);
                         }
                         DeclarationKind::Callback { .. } if members.callback_function.is_none() => {
-                            members.callback_function = Some(ty);
+                            members.callback_function = Some(member_type);
                         }
                         DeclarationKind::Interface {
                             kind: InterfaceKind::CallbackInterface,
                             ..
-                        } if members.callback_interface.is_none() => members.callback_interface = Some(ty),
+                        } if members.callback_interface.is_none() => members.callback_interface = Some(member_type),
                         _ => return Err(invalid()),
                     }
                 }

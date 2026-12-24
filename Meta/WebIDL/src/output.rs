@@ -108,13 +108,13 @@ impl Output {
         };
         for entry in entries {
             let entry = entry.map_err(|error| error.to_string())?;
-            let ty = entry.file_type().map_err(|error| error.to_string())?;
+            let file_type = entry.file_type().map_err(|error| error.to_string())?;
             let name = format!("{prefix}{}", entry.file_name().to_string_lossy());
-            if ty.is_file() && self.files.contains_key(&name) {
+            if file_type.is_file() && self.files.contains_key(&name) {
                 continue;
             }
             let child = format!("{name}/");
-            if ty.is_dir() && self.files.keys().any(|file| file.starts_with(&child)) {
+            if file_type.is_dir() && self.files.keys().any(|file| file.starts_with(&child)) {
                 self.validate_directory(&entry.path(), &child)?;
                 continue;
             }

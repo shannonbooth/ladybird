@@ -29,11 +29,16 @@ fn declaration_and_member_spans_are_byte_ranges() {
     };
     assert_eq!(parent.as_deref(), Some("Parent"));
     assert_eq!(text(members[0].span), "readonly attribute [FlyString] DOMString label;");
-    let MemberKind::Attribute { ty, readonly: true, .. } = &members[0].kind else {
+    let MemberKind::Attribute {
+        idl_type,
+        readonly: true,
+        ..
+    } = &members[0].kind
+    else {
         panic!()
     };
-    assert_eq!(text(ty.span), "[FlyString] DOMString");
-    assert!(ty.extended_attributes.contains("FlyString"));
+    assert_eq!(text(idl_type.span), "[FlyString] DOMString");
+    assert!(idl_type.extended_attributes.contains("FlyString"));
     assert_eq!(members[1].extended_attributes.get("ImplementedAs"), Some("add"));
     let MemberKind::Operation { arguments, .. } = &members[1].kind else {
         panic!()
@@ -61,10 +66,10 @@ fn preserves_nested_type_attributes_and_defaults() {
         );
     "#;
     let declarations = parse(source).unwrap();
-    let DeclarationKind::Typedef(ty) = &declarations[0].kind else {
+    let DeclarationKind::Typedef(idl_type) = &declarations[0].kind else {
         panic!()
     };
-    let TypeKind::Sequence(element) = &ty.kind else {
+    let TypeKind::Sequence(element) = &idl_type.kind else {
         panic!()
     };
     let TypeKind::Union(types) = &element.kind else {
@@ -81,7 +86,7 @@ fn preserves_nested_type_attributes_and_defaults() {
     assert_eq!(members[0].name, "namespace");
     assert!(members[0].required);
     assert!(members[0].extended_attributes.contains("EnforceRange"));
-    assert!(members[0].ty.is(TypeName::UnsignedLongLong));
+    assert!(members[0].idl_type.is(TypeName::UnsignedLongLong));
     assert_eq!(members[1].default_value, Some(DefaultValue::Number("-3.4e+38".into())));
     assert_eq!(members[2].default_value, Some(DefaultValue::Number("0xFF".into())));
     assert_eq!(members[3].default_value, Some(DefaultValue::EmptySequence));
@@ -90,7 +95,7 @@ fn preserves_nested_type_attributes_and_defaults() {
         panic!()
     };
     assert!(arguments[0].is_optional());
-    assert!(arguments[0].ty.extended_attributes.contains("Clamp"));
+    assert!(arguments[0].idl_type.extended_attributes.contains("Clamp"));
     assert_eq!(
         arguments[1].default_value(),
         Some(&DefaultValue::String("// ;,)]".into()))
@@ -160,7 +165,7 @@ fn interface_members_keep_their_declaration_kind() {
 
 #[test]
 fn type_productions_limit_nullability_and_union_members() {
-    for ty in [
+    for idl_type in [
         "any?",
         "Promise<long>?",
         "Promise<[Clamp] long>",
@@ -169,22 +174,22 @@ fn type_productions_limit_nullability_and_union_members() {
         "(long or Promise<DOMString>)",
         "([Clamp] (short or DOMString) or boolean)",
     ] {
-        assert!(parse(&format!("typedef {ty} Alias;")).is_err(), "{ty}");
+        assert!(parse(&format!("typedef {idl_type} Alias;")).is_err(), "{idl_type}");
     }
-    for ty in [
+    for idl_type in [
         "any",
         "Promise<any>",
         "Promise<DOMString?>",
         "sequence<any>?",
         "((short or DOMString) or boolean)?",
     ] {
-        parse(&format!("typedef {ty} Alias;")).unwrap();
+        parse(&format!("typedef {idl_type} Alias;")).unwrap();
     }
 }
 
 #[test]
 fn generic_types_enforce_their_own_parameter_grammar() {
-    for ty in [
+    for idl_type in [
         "sequence",
         "Promise<>",
         "Promise<long, long>",
@@ -195,16 +200,16 @@ fn generic_types_enforce_their_own_parameter_grammar() {
         "record<DOMString, long, boolean>",
         "Foo<long>",
     ] {
-        assert!(parse(&format!("typedef {ty} Alias;")).is_err(), "{ty}");
+        assert!(parse(&format!("typedef {idl_type} Alias;")).is_err(), "{idl_type}");
     }
     for key in ["ByteString", "DOMString", "USVString"] {
         let source = format!("typedef record<{key}, [Clamp] unsigned long>? Alias;");
         let declarations = parse(&source).unwrap();
-        let DeclarationKind::Typedef(ty) = &declarations[0].kind else {
+        let DeclarationKind::Typedef(idl_type) = &declarations[0].kind else {
             panic!()
         };
-        assert!(ty.nullable);
-        let TypeKind::Record(parameters) = &ty.kind else {
+        assert!(idl_type.nullable);
+        let TypeKind::Record(parameters) = &idl_type.kind else {
             panic!()
         };
         assert!(parameters[1].extended_attributes.contains("Clamp"));

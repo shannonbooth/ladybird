@@ -31,7 +31,7 @@ fn first_attribute_sharing_accessors<'a>(
     {
         let MemberKind::Attribute {
             name,
-            ty,
+            idl_type,
             readonly: false,
             modifier: AttributeModifier::Regular,
         } = &member.member.kind
@@ -39,10 +39,10 @@ fn first_attribute_sharing_accessors<'a>(
             return None;
         };
         let other = &member.extended_attributes;
-        let ty = model.resolve_type(ty);
-        if !ty.is(TypeName::DomString)
-            || ty.nullable
-            || !ty.extended_attributes.0.is_empty()
+        let idl_type = model.resolve_type(idl_type);
+        if !idl_type.is(TypeName::DomString)
+            || idl_type.nullable
+            || !idl_type.extended_attributes.0.is_empty()
             || !other.contains("AttributeCallbackName")
             || other.contains("LegacyNullToEmptyString") != attributes.contains("LegacyNullToEmptyString")
             || check_attributes(
@@ -65,7 +65,7 @@ impl<'a> Bindings<'a> {
         let attributes = &usage.extended_attributes;
         let MemberKind::Attribute {
             name,
-            ty,
+            idl_type,
             readonly,
             modifier,
         } = &usage.member.kind
@@ -113,7 +113,7 @@ impl<'a> Bindings<'a> {
             return Err(format!("invalid attribute callback name {callback:?}"));
         }
 
-        let resolved = self.model.resolve_type(ty);
+        let resolved = self.model.resolve_type(idl_type);
         let mut observable_array = None;
         let (get, set) = if let Some(element) = resolved.observable_array_element() {
             if *modifier == AttributeModifier::Inherit || !target.is_instance() {
@@ -231,7 +231,13 @@ impl<'a> Bindings<'a> {
     }
 
     fn setter(&self, usage: &MemberUse<'_>, target: Target<'_>, method: &str) -> Result<Option<Setter>, String> {
-        let MemberKind::Attribute { name, ty, readonly, .. } = &usage.member.kind else {
+        let MemberKind::Attribute {
+            name,
+            idl_type,
+            readonly,
+            ..
+        } = &usage.member.kind
+        else {
             unreachable!()
         };
         let attributes = &usage.extended_attributes;
@@ -254,8 +260,8 @@ impl<'a> Bindings<'a> {
             }
             Some(implementation)
         } else if let Some(forward_id) = attributes.get("PutForwards") {
-            let ty = self.model.resolve_type(ty);
-            let TypeKind::Named(target_name) = &ty.kind else {
+            let idl_type = self.model.resolve_type(idl_type);
+            let TypeKind::Named(target_name) = &idl_type.kind else {
                 return Err("expected interface type for [PutForwards]".into());
             };
             let Some(forward) = self.model.interfaces.get(target_name.as_str()) else {
@@ -278,8 +284,8 @@ impl<'a> Bindings<'a> {
         } else if *readonly {
             None
         } else {
-            let value = self.model.resolve_type(ty);
-            let conversion = setter_value(&self.mapper, ty, attributes, name)?;
+            let value = self.model.resolve_type(idl_type);
+            let conversion = setter_value(&self.mapper, idl_type, attributes, name)?;
             let path = Path::new(format!("Implementation::set_{}", stem(method)));
             Some(Setter::Method {
                 method: path,

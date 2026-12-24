@@ -16,10 +16,10 @@ use crate::overloads::{
 use crate::syntax::{Argument, Type, TypeKind, TypeName};
 use crate::types::{TypeMapper, UseSite};
 
-fn member_types(ty: &Type) -> Vec<&Type> {
-    match &ty.kind {
+fn member_types(idl_type: &Type) -> Vec<&Type> {
+    match &idl_type.kind {
         TypeKind::Union(members) => members.iter().flat_map(member_types).collect(),
-        _ => vec![ty],
+        _ => vec![idl_type],
     }
 }
 
@@ -126,7 +126,7 @@ pub fn overload_resolution_algorithm(
             //     1. Let V be args[i].
             //     Note: This is the argument that will be used to resolve which overload is selected.
             let types = &arity.distinguishing_types;
-            if types.iter().any(|ty| ty.is_any_or_object()) {
+            if types.iter().any(|idl_type| idl_type.is_any_or_object()) {
                 rust!(values, "let argument = vm.script_argument($i);");
                 rust!(values, "let v = argument.raw();");
             } else {
@@ -135,8 +135,8 @@ pub fn overload_resolution_algorithm(
             let candidates: Vec<_> = entries
                 .iter()
                 .zip(types)
-                .flat_map(|(entry, ty)| {
-                    member_types(ty)
+                .flat_map(|(entry, idl_type)| {
+                    member_types(idl_type)
                         .into_iter()
                         .map(move |member| (*entry, member, category(model, member)))
                 })
@@ -150,7 +150,7 @@ pub fn overload_resolution_algorithm(
             let mut cases: IndexMap<usize, Vec<&str>> = IndexMap::new();
             let nullish = types
                 .iter()
-                .position(|ty| includes_a_nullable_type(ty) || includes_a_dictionary_type(model, ty))
+                .position(|idl_type| includes_a_nullable_type(idl_type) || includes_a_dictionary_type(model, idl_type))
                 .map(|index| entries[index]);
 
             //     2. If V is undefined, and there is an entry in S whose list of optionality values has “optional” at
@@ -274,14 +274,15 @@ pub fn overload_resolution_algorithm(
             let mut iterator = |callable: usize, eligible: &str, lookup: &str| {
                 method = Some(callable);
                 let parameter = &f[callable].parameters[i];
-                let ty = model.resolve_type(&parameter.ty);
-                let test = if parameter.is_optional() || ty.nullable || matches!(ty.kind, TypeKind::Union(_)) {
-                    // NB: Another category can select this same argument even if GetMethod found nothing.
-                    rust!(values, "let mut method = None;");
-                    format!("{eligible} && {{ method = {lookup}?; method.is_some() }}")
-                } else {
-                    format!("{eligible} && let Some(method) = {lookup}?")
-                };
+                let idl_type = model.resolve_type(&parameter.idl_type);
+                let test =
+                    if parameter.is_optional() || idl_type.nullable || matches!(idl_type.kind, TypeKind::Union(_)) {
+                        // NB: Another category can select this same argument even if GetMethod found nothing.
+                        rust!(values, "let mut method = None;");
+                        format!("{eligible} && {{ method = {lookup}?; method.is_some() }}")
+                    } else {
+                        format!("{eligible} && let Some(method) = {lookup}?")
+                    };
                 tests.push((callable, Expr::new(test)));
             };
 
@@ -382,7 +383,8 @@ pub fn overload_resolution_algorithm(
                 Some(callable)
             //     19. Otherwise: if there is an entry in S that has any at position i of its type list, then remove from
             //         S all other entries.
-            } else if let Some((callable, _, _)) = candidates.iter().find(|(_, ty, _)| ty.is(TypeName::Any)) {
+            } else if let Some((callable, _, _)) = candidates.iter().find(|(_, idl_type, _)| idl_type.is(TypeName::Any))
+            {
                 Some(*callable)
             //     20. Otherwise: throw a TypeError.
             } else {
@@ -438,37 +440,37 @@ pub fn overload_resolution_algorithm(
             if Some(i) == d && method == Some(callable) {
                 //     1. Let V be args[i].
                 //     2. Let T be the type at index i in the type list of the remaining entry in S.
-                let ty = &arity.distinguishing_types[index];
+                let idl_type = &arity.distinguishing_types[index];
 
                 //     3. Assert: T is a sequence type.
                 // AD-HOC: Step 12 also selects async sequences, nullable types and unions.
                 let parameter = &parameters[i];
 
                 //     4. Append to values the result of creating a sequence of type T from V and method.
-                let mut value = match &ty.kind {
+                let mut value = match &idl_type.kind {
                     TypeKind::Union(_) => {
-                        let path = mapper.union_path(ty)?;
+                        let path = mapper.union_path(idl_type)?;
                         // NB: Some(None) preserves a lookup that found no method.
                         let mut args = vec![Expr::new("vm"), Expr::new("v"), Expr::new("Some(method)")];
-                        if mapper.classify_union(ty)?.requires_identifier() {
+                        if mapper.classify_union(idl_type)?.requires_identifier() {
                             args.push(Expr::new(format!("{:?}", parameter.name)));
                         }
                         format!("{path}::from_js_with_method{}?", Arguments::new(args).inline())
                     }
                     TypeKind::Sequence(element) | TypeKind::AsyncSequence(element) | TypeKind::FrozenArray(element) => {
-                        let method = if parameter.is_optional() || ty.nullable {
+                        let method = if parameter.is_optional() || idl_type.nullable {
                             Expr::new(r#"method.expect("sequence overload selected by GetMethod")"#)
                         } else {
                             Expr::new("method")
                         };
-                        if matches!(ty.kind, TypeKind::AsyncSequence(_)) {
+                        if matches!(idl_type.kind, TypeKind::AsyncSequence(_)) {
                             let convert =
                                 async_sequence_converter(mapper, element, &Expr::string_literal(&parameter.name))?;
                             format!(
                                 "crate::bindings::async_sequence::AsyncSequence::from_method(v, {method}, {convert})"
                             )
                         } else {
-                            let function = if ty.is_frozen_array() {
+                            let function = if idl_type.is_frozen_array() {
                                 "frozen_array_from_iterable"
                             } else {
                                 "sequence_from_iterable"
@@ -483,15 +485,15 @@ pub fn overload_resolution_algorithm(
                                 element,
                                 &Expr::string_literal(&parameter.name),
                                 "value",
-                                mapper.element_site(ty, UseSite::Argument),
+                                mapper.element_site(idl_type, UseSite::Argument),
                             )?;
                             format!("conversions::{function}(vm, v, {method}, {storage}, {convert})?")
                         }
                     }
                     _ => unreachable!("sequence overload has a sequence-like member"),
                 };
-                if ty.nullable {
-                    let test = if includes_undefined(ty) {
+                if idl_type.nullable {
+                    let test = if includes_undefined(idl_type) {
                         "is_null"
                     } else {
                         "is_nullish"
@@ -546,8 +548,12 @@ pub fn overload_resolution_algorithm(
                 //     1. If callable’s argument at index i is declared with a default value, then append to values that
                 //        default value.
                 if let Some(literal) = parameter.default_value() {
-                    let default =
-                        default_value(mapper, &model.resolve_type(&parameter.ty), literal, UseSite::Argument)?;
+                    let default = default_value(
+                        mapper,
+                        &model.resolve_type(&parameter.idl_type),
+                        literal,
+                        UseSite::Argument,
+                    )?;
                     rust!(converted, "let $local = $default;");
                 //     2. Otherwise, if callable’s argument at index i is not variadic, then append to values the special
                 //        value “missing”.

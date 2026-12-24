@@ -26,14 +26,13 @@ pub struct DirectGetter {
     pub kinds: &'static str,
 }
 
-fn direct_getter(model: &Model<'_>, ty: &Type, name: &str, field: &str) -> Result<DirectGetter, String> {
-    let result = model.resolve_type(ty);
-    let is_interface =
-        |ty: &Type| matches!(&ty.kind, TypeKind::Named(name) if model.interfaces.contains_key(name.as_str()));
+fn direct_getter(model: &Model<'_>, idl_type: &Type, name: &str, field: &str) -> Result<DirectGetter, String> {
+    let result = model.resolve_type(idl_type);
+    let is_interface = |idl_type: &Type| matches!(&idl_type.kind, TypeKind::Named(name) if model.interfaces.contains_key(name.as_str()));
     let kinds = match &result.kind {
         TypeKind::Union(types) if types.iter().all(is_interface) => "Pointer | CompressedPointer",
         _ if is_interface(&result) => "Pointer | CompressedPointer",
-        TypeKind::Named(ty) if !result.nullable => match ty {
+        TypeKind::Named(idl_type) if !result.nullable => match idl_type {
             TypeName::Boolean => "Flag | HasCompressedPointer",
             TypeName::Octet => "Uint8",
             TypeName::UnsignedShort => "Uint8 | Uint16",
@@ -42,7 +41,7 @@ fn direct_getter(model: &Model<'_>, ty: &Type, name: &str, field: &str) -> Resul
             TypeName::Long => "Int32",
             TypeName::Float => "Float32",
             TypeName::Double | TypeName::UnrestrictedDouble => "Float64",
-            _ => return Err(format!("unsupported [DirectGetter] result {ty} on {name}")),
+            _ => return Err(format!("unsupported [DirectGetter] result {idl_type} on {name}")),
         },
         _ => return Err(format!("unsupported [DirectGetter] result on {name}")),
     };
@@ -65,13 +64,13 @@ pub fn property_layout(
     usage: &MemberUse<'_>,
 ) -> Result<PropertyLayout, String> {
     let attributes = &usage.extended_attributes;
-    let (name, ty, is_static, readonly) = match &usage.member.kind {
+    let (name, idl_type, is_static, readonly) = match &usage.member.kind {
         MemberKind::Attribute {
             name,
-            ty,
+            idl_type,
             modifier,
             readonly,
-        } => (name, ty, *modifier == AttributeModifier::Static, *readonly),
+        } => (name, idl_type, *modifier == AttributeModifier::Static, *readonly),
         MemberKind::Operation {
             name: Some(name),
             return_type,
@@ -99,7 +98,7 @@ pub fn property_layout(
     }
     let direct_getter = attributes
         .get("DirectGetter")
-        .map(|field| direct_getter(model, ty, name, field))
+        .map(|field| direct_getter(model, idl_type, name, field))
         .transpose()?;
     Ok(PropertyLayout {
         exposure: Exposure::new(interface.name, name, usage)?,

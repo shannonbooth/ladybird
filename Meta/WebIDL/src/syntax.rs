@@ -83,12 +83,12 @@ pub enum AttributeModifier {
 pub enum MemberKind {
     Constant {
         name: String,
-        ty: Type,
+        idl_type: Type,
         value: String,
     },
     Attribute {
         name: String,
-        ty: Type,
+        idl_type: Type,
         readonly: bool,
         modifier: AttributeModifier,
     },
@@ -135,7 +135,7 @@ pub struct DictionaryMember {
     pub span: Span,
     pub extended_attributes: ExtendedAttributes,
     pub name: String,
-    pub ty: Type,
+    pub idl_type: Type,
     pub required: bool,
     pub default_value: Option<DefaultValue>,
 }
@@ -144,7 +144,7 @@ pub struct DictionaryMember {
 pub struct Argument {
     pub span: Span,
     pub name: String,
-    pub ty: Type,
+    pub idl_type: Type,
     pub kind: ArgumentKind,
 }
 
@@ -204,8 +204,8 @@ macro_rules! type_names {
             pub fn parse(name: &str) -> Self {
                 match name {
                     $($spelling => Self::$variant,)+
-                    _ => match TYPED_ARRAY_TYPES.iter().find(|ty| **ty == name) {
-                        Some(ty) => Self::TypedArray(ty),
+                    _ => match TYPED_ARRAY_TYPES.iter().find(|idl_type| **idl_type == name) {
+                        Some(idl_type) => Self::TypedArray(idl_type),
                         None => Self::Identifier(name.to_owned()),
                     },
                 }
@@ -289,9 +289,9 @@ impl TypeKind {
         let parameters = self
             .children()
             .iter()
-            .map(|ty| {
-                let mut name = ty.kind.spelling();
-                if ty.nullable {
+            .map(|idl_type| {
+                let mut name = idl_type.kind.spelling();
+                if idl_type.nullable {
                     name.push('?');
                 }
                 name
@@ -321,11 +321,11 @@ impl TypeKind {
             Self::Named(_) => &[],
             Self::Union(types) => types,
             Self::Record(pair) => pair.as_slice(),
-            Self::Sequence(ty)
-            | Self::AsyncSequence(ty)
-            | Self::FrozenArray(ty)
-            | Self::ObservableArray(ty)
-            | Self::Promise(ty) => std::slice::from_ref(ty),
+            Self::Sequence(idl_type)
+            | Self::AsyncSequence(idl_type)
+            | Self::FrozenArray(idl_type)
+            | Self::ObservableArray(idl_type)
+            | Self::Promise(idl_type) => std::slice::from_ref(idl_type),
         }
     }
 }

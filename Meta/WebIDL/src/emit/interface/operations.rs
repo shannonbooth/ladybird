@@ -88,13 +88,13 @@ impl<'a> Bindings<'a> {
                     ..
                 } => {
                     if attributes.contains("Default") {
-                        let ty = self.model.resolve_type(return_type);
+                        let idl_type = self.model.resolve_type(return_type);
                         if name != "toJSON"
                             || is_static
                             || special.is_some()
                             || !arguments.is_empty()
-                            || ty.nullable
-                            || !ty.is(TypeName::Object)
+                            || idl_type.nullable
+                            || !idl_type.is(TypeName::Object)
                         {
                             return Err("invalid [Default] operation".into());
                         }

@@ -9,25 +9,25 @@ use crate::syntax::{Type, TypeKind};
 use crate::types::TypeMapper;
 
 // A record and a sequence can both use Vec, and both null and undefined can be represented by None.
-fn uses_to_js(mapper: &TypeMapper<'_, '_>, ty: &Type) -> bool {
-    match &ty.kind {
+fn uses_to_js(mapper: &TypeMapper<'_, '_>, idl_type: &Type) -> bool {
+    match &idl_type.kind {
         TypeKind::Named(name) => {
             !mapper.model.dictionaries.contains_key(name.as_str()) || !mapper.dictionary_borrows_vm(name.as_str())
         }
-        TypeKind::Union(_) => ty.member_or_undefined().is_none(),
+        TypeKind::Union(_) => idl_type.member_or_undefined().is_none(),
         TypeKind::Sequence(element) => uses_to_js(mapper, element),
         TypeKind::FrozenArray(_) | TypeKind::Record(_) => false,
         _ => true,
     }
 }
 
-pub fn to_js(mapper: &TypeMapper<'_, '_>, ty: &Type, value: &Expr) -> Result<Source, String> {
-    let ty = mapper.model.resolve_type(ty);
-    if uses_to_js(mapper, &ty) {
+pub fn to_js(mapper: &TypeMapper<'_, '_>, idl_type: &Type, value: &Expr) -> Result<Source, String> {
+    let idl_type = mapper.model.resolve_type(idl_type);
+    if uses_to_js(mapper, &idl_type) {
         return Ok(rust!("$value.to_js(cx)"));
     }
-    if ty.nullable {
-        let mut inner = ty;
+    if idl_type.nullable {
+        let mut inner = idl_type;
         inner.nullable = false;
         let conversion = to_js(mapper, &inner, &Expr::new("value"))?;
         return Ok(rust! {r#"
@@ -37,7 +37,7 @@ pub fn to_js(mapper: &TypeMapper<'_, '_>, ty: &Type, value: &Expr) -> Result<Sou
         "#});
     }
 
-    if let Some(other) = ty.member_or_undefined() {
+    if let Some(other) = idl_type.member_or_undefined() {
         if uses_to_js(mapper, other) {
             return Ok(rust!("conversions::MaybeUndefined($value).to_js(cx)"));
         }
@@ -49,7 +49,7 @@ pub fn to_js(mapper: &TypeMapper<'_, '_>, ty: &Type, value: &Expr) -> Result<Sou
         "#});
     }
 
-    match &ty.kind {
+    match &idl_type.kind {
         TypeKind::Named(_)
         | TypeKind::Union(_)
         | TypeKind::Promise(_)
@@ -96,7 +96,7 @@ pub fn to_js(mapper: &TypeMapper<'_, '_>, ty: &Type, value: &Expr) -> Result<Sou
                     })
                 "#}
             };
-            if ty.is_frozen_array() {
+            if idl_type.is_frozen_array() {
                 Ok(rust! {r#"
                     conversions::frozen_array_to_js(cx,
                         $array

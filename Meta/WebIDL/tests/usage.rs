@@ -30,7 +30,7 @@ fn shared_conversions_require_only_rust_types() {
         model.rust_dictionary(name).unwrap();
     }
     for union in usage.unions.values() {
-        mapper.rust_type(&union.ty, UseSite::Conversion).unwrap();
+        mapper.rust_type(&union.idl_type, UseSite::Conversion).unwrap();
     }
     let output = definitions(&mapper, &usage).unwrap();
     assert!(!output.is_empty());

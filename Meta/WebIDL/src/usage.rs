@@ -45,7 +45,7 @@ impl ConversionDirections {
 #[derive(Debug)]
 pub struct UnionUse {
     pub distinguishes_overloads: bool,
-    pub ty: Type,
+    pub idl_type: Type,
     pub directions: ConversionDirections,
 }
 
@@ -78,14 +78,14 @@ impl DefinitionUsage {
                 let location = origin.location();
                 format!("{location}: {}: {error}", interface.name)
             })?;
-            for ty in binding
+            for idl_type in binding
                 .overloads
                 .values()
                 .flat_map(|group| &group.by_arity)
                 .flat_map(|arity| &arity.distinguishing_types)
-                .filter(|ty| matches!(ty.kind, TypeKind::Union(_)))
+                .filter(|idl_type| matches!(idl_type.kind, TypeKind::Union(_)))
             {
-                if let Some(union) = usage.unions.get_mut(&ty.kind.spelling()) {
+                if let Some(union) = usage.unions.get_mut(&idl_type.kind.spelling()) {
                     union.distinguishes_overloads = true;
                 }
             }
@@ -117,11 +117,11 @@ impl DefinitionUsage {
     fn name_type(
         &mut self,
         mapper: &TypeMapper<'_, '_>,
-        ty: &Type,
+        idl_type: &Type,
         directions: ConversionDirections,
     ) -> Result<(), String> {
         let model = mapper.model;
-        match &ty.kind {
+        match &idl_type.kind {
             TypeKind::Named(crate::syntax::TypeName::Identifier(name)) => {
                 if directions.from_js
                     && let Some((_, result)) = mapper.typed_callback_signature(name)
@@ -153,10 +153,10 @@ impl DefinitionUsage {
                 }
             }
             TypeKind::Union(_) => {
-                match mapper.union_representation(ty) {
+                match mapper.union_representation(idl_type) {
                     UnionRepresentation::Buffer(_) => return Ok(()),
                     UnionRepresentation::Defined => {
-                        let mut union = ty.clone();
+                        let mut union = idl_type.clone();
                         union.nullable = false;
                         // Outer attributes are applied by the caller. Member attributes belong to the shared converter.
                         union.extended_attributes = Default::default();
@@ -164,12 +164,12 @@ impl DefinitionUsage {
                             Entry::Vacant(entry) => {
                                 entry.insert(UnionUse {
                                     distinguishes_overloads: false,
-                                    ty: union,
+                                    idl_type: union,
                                     directions,
                                 });
                             }
                             Entry::Occupied(mut entry) => {
-                                if !crate::overloads::same_type(&entry.get().ty, &union) {
+                                if !crate::overloads::same_type(&entry.get().idl_type, &union) {
                                     return Err(format!("conflicting member annotations for union {}", entry.key()));
                                 }
                                 entry.get_mut().directions.merge(directions);
@@ -178,7 +178,7 @@ impl DefinitionUsage {
                     }
                     UnionRepresentation::Optional(_) => {}
                 }
-                for member in mapper.union_members(ty) {
+                for member in mapper.union_members(idl_type) {
                     self.name_type(mapper, &member, directions)?;
                 }
             }
@@ -202,7 +202,7 @@ impl DefinitionUsage {
         }
         let dictionary = &model.dictionaries[name];
         for (_, member) in &dictionary.members {
-            self.name_type(mapper, &model.resolve_type(&member.ty), directions)?;
+            self.name_type(mapper, &model.resolve_type(&member.idl_type), directions)?;
         }
         if let Some(parent) = dictionary.parent {
             self.name_dictionary(mapper, parent, directions)?;

@@ -52,12 +52,12 @@ pub fn definitions(mapper: &TypeMapper<'_, '_>, usage: &DefinitionUsage) -> Resu
     for (name, union) in &usage.unions {
         if union.directions.from_js {
             emit(
-                union_from_js(mapper, &union.ty, union.distinguishes_overloads)
+                union_from_js(mapper, &union.idl_type, union.distinguishes_overloads)
                     .map_err(|error| format!("{name}: {error}"))?,
             );
         }
         if union.directions.to_js {
-            emit(union_to_js(mapper, &union.ty).map_err(|error| format!("{name}: {error}"))?);
+            emit(union_to_js(mapper, &union.idl_type).map_err(|error| format!("{name}: {error}"))?);
         }
     }
     if body.is_empty() {
@@ -142,10 +142,10 @@ mod tests {
 
         let usage = DefinitionUsage::collect(&mapper).unwrap();
         let source = definitions(&mapper, &usage).unwrap().into_string();
-        for ty in ["Options", "Mode", "Input"] {
+        for idl_type in ["Options", "Mode", "Input"] {
             assert_eq!(
                 source
-                    .matches(&format!("FromJs for crate::example::fixture::{ty}"))
+                    .matches(&format!("FromJs for crate::example::fixture::{idl_type}"))
                     .count(),
                 1
             );

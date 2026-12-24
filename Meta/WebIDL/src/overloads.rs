@@ -64,7 +64,7 @@ pub fn compute_the_effective_overload_set<'a>(
         //     5. For each argument in arguments:
         for argument in arguments {
             //         1. Append the type of argument to types.
-            types.push(&argument.ty);
+            types.push(&argument.idl_type);
 
             //         2. Append "variadic" to optionalityValues if argument is a final, variadic argument, "optional" if
             //            argument is optional, and "required" otherwise.
@@ -178,11 +178,11 @@ pub(crate) enum Category<'a> {
     SequenceLike,
 }
 
-pub(crate) fn category<'a>(model: &'a Model<'_>, ty: &'a Type) -> Option<Category<'a>> {
+pub(crate) fn category<'a>(model: &'a Model<'_>, idl_type: &'a Type) -> Option<Category<'a>> {
     use Category::*;
 
     use TypeKind::Named;
-    Some(match &ty.kind {
+    Some(match &idl_type.kind {
         TypeKind::Record(_) => DictionaryLike,
         TypeKind::Sequence(_) | TypeKind::FrozenArray(_) => SequenceLike,
         TypeKind::AsyncSequence(_) => AsyncSequence,
@@ -219,17 +219,19 @@ pub(crate) fn category<'a>(model: &'a Model<'_>, ty: &'a Type) -> Option<Categor
 }
 
 // https://webidl.spec.whatwg.org/#dfn-includes-a-nullable-type
-pub(crate) fn includes_a_nullable_type(ty: &Type) -> bool {
-    ty.nullable || matches!(&ty.kind, TypeKind::Union(members) if members.iter().any(includes_a_nullable_type))
+pub(crate) fn includes_a_nullable_type(idl_type: &Type) -> bool {
+    idl_type.nullable
+        || matches!(&idl_type.kind, TypeKind::Union(members) if members.iter().any(includes_a_nullable_type))
 }
 
 // https://webidl.spec.whatwg.org/#dfn-includes-undefined
-pub(crate) fn includes_undefined(ty: &Type) -> bool {
-    ty.is(TypeName::Undefined) || matches!(&ty.kind, TypeKind::Union(members) if members.iter().any(includes_undefined))
+pub(crate) fn includes_undefined(idl_type: &Type) -> bool {
+    idl_type.is(TypeName::Undefined)
+        || matches!(&idl_type.kind, TypeKind::Union(members) if members.iter().any(includes_undefined))
 }
 
-pub(crate) fn includes_a_dictionary_type(model: &Model<'_>, ty: &Type) -> bool {
-    match &ty.kind {
+pub(crate) fn includes_a_dictionary_type(model: &Model<'_>, idl_type: &Type) -> bool {
+    match &idl_type.kind {
         TypeKind::Named(name) => model.dictionaries.contains_key(name.as_str()),
         TypeKind::Union(members) => members.iter().any(|member| includes_a_dictionary_type(model, member)),
         _ => false,
@@ -414,8 +416,12 @@ fn validate_overloads(model: &Model<'_>, items: &[&EffectiveOverloadItem<'_>]) -
     // An effective overload set must not contain more than one item with the same type list size, where one item has a
     // bigint argument at the distinguishing argument index and another has a numeric type argument at the
     // distinguishing argument index.
-    if types.iter().any(|ty| category(model, ty) == Some(Category::BigInt))
-        && types.iter().any(|ty| category(model, ty) == Some(Category::Numeric))
+    if types
+        .iter()
+        .any(|idl_type| category(model, idl_type) == Some(Category::BigInt))
+        && types
+            .iter()
+            .any(|idl_type| category(model, idl_type) == Some(Category::Numeric))
     {
         return Err(format!("bigint and numeric overloads at argument index {i}"));
     }
@@ -503,7 +509,15 @@ mod tests {
                 (3, &[Required, Required]),
             ]
         );
-        assert_eq!(s[2].types, [&f[1][0].ty, &f[1][1].ty, &f[1][2].ty, &f[1][2].ty]);
+        assert_eq!(
+            s[2].types,
+            [
+                &f[1][0].idl_type,
+                &f[1][1].idl_type,
+                &f[1][2].idl_type,
+                &f[1][2].idl_type
+            ]
+        );
         for size in 0..=4 {
             let expected = if size < 2 { None } else { Some(0) };
             assert_eq!(
@@ -570,7 +584,10 @@ mod tests {
             ));
             let model = Model::resolve(&modules).unwrap();
             let pair = arguments(&model)[0];
-            let (a, b) = (&model.resolve_type(&pair[0].ty), &model.resolve_type(&pair[1].ty));
+            let (a, b) = (
+                &model.resolve_type(&pair[0].idl_type),
+                &model.resolve_type(&pair[1].idl_type),
+            );
             assert_eq!(distinguishable(&model, a, b), result, "{left} and {right}");
             assert_eq!(distinguishable(&model, b, a), result, "{right} and {left}");
         }

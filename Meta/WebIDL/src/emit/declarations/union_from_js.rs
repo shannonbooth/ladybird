@@ -10,9 +10,9 @@ use crate::names::{definition_path, module_name};
 use crate::syntax::Type;
 use crate::types::{RustType, TypeMapper, UnionMembers, UseSite};
 
-fn buffer_rules(ty: &Type) -> Expr {
-    let shared = ty.extended_attributes.contains("AllowShared");
-    let resizable = ty.extended_attributes.contains("AllowResizable");
+fn buffer_rules(idl_type: &Type) -> Expr {
+    let shared = idl_type.extended_attributes.contains("AllowShared");
+    let resizable = idl_type.extended_attributes.contains("AllowResizable");
     Expr::new(format!(
         "&BufferSourceRules {{ allow_shared: {shared}, allow_resizable: {resizable} }}"
     ))
@@ -57,11 +57,11 @@ fn buffer_variants(members: &UnionMembers) -> Source {
     "#}
 }
 
-fn member_conversion(mapper: &TypeMapper<'_, '_>, ty: &Type) -> Result<Expr, String> {
+fn member_conversion(mapper: &TypeMapper<'_, '_>, idl_type: &Type) -> Result<Expr, String> {
     conversion(
         mapper,
-        ty,
-        &ty.extended_attributes,
+        idl_type,
+        &idl_type.extended_attributes,
         &Expr::string_literal("value"),
         &Ident::new("v"),
     )
@@ -166,7 +166,7 @@ pub fn union_from_js(
     if types
         .array_buffer
         .as_ref()
-        .is_some_and(|ty| ty.extended_attributes.contains("AllowShared"))
+        .is_some_and(|idl_type| idl_type.extended_attributes.contains("AllowShared"))
     {
         return Err(format!("{path}: unsupported [AllowShared] ArrayBuffer"));
     }

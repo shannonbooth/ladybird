@@ -93,8 +93,8 @@ pub fn native_call(
         Return::FrozenArray(_) => rust!("result.to_js(cx)"),
         Return::Value(RustType::ValueOfOtherWorlds, _) => rust!("Ok(result.into_value_for_script())"),
         Return::Value(RustType::Value, _) => rust!("Ok(result)"),
-        Return::Value(_, ty) if ty.is_any_or_object() => rust!("Ok(cx.return_value(result))"),
-        Return::Value(_, ty) => declarations::to_js(mapper, &ty, &Expr::new("result"))?,
+        Return::Value(_, result_type) if result_type.is_any_or_object() => rust!("Ok(cx.return_value(result))"),
+        Return::Value(_, result_type) => declarations::to_js(mapper, &result_type, &Expr::new("result"))?,
     };
     let mut invocation = if ce_reactions {
         rust! {r#"
@@ -118,10 +118,10 @@ mod tests {
     fn nested_blocks_keep_comments_and_blank_lines() {
         let name = Ident::new("r#type");
         let value = Literal("a\"b\\c\n$1");
-        let ty = Type::new("&str");
+        let rust_type = Type::new("&str");
         let body = rust! {r#"
             // This costs $$1.
-            let $name: $ty = $value;
+            let $name: $rust_type = $value;
 
             use_value($name);
         "#};

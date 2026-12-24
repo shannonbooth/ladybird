@@ -36,7 +36,7 @@ fn infer_polymorphic_types_from_native_signatures() {
     assert_eq!(mapper.rust_type(return_type, UseSite::Result).unwrap().to_string(), "_");
     assert_eq!(
         mapper
-            .rust_type(&arguments[0].ty, UseSite::Argument)
+            .rust_type(&arguments[0].idl_type, UseSite::Argument)
             .unwrap()
             .to_string(),
         "_"
@@ -68,7 +68,7 @@ fn bigint_and_async_sequences_are_gc_values() {
     };
     let native = |index: usize| {
         mapper
-            .rust_type(&arguments[index].ty, UseSite::Argument)
+            .rust_type(&arguments[index].idl_type, UseSite::Argument)
             .unwrap()
             .with_vm_lifetime("'vm")
     };
@@ -89,13 +89,13 @@ fn frozen_array_inputs_preserve_identity() {
     let modules = [module("dictionary Settings { FrozenArray<object> items; };")];
     let model = Model::resolve(&modules).unwrap();
     let mapper = TypeMapper::new(&model);
-    let ty = &model.dictionaries["Settings"].members[0].1.ty;
+    let idl_type = &model.dictionaries["Settings"].members[0].1.idl_type;
     for site in [UseSite::Argument, UseSite::Conversion, UseSite::Stored] {
-        let native = mapper.rust_type(ty, site).unwrap();
+        let native = mapper.rust_type(idl_type, site).unwrap();
         assert_eq!(native.to_string(), "crate::bindings::conversions::FrozenArray");
     }
     assert!(!mapper.dictionary_borrows_vm("Settings"));
-    assert!(mapper.holds_cells(ty));
+    assert!(mapper.holds_cells(idl_type));
 }
 
 #[test]
@@ -114,12 +114,12 @@ fn dictionary_roots_survive_nesting_and_inheritance() {
     let model = Model::resolve(&modules).unwrap();
     let mapper = TypeMapper::new(&model);
     assert!(mapper.dictionary_borrows_vm("Top"));
-    let cells = &model.dictionaries["Unrooted"].members[0].1.ty;
+    let cells = &model.dictionaries["Unrooted"].members[0].1.idl_type;
     assert!(mapper.holds_cells(cells));
     assert!(!mapper.dictionary_borrows_vm("Unrooted"));
     assert!(mapper.dictionary_borrows_vm("Rooted"));
     assert!(!mapper.dictionary_borrows_vm("Recursive"));
-    let field = &model.dictionaries["Leaf"].members[0].1.ty;
+    let field = &model.dictionaries["Leaf"].members[0].1.idl_type;
     assert_eq!(
         mapper.rust_type(field, UseSite::Stored).unwrap().to_string(),
         "libjs_rust::api::MarkedVec<'_, crate::bindings::world::StoredValue>"
@@ -131,10 +131,15 @@ fn unsupported_types_are_errors() {
     let modules = [module("interface Fixture { attribute symbol value; };")];
     let model = Model::resolve(&modules).unwrap();
     let mapper = TypeMapper::new(&model);
-    let MemberKind::Attribute { ty, .. } = &model.interfaces["Fixture"].members[0].member.kind else {
+    let MemberKind::Attribute { idl_type, .. } = &model.interfaces["Fixture"].members[0].member.kind else {
         panic!()
     };
-    assert!(mapper.rust_type(ty, UseSite::Result).unwrap_err().contains("symbol"));
+    assert!(
+        mapper
+            .rust_type(idl_type, UseSite::Result)
+            .unwrap_err()
+            .contains("symbol")
+    );
 }
 
 #[test]
@@ -142,9 +147,9 @@ fn non_rust_interfaces_have_no_native_type() {
     let modules = [module("interface External {}; dictionary Options { External? item; };")];
     let model = Model::resolve(&modules).unwrap();
     let mapper = TypeMapper::new(&model);
-    let ty = &model.dictionaries["Options"].members[0].1.ty;
+    let idl_type = &model.dictionaries["Options"].members[0].1.idl_type;
     assert_eq!(
-        mapper.rust_type(ty, UseSite::Argument).unwrap_err(),
+        mapper.rust_type(idl_type, UseSite::Argument).unwrap_err(),
         "External is not implemented in Rust"
     );
 }
@@ -159,9 +164,9 @@ fn a_rooted_union_has_a_lifetime_in_both_conversion_directions() {
     )];
     let model = Model::resolve(&modules).unwrap();
     let mapper = TypeMapper::new(&model);
-    let ty = &model.dictionaries["Options"].members[0].1.ty;
+    let idl_type = &model.dictionaries["Options"].members[0].1.idl_type;
     for site in [UseSite::Argument, UseSite::Conversion, UseSite::Stored, UseSite::Result] {
-        assert!(mapper.rust_type(ty, site).unwrap().borrows_vm());
+        assert!(mapper.rust_type(idl_type, site).unwrap().borrows_vm());
     }
 }
 

@@ -22,21 +22,21 @@ impl Parser<'_> {
         let start = self.token.start;
         let extended_attributes = self.extended_attributes()?;
         super::check_attributes(&extended_attributes, "type", super::TYPE_ATTRIBUTES)?;
-        let mut ty = self.ty()?;
-        ty.span.start = start;
-        ty.extended_attributes = extended_attributes;
-        Ok(ty)
+        let mut idl_type = self.idl_type()?;
+        idl_type.span.start = start;
+        idl_type.extended_attributes = extended_attributes;
+        Ok(idl_type)
     }
 
     // https://webidl.spec.whatwg.org/#prod-Type
-    pub(super) fn ty(&mut self) -> Result<Type, ParseError> {
+    pub(super) fn idl_type(&mut self) -> Result<Type, ParseError> {
         let start = self.token.start;
         let kind = match self.token.text {
             "any" => TypeKind::Named(TypeName::parse(self.advance()?)),
             "Promise" => {
                 self.advance()?;
                 self.expect("<")?;
-                let result = Box::new(self.ty()?);
+                let result = Box::new(self.idl_type()?);
                 self.expect(">")?;
                 TypeKind::Promise(result)
             }
@@ -74,10 +74,10 @@ impl Parser<'_> {
         let start = self.token.start;
         let extended_attributes = self.extended_attributes()?;
         super::check_attributes(&extended_attributes, "type", super::TYPE_ATTRIBUTES)?;
-        let mut ty = self.distinguishable_type()?;
-        ty.span.start = start;
-        ty.extended_attributes = extended_attributes;
-        Ok(ty)
+        let mut idl_type = self.distinguishable_type()?;
+        idl_type.span.start = start;
+        idl_type.extended_attributes = extended_attributes;
+        Ok(idl_type)
     }
 
     // https://webidl.spec.whatwg.org/#prod-DistinguishableType

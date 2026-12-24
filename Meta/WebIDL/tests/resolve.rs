@@ -99,11 +99,11 @@ fn alias_resolution_keeps_use_site_information() {
         "typedef unsigned long Count; typedef sequence<[Clamp] Count?> Counts; interface A { attribute Counts items; };",
     )];
     let model = Model::resolve(&modules).unwrap();
-    let MemberKind::Attribute { ty, .. } = &model.interfaces["A"].members[0].member.kind else {
+    let MemberKind::Attribute { idl_type, .. } = &model.interfaces["A"].members[0].member.kind else {
         panic!()
     };
-    let resolved = model.resolve_type(ty);
-    assert!(matches!(&ty.kind,TypeKind::Named(name) if name.as_str()=="Counts"));
+    let resolved = model.resolve_type(idl_type);
+    assert!(matches!(&idl_type.kind,TypeKind::Named(name) if name.as_str()=="Counts"));
     assert!(matches!(
         &model.definitions["Count"].declaration.kind,
         DeclarationKind::Typedef(_)
@@ -256,7 +256,7 @@ fn union_members_must_remain_distinguishable_after_expanding_typedefs() {
         typedef any Anything;
         typedef Promise<long> Pending;
     ";
-    for ty in [
+    for idl_type in [
         "(double or float)",
         "(Base or Child)",
         "(Scalar or (boolean or long))",
@@ -268,9 +268,12 @@ fn union_members_must_remain_distinguishable_after_expanding_typedefs() {
         "(Handler or undefined)",
         "(FrozenArray<long> or async_sequence<long>)",
     ] {
-        let modules = [module("test.idl", &format!("{prefix} typedef {ty} Choice;"))];
+        let modules = [module("test.idl", &format!("{prefix} typedef {idl_type} Choice;"))];
         let error = Model::resolve(&modules).unwrap_err();
-        assert!(error.contains("union members must be distinguishable"), "{ty}: {error}");
+        assert!(
+            error.contains("union members must be distinguishable"),
+            "{idl_type}: {error}"
+        );
     }
     let modules = [module(
         "test.idl",
@@ -289,7 +292,7 @@ fn nullable_types_cannot_hide_invalid_inner_types_in_aliases() {
         typedef any Anything;
         typedef Promise<long> Pending;
     ";
-    for ty in [
+    for idl_type in [
         "Scalar?",
         "Choice?",
         "Number?",
@@ -297,9 +300,9 @@ fn nullable_types_cannot_hide_invalid_inner_types_in_aliases() {
         "Pending?",
         "(Options? or long)",
     ] {
-        let modules = [module("test.idl", &format!("{prefix} typedef {ty} Invalid;"))];
+        let modules = [module("test.idl", &format!("{prefix} typedef {idl_type} Invalid;"))];
         let error = Model::resolve(&modules).unwrap_err();
-        assert!(error.contains("nullable"), "{ty}: {error}");
+        assert!(error.contains("nullable"), "{idl_type}: {error}");
     }
 }
 
@@ -322,14 +325,14 @@ fn async_sequences_are_not_attribute_or_constant_types() {
 
 #[test]
 fn operation_arguments_cannot_hide_a_nullable_dictionary_behind_a_typedef() {
-    for ty in ["Options?", "Alias?", "NullableOptions"] {
+    for idl_type in ["Options?", "Alias?", "NullableOptions"] {
         let modules = [module(
             "test.idl",
             &format!(
                 "dictionary Options {{ required long id; }};
                  typedef Options Alias;
                  typedef Options? NullableOptions;
-                 interface Sink {{ undefined run({ty} options, long count); }};"
+                 interface Sink {{ undefined run({idl_type} options, long count); }};"
             ),
         )];
         let error = Model::resolve(&modules).unwrap_err();
@@ -403,10 +406,10 @@ fn observable_arrays_check_the_resolved_element_and_outer_nullability() {
         let error = Model::resolve(&modules).unwrap_err();
         assert!(error.contains("ObservableArray cannot contain"), "{element}: {error}");
     }
-    for ty in ["ObservableArray<long>?", "Numbers?"] {
+    for idl_type in ["ObservableArray<long>?", "Numbers?"] {
         let modules = [module(
             "array.idl",
-            &format!("typedef ObservableArray<long> Numbers; interface Group {{ attribute {ty} values; }};"),
+            &format!("typedef ObservableArray<long> Numbers; interface Group {{ attribute {idl_type} values; }};"),
         )];
         let error = Model::resolve(&modules).unwrap_err();
         assert!(error.contains("ObservableArray must not be nullable"), "{error}");

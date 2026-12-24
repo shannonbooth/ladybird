@@ -132,12 +132,12 @@ impl<'a> Bindings<'a> {
             MemberKind::Attribute { name, .. } if attributes.contains("FIXME") => {
                 output.properties.push(Property::UnimplementedAttribute { name });
             }
-            MemberKind::Constant { name, ty, value } => {
+            MemberKind::Constant { name, idl_type, value } => {
                 check_attributes(usage, &[])?;
-                let TypeKind::Named(ty) = self.model.resolve_type(ty).kind else {
+                let TypeKind::Named(idl_type) = self.model.resolve_type(idl_type).kind else {
                     return Err("unsupported constant type".into());
                 };
-                let value = crate::integer::integer_value(&ty, value)?;
+                let value = crate::integer::integer_value(&idl_type, value)?;
                 output.properties.push(Property::Constant { name, value });
             }
             MemberKind::Attribute { .. } => self.attribute(usage, output)?,

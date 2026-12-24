@@ -21,8 +21,8 @@ enum TypePosition {
 }
 
 impl Model<'_> {
-    fn includes_dictionary_without_required_members(&self, ty: &Type) -> bool {
-        match &ty.kind {
+    fn includes_dictionary_without_required_members(&self, idl_type: &Type) -> bool {
+        match &idl_type.kind {
             TypeKind::Named(name) => {
                 self.dictionaries.contains_key(name.as_str()) && self.required_member_owner(name.as_str()).is_none()
             }
@@ -36,12 +36,13 @@ impl Model<'_> {
     // https://webidl.spec.whatwg.org/#idl-operations
     fn check_operation_arguments(&self, source: &SourceFile, arguments: &[Argument]) -> Result<(), String> {
         for (index, argument) in arguments.iter().enumerate() {
-            let ty = self.resolve_type(&argument.ty);
-            if ty.nullable && matches!(&ty.kind, TypeKind::Named(name) if self.dictionaries.contains_key(name.as_str()))
+            let idl_type = self.resolve_type(&argument.idl_type);
+            if idl_type.nullable
+                && matches!(&idl_type.kind, TypeKind::Named(name) if self.dictionaries.contains_key(name.as_str()))
             {
                 return Err(format!(
                     "{}: dictionary argument {} must not be nullable",
-                    source.location(argument.ty.span.start),
+                    source.location(argument.idl_type.span.start),
                     argument.name,
                 ));
             }
@@ -49,7 +50,7 @@ impl Model<'_> {
                 && arguments[index + 1..]
                     .iter()
                     .all(|later| later.kind != ArgumentKind::Required)
-                && self.includes_dictionary_without_required_members(&ty)
+                && self.includes_dictionary_without_required_members(&idl_type)
             {
                 return Err(format!(
                     "{}: dictionary argument {} must be optional and have a default value",
@@ -62,44 +63,45 @@ impl Model<'_> {
     }
 
     // https://webidl.spec.whatwg.org/#idl-observable-array
-    fn check_observable_array(&self, ty: &Type, position: TypePosition) -> Result<(), (usize, String)> {
-        let Some(element) = ty.observable_array_element() else {
+    fn check_observable_array(&self, idl_type: &Type, position: TypePosition) -> Result<(), (usize, String)> {
+        let Some(element) = idl_type.observable_array_element() else {
             return Ok(());
         };
         if !matches!(position, TypePosition::RegularAttribute | TypePosition::Typedef) {
             return Err((
-                ty.span.start,
+                idl_type.span.start,
                 "ObservableArray requires a regular interface attribute".into(),
             ));
         }
-        if ty.nullable {
-            return Err((ty.span.start, "ObservableArray must not be nullable".into()));
+        if idl_type.nullable {
+            return Err((idl_type.span.start, "ObservableArray must not be nullable".into()));
         }
         match &element.kind {
             TypeKind::Named(name) if self.dictionaries.contains_key(name.as_str()) => Err((
-                ty.span.start,
+                idl_type.span.start,
                 format!("ObservableArray cannot contain dictionary {name}"),
             )),
-            kind @ (TypeKind::Sequence(_) | TypeKind::Record(_) | TypeKind::ObservableArray(_)) => {
-                Err((ty.span.start, format!("ObservableArray cannot contain {}", kind.name())))
-            }
+            kind @ (TypeKind::Sequence(_) | TypeKind::Record(_) | TypeKind::ObservableArray(_)) => Err((
+                idl_type.span.start,
+                format!("ObservableArray cannot contain {}", kind.name()),
+            )),
             _ => Ok(()),
         }
     }
 
     // https://webidl.spec.whatwg.org/#idl-nullable-type
-    fn check_nullable_type(&self, ty: &Type, resolved: &Type) -> Result<(), (usize, String)> {
+    fn check_nullable_type(&self, idl_type: &Type, resolved: &Type) -> Result<(), (usize, String)> {
         if resolved.is(TypeName::Any)
             || matches!(&resolved.kind, TypeKind::Promise(_))
-            || matches!(&ty.kind, TypeKind::Named(name) if self.typedefs.get(name.as_str()).is_some_and(|alias| alias.nullable))
+            || matches!(&idl_type.kind, TypeKind::Named(name) if self.typedefs.get(name.as_str()).is_some_and(|alias| alias.nullable))
         {
-            return Err((ty.span.start, "invalid nullable type".into()));
+            return Err((idl_type.span.start, "invalid nullable type".into()));
         }
         if let TypeKind::Union(members) = &resolved.kind
             && (members.iter().any(includes_a_nullable_type) || includes_a_dictionary_type(self, resolved))
         {
             return Err((
-                ty.span.start,
+                idl_type.span.start,
                 "nullable union cannot include another nullable type or a dictionary".into(),
             ));
         }
@@ -121,11 +123,11 @@ impl Model<'_> {
         Ok(())
     }
 
-    fn check_type(&self, ty: &Type, position: TypePosition) -> Result<(), (usize, String)> {
-        let resolved = self.resolve_type(ty);
+    fn check_type(&self, idl_type: &Type, position: TypePosition) -> Result<(), (usize, String)> {
+        let resolved = self.resolve_type(idl_type);
         self.check_observable_array(&resolved, position)?;
-        if ty.nullable {
-            self.check_nullable_type(ty, &resolved)?;
+        if idl_type.nullable {
+            self.check_nullable_type(idl_type, &resolved)?;
         }
         if matches!(
             position,
@@ -133,17 +135,17 @@ impl Model<'_> {
         ) && matches!(&resolved.kind, TypeKind::AsyncSequence(_))
         {
             return Err((
-                ty.span.start,
+                idl_type.span.start,
                 "async_sequence cannot be an attribute or constant type".into(),
             ));
         }
-        let parameters = match &ty.kind {
+        let parameters = match &idl_type.kind {
             TypeKind::Named(name) => {
                 if !matches!(name, TypeName::Identifier(_)) || name.as_str() == "WindowProxy" {
                     return Ok(());
                 }
                 let Some(definition) = self.definitions.get(name.as_str()) else {
-                    return Err((ty.span.start, format!("unknown type {name}")));
+                    return Err((idl_type.span.start, format!("unknown type {name}")));
                 };
                 if matches!(
                     definition.declaration.kind,
@@ -152,7 +154,7 @@ impl Model<'_> {
                         ..
                     }
                 ) {
-                    return Err((ty.span.start, format!("{name} does not name a type")));
+                    return Err((idl_type.span.start, format!("{name} does not name a type")));
                 }
                 return Ok(());
             }
@@ -169,14 +171,14 @@ impl Model<'_> {
 
     pub(super) fn check_references(&self, modules: &[Module]) -> Result<(), String> {
         for module in modules {
-            let check = |ty: &Type, position| {
-                self.check_type(ty, position)
+            let check = |idl_type: &Type, position| {
+                self.check_type(idl_type, position)
                     .map_err(|(offset, message)| format!("{}: {message}", module.source.location(offset)))
             };
             let check_arguments = |arguments: &[Argument]| {
                 arguments
                     .iter()
-                    .try_for_each(|argument| check(&argument.ty, TypePosition::Other))
+                    .try_for_each(|argument| check(&argument.idl_type, TypePosition::Other))
             };
             for declaration in &module.declarations {
                 if declaration.partial && declaration.extended_attributes.get("Exposed") == Some("Nobody") {
@@ -193,10 +195,11 @@ impl Model<'_> {
                                 format!("{}: {}", module.source.location(start + error.offset), error.message)
                             })?;
                             for argument in arguments {
-                                self.check_type(&argument.ty, TypePosition::Other)
-                                    .map_err(|(offset, message)| {
+                                self.check_type(&argument.idl_type, TypePosition::Other).map_err(
+                                    |(offset, message)| {
                                         format!("{}: {message}", module.source.location(start + offset))
-                                    })?;
+                                    },
+                                )?;
                             }
                         }
                         for member in members {
@@ -217,7 +220,7 @@ impl Model<'_> {
                                 }
                                 _ => TypePosition::Other,
                             };
-                            member.kind.check_types(|ty| check(ty, position))?;
+                            member.kind.check_types(|idl_type| check(idl_type, position))?;
                             match &member.kind {
                                 MemberKind::Operation { arguments, .. }
                                 | MemberKind::Constructor { arguments }
@@ -230,14 +233,14 @@ impl Model<'_> {
                     }
                     DeclarationKind::Dictionary { members, .. } => {
                         for member in members {
-                            check(&member.ty, TypePosition::Other)?;
+                            check(&member.idl_type, TypePosition::Other)?;
                         }
                     }
                     DeclarationKind::Callback { return_type, arguments } => {
                         check(return_type, TypePosition::Other)?;
                         check_arguments(arguments)?;
                     }
-                    DeclarationKind::Typedef(ty) => check(ty, TypePosition::Typedef)?,
+                    DeclarationKind::Typedef(idl_type) => check(idl_type, TypePosition::Typedef)?,
                     DeclarationKind::Enumeration(_) | DeclarationKind::Includes { .. } => {}
                 }
             }

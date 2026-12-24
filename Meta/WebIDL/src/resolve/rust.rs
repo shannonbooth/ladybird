@@ -117,11 +117,11 @@ impl<'a> Model<'a> {
                 self.inherited_attribute(interface, name)
                     .map_err(|error| format!("{}: {error}", usage.location()))?;
             }
-            let mut check = |ty: &Type| self.check_rust_type(ty, &mut visited);
+            let mut check = |idl_type: &Type| self.check_rust_type(idl_type, &mut visited);
             let returns_js_value = usage.extended_attributes.contains("ReturnsJSValue");
             match &member.kind {
-                MemberKind::Attribute { ty, readonly, .. } => {
-                    let attribute_type = self.resolve_type(ty);
+                MemberKind::Attribute { idl_type, readonly, .. } => {
+                    let attribute_type = self.resolve_type(idl_type);
                     if self.is_event_handler(&attribute_type)
                         || (*readonly && returns_js_value && attribute_type.observable_array_element().is_none())
                     {
@@ -131,7 +131,7 @@ impl<'a> Model<'a> {
                     }
                 }
                 MemberKind::Operation { arguments, .. } if returns_js_value => {
-                    arguments.iter().try_for_each(|argument| check(&argument.ty))
+                    arguments.iter().try_for_each(|argument| check(&argument.idl_type))
                 }
                 _ => member.kind.check_types(check),
             }
@@ -188,23 +188,23 @@ impl<'a> Model<'a> {
             self.check_rust_dictionary(parent, visited)?;
         }
         for (_, field) in &dictionary.members {
-            self.check_rust_type(&field.ty, visited)
+            self.check_rust_type(&field.idl_type, visited)
                 .map_err(|error| format!("{name}.{}: {error}", field.name))?;
         }
         Ok(())
     }
 
-    fn check_rust_type(&self, ty: &Type, visited: &mut HashSet<String>) -> Result<(), String> {
+    fn check_rust_type(&self, idl_type: &Type, visited: &mut HashSet<String>) -> Result<(), String> {
         // The native API passes the promise itself without converting its fulfillment value.
-        if matches!(ty.kind, TypeKind::Promise(_)) {
+        if matches!(idl_type.kind, TypeKind::Promise(_)) {
             return Ok(());
         }
-        let TypeKind::Named(TypeName::Identifier(name)) = &ty.kind else {
-            return ty
+        let TypeKind::Named(TypeName::Identifier(name)) = &idl_type.kind else {
+            return idl_type
                 .kind
                 .children()
                 .iter()
-                .try_for_each(|ty| self.check_rust_type(ty, visited));
+                .try_for_each(|idl_type| self.check_rust_type(idl_type, visited));
         };
         if !visited.insert(name.clone()) {
             return Ok(());
@@ -213,7 +213,7 @@ impl<'a> Model<'a> {
             return Err(format!("{name} has no Rust implementation"));
         };
         match &definition.declaration.kind {
-            DeclarationKind::Typedef(ty) => self.check_rust_type(ty, visited),
+            DeclarationKind::Typedef(idl_type) => self.check_rust_type(idl_type, visited),
             DeclarationKind::Dictionary { .. } => self.check_rust_dictionary(name.as_str(), visited),
             DeclarationKind::Callback { return_type, arguments } => {
                 if definition
@@ -226,15 +226,17 @@ impl<'a> Model<'a> {
                 self.check_rust_type(return_type, visited)?;
                 arguments
                     .iter()
-                    .try_for_each(|arg| self.check_rust_type(&arg.ty, visited))
+                    .try_for_each(|arg| self.check_rust_type(&arg.idl_type, visited))
             }
             DeclarationKind::Interface {
                 kind: InterfaceKind::CallbackInterface,
                 members,
                 ..
-            } => members
-                .iter()
-                .try_for_each(|member| member.kind.check_types(|ty| self.check_rust_type(ty, visited))),
+            } => members.iter().try_for_each(|member| {
+                member
+                    .kind
+                    .check_types(|idl_type| self.check_rust_type(idl_type, visited))
+            }),
             DeclarationKind::Interface { .. } => self.rust_family(&self.interfaces[name.as_str()]),
             DeclarationKind::Enumeration(_) => Ok(()),
             DeclarationKind::Includes { .. } => unreachable!(),
@@ -270,7 +272,7 @@ impl MemberKind {
 
     pub(super) fn check_types(&self, mut check: impl FnMut(&Type) -> Result<(), String>) -> Result<(), String> {
         let arguments = match self {
-            Self::Constant { ty, .. } | Self::Attribute { ty, .. } => return check(ty),
+            Self::Constant { idl_type, .. } | Self::Attribute { idl_type, .. } => return check(idl_type),
             Self::Operation {
                 return_type, arguments, ..
             } => {
@@ -300,6 +302,6 @@ impl MemberKind {
             }
             Self::Stringifier => return Ok(()),
         };
-        arguments.iter().try_for_each(|arg| check(&arg.ty))
+        arguments.iter().try_for_each(|arg| check(&arg.idl_type))
     }
 }
