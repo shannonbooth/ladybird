@@ -224,6 +224,35 @@ fn runtime_and_optional_unions_need_no_new_enum() {
 }
 
 #[test]
+fn observable_arrays_require_both_element_conversions_even_for_raw_results() {
+    let modules = [Module::fixture(
+        "API/Example.idl",
+        r#"
+        enum Color { "red" };
+        interface External {};
+        [ImplementedIn=Rust] interface Ready {
+            [ReturnsJSValue] readonly attribute ObservableArray<Color> colors;
+        };
+        [ImplementedIn=Rust] interface Deferred {
+            [ReturnsJSValue] readonly attribute ObservableArray<External> items;
+        };
+    "#,
+    )
+    .unwrap()];
+    let model = Model::resolve(&modules).unwrap();
+    model.rust_binding(&model.interfaces["Ready"]).unwrap();
+    assert!(model.rust_binding(&model.interfaces["Deferred"]).is_err());
+    let usage = DefinitionUsage::collect(&TypeMapper::new(&model)).unwrap();
+    assert_eq!(
+        usage.enumerations["Color"],
+        ConversionDirections {
+            from_js: true,
+            to_js: true
+        }
+    );
+}
+
+#[test]
 fn raw_js_results_do_not_require_shared_conversions() {
     let usage = collect(&[(
         "API/Example.idl",

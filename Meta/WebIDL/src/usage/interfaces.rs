@@ -25,16 +25,11 @@ impl DefinitionUsage {
             let arguments = match &usage.member.kind {
                 MemberKind::Attribute { ty, readonly, .. } => {
                     let ty = model.resolve_type(ty);
-                    let from_js = !readonly || ty.observable_array_element().is_some();
-                    if !model.is_event_handler(&ty) && (from_js || !returns_js_value) {
-                        self.name_type(
-                            mapper,
-                            &ty,
-                            ConversionDirections {
-                                from_js,
-                                to_js: !returns_js_value,
-                            },
-                        )?;
+                    let observable_array = ty.observable_array_element().is_some();
+                    let from_js = !readonly || observable_array;
+                    let to_js = !returns_js_value || observable_array;
+                    if !model.is_event_handler(&ty) && (from_js || to_js) {
+                        self.name_type(mapper, &ty, ConversionDirections { from_js, to_js })?;
                     }
                     continue;
                 }

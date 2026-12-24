@@ -120,8 +120,16 @@ impl<'a> Model<'a> {
             let mut check = |ty: &Type| self.check_rust_type(ty, &mut visited);
             let returns_js_value = usage.extended_attributes.contains("ReturnsJSValue");
             match &member.kind {
-                MemberKind::Attribute { ty, .. } if self.is_event_handler(&self.resolve_type(ty)) => Ok(()),
-                MemberKind::Attribute { readonly: true, .. } if returns_js_value => Ok(()),
+                MemberKind::Attribute { ty, readonly, .. } => {
+                    let attribute_type = self.resolve_type(ty);
+                    if self.is_event_handler(&attribute_type)
+                        || (*readonly && returns_js_value && attribute_type.observable_array_element().is_none())
+                    {
+                        Ok(())
+                    } else {
+                        check(&attribute_type)
+                    }
+                }
                 MemberKind::Operation { arguments, .. } if returns_js_value => {
                     arguments.iter().try_for_each(|argument| check(&argument.ty))
                 }
