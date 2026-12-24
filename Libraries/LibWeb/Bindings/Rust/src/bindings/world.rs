@@ -67,6 +67,7 @@ type Brand<'w> = PhantomData<fn(&'w ()) -> &'w ()>;
 pub(crate) struct NativeCall<'call> {
     vm: &'call Vm,
     frame: Option<core::ptr::NonNull<raw::ExecutionContext>>,
+    caller_realm: Option<Gc<raw::Realm>>,
     brand: Brand<'call>,
 }
 
@@ -84,6 +85,7 @@ pub(crate) fn with_native_call<R>(vm: &Vm, steps: impl for<'call> FnOnce(&Native
     steps(&NativeCall {
         vm,
         frame,
+        caller_realm: vm.current_realm(),
         brand: PhantomData,
     })
 }
@@ -98,25 +100,31 @@ impl<'call> NativeCall<'call> {
         crate::bindings::conversions::to_object(self.vm, value.raw()).map(Object::new)
     }
 
-    pub(in crate::bindings) fn with_context<R>(
-        &self,
-        context: &CallContext<'_>,
-        steps: impl FnOnce(&mut BrandedCallContext<'call>) -> R,
-    ) -> R {
-        let current = self.vm.current_realm().expect("a native call runs in a realm");
-        if current != context.realm() {
+    pub(in crate::bindings) fn caller_context(&self) -> BrandedCallContext<'call> {
+        let realm = self.caller_realm.expect("a native call runs in a realm");
+        BrandedCallContext {
+            call_context: CallContext::new(self.vm, realm),
+            brand: self.brand,
+        }
+    }
+
+    #[inline]
+    pub(in crate::bindings) fn receiver_context(&self, context: &CallContext<'_>) -> BrandedCallContext<'call> {
+        let realm = context.realm();
+        if self.caller_realm != Some(realm) {
+            let current = self.caller_realm.expect("a native call runs in a realm");
             super::world_boundary::verify_realms_are_of_same_world(
                 self.vm,
                 current,
-                context.realm(),
+                realm,
                 "the context of a native call",
                 &|| "Web IDL".into(),
             );
         }
-        steps(&mut BrandedCallContext {
-            call_context: CallContext::new(self.vm, context.realm()),
+        BrandedCallContext {
+            call_context: CallContext::new(self.vm, realm),
             brand: self.brand,
-        })
+        }
     }
 }
 
@@ -189,7 +197,7 @@ impl<T> Object<'_, T> {
 pub(crate) type Promise<'w> = Object<'w, raw::Promise>;
 
 /// The context of a call whose values are branded with `'w`: a `CallContext`, which only the bindings see, and the
-/// brand. There is only ever one context of a brand, which `CallContext::with_brand()` creates.
+/// brand. The native call or `CallContext::with_brand()` supplies the brand.
 // NB: The context gives no mutable access to its CallContext, as replacing it would change the realm, and with it the
 //     world, that the values of the brand are of.
 pub(crate) struct BrandedCallContext<'w> {

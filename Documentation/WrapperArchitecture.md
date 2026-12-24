@@ -252,10 +252,14 @@ object of a union such as `(object or DOMString)` is a `StoredValue`.
 The generated bindings read `any` and `object` arguments from the active frame
 through `NativeCall::script_argument()`. Each argument carries the lifetime
 of that invocation. `NativeCall::object_argument()` checks that the value is
-an object and preserves the lifetime. Before the implementation runs,
-`NativeCall::with_context()` checks that the receiver realm belongs to the
-same wrapper world and gives the context that lifetime. `raw()` leaves the
-brand for code that still takes raw values.
+an object and preserves the lifetime.
+
+For constructors, static operations and members marked `[NeedsCallerRealm]`,
+`NativeCall::caller_context()` uses the caller realm captured at entry.
+For members that take script arguments in the receiver realm,
+`NativeCall::receiver_context()` checks that the two realms share a wrapper
+world. Both contexts carry the lifetime of the invocation. `raw()` leaves
+the brand for code that still takes raw values.
 
 A `StoredPromise` also settles and reacts without leaving the brand.
 `StoredPromise::create()` makes one in a realm, and `resolve()` and `reject()`
