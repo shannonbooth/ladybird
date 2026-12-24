@@ -52,11 +52,31 @@ impl Definition<'_> {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum PropertyKey {
+    Named,
+    Indexed,
+}
+
 #[derive(Debug)]
 pub struct MemberUse<'a> {
     pub origin: Definition<'a>,
     pub member: &'a Member,
+    pub(crate) property_key: Option<PropertyKey>,
     pub extended_attributes: ExtendedAttributes,
+}
+
+impl MemberUse<'_> {
+    fn is_getter(&self, key: PropertyKey) -> bool {
+        self.property_key == Some(key)
+            && matches!(
+                self.member.kind,
+                MemberKind::Operation {
+                    special: Some(SpecialOperation::Getter),
+                    ..
+                }
+            )
+    }
 }
 
 #[derive(Debug)]
@@ -86,6 +106,10 @@ impl Interface<'_> {
 
         // 3. Return identifier.
         identifier.to_owned()
+    }
+
+    pub(crate) fn has_property_getter(&self, key: PropertyKey) -> bool {
+        self.members.iter().any(|usage| usage.is_getter(key))
     }
 
     pub fn declares_unforgeable_members(&self) -> bool {
@@ -123,16 +147,14 @@ pub(crate) fn identifiers(value: &str) -> impl Iterator<Item = &str> {
         .map(str::trim)
 }
 
-fn with_defaults(attributes: &ExtendedAttributes, defaults: &ExtendedAttributes) -> ExtendedAttributes {
-    let mut result = attributes.clone();
-    result.0.extend(
-        defaults
-            .0
-            .iter()
-            .filter(|attribute| !attributes.contains(&attribute.name))
-            .cloned(),
-    );
-    result
+impl ExtendedAttributes {
+    fn apply_defaults(&mut self, defaults: &Self) {
+        for attribute in &defaults.0 {
+            if !self.contains(&attribute.name) {
+                self.0.push(attribute.clone());
+            }
+        }
+    }
 }
 
 impl<'a> Model<'a> {
@@ -209,6 +231,7 @@ impl<'a> Model<'a> {
             descendants: IndexMap::new(),
             typedefs: IndexMap::new(),
         };
+        model.resolve_typedefs()?;
         let parts = |name| {
             partials
                 .get(name)
@@ -221,33 +244,30 @@ impl<'a> Model<'a> {
         for (&name, &definition) in &model.definitions {
             let declaration = definition.declaration;
             match &declaration.kind {
-                DeclarationKind::Interface { kind, parent, members } => {
+                DeclarationKind::Interface { kind, parent, .. } => {
                     let mut interface = Interface {
                         name,
                         kind: *kind,
                         definition,
                         parent: parent.as_deref(),
                         extended_attributes: declaration.extended_attributes.clone(),
-                        members: members
-                            .iter()
-                            .map(|member| MemberUse {
-                                origin: definition,
-                                member,
-                                extended_attributes: member.extended_attributes.clone(),
-                            })
-                            .collect(),
+                        members: model.members(definition)?,
                         id: None,
                         binding: std::cell::OnceCell::new(),
                     };
                     for part in parts(name) {
-                        interface.add_members(part, None)?;
+                        interface.add_members(&model, part, None)?;
                     }
                     if let Some(mixins) = includes.get(name) {
                         for &mixin in mixins.keys() {
                             let mixin_definition = model.definitions[mixin];
-                            interface.add_members(mixin_definition, None)?;
+                            interface.add_members(&model, mixin_definition, None)?;
                             for part in parts(mixin) {
-                                interface.add_members(part, Some(&mixin_definition.declaration.extended_attributes))?;
+                                interface.add_members(
+                                    &model,
+                                    part,
+                                    Some(&mixin_definition.declaration.extended_attributes),
+                                )?;
                             }
                         }
                     }
@@ -305,7 +325,6 @@ impl<'a> Model<'a> {
             }
         }
         model.descendants = descendants;
-        model.resolve_typedefs()?;
         model.check_references(modules)?;
         model.check_global_interfaces()?;
         model.simplify_member_exposure();
@@ -341,11 +360,7 @@ impl<'a> Model<'a> {
                         special: Some(SpecialOperation::Setter),
                         ..
                     } => "a property setter",
-                    MemberKind::Operation {
-                        special: Some(SpecialOperation::Getter),
-                        arguments,
-                        ..
-                    } if arguments[0].ty.is(TypeName::UnsignedLong) => "an indexed property getter",
+                    _ if usage.is_getter(PropertyKey::Indexed) => "an indexed property getter",
                     _ => continue,
                 };
                 return Err(format!(
@@ -561,33 +576,20 @@ impl<'a> Interface<'a> {
 
     fn add_members(
         &mut self,
+        model: &Model<'a>,
         origin: Definition<'a>,
         mixin_defaults: Option<&ExtendedAttributes>,
     ) -> Result<(), String> {
-        let DeclarationKind::Interface { members, .. } = &origin.declaration.kind else {
-            unreachable!()
-        };
+        let mut members = model.members(origin)?;
         let mut attributes = origin.declaration.extended_attributes.clone();
         if let Some(defaults) = mixin_defaults {
-            attributes = with_defaults(&attributes, defaults);
+            attributes.apply_defaults(defaults);
         }
         for attribute in ["Global", "LegacyOverrideBuiltIns"] {
             let Some(index) = attributes.0.iter().position(|a| a.name == attribute) else {
                 continue;
             };
-            let has_named_getter = members.iter().any(|member| {
-                let MemberKind::Operation {
-                    special: Some(SpecialOperation::Getter),
-                    arguments,
-                    ..
-                } = &member.kind
-                else {
-                    return false;
-                };
-                arguments
-                    .first()
-                    .is_some_and(|argument| argument.ty.is(TypeName::DomString))
-            });
+            let has_named_getter = members.iter().any(|usage| usage.is_getter(PropertyKey::Named));
             if !has_named_getter {
                 return Err(format!(
                     "{}: [{attribute}] requires a named getter on the same partial interface",
@@ -596,18 +598,60 @@ impl<'a> Interface<'a> {
             }
             self.extended_attributes.0.push(attributes.0.remove(index));
         }
-        for member in members {
-            self.members.push(MemberUse {
-                origin,
-                member,
-                extended_attributes: with_defaults(&member.extended_attributes, &attributes),
-            });
+        for usage in &mut members {
+            usage.extended_attributes.apply_defaults(&attributes);
         }
+        self.members.extend(members);
         Ok(())
     }
 }
 
 impl<'a> Model<'a> {
+    fn members(&self, origin: Definition<'a>) -> Result<Vec<MemberUse<'a>>, String> {
+        let DeclarationKind::Interface { members, .. } = &origin.declaration.kind else {
+            unreachable!()
+        };
+        let mut uses = Vec::with_capacity(members.len());
+        for member in members {
+            let property_key = if let MemberKind::Operation {
+                special: Some(operation),
+                arguments,
+                ..
+            } = &member.kind
+            {
+                let Some(identifier) = arguments.first() else {
+                    return Err(format!(
+                        "{}: special operation must have an identifier argument",
+                        origin.source.location(member.span.start)
+                    ));
+                };
+                let key = self.resolve_type(&identifier.ty);
+                let required = !key.nullable && !identifier.optional && !identifier.variadic;
+                match key.kind {
+                    TypeKind::Named(TypeName::DomString) if required => Some(PropertyKey::Named),
+                    TypeKind::Named(TypeName::UnsignedLong) if required && *operation != SpecialOperation::Deleter => {
+                        Some(PropertyKey::Indexed)
+                    }
+                    _ => {
+                        return Err(format!(
+                            "{}: invalid identifier type for special operation",
+                            origin.source.location(identifier.ty.span.start)
+                        ));
+                    }
+                }
+            } else {
+                None
+            };
+            uses.push(MemberUse {
+                origin,
+                member,
+                property_key,
+                extended_attributes: member.extended_attributes.clone(),
+            });
+        }
+        Ok(uses)
+    }
+
     fn resolve_typedefs(&mut self) -> Result<(), String> {
         let mut visiting = IndexSet::new();
         for index in 0..self.definitions.len() {
@@ -668,7 +712,7 @@ impl<'a> Model<'a> {
             TypeKind::Named(name) => {
                 if let Some(alias) = self.typedefs.get(name.as_str()) {
                     ty.nullable |= alias.nullable;
-                    ty.extended_attributes = with_defaults(&ty.extended_attributes, &alias.extended_attributes);
+                    ty.extended_attributes.apply_defaults(&alias.extended_attributes);
                     ty.kind = alias.kind.clone();
                 }
             }

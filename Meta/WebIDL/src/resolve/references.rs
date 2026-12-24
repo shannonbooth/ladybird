@@ -211,7 +211,7 @@ impl Model<'_> {
                             } = &member.kind
                                 && declaration.name == "Navigator"
                                 && name == "getBattery"
-                                && matches!(&return_type.kind, TypeKind::Promise(result) if result.is_named("BatteryManager"))
+                                && matches!(&return_type.kind, TypeKind::Promise(result) if result.is_identifier("BatteryManager"))
                             {
                                 check_arguments(arguments)?;
                                 continue;

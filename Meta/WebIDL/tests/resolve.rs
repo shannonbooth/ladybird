@@ -39,6 +39,29 @@ fn resolves_libweb() {
 }
 
 #[test]
+fn rejects_invalid_property_keys_after_resolving_typedefs() {
+    for operation in [
+        "getter DOMString (short index)",
+        "getter DOMString (NullableKey key)",
+        "setter undefined (InvalidKey key, DOMString value)",
+        "deleter boolean (Index index)",
+        "getter DOMString (optional DOMString key)",
+        "getter DOMString (DOMString... keys)",
+    ] {
+        let text = format!(
+            "interface A {{ {operation}; }};
+            typedef DOMString? NullableKey; typedef short InvalidKey; typedef unsigned long Index;"
+        );
+        let modules = [module("DOM/A.idl", &text)];
+        let error = Model::resolve(&modules).unwrap_err();
+        assert!(
+            error.contains("invalid identifier type for special operation"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
 fn resolves_partial_mixins_and_distinct_installation_sites() {
     let modules = [
         module(

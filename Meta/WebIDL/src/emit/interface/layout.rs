@@ -8,7 +8,7 @@ use super::{Exposure, Interface, MemberUse};
 use crate::emit::{Arguments, Expr, HostReceiver, Ident, Path, Source, rust};
 use crate::names::{implementation_path, module_name};
 use crate::resolve::{self, Model};
-use crate::syntax::{InterfaceKind, MemberKind, Type, TypeKind};
+use crate::syntax::{InterfaceKind, MemberKind, Type, TypeKind, TypeName};
 
 pub struct Layout {
     pub receiver: HostReceiver,
@@ -42,15 +42,15 @@ fn direct_getter(model: &Model<'_>, ty: &Type, name: &str, field: &str) -> Resul
     let kinds = match &result.kind {
         TypeKind::Union(types) if types.iter().all(is_interface) => "Pointer | CompressedPointer",
         _ if is_interface(&result) => "Pointer | CompressedPointer",
-        TypeKind::Named(ty) if !result.nullable => match ty.as_str() {
-            "boolean" => "Flag | HasCompressedPointer",
-            "octet" => "Uint8",
-            "unsigned short" => "Uint8 | Uint16",
-            "unsigned long" => "Uint32 | IndexedLength",
-            "short" => "Int16",
-            "long" => "Int32",
-            "float" => "Float32",
-            "double" | "unrestricted double" => "Float64",
+        TypeKind::Named(ty) if !result.nullable => match ty {
+            TypeName::Boolean => "Flag | HasCompressedPointer",
+            TypeName::Octet => "Uint8",
+            TypeName::UnsignedShort => "Uint8 | Uint16",
+            TypeName::UnsignedLong => "Uint32 | IndexedLength",
+            TypeName::Short => "Int16",
+            TypeName::Long => "Int32",
+            TypeName::Float => "Float32",
+            TypeName::Double | TypeName::UnrestrictedDouble => "Float64",
             _ => return Err(format!("unsupported [DirectGetter] result {ty} on {name}")),
         },
         _ => return Err(format!("unsupported [DirectGetter] result on {name}")),

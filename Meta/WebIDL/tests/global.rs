@@ -74,7 +74,8 @@ fn global_limits_inheritance() {
 fn global_on_a_partial_interface_belongs_to_the_interface_defining_the_named_getter() {
     let modules = [fixture(
         r#"[ImplementedIn=Rust, Exposed=Example] interface Realm {};
-           [Global=Example] partial interface Realm { getter DOMString (DOMString key); };"#,
+           [Global=Example] partial interface Realm { getter DOMString (Key key); };
+           typedef DOMString Key;"#,
     )];
     let model = Model::resolve(&modules).unwrap();
     assert_eq!(

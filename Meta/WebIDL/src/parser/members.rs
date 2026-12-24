@@ -5,7 +5,7 @@
  */
 
 use super::{ParseError, Parser};
-use crate::syntax::{MemberKind, SpecialOperation, Type, TypeKind};
+use crate::syntax::{MemberKind, SpecialOperation, Type};
 
 enum AttributeModifier {
     Regular,
@@ -218,24 +218,9 @@ impl Parser<'_> {
             Some(self.identifier()?)
         };
         let arguments = self.arguments()?;
-        let special = if let OperationKind::Special(operation) = kind {
-            let Some(identifier) = arguments.first() else {
-                return Err(self.error("special operation must have an identifier argument"));
-            };
-            let valid = match &identifier.ty.kind {
-                TypeKind::Named(name) if matches!(name.as_str(), "DOMString" | "Utf16DOMString") => true,
-                TypeKind::Named(name) if name.as_str() == "unsigned long" => operation != SpecialOperation::Deleter,
-                _ => false,
-            };
-            if !valid || identifier.ty.nullable {
-                return Err(ParseError::new(
-                    identifier.ty.span.start,
-                    "invalid identifier type for special operation",
-                ));
-            }
-            Some(operation)
-        } else {
-            None
+        let special = match kind {
+            OperationKind::Special(operation) => Some(operation),
+            _ => None,
         };
         Ok(MemberKind::Operation {
             name,

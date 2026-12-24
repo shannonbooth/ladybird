@@ -44,20 +44,23 @@ fn object_conversion(mapper: &TypeMapper<'_, '_>, parameter: &Argument) -> Resul
                 "crate::bindings::interface::implementation_if_wrapper::<{path}>(v.as_object())"
             ))));
         }
-        RustType::TypedArray => {
-            let TypeKind::Named(name) = &ty.kind else {
-                unreachable!()
-            };
+        RustType::TypedArray(name) => {
             args.push(Expr::new(format!("libjs_rust::api::TypedArrayKind::{name}")));
             "typed_array_if"
         }
         RustType::Buffer(BufferUnion::BufferSource) => {
             let members = member_types(&ty);
-            let includes = |name| members.iter().any(|member| member.is_named(name));
+            let includes = |expected| {
+                members
+                    .iter()
+                    .any(|member| matches!(&member.kind, TypeKind::Named(name) if *name == expected))
+            };
             if members.len() != crate::syntax::TYPED_ARRAY_TYPES.len() + 2
-                || !includes("ArrayBuffer")
-                || !includes("DataView")
-                || !crate::syntax::TYPED_ARRAY_TYPES.iter().all(|name| includes(name))
+                || !includes(TypeName::ArrayBuffer)
+                || !includes(TypeName::DataView)
+                || !crate::syntax::TYPED_ARRAY_TYPES
+                    .iter()
+                    .all(|name| includes(TypeName::TypedArray(name)))
                 || includes_a_nullable_type(&ty)
             {
                 return Ok(None);

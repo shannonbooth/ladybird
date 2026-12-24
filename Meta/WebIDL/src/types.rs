@@ -105,8 +105,8 @@ impl Type {
         matches!(self.kind, TypeKind::Named(TypeName::Any | TypeName::Object))
     }
 
-    pub fn is_named(&self, expected: &str) -> bool {
-        matches!(&self.kind, TypeKind::Named(name) if name.as_str() == expected)
+    pub fn is_identifier(&self, expected: &str) -> bool {
+        matches!(&self.kind, TypeKind::Named(TypeName::Identifier(name)) if name == expected)
     }
 }
 
@@ -256,7 +256,7 @@ impl TypeMapper<'_, '_> {
                 });
             }
             TypeName::ArrayBuffer | TypeName::SharedArrayBuffer => return Ok(RustType::Gc("ArrayBuffer")),
-            TypeName::TypedArray(_) => return Ok(RustType::TypedArray),
+            TypeName::TypedArray(name) => return Ok(RustType::TypedArray(name)),
             _ => name.as_str(),
         };
 

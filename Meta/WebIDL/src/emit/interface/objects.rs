@@ -6,7 +6,6 @@
 
 use indexmap::IndexSet;
 
-use super::collections::{PropertyKey, has_property_getter};
 use super::layout::{self, Layout, PropertyLayout};
 use super::properties::{Site, define_the_attributes, define_the_operations};
 use crate::emit::overload::overload_resolution_algorithm;
@@ -15,6 +14,7 @@ use crate::inheritance::Inheritance;
 use crate::names::{implementation_path, wrapper_host_class};
 use crate::overloads::compute_the_effective_overload_set;
 use crate::resolve;
+use crate::resolve::PropertyKey;
 use crate::syntax::{Argument, InterfaceKind};
 use crate::types::TypeMapper;
 
@@ -292,7 +292,7 @@ pub(super) fn module(mapper: &TypeMapper<'_, '_>, interface: &Interface<'_>) -> 
         methods.newline();
     }
     let global = idl.extended_attributes.contains("Global");
-    let named_properties = global && has_property_getter(mapper.model, idl, PropertyKey::Named);
+    let named_properties = global && idl.has_property_getter(PropertyKey::Named);
     if named_properties {
         methods.append(&create_a_named_properties_object(interface));
         methods.newline();

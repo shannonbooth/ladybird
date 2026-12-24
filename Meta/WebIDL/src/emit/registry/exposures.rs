@@ -30,13 +30,14 @@ impl Global<'_> {
     fn install(&mut self, id: usize, name: &str, accessor: &str) {
         let name = Literal(name);
         let accessor = Ident::new(accessor);
-        self.entries.append(&rust! {r#"
+        let entries = &mut self.entries;
+        rust! { entries, r#"
             ExposedInterface {
                 name: $name,
                 accessor: $accessor::<$id>,
                 conditions: &INTERFACE_EXPOSURES[$id].conditions,
             },
-        "#});
+        "# }
         self.count += 1;
     }
 }

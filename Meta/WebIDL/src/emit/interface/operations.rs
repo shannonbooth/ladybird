@@ -260,7 +260,7 @@ impl<'a> Bindings<'a> {
         let function = Ident::new(format!("{prefix}{}_function", stem(&rust_identifier(name))));
         let target = if group.len() == 1
             && promise == Some(false)
-            && collections::property_key(self.model, usage) != Some(collections::PropertyKey::Indexed)
+            && usage.property_key != Some(resolve::PropertyKey::Indexed)
         {
             output.host_entry(target, &usage.extended_attributes, &function, &function, "Operation")
         } else {

@@ -68,7 +68,7 @@ impl TypeMapper<'_, '_> {
                     return matches!(query, Storage::ContainsCells);
                 }
                 if self.unions.aliases(ty).is_empty()
-                    && matches!(members.as_slice(), [node, string] if node.is_named("Node") && string.is(TypeName::DomString))
+                    && matches!(members.as_slice(), [node, string] if node.is_identifier("Node") && string.is(TypeName::DomString))
                 {
                     return false;
                 }

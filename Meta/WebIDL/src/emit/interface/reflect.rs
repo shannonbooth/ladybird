@@ -8,7 +8,7 @@ use super::check_attributes;
 use crate::emit::Path;
 use crate::names::module_name;
 use crate::resolve::{Interface, MemberUse, Model};
-use crate::syntax::{MemberKind, TypeKind};
+use crate::syntax::{MemberKind, TypeKind, TypeName};
 
 pub(super) fn reflected_attribute_number(
     model: &Model<'_>,
@@ -29,8 +29,9 @@ pub(super) fn reflected_attribute_number(
     if receiver.name == "ElementInternals" {
         check_attributes(&usage.extended_attributes, &["Reflect", "CEReactions"])?;
         let supported = match &ty.kind {
-            TypeKind::Named(name) => matches!(name.as_str(), "DOMString" | "Element"),
-            TypeKind::FrozenArray(element) => element.is_named("Element") && !element.nullable,
+            TypeKind::Named(TypeName::DomString) => true,
+            TypeKind::Named(TypeName::Identifier(name)) => name == "Element",
+            TypeKind::FrozenArray(element) => element.is_identifier("Element") && !element.nullable,
             _ => false,
         };
         if !ty.nullable || !ty.extended_attributes.0.is_empty() || !supported {

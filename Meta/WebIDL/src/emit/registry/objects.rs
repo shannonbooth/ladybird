@@ -6,9 +6,9 @@
 
 use super::exposures::exposure_tables;
 use super::{IteratorPrototype, iterator_prototype};
-use crate::emit::interface::collections::{PropertyKey, has_property_getter};
 use crate::emit::{Expr, Ident, Literal, Source, rust};
 use crate::names::module_name;
+use crate::resolve::PropertyKey;
 use crate::resolve::{Interface, Model};
 use crate::syntax::{InterfaceKind, MemberKind};
 
@@ -126,7 +126,7 @@ fn interface_definition(
                 .any(|name| model.interfaces[name].extended_attributes.contains("Global"))
         });
     let immutable = Expr::new(immutable.to_string());
-    let named_properties = if global && has_property_getter(model, interface, PropertyKey::Named) {
+    let named_properties = if global && interface.has_property_getter(PropertyKey::Named) {
         Expr::new(format!("Some(super::{module}::create_named_properties_object)"))
     } else {
         Expr::new("None")

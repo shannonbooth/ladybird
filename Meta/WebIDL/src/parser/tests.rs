@@ -5,7 +5,7 @@
  */
 
 use super::*;
-use crate::syntax::{MemberKind, SpecialOperation, TypeKind};
+use crate::syntax::{MemberKind, SpecialOperation, TypeKind, TypeName};
 
 #[test]
 fn declaration_and_member_spans_are_byte_ranges() {
@@ -81,7 +81,7 @@ fn preserves_nested_type_attributes_and_defaults() {
     assert_eq!(members[0].name, "namespace");
     assert!(members[0].required);
     assert!(members[0].extended_attributes.contains("EnforceRange"));
-    assert!(matches!(&members[0].ty.kind, TypeKind::Named(name) if name.as_str() == "unsigned long long"));
+    assert!(members[0].ty.is(TypeName::UnsignedLongLong));
     assert_eq!(members[1].default_value.as_deref(), Some("-3.4e+38"));
     assert_eq!(members[2].default_value.as_deref(), Some("0xFF"));
     assert_eq!(members[3].default_value.as_deref(), Some("[]"));
@@ -328,7 +328,6 @@ fn reports_invalid_token_offsets() {
         "interface^\u{000c}A {};",
         "enum A { ^\"unterminated };",
         "interface A { ^/* unterminated",
-        "interface A { getter DOMString (^short index); };",
         "typedef (DOMString ^) A;",
         "interface X { iterable<record<DOMString^>>; };",
         "interface X { attribute Foo^<long> x; };",

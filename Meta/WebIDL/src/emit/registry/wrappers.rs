@@ -6,9 +6,9 @@
 
 use super::{IteratorPrototype, iterator_prototype};
 use crate::emit::collections::legacy::entry_point;
-use crate::emit::interface::collections::{PropertyKey, has_property_getter, property_key};
 use crate::emit::{Arguments, Expr, Ident, Literal, Path, Source, rust};
 use crate::names::{implementation_path, module_name, wrapper_host_class};
+use crate::resolve::PropertyKey;
 use crate::resolve::{Interface, Model};
 use crate::syntax::{InterfaceKind, MemberKind, SpecialOperation};
 
@@ -110,12 +110,7 @@ fn wrapper_class(model: &Model<'_>, interface: &Interface<'_>) -> Source {
     };
 
     let chain = model.inheritance_stack(interface);
-    let owner = |key| {
-        chain
-            .iter()
-            .copied()
-            .find(|ancestor| has_property_getter(model, ancestor, key))
-    };
+    let owner = |key| chain.iter().copied().find(|ancestor| ancestor.has_property_getter(key));
     let indexed = owner(PropertyKey::Indexed);
     let named = owner(PropertyKey::Named);
 
@@ -201,7 +196,7 @@ fn wrapper_class(model: &Model<'_>, interface: &Interface<'_>) -> Source {
         "{}_WRAPPER_LEGACY_PLATFORM_OBJECT_INFO",
         module_name(interface.name).to_ascii_uppercase()
     ));
-    let fields = legacy_platform_object_info(model, &chain, indexed, named);
+    let fields = legacy_platform_object_info(&chain, indexed, named);
     rust! {r#"
         static $info: LegacyPlatformObjectInfo = LegacyPlatformObjectInfo {
             $fields
@@ -227,7 +222,6 @@ fn hook(owner: &Interface<'_>, name: &str) -> Source {
 }
 
 fn legacy_platform_object_info(
-    model: &Model<'_>,
     chain: &[&Interface<'_>],
     indexed: Option<&Interface<'_>>,
     named: Option<&Interface<'_>>,
@@ -251,7 +245,7 @@ fn legacy_platform_object_info(
             else {
                 continue;
             };
-            if property_key(model, usage) != Some(PropertyKey::Indexed) {
+            if usage.property_key != Some(PropertyKey::Indexed) {
                 continue;
             }
             rust!(flags, "has_indexed_property_setter: true,");
@@ -295,7 +289,7 @@ fn legacy_platform_object_info(
             else {
                 continue;
             };
-            if *special == SpecialOperation::Getter || property_key(model, usage) != Some(PropertyKey::Named) {
+            if *special == SpecialOperation::Getter || usage.property_key != Some(PropertyKey::Named) {
                 continue;
             }
             if *special == SpecialOperation::Setter {
@@ -378,6 +372,33 @@ mod tests {
         let output = wrapper_classes(&model).into_string();
         let flag = "has_legacy_override_built_ins_interface_extended_attribute: true";
         assert_eq!(output.matches(flag).count(), 3);
+    }
+
+    #[test]
+    fn special_operation_keys_use_the_resolved_type() {
+        let bindings = |index: &str, name: &str| {
+            let modules = [Module::fixture(
+                "DOM/Collection.idl",
+                format!(
+                    "[ImplementedIn=Rust] interface Collection {{
+                    readonly attribute unsigned long length;
+                    getter DOMString ({index} index);
+                    setter undefined ({index} index, DOMString value);
+                    getter DOMString ({name} name);
+                    setter undefined ({name} name, DOMString value);
+                    deleter boolean ({name} name);
+                }};
+                typedef unsigned long Index;
+                typedef DOMString Key;
+                typedef Key Name;"
+                ),
+            )
+            .unwrap()];
+            let model = Model::resolve(&modules).unwrap();
+            let module = crate::emit::Bindings::new(&model).interface("Collection").unwrap();
+            (module.into_string(), wrapper_classes(&model).into_string())
+        };
+        assert_eq!(bindings("Index", "Name"), bindings("unsigned long", "DOMString"));
     }
 
     #[test]

@@ -333,11 +333,12 @@ pub(crate) fn native_modules(
         }
         module.source.append(&source);
         if !check.is_empty() {
-            module.checks.append(&rust! {r#"
+            let checks = &mut module.checks;
+            rust! { checks, r#"
                 const _: () = {
                     $check
                 };
-            "#});
+            "# }
         }
     }
     Ok(modules)

@@ -12,49 +12,9 @@ use crate::emit::collections::async_iterable::{
 };
 use crate::emit::collections::iterable::{IteratorKind, define_the_iteration_methods, iterator_prototype};
 use crate::emit::collections::legacy::{self, IndexedGetter, LegacyProperties, NamedGetter};
+use crate::resolve::PropertyKey;
 use crate::syntax::SpecialOperation;
 use crate::syntax::TypeName;
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum PropertyKey {
-    Named,
-    Indexed,
-}
-
-pub(crate) fn property_key(model: &Model<'_>, usage: &MemberUse<'_>) -> Option<PropertyKey> {
-    let MemberKind::Operation {
-        special: Some(_),
-        arguments,
-        ..
-    } = &usage.member.kind
-    else {
-        return None;
-    };
-    let argument = arguments.first()?;
-    let key = model.resolve_type(&argument.ty);
-    if key.nullable || argument.optional || argument.variadic {
-        return None;
-    }
-    if key.is(TypeName::UnsignedLong) {
-        Some(PropertyKey::Indexed)
-    } else if key.is(TypeName::DomString) {
-        Some(PropertyKey::Named)
-    } else {
-        None
-    }
-}
-
-pub(crate) fn has_property_getter(model: &Model<'_>, interface: &resolve::Interface<'_>, key: PropertyKey) -> bool {
-    interface.members.iter().any(|usage| {
-        matches!(
-            usage.member.kind,
-            MemberKind::Operation {
-                special: Some(SpecialOperation::Getter),
-                ..
-            }
-        ) && property_key(model, usage) == Some(key)
-    })
-}
 
 #[derive(Default)]
 struct Declarations {
@@ -243,7 +203,7 @@ impl<'a> Bindings<'a> {
                     return Err("a property getter must take one argument".into());
                 }
                 let nullable = self.model.resolve_type(return_type).nullable;
-                match property_key(self.model, usage) {
+                match usage.property_key {
                     Some(PropertyKey::Indexed) => {
                         check_attributes(attributes, &["ImplementedAs"])?;
                         if properties.indexed.is_some() {
@@ -297,16 +257,8 @@ impl<'a> Bindings<'a> {
                 return_type,
                 ..
             } => {
-                let key = property_key(self.model, usage).ok_or("unsupported property key")?;
-                if !receiver.members.iter().any(|other| {
-                    matches!(
-                        &other.member.kind,
-                        MemberKind::Operation {
-                            special: Some(SpecialOperation::Getter),
-                            ..
-                        }
-                    ) && property_key(self.model, other) == Some(key)
-                }) {
+                let key = usage.property_key.ok_or("unsupported property key")?;
+                if !receiver.has_property_getter(key) {
                     return Err("a setter or deleter requires a matching property getter".into());
                 }
                 let result = self.model.resolve_type(return_type);

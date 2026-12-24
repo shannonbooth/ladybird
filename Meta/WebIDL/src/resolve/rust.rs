@@ -142,20 +142,17 @@ impl Model<'_> {
     }
 
     fn check_rust_type(&self, ty: &Type, visited: &mut HashSet<String>) -> Result<(), String> {
-        let TypeKind::Named(name) = &ty.kind else {
+        let TypeKind::Named(TypeName::Identifier(name)) = &ty.kind else {
             return ty
                 .kind
                 .children()
                 .iter()
                 .try_for_each(|ty| self.check_rust_type(ty, visited));
         };
-        if !visited.insert(name.to_string()) {
+        if !visited.insert(name.clone()) {
             return Ok(());
         }
         let Some(definition) = self.definitions.get(name.as_str()) else {
-            if !matches!(name, TypeName::Identifier(_)) {
-                return Ok(());
-            }
             return Err(format!("{name} has no Rust implementation"));
         };
         match &definition.declaration.kind {
