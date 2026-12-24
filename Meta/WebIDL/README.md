@@ -51,15 +51,28 @@ target/debug/webidl coverage > Build/webidl-coverage.json
 target/debug/webidl usage > Build/webidl-usage.json
 ```
 
-Run `target/debug/webidl check` for current totals. The coverage report
-gives the first reason for each deferral. For example, `IntersectionObserver`
-needs `Element` through `IntersectionObserverInit.root`.
+Run `target/debug/webidl check` for current totals and undeclared global
+names in `[Exposed]`. These names contribute no globals to the exposure
+set. The coverage report gives the first reason for each deferral. For
+example, `IntersectionObserver` needs `Element` through `IntersectionObserverInit.root`.
 
 ## Handwritten Rust APIs
 
-The generator derives each native result type from IDL and writes it at
-the call site. A mismatch fails when compiling the bindings. For a
-`FrozenArray` getter, return a `conversions::FrozenArray`. When the same
+The generator writes the native result type at the call site for most
+IDL types. For interfaces with descendants, Rust infers the result from
+the handwritten signature. The compiler checks the conversion to JavaScript
+but does not verify the exact IDL interface of that result.
+
+For an argument of an interface type with descendants, use `Receiver<T>`
+to borrow the base or an enum declared with `interface_family!` to
+distinguish concrete types. Both implement `InterfaceArgument<T>` for the
+base named in the IDL.
+
+Each `Serializable` implementation must set `STORAGE_IDENTIFIER`. Keep the
+identifier stable across releases so existing records remain readable.
+Set it to `None` for an interface that does not support storage.
+
+For a `FrozenArray` getter, return a `conversions::FrozenArray`. When the same
 list is exposed across reads, store it in `conversions::WorldArrays` and
 clear the cache when the list is replaced. This keeps identity stable
 within a wrapper world, including calls through the prototype getter.
