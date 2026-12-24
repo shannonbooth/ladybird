@@ -106,6 +106,29 @@ class PropertyTests(unittest.TestCase):
         ):
             self.assertNotEqual(fingerprint(module), fingerprint(change))
 
+    def test_host_entries_check_both_the_record_and_its_dispatch(self) -> None:
+        source = SOURCE.replace("web_native!(length_getter)", "LENGTH_GETTER_NATIVE")
+        record = """
+    host_member!(LENGTH_GETTER_MEMBER, LENGTH_GETTER_NATIVE, length_getter_entry,
+        SAMPLE_WRAPPER_HOST_CLASS implementation, Getter, Implementation::NAME, "length",
+        |vm, cx, implementation| { STEPS }
+    );
+"""
+        source = source.replace("    fn item_function", record + "    fn item_function")
+        inline = source.replace("STEPS", "Implementation::len(&implementation, cx)")
+        forwarded = source.replace("STEPS", "length_getter(vm, implementation, cx)").replace(
+            'let (implementation, cx) = this_implementation(vm, "length", SecurityCheckType::Getter)?;', ""
+        )
+        self.assertEqual(fingerprint(inline), fingerprint(forwarded))
+        for original, change in (
+            ("SAMPLE_WRAPPER_HOST_CLASS", "OTHER_WRAPPER_HOST_CLASS"),
+            ("Getter,", "Setter,"),
+            ('"length",', '"size",'),
+            ("Implementation::len(", "Implementation::other("),
+        ):
+            with self.subTest(change=change):
+                self.assertNotEqual(fingerprint(inline), fingerprint(forwarded.replace(original, change)))
+
     def test_constant_tables_preserve_guard_order_and_signatures(self) -> None:
         start = SOURCE.index("        define_attribute(")
         end = SOURCE.index("        define_indexed_properties_iterator(")

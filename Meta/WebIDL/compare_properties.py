@@ -33,6 +33,11 @@ MODULE = re.compile(r"^pub\(crate\) mod (\w+) \{\n(.*?)^\}", re.MULTILINE | re.D
 FUNCTION = re.compile(
     r'^    (?:pub\((?:crate|super)\) )?(?:unsafe )?(?:extern "C" )?fn (\w+)\b(.*?)^    \}', re.MULTILINE | re.DOTALL
 )
+HOST_MEMBER = re.compile(
+    r"^    host_member!\(\s*(\w+),\s*(\w+_NATIVE),\s*(\w+),\s*(\w+) (implementation|receiver|inline),"
+    r'\s*(Getter|Setter|Operation),\s*Implementation::NAME,\s*("[^"]+"),\s*\|vm, cx, implementation\| \{(.*?)\}\s*\);',
+    re.MULTILINE | re.DOTALL,
+)
 INSTALLERS = {
     "initialize_namespace",
     "initialize_prototype",
@@ -46,7 +51,7 @@ ARITY = re.compile(r"match vm\.argument_count\(\)\.min\((\d+)\) \{\n( +)\d+ =>")
 CALL = re.compile(
     r"\b(?:Implementation::(?:r#)?\w+|this_implementation|event_handler_attribute|set_event_handler_attribute"
     r"|(?:create_default_async_iterator|implementation_of)::<Implementation>|receiver_of|Receiver::from_wrapper"
-    r"|is_supported_property_name)\("
+    r"|crate::[\w:]+::(?:r#)?\w+(?=\(\s*<[\w:]+ as (?:interface::)?Inherits<)|is_supported_property_name)\("
 )
 
 
@@ -192,7 +197,7 @@ def expand_property_tables(source: str) -> str:
         result = []
         while entries:
             entry = re.match(
-                r'Property::(attribute|operation)\(("[^"]+",(?:[\w:]+!\(\w+\)|None),(?:web_native!\(\w+\)|None|\d+))\)'
+                r'Property::(attribute|operation)\(("[^"]+",(?:[\w:]+!\(\w+\)|\w+_NATIVE|None),(?:web_native!\(\w+\)|\w+_NATIVE|None|\d+))\)'
                 r"(?:\.when\(&\[(.*?)\]\))?(?:,|$)",
                 entries,
             )
@@ -241,7 +246,9 @@ def installations(body: str, functions: dict[str, str], implementation: str) -> 
         )
         source = re.sub(r"&\*(\w+_DIRECT_GETTER)\b", lambda m: descriptors[m[1]], source)
         # rustfmt wraps long getter tuples in a block.
-        result[name] = re.sub(r"\|\|\{(\(web_native!\([^{}]+\))\}", r"||\1", expand_property_tables(normalized(source)))
+        result[name] = re.sub(
+            r"\|\|\{(\((?:web_native!|\w+_NATIVE)[^{}]+\))\}", r"||\1", expand_property_tables(normalized(source))
+        )
     constants = re.search(r"static CONSTANTS: .*?\]\s*=\s*\[.*?\];", body, re.DOTALL)
     if constants:
         result["constants"] = normalized(constants[0])
@@ -316,12 +323,24 @@ def fingerprint(body: str) -> dict[str, str]:
     if interface_id:
         result["interface ID"] = interface_id[1]
 
+    entries = HOST_MEMBER.findall(body)
+    if len(entries) != body.count("host_member!("):
+        raise ValueError("unrecognized host entry")
+    for record, native, entry, wrapper, receiver, kind, identifier, steps in entries:
+        # The Rust generator emits the steps as a function. Python puts them in the entry.
+        if callback := re.fullmatch(r"\s*(\w+)\(vm, implementation, cx\)\s*", steps):
+            steps = functions[callback[1]]
+        functions[native] = steps.replace(f"<{implementation[1]} as Inherits", "<Implementation as Inherits")
+        # Both forms of inherited dispatch are checked against the complete class list below.
+        projection = "exact" if receiver == "implementation" else "inherited"
+        result[f"host {native}"] = str((record, entry, wrapper, projection, kind, identifier))
     callbacks = {name for name in functions if name.startswith("web_rust_")}
     if constructor := re.search(r"\bweb_constructor!\((\w+)\);", body):
         result["interface_object_construct_steps"] = constructor[1]
         callbacks.add(constructor[1])
     for installer in INSTALLERS & functions.keys():
         callbacks.update(re.findall(r"web_native!\((\w+)\)", functions[installer]))
+        callbacks.update(re.findall(r"\b\w+_NATIVE\b", functions[installer]))
     for callback in callbacks:
         if callback not in functions:
             raise ValueError(f"missing native function {callback}")
@@ -356,7 +375,9 @@ def fingerprint(body: str) -> dict[str, str]:
             raise ValueError("missing base receiver")
         result["receiver_of"] = str(sorted([implementation[1], *classes[1:]]))
     for name in ("cross_origin_function", "this_implementation"):
-        if name == "this_implementation" and not re.search(r"this_implementation\(\s*vm,", body):
+        if name == "this_implementation" and not re.search(
+            r"(?<![\w:])(?:Implementation::)?this_implementation\(\s*vm,", body
+        ):
             continue
         if name in functions:
             source = normalized(functions[name])
