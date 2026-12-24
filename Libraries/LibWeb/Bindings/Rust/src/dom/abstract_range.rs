@@ -19,7 +19,7 @@ use libweb_rust::dom::range::{RANGE_CORE_OFFSET, RangeCore};
 use crate::bindings::WebIdlResult;
 use crate::bindings::conversions::ToJs;
 use crate::bindings::dom_node::DomNode;
-use crate::bindings::interface::{Inherits, Interface, Ref, Wrappable, Wrapped, implementation_if, wrap};
+use crate::bindings::interface::{Inherits, Interface, InterfaceArgument, Ref, Wrappable, Wrapped, wrap};
 use crate::bindings::world::BrandedCallContext;
 use crate::dom::range::Range;
 use crate::dom::static_range::StaticRange;
@@ -98,13 +98,7 @@ crate::bindings::interface::interface_family! {
 
 impl AnyAbstractRange {
     pub(crate) fn of_wrapper(wrapper: Gc<Object>) -> Self {
-        if let Some(range) = implementation_if::<Range>(wrapper) {
-            Self::Range(range)
-        } else if let Some(range) = implementation_if::<StaticRange>(wrapper) {
-            Self::StaticRange(range)
-        } else {
-            Self::AbstractRange(implementation_if(wrapper).expect("the wrapper wraps a range"))
-        }
+        Self::from_wrapper(wrapper).expect("the wrapper wraps a range")
     }
 
     pub(crate) fn wrap(self, cx: &BrandedCallContext<'_>) -> Gc<Object> {

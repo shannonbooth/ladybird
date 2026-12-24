@@ -27,7 +27,8 @@ use crate::bindings::dom_node::{DomNode, wrap_wrappable};
 use crate::bindings::event_target::current_high_resolution_time;
 use crate::bindings::event_target::current_high_resolution_time_of_node_document;
 use crate::bindings::interface::{
-    Inherits, InlineParent, Interface, InterfaceWrapper, Receiver, Ref, Wrappable, Wrapped, allocate, cell_into_abi,
+    Inherits, InlineParent, Interface, InterfaceArgument, InterfaceWrapper, Receiver, Ref, Wrappable, Wrapped,
+    allocate, cell_into_abi,
 };
 use crate::bindings::world::BrandedCallContext;
 use libweb_rust::dom::bindings::EventRef;
@@ -484,7 +485,7 @@ impl Deref for AnyEvent {
     }
 }
 
-impl crate::bindings::interface::InterfaceArgument<Event> for AnyEvent {
+impl InterfaceArgument<Event> for AnyEvent {
     fn from_wrapper(wrapper: Gc<Object>) -> Option<Self> {
         Receiver::from_wrapper(wrapper).map(Self)
     }
@@ -502,7 +503,7 @@ impl AnyEvent {
         if !value.is_object() {
             return None;
         }
-        Receiver::from_wrapper(value.as_object()).map(Self)
+        Self::from_wrapper(value.as_object())
     }
 
     /// The event as an object of the interface `T`, if it is one of exactly that interface.
