@@ -69,6 +69,7 @@ pub(crate) struct Location {
 }
 
 impl Wrappable for Location {
+    const NEEDS_SECURITY_CHECK: bool = true;
     const WRAPPER_HOOKS: Option<&'static JSHostObjectHooks> = Some(&web_html_location_wrapper_hooks);
     const EXTRA_WRAPPER_FLAGS: u32 =
         JS_HOST_CLASS_NOT_CACHEABLE_ACROSS_REALMS | JS_HOST_CLASS_NOT_CACHEABLE_FOR_PROPERTY_ABSENCE;

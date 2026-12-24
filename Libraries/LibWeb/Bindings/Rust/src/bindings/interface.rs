@@ -64,6 +64,7 @@ pub(crate) trait Wrappable {
     const WRAPPER_HOOKS: Option<&'static JSHostObjectHooks> = None;
     const EXTRA_WRAPPER_FLAGS: u32 = 0;
     const USES_ERROR_PROTOTYPE: bool = false;
+    const NEEDS_SECURITY_CHECK: bool = false;
 
     fn set_an_indexed_value(
         _vm: &Vm,
@@ -191,6 +192,10 @@ pub(crate) struct InlineClass<T> {
 #[cfg(web_idl_bindings)]
 impl<T: Interface> InlineClass<T> {
     pub(crate) const fn new() -> Self {
+        assert!(
+            !T::NEEDS_SECURITY_CHECK,
+            "an inherited member would bypass the security check"
+        );
         Self {
             class: T::CLASS.host_class(),
             marker: core::marker::PhantomData,
@@ -306,6 +311,7 @@ impl<T: Interface> Receiver<T> {
         check_type: SecurityCheckType,
     ) -> ThrowCompletionOr<(Self, CallContext<'vm>)> {
         // AD-HOC: Bindings use the receiver’s realm unless [NeedsCallerRealm] requests the current realm.
+        const { assert!(!T::NEEDS_SECURITY_CHECK, "a checked receiver must be exact") };
         let (receiver, realm) = this_host_object(vm, T::NAME, identifier, check_type, Self::from_host)?;
         Ok((receiver, CallContext::new(vm, realm)))
     }
@@ -828,6 +834,9 @@ pub(in crate::bindings) fn this_implementation<'vm, T: Interface>(
 ) -> ThrowCompletionOr<(Gc<Object>, Ref<T>, CallContext<'vm>)> {
     // AD-HOC: Bindings use the receiver’s realm unless [NeedsCallerRealm] requests the current realm.
     let (object, realm) = exact_host_object(vm, T::wrapper_class(), T::NAME, identifier, check_type)?;
+    if T::NEEDS_SECURITY_CHECK {
+        perform_a_security_check(vm, Value::from_object(object), identifier, check_type)?;
+    }
     let cell = object.host_data.get().expect("a wrapper holds the cell of its object");
     // SAFETY: Only the exact WrapperClass<T> matched, and its host data is a live cell of T.
     let implementation = unsafe { Gc::from_non_null(cell.cast()) };
@@ -1452,6 +1461,7 @@ pub(crate) fn wrappable_direct_getter(class: &'static JSHostClass, field: Field)
 
 /// `subclasses` requires that every interface that inherits from this one keeps it at its start.
 pub(crate) fn rust_direct_getter<T: Interface>(mut field: Field, subclasses: bool) -> DirectGetter {
+    const { assert!(!T::NEEDS_SECURITY_CHECK, "a direct getter bypasses the security check") };
     let offset = Wrapped::<T>::IMPLEMENTATION_OFFSET_IN_CELL + field.offset as usize;
     field.offset = u32::try_from(offset).expect("a field offset fits in u32");
     DirectGetter {

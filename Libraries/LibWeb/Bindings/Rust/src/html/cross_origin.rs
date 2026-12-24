@@ -24,6 +24,8 @@ use crate::bindings::environment_settings_object::relevant_settings_object;
 #[cfg(web_idl_bindings)]
 use crate::bindings::generated;
 use crate::bindings::interface::{SecurityCheckType, implementation_if_wrapper};
+#[cfg(web_idl_bindings)]
+use crate::bindings::world_boundary::web_native;
 use crate::html::location::Location;
 
 unsafe extern "C" {
@@ -250,7 +252,11 @@ fn create_cross_origin_function(
     // NB: The generated bindings implement the functions, which a build of the crate on its own leaves out.
     #[cfg(web_idl_bindings)]
     let behaviour = match object {
-        CrossOriginObject::Location => generated::location::cross_origin_function(entry.property, kind),
+        CrossOriginObject::Location => match (entry.property, kind) {
+            ("href", SecurityCheckType::Setter) => web_native!(generated::location::href_setter),
+            ("replace", SecurityCheckType::Method) => web_native!(generated::location::replace_function),
+            _ => unreachable!("invalid cross-origin Location property"),
+        },
         CrossOriginObject::Window => generated::window::cross_origin_function(entry.property, kind),
     };
     #[cfg(not(web_idl_bindings))]

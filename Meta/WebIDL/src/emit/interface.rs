@@ -34,6 +34,8 @@ fn member_target<'a>(
         Target::Static(name)
     } else if attributes.contains("NeedsCallerRealm") {
         Target::InstanceInCallerRealm(name)
+    } else if attributes.contains("LegacyUnforgeable") {
+        Target::Unforgeable(name)
     } else {
         Target::Instance(name)
     }
@@ -105,7 +107,6 @@ impl<'a> Bindings<'a> {
             host_members: Vec::new(),
             inheritance: crate::inheritance::inheritance(self.model, receiver)
                 .map_err(|error| format!("{location}: {name}: {error}"))?,
-            layout: layout::layout(self.model, receiver),
             collections: Default::default(),
             natives: Source::default(),
             properties: Vec::new(),
@@ -120,23 +121,6 @@ impl<'a> Bindings<'a> {
             }
         }
         self.collections(&mut output)?;
-        if output.layout.location {
-            if !output.functions.contains("href_setter") || !output.functions.contains("replace_function") {
-                return Err("Location lacks a cross-origin property callback".into());
-            }
-            output.append_native(&rust! {r#"
-                pub(crate) fn cross_origin_function(
-                    identifier: &str,
-                    kind: SecurityCheckType,
-                ) -> libjs_rust::api::RawNativeFunctionPointer {
-                    match (identifier, kind) {
-                        ("href", SecurityCheckType::Setter) => web_native!(href_setter),
-                        ("replace", SecurityCheckType::Method) => web_native!(replace_function),
-                        _ => unreachable!("{identifier} is no cross-origin property of a Location"),
-                    }
-                }
-            "#});
-        }
         let source = objects::module(&self.mapper, &output)?;
         Ok((source, output.host_members))
     }
@@ -192,7 +176,7 @@ impl Interface<'_> {
         let Target::Instance(name) = target else {
             return ordinary();
         };
-        if self.layout.location || attributes.contains("Default") || attributes.contains("LegacyUnforgeable") {
+        if attributes.contains("Default") {
             return ordinary();
         }
         let kind = match member {
@@ -209,7 +193,7 @@ impl Interface<'_> {
             _ => return ordinary(),
         };
 
-        let receiver = self.layout.receiver;
+        let receiver = self.inheritance.receiver();
         let how = match receiver {
             HostReceiver::Exact => "implementation",
             HostReceiver::Inline => "inline",

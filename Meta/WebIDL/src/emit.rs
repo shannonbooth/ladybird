@@ -28,6 +28,7 @@ pub enum HostReceiver {
 #[derive(Clone, Copy)]
 pub enum Target<'a> {
     Instance(&'a str),
+    Unforgeable(&'a str),
     Host(&'a str, HostReceiver),
     InstanceInCallerRealm(&'a str),
     LegacyLenientThis { name: &'a str, needs_caller_realm: bool },
@@ -38,6 +39,7 @@ impl<'a> Target<'a> {
     pub fn name(self) -> &'a str {
         match self {
             Self::Instance(name)
+            | Self::Unforgeable(name)
             | Self::Host(name, _)
             | Self::InstanceInCallerRealm(name)
             | Self::LegacyLenientThis { name, .. }

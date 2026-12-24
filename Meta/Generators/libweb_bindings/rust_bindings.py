@@ -108,7 +108,7 @@ from Generators.libweb_bindings.rust_types import without_rust_bindings
 from Generators.libweb_bindings.rust_types import wrapper_host_class_checks_this
 from Generators.libweb_bindings.rust_usage import DefinitionUsage
 from Generators.libweb_bindings.security_checks import SecurityCheckType
-from Generators.libweb_bindings.security_checks import cross_origin_functions
+from Generators.libweb_bindings.security_checks import cross_origin_window_functions
 from Generators.libweb_bindings.security_checks import window_member_is_cross_origin_accessible
 from Generators.libweb_bindings.wrappers import has_unforgeable_members
 from Generators.libweb_bindings.wrappers import interface_and_inherited_interfaces
@@ -1420,7 +1420,7 @@ def host_receiver(interface: Interface, context: GenerationContext) -> Optional[
     interface = context.interfaces.get(interface.name, interface)
     wrapper_class = wrapper_class_path(interface).removeprefix("super::wrapper_classes::")
     if is_implemented_in_rust(interface):
-        if interface.is_namespace or interface.name == "Location":
+        if interface.is_namespace:
             return None
         if not inheriting_interfaces(interface, context):
             return f"{wrapper_class} implementation"
@@ -1745,9 +1745,6 @@ def write_rust_interface(
         )
         out.writelines(f"        {definition}\n" for definition in definitions)
         out.write("    }\n")
-
-    if interface.name == "Location":
-        write_rust_cross_origin_functions(out, interface, members)
 
     out.write(
         f"""
@@ -2560,23 +2557,6 @@ def write_this_implementation(out: TextIO, context: GenerationContext, interface
     others inherit from, that is an object of any of them, which the implementation of each reaches the inherited
     part of through Inherits."""
     inheriting = inheriting_interfaces(interface, context)
-    if interface.name == "Location":
-        out.write(
-            """
-    /// The Location that a member runs on, which passed the security check, and the context it runs in.
-    fn this_implementation<'vm>(
-        vm: &'vm Vm,
-        identifier: &str,
-        check_type: SecurityCheckType,
-    ) -> ThrowCompletionOr<(Ref<Implementation>, CallContext<'vm>)> {
-        let (object, realm) = this_object(vm, Implementation::wrapper_class(), Implementation::NAME, identifier, check_type)?;
-        crate::bindings::interface::perform_a_security_check(vm, Value::from_object(object), identifier, check_type)?;
-        Ok((implementation_of(object), CallContext::new(vm, realm)))
-    }
-"""
-        )
-        return
-
     if not inheriting:
         out.write(
             """
@@ -2586,8 +2566,7 @@ def write_this_implementation(out: TextIO, context: GenerationContext, interface
         identifier: &str,
         check_type: SecurityCheckType,
     ) -> ThrowCompletionOr<(Ref<Implementation>, CallContext<'vm>)> {
-        let (object, realm) = this_object(vm, Implementation::wrapper_class(), Implementation::NAME, identifier, check_type)?;
-        Ok((implementation_of(object), CallContext::new(vm, realm)))
+        <Implementation as crate::bindings::interface::ExactReceiver>::this_implementation(vm, identifier, check_type)
     }
 """
         )
@@ -2816,9 +2795,10 @@ def write_rust_attribute_setter(
 {steps}""",
         )
         return
+    visibility = "pub(crate) " if "LegacyUnforgeable" in attribute.attribute.extended_attributes else ""
     out.write(
         f"""
-    fn {attribute.setter_function}(vm: &{native_vm_type(script_value)}) -> ThrowCompletionOr<Value> {{
+    {visibility}fn {attribute.setter_function}(vm: &{native_vm_type(script_value)}) -> ThrowCompletionOr<Value> {{
         let value = vm.{"script_argument" if script_value else "argument"}(0);
         let {receiver} = {this_function(interface, attribute.attribute.name, "setter")}(vm, "{attribute.attribute.name}", SecurityCheckType::Setter)?;
 {caller_realm_context}        {conversion}
@@ -2996,7 +2976,8 @@ def write_rust_operation(
         return
 
     method = ", method: Gc<FunctionObject>" if iterator_index is not None else ""
-    out.write(f"\n    fn {function}(vm: &{native_vm_type(script_arguments)}{method}) -> ThrowCompletionOr<Value> {{\n")
+    visibility = "pub(crate) " if "LegacyUnforgeable" in operation.extended_attributes else ""
+    out.write(f"\n    {visibility}fn {function}(vm: &{native_vm_type(script_arguments)}{method}) -> ThrowCompletionOr<Value> {{\n")
     if returns_promise:
         # NB: The C++ bindings run everything, the check of the this value included, inside these steps.
         out.write(
@@ -3386,7 +3367,7 @@ pub(crate) mod {rust_module_name(interface)} {{
     if interface.name == "Window":
         attributes = {attribute.attribute.name: attribute for attribute in members.attributes}
         operation_sets = {operation_set.name: operation_set for operation_set in members.operation_sets}
-        for name, kind in cross_origin_functions("Window"):
+        for name, kind in cross_origin_window_functions():
             if kind == "getter":
                 cross_origin_methods.add(attributes[name].getter_method)
             elif kind == "method":
@@ -3607,13 +3588,13 @@ def native_function_of_operation_set(operation_set) -> str:
 
 
 def write_rust_cross_origin_functions(out: TextIO, interface: Interface, members) -> None:
-    """The functions of the cross-origin properties of a Window or a Location, by their identifier and kind, from
+    """The functions of the cross-origin properties of a Window, by their identifier and kind, from
     which the cross-origin abstract operations create the functions of the descriptors they return:
     https://html.spec.whatwg.org/multipage/nav-history-apis.html#crossorigingetownpropertyhelper-(-o,-p-)"""
     attributes = {attribute.attribute.name: attribute for attribute in members.attributes}
     operation_sets = {operation_set.name: operation_set for operation_set in members.operation_sets}
     arms = []
-    for name, kind in cross_origin_functions(interface.name):
+    for name, kind in cross_origin_window_functions():
         if kind == "method":
             function = operation_sets[name].function
         elif kind == "getter":

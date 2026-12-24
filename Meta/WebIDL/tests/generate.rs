@@ -133,6 +133,30 @@ fn caller_realm_members_keep_the_receiver_check() {
 }
 
 #[test]
+fn location_members_always_use_the_checked_receiver() {
+    let directory = std::env::temp_dir().join(format!("webidl-location-{}", std::process::id()));
+    let output = generate(&directory, &["Location"]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let source = fs::read_to_string(directory.join("Location.rs")).unwrap();
+    let manifest: Value = serde_json::from_slice(&fs::read(directory.join("manifest.json")).unwrap()).unwrap();
+    assert_eq!(manifest["Location"]["host_members"], serde_json::json!([]));
+    assert!(!source.contains("rust_direct_getter"));
+    assert!(source.contains("use interface::ExactReceiver;"));
+    for (function, identifier, kind) in [
+        ("fn href_getter(", "href", "Getter"),
+        ("pub(crate) fn href_setter(", "href", "Setter"),
+        ("pub(crate) fn replace_function(", "replace", "Method"),
+        ("fn assign_function(", "assign", "Method"),
+    ] {
+        let body = source.split_once(function).unwrap().1.split("fn ").next().unwrap();
+        assert!(body.contains(&format!(
+            r#"Implementation::this_implementation(vm, "{identifier}", SecurityCheckType::{kind})"#
+        )));
+    }
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn reaction_scope_surrounds_the_setter_after_argument_conversion() {
     let directory = std::env::temp_dir().join(format!("webidl-reactions-{}", std::process::id()));
     let output = generate(&directory, &["CSSStyleProperties"]);

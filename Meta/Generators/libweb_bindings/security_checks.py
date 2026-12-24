@@ -40,20 +40,9 @@ def window_member_is_cross_origin_accessible(interface: Interface, identifier: s
     return entry is not None and entry[1]
 
 
-# https://html.spec.whatwg.org/multipage/nav-history-apis.html#crossoriginproperties-(-o-)
-# CrossOriginProperties(O) for a Location object O, likewise.
-CROSS_ORIGIN_LOCATION_PROPERTIES: dict[str, Optional[tuple[bool, bool]]] = {
-    "href": (False, True),
-    "replace": None,
-}
-
-
-def cross_origin_functions(interface_name: str) -> list[tuple[str, str]]:
-    """The functions of the cross-origin properties of a Window or a Location, as the identifier of each with "getter",
-    "setter" or "method", which the Rust bindings implement."""
-    properties = CROSS_ORIGIN_WINDOW_PROPERTIES if interface_name == "Window" else CROSS_ORIGIN_LOCATION_PROPERTIES
+def cross_origin_window_functions() -> list[tuple[str, str]]:
     functions = []
-    for identifier, entry in properties.items():
+    for identifier, entry in CROSS_ORIGIN_WINDOW_PROPERTIES.items():
         if entry is None:
             functions.append((identifier, "method"))
             continue

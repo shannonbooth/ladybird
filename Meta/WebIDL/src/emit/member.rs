@@ -92,6 +92,16 @@ fn signature(function: &Ident, target: Target<'_>, script_arguments: bool) -> Ex
     Expr::new(format!("{function}(vm: &{vm}{receiver})"))
 }
 
+fn native_function(function: &Ident, target: Target<'_>, script_arguments: bool) -> Expr {
+    let signature = signature(function, target, script_arguments);
+    // Cross-origin property descriptors invoke the same callbacks as the unforgeable members.
+    if matches!(target, Target::Unforgeable(_)) {
+        Expr::new(format!("pub(crate) fn {signature}"))
+    } else {
+        Expr::new(format!("fn {signature}"))
+    }
+}
+
 // https://webidl.spec.whatwg.org/#dfn-attribute-getter
 pub fn attribute_getter(
     mapper: &TypeMapper<'_, '_>,
@@ -287,7 +297,7 @@ pub fn create_operation_function(
     let script_arguments = operations
         .iter()
         .any(|operation| super::argument::has_script_arguments(mapper.model, operation.parameters));
-    let signature = signature(function, target, script_arguments);
+    let signature = native_function(function, target, script_arguments);
     let id = Literal(target.name());
 
     // 2. Let steps be the following series of steps, given function argument values args:
@@ -424,7 +434,7 @@ pub fn create_operation_function(
     // NB: define_operation creates the built-in function when installing the property.
     let function = rust! {r#"
         // https://webidl.spec.whatwg.org/#dfn-create-operation-function
-        fn $signature -> ThrowCompletionOr<Value> {
+        $signature -> ThrowCompletionOr<Value> {
             $steps
         }
     "#};
@@ -437,7 +447,7 @@ pub fn attribute_setter(target: Target<'_>, setter: &Ident, implementation: Sett
         implementation,
         Setter::EventHandler(Some(_)) | Setter::Method { script_value: true, .. }
     );
-    let setter = signature(setter, target, script_value);
+    let setter = native_function(setter, target, script_value);
     let id = Literal(target.name());
     let read = if script_value {
         Expr::new("vm.script_argument(0)")
@@ -693,7 +703,7 @@ pub fn attribute_setter(target: Target<'_>, setter: &Ident, implementation: Sett
     }
     let steps = rust! {r#"
         // https://webidl.spec.whatwg.org/#dfn-attribute-setter
-        fn $setter -> ThrowCompletionOr<Value> {
+        $setter -> ThrowCompletionOr<Value> {
             $body
         }
     "#};

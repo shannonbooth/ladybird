@@ -274,6 +274,10 @@ macro_rules! host_member {
         HostReceiver::HostClass(HostAddress::new(core::ptr::from_ref(&super::wrapper_classes::$wrapper_class).cast()))
     };
     (@receiver $wrapper_class:ident $how:ident) => {{
+        assert!(
+            !<Implementation as $crate::bindings::interface::Wrappable>::NEEDS_SECURITY_CHECK,
+            "a host entry bypasses the security check"
+        );
         let class: &$crate::bindings::interface::WrapperClass<Implementation> = &super::wrapper_classes::$wrapper_class;
         HostReceiver::HostClass(HostAddress::new(core::ptr::from_ref(class.host_class()).cast()))
     }};

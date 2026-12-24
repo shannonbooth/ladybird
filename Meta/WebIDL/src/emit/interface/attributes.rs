@@ -162,7 +162,7 @@ impl<'a> Bindings<'a> {
             (get, self.setter(usage, target, &method)?)
         };
         let first = first_attribute_sharing_accessors(self.model, receiver, usage)
-            .filter(|_| matches!(target, Target::Instance(_)) && !output.layout.location);
+            .filter(|_| matches!(target, Target::Instance(_)));
         // CSS property aliases have distinct native entries but share the accessor bodies.
         let accessor_entry = |output: &mut Interface<'a>, suffix: &str, member: NativeMember<'_>| {
             let function = Ident::new(format!("{callback}_{suffix}"));

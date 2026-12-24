@@ -6,15 +6,10 @@
 
 use super::objects::Interface;
 use super::properties::Exposure;
-use crate::emit::{Expr, HostReceiver, Ident, Literal, Source, rust};
+use crate::emit::{Expr, Ident, Literal, Source, rust};
 use crate::names::module_name;
 use crate::resolve::{self, MemberUse, Model};
 use crate::syntax::{AttributeModifier, InterfaceKind, MemberKind, Type, TypeKind, TypeName};
-
-pub struct Layout {
-    pub receiver: HostReceiver,
-    pub location: bool,
-}
 
 pub struct PropertyLayout {
     pub exposure: Exposure,
@@ -62,18 +57,6 @@ fn direct_getter(model: &Model<'_>, ty: &Type, name: &str, field: &str) -> Resul
         field: Ident::new(format!("{field}_GETTER")),
         kinds,
     })
-}
-
-pub fn layout(model: &Model<'_>, interface: &resolve::Interface<'_>) -> Layout {
-    let receiver = if !model.descendants.contains_key(interface.name) {
-        HostReceiver::Exact
-    } else {
-        HostReceiver::Inline
-    };
-    Layout {
-        receiver,
-        location: interface.name == "Location",
-    }
 }
 
 pub fn property_layout(
@@ -216,7 +199,6 @@ mod tests {
         let child = emit("KeyboardEvent");
         assert!(child.contains("Some(super::event::INTERFACE_NAME)"));
         assert!(!child.contains("fn define_unforgeable_members("));
-        assert!(child.find(".set_is_trusted(false)").unwrap() < child.find("interface::construct_wrapper").unwrap());
 
         let stream = emit("TransformStream");
         assert_eq!(stream.matches("interface::define_cached_attribute(").count(), 2);

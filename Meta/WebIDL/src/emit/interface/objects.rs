@@ -6,7 +6,7 @@
 
 use indexmap::IndexSet;
 
-use super::layout::{self, Layout, PropertyLayout};
+use super::layout::{self, PropertyLayout};
 use super::properties::{Site, define_the_attributes, define_the_operations};
 use crate::emit::overload::{Overload, overload_resolution_algorithm};
 use crate::emit::{Arguments, Expr, HostReceiver, Ident, Literal, Path, Source, rust};
@@ -24,7 +24,6 @@ pub struct Interface<'a> {
     pub functions: IndexSet<String>,
     pub host_members: Vec<String>,
     pub inheritance: Inheritance,
-    pub layout: Layout,
     pub collections: Collections,
     pub natives: Source,
     pub properties: Vec<Property<'a>>,
@@ -194,9 +193,9 @@ pub(super) fn module(mapper: &TypeMapper<'_, '_>, interface: &Interface<'_>) -> 
         methods.newline();
     }
     if has_receiver {
-        if !has_descendants && !interface.layout.location {
+        if !has_descendants {
             rust!(methods, "#[allow(unused_imports)]\nuse interface::ExactReceiver;");
-        } else if has_descendants {
+        } else {
             rust! {methods, r#"
                 type Receiver = interface::Receiver<Implementation>;
 
@@ -209,28 +208,6 @@ pub(super) fn module(mapper: &TypeMapper<'_, '_>, interface: &Interface<'_>) -> 
                         Receiver::this_implementation(vm, identifier, check_type)
                     }
                 }
-            "#}
-        } else {
-            rust! {methods, r#"
-                impl Implementation {
-                    fn this_implementation<'vm>(
-                        vm: &'vm Vm,
-                        identifier: &str,
-                        check_type: SecurityCheckType,
-                    ) -> ThrowCompletionOr<(Ref<Implementation>, CallContext<'vm>)> {
-                        // AD-HOC: Bindings use the receiver’s realm unless [NeedsCallerRealm] requests the current realm.
-                        let (object, realm) = this_object(
-                            vm,
-                            Implementation::wrapper_class(),
-                            Implementation::NAME,
-                            identifier,
-                            check_type,
-                        )?;
-                        interface::perform_a_security_check(vm, Value::from_object(object), identifier, check_type)?;
-                        Ok((interface::implementation_of(object), CallContext::new(vm, realm)))
-                    }
-                }
-
             "#}
         }
         methods.newline();
