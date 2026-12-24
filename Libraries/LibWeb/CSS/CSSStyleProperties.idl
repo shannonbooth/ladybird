@@ -1,6 +1,5 @@
 // https://drafts.csswg.org/cssom/#cssstyleproperties
-// The bindings define an accessor on the prototype for each CSS property.
-[Exposed=Window, ImplementedIn=Rust]
+[Exposed=Window, WithInitializer, ImplementedIn=Rust]
 interface CSSStyleProperties : CSSStyleDeclaration {
     [CEReactions, LegacyNullToEmptyString] attribute CSSOMString cssFloat;
 };

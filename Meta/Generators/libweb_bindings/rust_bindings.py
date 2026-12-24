@@ -148,6 +148,7 @@ SUPPORTED_INTERFACE_EXTENDED_ATTRIBUTES = {
     #     crate::html::structured_serialize runs.
     "Serializable",
     "Transferable",
+    "WithInitializer",
 }
 
 # The extended attributes of a namespace that the Rust bindings handle.
@@ -997,6 +998,8 @@ def implementation_method_signatures(
                 signatures.append(
                     f"fn {overload.method}{static_receiver(branded)}{parameters}) -> WebIdlResult<{result_type}>"
                 )
+    if "WithInitializer" in interface.extended_attributes:
+        signatures.append("fn initialize(cx: &BrandedCallContext<'_>, prototype: Gc<Object>)")
     return signatures
 
 
@@ -1686,9 +1689,6 @@ def write_rust_interface(
 
     write_rust_attributes(out, context, interface, members.attributes)
 
-    if interface.name == "CSSStyleProperties":
-        write_css_property_accessors(out)
-
     for operation_set in members.operation_sets:
         if len(operation_set.overloads) == 1 and operation_set.overloads[0].is_default_to_json:
             write_default_to_json(out, context, interface, operation_set.function)
@@ -1804,10 +1804,8 @@ def write_rust_interface(
             )
         )
         defined_property_names.append(name)
-    if interface.name == "CSSStyleProperties":
-        out.write(
-            "        Implementation::define_property_accessors(vm, realm, prototype, property_getter, property_setter);\n"
-        )
+    if "WithInitializer" in interface.extended_attributes:
+        out.write("        CallContext::new(vm, realm).with_brand(|cx| Implementation::initialize(cx, prototype));\n")
     for operation_set in members.operation_sets:
         if operation_set.is_unforgeable:
             continue
@@ -2738,31 +2736,6 @@ def inherited_attribute_getter_call(context: GenerationContext, interface: Inter
         ancestor = context.interfaces.get(ancestor.parent_name)
     raise UnsupportedByRustBindings(
         f"{interface.path}: {interface.name} inherits the attribute {name}, which no interface it inherits from declares"
-    )
-
-
-def write_css_property_accessors(out: TextIO) -> None:
-    """The getter and the setter of the accessors of CSSStyleProperties, one for each CSS property, which behave as a
-    [CEReactions, LegacyNullToEmptyString] attribute of type DOMString does:
-    https://drafts.csswg.org/cssom/#dom-cssstyleproperties-camel_cased_attribute"""
-    out.write(
-        """
-    fn property_getter(vm: &Vm, property: &crate::css::css_style_properties::CSSPropertyAccessor) -> ThrowCompletionOr<Value> {
-        let (implementation, cx) = this_implementation(vm, property.property_name(), SecurityCheckType::Getter)?;
-        let result = cx.with_brand(|cx| Implementation::property_value(&implementation, cx, property))
-            .map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;
-        cx.with_brand(|cx| result.to_js(cx))
-    }
-
-    fn property_setter(vm: &Vm, property: &crate::css::css_style_properties::CSSPropertyAccessor) -> ThrowCompletionOr<Value> {
-        let value = vm.argument(0);
-        let (implementation, cx) = this_implementation(vm, property.property_name(), SecurityCheckType::Setter)?;
-        let idl_value = to_dom_string_treating_null_as_empty(vm, value)?;
-        with_custom_element_reactions(|| cx.with_brand(|cx| Implementation::set_property_value(&implementation, cx, property, idl_value)))
-            .map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;
-        Ok(Value::UNDEFINED)
-    }
-"""
     )
 
 

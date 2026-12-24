@@ -197,9 +197,9 @@ pub(super) fn define_the_attributes(interface: &Interface<'_>, site: Site) -> So
     }
 
     flush_properties(&mut attributes, &target, &mut entries);
-    if site == Site::Prototype && interface.idl.name == "CSSStyleProperties" {
+    if site == Site::Prototype && interface.idl.extended_attributes.contains("WithInitializer") {
         rust! {attributes, r#"
-            Implementation::define_property_accessors(vm, realm, prototype, property_getter, property_setter);
+            CallContext::new(vm, realm).with_brand(|cx| Implementation::initialize(cx, prototype));
         "#}
     }
     attributes

@@ -705,36 +705,6 @@ pub fn attribute_setter(target: Target<'_>, setter: &Ident, implementation: Sett
     steps
 }
 
-pub fn css_property_accessors() -> Source {
-    rust! {r#"
-        fn property_getter(
-            vm: &Vm,
-            property: &crate::css::css_style_properties::CSSPropertyAccessor,
-        ) -> ThrowCompletionOr<Value> {
-            let (implementation, cx) = Implementation::this_implementation(vm, property.property_name(), SecurityCheckType::Getter)?;
-            cx.with_brand(|cx| {
-                let result = Implementation::property_value(&implementation, cx, property)
-                    .or_throw(cx.vm())?;
-                result.to_js(cx)
-            })
-        }
-
-        fn property_setter(
-            vm: &Vm,
-            property: &crate::css::css_style_properties::CSSPropertyAccessor,
-        ) -> ThrowCompletionOr<Value> {
-            let value = vm.argument(0);
-            let (implementation, cx) = Implementation::this_implementation(vm, property.property_name(), SecurityCheckType::Setter)?;
-            let idl_value = conversions::to_dom_string_treating_null_as_empty(vm, value)?;
-            crate::bindings::with_custom_element_reactions(|| {
-                cx.with_brand(|cx| Implementation::set_property_value(&implementation, cx, property, idl_value))
-            })
-            .or_throw(cx.vm())?;
-            Ok(Value::UNDEFINED)
-        }
-    "#}
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

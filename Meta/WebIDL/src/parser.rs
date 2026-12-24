@@ -176,6 +176,7 @@ impl<'a> Parser<'a> {
                     "SecureContext",
                     "Serializable",
                     "Transferable",
+                    "WithInitializer",
                 ],
             ),
             DeclarationKind::Dictionary { .. } => (

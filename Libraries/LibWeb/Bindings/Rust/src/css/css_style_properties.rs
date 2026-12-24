@@ -6,7 +6,6 @@
 
 //! CSSStyleProperties, https://drafts.csswg.org/cssom/#cssstyleproperties
 
-use core::cell::Cell;
 use core::ffi::c_void;
 use std::rc::Rc;
 
@@ -22,20 +21,14 @@ use super::css_rule::AnyCSSRule;
 use super::css_style_declaration::{
     CSSPropertyID, CSSStyleDeclaration, DeclarationsOwner, DeclaredDeclarations, impl_declaration_wrappable,
 };
-use crate::bindings::WebIdlResult;
+use crate::bindings::conversions::{ToJs, to_dom_string_treating_null_as_empty};
 use crate::bindings::cpp_cell::{CppCell, LentCppCell, cpp_class};
-use crate::bindings::interface::{InterfaceCell, Ref, allocate, cell_into_abi, inherits};
-use crate::bindings::world::BrandedCallContext;
+use crate::bindings::interface::{
+    Interface, InterfaceCell, Ref, SecurityCheckType, allocate, cell_into_abi, implementation_of, inherits, this_object,
+};
+use crate::bindings::world::{BrandedCallContext, with_call_context};
+use crate::bindings::{WebIdlResult, with_custom_element_reactions};
 use crate::html::environments::agent_data;
-
-/// The getter or the setter of the accessors of the CSS properties.
-pub(crate) type CSSPropertyFunction = fn(&Vm, &CSSPropertyAccessor) -> ThrowCompletionOr<Value>;
-
-thread_local! {
-    /// The getter and the setter of the accessors of the CSS properties, which the bindings pass to
-    /// define_property_accessors().
-    static PROPERTY_FUNCTIONS: Cell<Option<(CSSPropertyFunction, CSSPropertyFunction)>> = const { Cell::new(None) };
-}
 
 /// The name of each accessor of the CSS properties with the index of its property in the property names, in the order
 /// the accessors are defined in.
@@ -76,45 +69,54 @@ fn make_property_function(
     let (property_name, property_id) = css_property_names()
         .nth(property_index as usize)
         .expect("the accessor is that of a CSS property");
-    let (getter, setter) = PROPERTY_FUNCTIONS
-        .get()
-        .expect("the accessors of the CSS properties were defined");
-    let call = |vm: &Vm, accessor: &CSSPropertyAccessor| (accessor.function)(vm, accessor);
+    let accessor = CSSPropertyAccessor {
+        property_name,
+        property: CSSPropertyID(property_id),
+    };
     if part == AccessorPart::Getter {
-        let capture = CSSPropertyAccessor {
-            property_name,
-            property: CSSPropertyID(property_id),
-            function: getter,
-        };
-        NativeFunction::create(vm, capture, call, 0, key, Some(realm), Some("get"), None).upcast()
+        NativeFunction::create(vm, accessor, property_getter, 0, key, Some(realm), Some("get"), None).upcast()
     } else {
-        let capture = CSSPropertyAccessor {
-            property_name,
-            property: CSSPropertyID(property_id),
-            function: setter,
-        };
-        NativeFunction::create(vm, capture, call, 1, key, Some(realm), Some("set"), None).upcast()
+        NativeFunction::create(vm, accessor, property_setter, 1, key, Some(realm), Some("set"), None).upcast()
     }
 }
 
 /// What an accessor of a CSS property captures. NB: The name is static, so the collector has nothing to see in it.
 #[derive(Trace)]
-pub(crate) struct CSSPropertyAccessor {
+struct CSSPropertyAccessor {
     #[gc(untraced)]
     property_name: &'static str,
     /// The property, which LibWeb is asked for by its ID, so that no call looks its name up.
     #[gc(untraced)]
     property: CSSPropertyID,
-    /// The getter or the setter that the accessor function runs.
-    #[gc(untraced)]
-    function: CSSPropertyFunction,
 }
 
 impl CSSPropertyAccessor {
-    /// The accessor's security check identifier, which differs from the attribute's only where that cannot matter.
-    pub(crate) fn property_name(&self) -> &'static str {
-        self.property_name
+    fn receiver(&self, vm: &Vm, kind: SecurityCheckType) -> ThrowCompletionOr<(Ref<CSSStyleProperties>, Gc<Realm>)> {
+        let (wrapper, realm) = this_object(
+            vm,
+            CSSStyleProperties::wrapper_class(),
+            CSSStyleProperties::NAME,
+            self.property_name,
+            kind,
+        )?;
+        Ok((implementation_of(wrapper), realm))
     }
+}
+
+fn property_getter(vm: &Vm, accessor: &CSSPropertyAccessor) -> ThrowCompletionOr<Value> {
+    let (implementation, realm) = accessor.receiver(vm, SecurityCheckType::Getter)?;
+    with_call_context(vm, realm, |cx| {
+        implementation.declaration.get_by_id(accessor.property).to_js(cx)
+    })
+}
+
+fn property_setter(vm: &Vm, accessor: &CSSPropertyAccessor) -> ThrowCompletionOr<Value> {
+    let value = vm.argument(0);
+    let (implementation, _) = accessor.receiver(vm, SecurityCheckType::Setter)?;
+    let value = to_dom_string_treating_null_as_empty(vm, value)?;
+    with_custom_element_reactions(|| implementation.declaration.set_by_id(accessor.property, value))
+        .map_err(|exception| exception.throw_in_current_realm(vm))?;
+    Ok(Value::UNDEFINED)
 }
 
 #[derive(Trace)]
@@ -204,33 +206,9 @@ impl CSSStyleProperties {
         self.declaration.set("float", value)
     }
 
-    pub(crate) fn property_value(
-        &self,
-        _: &BrandedCallContext<'_>,
-        property: &CSSPropertyAccessor,
-    ) -> WebIdlResult<Utf16String> {
-        Ok(self.declaration.get_by_id(property.property))
-    }
-
-    pub(crate) fn set_property_value(
-        &self,
-        _: &BrandedCallContext<'_>,
-        property: &CSSPropertyAccessor,
-        value: Utf16String,
-    ) -> WebIdlResult<()> {
-        self.declaration.set_by_id(property.property, value)
-    }
-
-    /// Defines the accessors of the CSS properties on the interface prototype object. Their functions are made when
-    /// something first asks for them.
-    pub(crate) fn define_property_accessors(
-        vm: &Vm,
-        realm: Gc<Realm>,
-        prototype: Gc<Object>,
-        getter: CSSPropertyFunction,
-        setter: CSSPropertyFunction,
-    ) {
-        PROPERTY_FUNCTIONS.set(Some((getter, setter)));
+    pub(crate) fn initialize(cx: &BrandedCallContext<'_>, prototype: Gc<Object>) {
+        let vm = cx.vm();
+        let realm = cx.realm();
         let attributes = PropertyAttributes::new(Attribute::CONFIGURABLE | Attribute::ENUMERABLE);
         for (name, property_index) in property_accessor_names(vm).iter() {
             let key = PropertyKey::from(name.clone());

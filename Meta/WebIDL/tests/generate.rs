@@ -138,6 +138,8 @@ fn reaction_scope_surrounds_the_setter_after_argument_conversion() {
     let output = generate(&directory, &["CSSStyleProperties"]);
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let source = fs::read_to_string(directory.join("CSSStyleProperties.rs")).unwrap();
+    assert!(source.contains("Implementation::initialize(cx, prototype)"));
+    assert!(!source.contains("fn property_getter("));
     let setter = source.split_once("fn css_float_setter(").unwrap().1;
     let conversion = setter.find("to_dom_string_treating_null_as_empty(vm, v)?").unwrap();
     let reactions = setter.find("with_custom_element_reactions(||").unwrap();
