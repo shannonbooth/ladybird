@@ -9,7 +9,7 @@ use indexmap::IndexMap;
 use super::properties::Exposure;
 use super::{Bindings, method_name};
 use crate::emit::{Expr, Ident, Literal, Path, Source, native_call, rust};
-use crate::names::{implementation_path, module_name};
+use crate::names::{definition_path, module_name};
 use crate::overloads::{Category, category};
 use crate::resolve::{self, Model};
 use crate::syntax::{AttributeModifier, MemberKind, Type, TypeKind};
@@ -71,7 +71,7 @@ impl<'a> Bindings<'a> {
         let mut derived = Ident::new("implementation");
         for base in stack.iter().skip(1) {
             let parent = Ident::new(module_name(base.name));
-            let path = Path::new(implementation_path(base.name, &base.definition.source.path));
+            let path = Path::new(definition_path(base.name, &base.definition.source.path));
             rust!(bases, "let $parent: &$path = interface::Inherits::parent($derived);");
             derived = parent;
         }
@@ -181,10 +181,7 @@ impl<'a> Bindings<'a> {
                     let (receiver, path) = if i.name == object.name {
                         ("implementation".to_owned(), "Implementation".to_owned())
                     } else {
-                        (
-                            module_name(i.name),
-                            implementation_path(i.name, &i.definition.source.path),
-                        )
+                        (module_name(i.name), definition_path(i.name, &i.definition.source.path))
                     };
                     (Expr::new(receiver), Path::new(format!("{path}::{method}")))
                 };

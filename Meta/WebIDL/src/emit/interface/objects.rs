@@ -11,7 +11,7 @@ use super::properties::{Site, define_the_attributes, define_the_operations};
 use crate::emit::overload::{Overload, overload_resolution_algorithm};
 use crate::emit::{Arguments, Expr, HostReceiver, Ident, Literal, Path, Source, rust};
 use crate::inheritance::Inheritance;
-use crate::names::{implementation_path, wrapper_host_class};
+use crate::names::{definition_path, wrapper_host_class};
 use crate::overloads::compute_the_effective_overload_set;
 use crate::resolve;
 use crate::resolve::PropertyKey;
@@ -96,7 +96,7 @@ pub(super) fn module(mapper: &TypeMapper<'_, '_>, interface: &Interface<'_>) -> 
     let name = Literal(idl.name);
     let id = usize::from(idl.id.unwrap());
     let wrapper = Ident::new(wrapper_host_class(idl.name));
-    let implementation = Path::new(implementation_path(idl.name, &idl.definition.source.path));
+    let implementation = Path::new(definition_path(idl.name, &idl.definition.source.path));
     let mut imports = rust! {r#"
         #[allow(unused_imports)]
         use libjs_rust::api::{

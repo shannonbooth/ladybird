@@ -6,7 +6,7 @@
 
 use super::interface_id;
 use crate::emit::{Expr, Ident, Literal, Path, Source, rust};
-use crate::names::{implementation_path, module_name};
+use crate::names::{definition_path, module_name};
 use crate::resolve::Model;
 
 // These identifiers are persisted in storage records independently of [Serializable].
@@ -56,7 +56,7 @@ pub(super) fn serializable_dispatch(model: &Model<'_>) -> Result<Source, String>
                 interface.definition.source.path, interface.name
             ));
         }
-        let path = Path::new(implementation_path(interface.name, &interface.definition.source.path));
+        let path = Path::new(definition_path(interface.name, &interface.definition.source.path));
         let id = usize::from(
             interface
                 .id

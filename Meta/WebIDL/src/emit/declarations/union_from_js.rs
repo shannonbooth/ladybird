@@ -7,7 +7,7 @@
 use super::polymorphic::{has_wrapper_conversion, variant_cases};
 use crate::emit::argument::{async_sequence_converter, conversion, converted_value, converter};
 use crate::emit::{Arguments, Expr, Ident, Path, Source, rust};
-use crate::names::{definition_path, implementation_path, module_name};
+use crate::names::{definition_path, module_name};
 use crate::syntax::Type;
 use crate::types::{RustType, TypeMapper, UnionMembers, UseSite};
 
@@ -141,7 +141,7 @@ pub fn union_from_js(
                 "Some(ids::$id) => return Ok(Self::$variant(implementation_of(wrapper))),"
             );
         } else if crate::types::borrows_base(name) || has_wrapper_conversion(model, name) {
-            let base = Path::new(implementation_path(name, file));
+            let base = Path::new(definition_path(name, file));
             rust! {objects, r#"
                 if interface::is_wrapper_of::<$base>(&v.as_object()) {
                     return Ok(Self::$variant(FromJs::from_js(vm, v)?));

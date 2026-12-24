@@ -14,11 +14,11 @@ mod unions;
 
 use crate::names::definition_path;
 use crate::resolve::Model;
-use crate::syntax::{Argument, ArgumentKind, DeclarationKind, InterfaceKind, MemberKind, Type, TypeKind, TypeName};
+use crate::syntax::{DeclarationKind, InterfaceKind, MemberKind, Type, TypeKind, TypeName};
 use native::plain_data;
 pub use native::{BufferUnion, RustType, UseSite};
 pub use results::Return;
-use storage::{is_promise, is_script_value, stored_collection};
+use storage::{is_promise, stored_collection};
 pub use union_members::UnionMembers;
 use unions::Unions;
 
@@ -127,36 +127,6 @@ impl Type {
 }
 
 impl TypeMapper<'_, '_> {
-    pub fn parameter(&self, argument: &Argument) -> Result<RustType, String> {
-        let ty = self.model.resolve_type(&argument.ty);
-        let mut native = if argument.is_variadic() {
-            let site = if is_script_value(&ty) {
-                UseSite::Stored
-            } else {
-                UseSite::Conversion
-            };
-            RustType::Sequence {
-                element: Box::new(self.map(&ty, site)?),
-                rooted: self.holds_cells(&ty),
-            }
-        } else {
-            self.map(&ty, UseSite::Argument)?
-        };
-        if matches!(argument.kind, ArgumentKind::Optional { default: None }) {
-            native = native.optional();
-        }
-        Ok(native)
-    }
-
-    pub fn setter(&self, ty: &Type) -> Result<RustType, String> {
-        let ty = self.model.resolve_type(ty);
-        // MediaMetadata.artwork takes the array's elements.
-        if ty.is_frozen_array_of_objects() {
-            return self.map(&ty, UseSite::Result);
-        }
-        self.map(&ty, UseSite::Argument)
-    }
-
     pub fn rust_type(&self, ty: &Type, site: UseSite) -> Result<RustType, String> {
         self.map(&self.model.resolve_type(ty), site)
     }
@@ -176,7 +146,7 @@ impl TypeMapper<'_, '_> {
             TypeKind::Promise(_) => match site {
                 UseSite::Argument | UseSite::Stored => RustType::Literal("crate::bindings::world::StoredPromise"),
                 UseSite::Result => RustType::WorldPromise,
-                UseSite::Conversion => RustType::WebIdlPromise,
+                UseSite::Conversion => RustType::Literal("crate::bindings::promise::WebIdlPromise"),
             },
             TypeKind::AsyncSequence(_) => RustType::Literal("crate::bindings::async_sequence::AsyncSequence"),
             TypeKind::FrozenArray(_) if site != UseSite::Result => {
@@ -221,14 +191,14 @@ impl TypeMapper<'_, '_> {
     fn named(&self, ty: &Type, name: &TypeName, site: UseSite) -> Result<RustType, String> {
         let result = site == UseSite::Result;
         if result && ty.extended_attributes.contains("FlyString") {
-            return Ok(RustType::AkString("Utf16FlyString"));
+            return Ok(RustType::Literal("ak::Utf16FlyString"));
         }
         if let Some(native) = plain_data(name) {
             return Ok(native);
         }
         let name = match name {
-            TypeName::BigInt => return Ok(RustType::Literal("libjs_rust::api::Gc<libjs_rust::api::BigInt>")),
-            TypeName::DataView => return Ok(RustType::Literal("libjs_rust::api::Gc<libjs_rust::api::DataView>")),
+            TypeName::BigInt => return Ok(RustType::Gc("BigInt")),
+            TypeName::DataView => return Ok(RustType::Gc("DataView")),
             TypeName::Any | TypeName::Object => {
                 return Ok(match site {
                     UseSite::Conversion if matches!(name, TypeName::Object) => RustType::Gc("Object"),
@@ -239,7 +209,7 @@ impl TypeMapper<'_, '_> {
                 });
             }
             TypeName::ArrayBuffer | TypeName::SharedArrayBuffer => return Ok(RustType::Gc("ArrayBuffer")),
-            TypeName::TypedArray(name) => return Ok(RustType::TypedArray(name)),
+            TypeName::TypedArray(_) => return Ok(RustType::Gc("TypedArrayBase")),
             _ => name.as_str(),
         };
 

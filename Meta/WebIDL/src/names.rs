@@ -45,8 +45,6 @@ pub fn definition_path(name: &str, path: &str) -> String {
     format!("{}::{name}", module_path(path))
 }
 
-pub use definition_path as implementation_path;
-
 pub fn rust_identifier(name: &str) -> String {
     let identifier = module_name(name).replace('-', "_");
     match identifier.as_str() {
@@ -118,7 +116,7 @@ mod tests {
     #[test]
     fn paths_follow_the_declaring_file() {
         assert_eq!(
-            implementation_path("DOMException", "WebIDL/DOMException.idl"),
+            definition_path("DOMException", "WebIDL/DOMException.idl"),
             "crate::webidl::dom_exception::DOMException"
         );
         assert_eq!(

@@ -17,14 +17,6 @@ pub enum Return {
 }
 
 impl Return {
-    pub fn native_type(&self) -> &RustType {
-        match self {
-            Self::Promise => &RustType::WorldPromise,
-            Self::CreatesPromise | Self::Undefined => &RustType::Literal("()"),
-            Self::FrozenArray(native) | Self::Value(native, _) => native,
-        }
-    }
-
     pub fn is_promise(&self) -> bool {
         matches!(self, Self::Promise | Self::CreatesPromise)
     }

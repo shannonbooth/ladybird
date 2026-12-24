@@ -9,7 +9,7 @@ use super::{Bindings, NativeMember, check_attributes, layout, member_target, met
 use crate::emit::argument::{self, setter_value};
 use crate::emit::member::{Getter, Setter, attribute_getter, attribute_setter};
 use crate::emit::{Expr, Ident, Literal, Path, Source, Target, rust};
-use crate::names::{implementation_path, rust_identifier};
+use crate::names::{definition_path, rust_identifier};
 use crate::resolve::{self, MemberUse, Model};
 use crate::syntax::{AttributeModifier, MemberKind, Type, TypeKind, TypeName};
 use crate::types::UseSite;
@@ -297,7 +297,7 @@ impl<'a> Bindings<'a> {
         let mut path = "Implementation".to_owned();
         let mut object = "&*implementation".to_owned();
         for base in self.model.inheritance_stack(receiver).into_iter().skip(1) {
-            let parent = implementation_path(base.name, &base.definition.source.path);
+            let parent = definition_path(base.name, &base.definition.source.path);
             object = format!("<{path} as interface::Inherits<{parent}>>::parent({object})");
             if let Some(usage) = base.members.iter().find(|usage| {
                 matches!(&usage.member.kind, MemberKind::Attribute {name: id, modifier: AttributeModifier::Regular | AttributeModifier::Stringifier, ..} if id == name)

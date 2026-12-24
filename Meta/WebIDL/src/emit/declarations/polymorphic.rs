@@ -5,7 +5,7 @@
  */
 
 use crate::emit::{Ident, Literal, Path, Source, rust};
-use crate::names::{definition_path, implementation_path, module_name};
+use crate::names::{definition_path, module_name};
 use crate::resolve::Model;
 use crate::types::TypeMapper;
 
@@ -20,7 +20,7 @@ pub fn polymorphic_from_js(mapper: &TypeMapper<'_, '_>, name: &str) -> Result<So
         .get(name)
         .ok_or_else(|| format!("{name} has no derived interfaces"))?;
     let file = &interface.definition.source.path;
-    let base = Path::new(implementation_path(name, file));
+    let base = Path::new(definition_path(name, file));
     if crate::types::borrows_base(name) {
         for &child in descendants {
             if !model.interfaces[child].implemented_in_rust() {

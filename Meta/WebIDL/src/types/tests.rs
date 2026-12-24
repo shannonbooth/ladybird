@@ -37,7 +37,10 @@ fn results_distinguish_concrete_objects_from_families() {
         "crate::bindings::interface::Ref<crate::example::fixture::Blob>"
     );
     assert_eq!(
-        mapper.parameter(&arguments[0]).unwrap().to_string(),
+        mapper
+            .rust_type(&arguments[0].ty, UseSite::Argument)
+            .unwrap()
+            .to_string(),
         "crate::example::fixture::AnyBlob"
     );
     let MemberKind::Operation { return_type, .. } = &members[1].member.kind else {
@@ -47,38 +50,6 @@ fn results_distinguish_concrete_objects_from_families() {
     assert_eq!(
         tracks.with_vm_lifetime("'vm"),
         "libjs_rust::api::MarkedVec<'vm, Option<crate::example::fixture::AnyMediaStreamTrack>>"
-    );
-}
-
-#[test]
-fn parameter_presence_and_script_value_storage() {
-    let modules = [module(
-        "
-        interface Sink {
-            undefined take(optional object? item, optional boolean flag = false);
-            undefined save(Promise<DOMString> promise, any... values);
-        };
-    ",
-    )];
-    let model = Model::resolve(&modules).unwrap();
-    let mapper = TypeMapper::new(&model);
-    let mut parameters = Vec::new();
-    for usage in &model.interfaces["Sink"].members {
-        let MemberKind::Operation { arguments, .. } = &usage.member.kind else {
-            panic!()
-        };
-        for argument in arguments {
-            parameters.push(mapper.parameter(argument).unwrap().to_string());
-        }
-    }
-    assert_eq!(
-        parameters,
-        [
-            "Option<Option<Object<'w>>>",
-            "bool",
-            "crate::bindings::world::StoredPromise",
-            "libjs_rust::api::MarkedVec<'_, crate::bindings::world::StoredValue>",
-        ]
     );
 }
 
@@ -95,7 +66,12 @@ fn bigint_and_async_sequences_are_gc_values() {
     let MemberKind::Operation { arguments, .. } = &model.interfaces["Sink"].members[0].member.kind else {
         panic!()
     };
-    let native = |index: usize| mapper.parameter(&arguments[index]).unwrap().with_vm_lifetime("'vm");
+    let native = |index: usize| {
+        mapper
+            .rust_type(&arguments[index].ty, UseSite::Argument)
+            .unwrap()
+            .with_vm_lifetime("'vm")
+    };
     assert_eq!(
         native(0),
         "libjs_rust::api::MarkedVec<'vm, libjs_rust::api::Gc<libjs_rust::api::BigInt>>"
@@ -109,11 +85,8 @@ fn bigint_and_async_sequences_are_gc_values() {
 }
 
 #[test]
-fn frozen_array_inputs_preserve_identity_and_existing_setters_take_elements() {
-    let modules = [module(
-        "dictionary Settings { FrozenArray<object> items; };
-        interface Metadata { attribute FrozenArray<object> artwork; };",
-    )];
+fn frozen_array_inputs_preserve_identity() {
+    let modules = [module("dictionary Settings { FrozenArray<object> items; };")];
     let model = Model::resolve(&modules).unwrap();
     let mapper = TypeMapper::new(&model);
     let ty = &model.dictionaries["Settings"].members[0].1.ty;
@@ -123,10 +96,6 @@ fn frozen_array_inputs_preserve_identity_and_existing_setters_take_elements() {
     }
     assert!(!mapper.dictionary_borrows_vm("Settings"));
     assert!(mapper.holds_cells(ty));
-    assert_eq!(
-        mapper.setter(ty).unwrap().to_string(),
-        "libjs_rust::api::MarkedVec<'_, crate::bindings::world::StoredValue>"
-    );
 }
 
 #[test]
@@ -174,7 +143,10 @@ fn non_rust_interfaces_have_no_native_type() {
     let model = Model::resolve(&modules).unwrap();
     let mapper = TypeMapper::new(&model);
     let ty = &model.dictionaries["Options"].members[0].1.ty;
-    assert_eq!(mapper.setter(ty).unwrap_err(), "External is not implemented in Rust");
+    assert_eq!(
+        mapper.rust_type(ty, UseSite::Argument).unwrap_err(),
+        "External is not implemented in Rust"
+    );
 }
 
 #[test]

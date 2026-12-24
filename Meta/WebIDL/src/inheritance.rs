@@ -5,7 +5,7 @@
  */
 
 use crate::emit::Path;
-use crate::names::{implementation_path, module_name};
+use crate::names::{definition_path, module_name};
 use crate::resolve::{Interface, Model};
 
 #[derive(Default)]
@@ -27,7 +27,7 @@ fn interface_id(interface: &Interface<'_>) -> Path {
 }
 
 fn implementation(interface: &Interface<'_>) -> Path {
-    Path::new(implementation_path(interface.name, &interface.definition.source.path))
+    Path::new(definition_path(interface.name, &interface.definition.source.path))
 }
 
 pub fn inheritance(model: &Model<'_>, interface: &Interface<'_>) -> Result<Inheritance, String> {

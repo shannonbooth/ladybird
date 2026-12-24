@@ -7,7 +7,7 @@
 use super::{IteratorPrototype, iterator_prototype};
 use crate::emit::collections::legacy::entry_point;
 use crate::emit::{Expr, Ident, Literal, Path, Source, rust};
-use crate::names::{implementation_path, module_name, wrapper_host_class};
+use crate::names::{definition_path, module_name, wrapper_host_class};
 use crate::resolve::PropertyKey;
 use crate::resolve::{Interface, Model};
 use crate::syntax::{InterfaceKind, SpecialOperation};
@@ -100,7 +100,7 @@ fn wrapper_class(model: &Model<'_>, interface: &Interface<'_>) -> Source {
     let name = Literal(interface.name);
     let class = Ident::new(wrapper_host_class(interface.name));
     let id = Ident::new(module_name(interface.name).to_ascii_uppercase());
-    let implementation = Path::new(implementation_path(interface.name, &interface.definition.source.path));
+    let implementation = Path::new(definition_path(interface.name, &interface.definition.source.path));
     let parent = match interface.parent {
         Some(parent) => Expr::new(format!(
             "super::wrapper_classes::{}.host_class()",
