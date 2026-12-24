@@ -123,11 +123,13 @@ pub(crate) struct BlobPropertyBag {
     pub(crate) r#type: Utf16String,
 }
 
-/// An object of Blob or of File, which inherits from it.
-#[derive(Clone, Trace)]
-pub(crate) enum AnyBlob {
-    Blob(Ref<Blob>),
-    File(Ref<File>),
+crate::bindings::interface::interface_family! {
+    /// An object of Blob or of File, which inherits from it.
+    #[derive(Clone, Trace)]
+    pub(crate) enum AnyBlob {
+        Blob,
+        File,
+    }
 }
 
 impl Deref for AnyBlob {

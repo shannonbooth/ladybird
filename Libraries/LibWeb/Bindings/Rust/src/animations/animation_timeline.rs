@@ -162,15 +162,17 @@ pub(crate) fn element_of_wrapper(element: CppInterface) -> NonNull<c_void> {
     element.cell_ptr()
 }
 
-/// An object script sees of a timeline, of the interface that inherits from AnimationTimeline it is of.
-#[derive(Clone, Copy, PartialEq, Trace)]
-#[allow(clippy::enum_variant_names, reason = "the variants have the interfaces’ names")]
-pub(crate) enum AnyAnimationTimeline {
-    AnimationTimeline(Ref<AnimationTimeline>),
-    DocumentTimeline(Ref<DocumentTimeline>),
-    ScrollTimeline(Ref<ScrollTimeline>),
-    ViewTimeline(Ref<ViewTimeline>),
-    InternalAnimationTimeline(Ref<InternalAnimationTimeline>),
+crate::bindings::interface::interface_family! {
+    /// An object script sees of a timeline, of the interface that inherits from AnimationTimeline it is of.
+    #[derive(Clone, Copy, PartialEq, Trace)]
+    #[allow(clippy::enum_variant_names, reason = "the variants have the interfaces’ names")]
+    pub(crate) enum AnyAnimationTimeline {
+        AnimationTimeline,
+        DocumentTimeline,
+        ScrollTimeline,
+        ViewTimeline,
+        InternalAnimationTimeline,
+    }
 }
 
 impl Deref for AnyAnimationTimeline {

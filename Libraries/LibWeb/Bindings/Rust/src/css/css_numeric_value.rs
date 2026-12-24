@@ -65,20 +65,22 @@ pub(crate) enum CSSNumberish {
     CSSNumericValue(AnyCSSNumericValue),
 }
 
-/// An object of CSSNumericValue or of an interface that inherits from it.
-#[derive(Clone, Copy, Trace)]
-#[expect(clippy::enum_variant_names, reason = "the variants are named after the interfaces")]
-pub(crate) enum AnyCSSNumericValue {
-    CSSNumericValue(Ref<CSSNumericValue>),
-    CSSMathClamp(Ref<CSSMathClamp>),
-    CSSMathInvert(Ref<CSSMathInvert>),
-    CSSMathMax(Ref<CSSMathMax>),
-    CSSMathMin(Ref<CSSMathMin>),
-    CSSMathNegate(Ref<CSSMathNegate>),
-    CSSMathProduct(Ref<CSSMathProduct>),
-    CSSMathSum(Ref<CSSMathSum>),
-    CSSMathValue(Ref<CSSMathValue>),
-    CSSUnitValue(Ref<CSSUnitValue>),
+crate::bindings::interface::interface_family! {
+    /// An object of CSSNumericValue or of an interface that inherits from it.
+    #[derive(Clone, Copy, Trace)]
+    #[expect(clippy::enum_variant_names, reason = "the variants are named after the interfaces")]
+    pub(crate) enum AnyCSSNumericValue {
+        CSSNumericValue,
+        CSSMathClamp,
+        CSSMathInvert,
+        CSSMathMax,
+        CSSMathMin,
+        CSSMathNegate,
+        CSSMathProduct,
+        CSSMathSum,
+        CSSMathValue,
+        CSSUnitValue,
+    }
 }
 
 impl From<AnyCSSNumericValue> for AnyCSSStyleValue {

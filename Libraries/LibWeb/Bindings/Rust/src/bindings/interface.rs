@@ -321,22 +321,65 @@ impl<T: Interface> Deref for Receiver<T> {
     }
 }
 
-pub(crate) trait InlineSubclasses: Interface {}
+pub(crate) trait InterfaceArgument<T: Interface>: Sized {
+    fn from_wrapper(wrapper: Gc<Object>) -> Option<Self>;
+}
 
-impl<T: InlineSubclasses> crate::bindings::conversions::FromJs for Receiver<T> {
-    // https://webidl.spec.whatwg.org/#js-to-interface
-    fn from_js(vm: &Vm, v: Value) -> ThrowCompletionOr<Self> {
-        // 1. If V implements I, then return the IDL interface type value that represents a reference to that
-        //    platform object.
-        if v.is_object()
-            && let Some(receiver) = Self::from_wrapper(v.as_object())
-        {
-            return Ok(receiver);
+impl<T: Interface> InterfaceArgument<T> for Receiver<T> {
+    fn from_wrapper(wrapper: Gc<Object>) -> Option<Self> {
+        Self::from_wrapper(wrapper)
+    }
+}
+
+macro_rules! interface_family {
+    ($(#[$attribute:meta])* pub(crate) enum $family:ident { $base:ident, $($child:ident,)* }) => {
+        $(#[$attribute])*
+        pub(crate) enum $family {
+            $base(Ref<$base>),
+            $($child(Ref<$child>),)*
         }
 
-        // 2. Throw a TypeError.
-        vm.throw_completion(ErrorKind::TypeError, ErrorType::NotAnObjectOfType, &[&T::NAME])
+        impl $crate::bindings::interface::InterfaceArgument<$base> for $family {
+            fn from_wrapper(wrapper: libjs_rust::api::Gc<libjs_rust::api::Object>) -> Option<Self> {
+                use $crate::bindings::interface;
+                #[cfg(web_idl_bindings)]
+                use $crate::bindings::interface::Registered;
+
+                // Python-only builds have no wrapper ids.
+                #[cfg(web_idl_bindings)]
+                if $base::CLASS.host_class().embedder_id != 0 {
+                    let id = interface::wrapper_id(&wrapper)?;
+                    if id == $base::CLASS.host_class().embedder_id {
+                        return Some(Self::$base(interface::implementation_of(wrapper)));
+                    }
+                    $(
+                        if id == $child::CLASS.host_class().embedder_id {
+                            return Some(Self::$child(interface::implementation_of(wrapper)));
+                        }
+                    )*
+                    return None;
+                }
+                interface::implementation_if(wrapper).map(Self::$base)
+                    $(.or_else(|| interface::implementation_if(wrapper).map(Self::$child)))*
+            }
+        }
+    };
+}
+
+pub(crate) use interface_family;
+
+// https://webidl.spec.whatwg.org/#js-to-interface
+pub(crate) fn to_polymorphic<T: Interface, A: InterfaceArgument<T>>(vm: &Vm, v: Value) -> ThrowCompletionOr<A> {
+    // 1. If V implements I, then return the IDL interface type value that represents a reference to that
+    //    platform object.
+    if v.is_object()
+        && let Some(argument) = A::from_wrapper(v.as_object())
+    {
+        return Ok(argument);
     }
+
+    // 2. Throw a TypeError.
+    vm.throw_completion(ErrorKind::TypeError, ErrorType::NotAnObjectOfType, &[&T::NAME])
 }
 
 /// What the implementation of an interface that inherits from another implements, for the implementation of that

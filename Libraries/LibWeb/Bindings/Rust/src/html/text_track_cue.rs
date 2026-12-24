@@ -210,11 +210,13 @@ impl TextTrackCue {
     }
 }
 
-/// An object of TextTrackCue or of an interface that inherits from it, as LibWeb's C++ code names it.
-#[derive(Clone, Copy, Trace)]
-pub(crate) enum AnyTextTrackCue {
-    TextTrackCue(Ref<TextTrackCue>),
-    VTTCue(Ref<VTTCue>),
+crate::bindings::interface::interface_family! {
+    /// An object of TextTrackCue or of an interface that inherits from it, as LibWeb's C++ code names it.
+    #[derive(Clone, Copy, Trace)]
+    pub(crate) enum AnyTextTrackCue {
+        TextTrackCue,
+        VTTCue,
+    }
 }
 
 impl Deref for AnyTextTrackCue {

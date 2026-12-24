@@ -164,7 +164,9 @@ pub(super) fn conversion(
                 }
             }
             RustType::Exact(path) => format!("crate::bindings::interface::to_interface::<{path}>(vm, {value})"),
-            RustType::Receiver(_) => format!("<{native} as conversions::FromJs>::from_js(vm, {value})"),
+            RustType::Polymorphic(path) => {
+                format!("crate::bindings::interface::to_polymorphic::<{path}, _>(vm, {value})")
+            }
             _ => return Err(format!("unsupported conversion for {identifier} of type {name}")),
         },
     };

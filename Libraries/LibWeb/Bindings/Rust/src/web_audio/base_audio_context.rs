@@ -699,12 +699,14 @@ impl BaseAudioContext {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Trace)]
-#[allow(clippy::enum_variant_names, reason = "the variants have the interfaces’ names")]
-pub(crate) enum AnyBaseAudioContext {
-    BaseAudioContext(Ref<BaseAudioContext>),
-    AudioContext(Ref<AudioContext>),
-    OfflineAudioContext(Ref<OfflineAudioContext>),
+crate::bindings::interface::interface_family! {
+    #[derive(Clone, Copy, PartialEq, Trace)]
+    #[allow(clippy::enum_variant_names, reason = "the variants have the interfaces’ names")]
+    pub(crate) enum AnyBaseAudioContext {
+        BaseAudioContext,
+        AudioContext,
+        OfflineAudioContext,
+    }
 }
 
 impl Deref for AnyBaseAudioContext {

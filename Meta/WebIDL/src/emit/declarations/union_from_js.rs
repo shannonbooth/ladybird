@@ -4,7 +4,6 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use super::polymorphic::{has_wrapper_conversion, variant_cases};
 use crate::emit::argument::{async_sequence_converter, conversion, converted_value, converter};
 use crate::emit::{Arguments, Expr, Ident, Path, Source, rust};
 use crate::names::{definition_path, module_name};
@@ -140,16 +139,13 @@ pub fn union_from_js(
                 cases,
                 "Some(ids::$id) => return Ok(Self::$variant(implementation_of(wrapper))),"
             );
-        } else if crate::types::borrows_base(name) || has_wrapper_conversion(model, name) {
+        } else {
             let base = Path::new(definition_path(name, file));
             rust! {objects, r#"
-                if interface::is_wrapper_of::<$base>(&v.as_object()) {
-                    return Ok(Self::$variant(FromJs::from_js(vm, v)?));
+                if let Some(object) = interface::InterfaceArgument::<$base>::from_wrapper(v.as_object()) {
+                    return Ok(Self::$variant(object));
                 }
             "#}
-        } else {
-            let family = Path::new(definition_path(&format!("Any{name}"), file));
-            cases.append(&variant_cases(model, name, Some(&family)));
         }
     }
     if !cases.is_empty() {
@@ -594,10 +590,10 @@ mod tests {
         "#,
         );
         let nullish = source.find("if v.is_nullish()").unwrap();
-        let base = source.find("match wrapper_id(&wrapper)").unwrap();
-        assert_eq!(source.matches("wrapper_id(&wrapper)").count(), 1);
-        assert!(source.contains("Some(ids::BASE) => return Ok(Self::Base(crate::example::fixture::AnyBase::Base("));
-        assert!(source.contains("Some(ids::CHILD) => return Ok(Self::Base(crate::example::fixture::AnyBase::Child("));
+        let base = source
+            .find("interface::InterfaceArgument::<crate::example::fixture::Base>::from_wrapper")
+            .unwrap();
+        assert!(source.contains("return Ok(Self::Base(object))"));
         let iterator = source.find("conversions::iterator_method(vm, v)").unwrap();
         let fallback = source.rfind("Self::Config(").unwrap();
         let string = source.find("Self::DOMString(").unwrap();
@@ -608,7 +604,7 @@ mod tests {
     }
 
     #[test]
-    fn one_class_check_selects_the_member_and_its_concrete_type() {
+    fn interfaces_with_subclasses_use_the_union_payload_type() {
         let source = emit(
             r#"
                 [ImplementedIn=Rust] interface Base {};
@@ -619,7 +615,7 @@ mod tests {
         );
         assert_eq!(source.matches("wrapper_id(&wrapper)").count(), 1);
         assert!(source.contains("Some(ids::OTHER) => return Ok(Self::Other(implementation_of(wrapper)))"));
-        assert!(source.contains("Some(ids::CHILD) => return Ok(Self::Base(crate::example::fixture::AnyBase::Child("));
+        assert!(source.contains("interface::InterfaceArgument::<crate::example::fixture::Base>::from_wrapper"));
         assert!(!source.contains("::of_wrapper("));
 
         let source = emit("[ImplementedIn=Rust] interface Leaf {}; typedef (Leaf or DOMString) Choice;");

@@ -61,7 +61,6 @@ from Generators.libweb_bindings.rust_reflection import write_rust_reflected_attr
 from Generators.libweb_bindings.rust_structured_serialize import write_rust_serializable_dispatch
 from Generators.libweb_bindings.rust_to_idl_value import rust_default_value
 from Generators.libweb_bindings.rust_to_idl_value import rust_to_idl_value
-from Generators.libweb_bindings.rust_to_idl_value import write_any_interface_from_js
 from Generators.libweb_bindings.rust_to_idl_value import write_dictionary_from_js
 from Generators.libweb_bindings.rust_to_idl_value import write_enumeration_from_js
 from Generators.libweb_bindings.rust_to_idl_value import write_union_from_js
@@ -1030,6 +1029,9 @@ def write_rust_collection_declaration(
     if is_string_type(value_type.name):
         converted_value = f"Ok(Value::from_string(libjs_rust::api::PrimitiveString::create(vm, {conversion}?)))"
     elif value_type.name in context.interfaces:
+        item = context.interfaces[value_type.name]
+        if is_implemented_in_rust(item) and inheriting_interfaces(item, context):
+            conversion = f"let _: crate::bindings::interface::Receiver<{rust_interface_path(item)}> = {conversion}"
         converted_value = f"{conversion}?;\n            Ok(value)"
     else:
         raise RuntimeError(f"Unsupported {what}: {value_type.name}")
@@ -3243,12 +3245,7 @@ def write_rust_definitions(
 ) -> None:
     """The conversions of the dictionaries and unions that the interfaces implemented in Rust name, each written once,
     whichever interfaces name it."""
-    if (
-        not usage.rust_dictionaries
-        and not usage.rust_unions
-        and not usage.rust_enumerations
-        and not usage.rust_any_interfaces
-    ):
+    if not usage.rust_dictionaries and not usage.rust_unions and not usage.rust_enumerations:
         return
     module = "definitions" if generated_usage is None else "deferred_definitions"
     out.write(
@@ -3320,9 +3317,6 @@ def write_rust_definitions(
                 write_union_from_js(out, context, union_type)
         if directions.to_js and not generated.get("to_js"):
             write_union_to_js(out, context, union_type)
-    for name, interface in usage.rust_any_interfaces.items():
-        if name not in generated_usage.get("polymorphic_inputs", ()):
-            write_any_interface_from_js(out, interface, context)
     out.write("}\n")
 
 

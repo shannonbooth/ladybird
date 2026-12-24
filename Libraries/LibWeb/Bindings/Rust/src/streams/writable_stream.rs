@@ -60,11 +60,13 @@ pub(crate) struct PendingAbortRequest {
     pub(crate) was_already_erroring: bool,
 }
 
-/// An object of WritableStream or of FileSystemWritableFileStream, which inherits from it.
-#[derive(Clone, Copy, Trace)]
-pub(crate) enum AnyWritableStream {
-    WritableStream(Ref<WritableStream>),
-    FileSystemWritableFileStream(Ref<FileSystemWritableFileStream>),
+crate::bindings::interface::interface_family! {
+    /// An object of WritableStream or of FileSystemWritableFileStream, which inherits from it.
+    #[derive(Clone, Copy, Trace)]
+    pub(crate) enum AnyWritableStream {
+        WritableStream,
+        FileSystemWritableFileStream,
+    }
 }
 
 impl AnyWritableStream {

@@ -22,28 +22,18 @@ use storage::{is_promise, stored_collection};
 pub use union_members::UnionMembers;
 use unions::Unions;
 
-// These handwritten APIs return AnyT. Other bases with descendants return Ref<T>, e.g. Blob.slice().
-const POLYMORPHIC_RESULTS: &[&str] = &[
-    "AnimationEffect",
-    "AnimationTimeline",
-    "BaseAudioContext",
-    "CSSNumericValue",
-    "CSSRule",
-    "CSSStyleValue",
-    "DOMException",
-    "Event",
-    "FileSystemEntry",
-    "MediaStreamTrack",
-    "PerformanceEntry",
-    "TextTrackCue",
-];
+pub(crate) enum UnionRepresentation<'a> {
+    Buffer(BufferUnion),
+    Optional(&'a Type),
+    Defined,
+}
 
-// These arguments only expose the base. Returning the object to JS requires its concrete interface.
-pub(crate) fn borrows_base(name: &str) -> bool {
-    matches!(
-        name,
-        "DOMMatrixReadOnly" | "DOMRectReadOnly" | "FileSystemHandle" | "HTMLCollection" | "SourceBuffer"
-    )
+impl Model<'_> {
+    pub(crate) fn is_event_handler(&self, idl_type: &Type) -> bool {
+        matches!(&idl_type.kind, TypeKind::Named(TypeName::Identifier(name))
+            if self.definitions.get(name.as_str()).is_some_and(|definition|
+                definition.declaration.extended_attributes.contains("LegacyTreatNonObjectAsNull")))
+    }
 }
 
 pub struct TypeMapper<'m, 'a> {
@@ -71,7 +61,7 @@ impl<'m, 'a> TypeMapper<'m, 'a> {
     }
 
     pub fn union_variant(&self, ty: &Type) -> Result<String, String> {
-        self.unions.variant(&self.model.resolve_type(ty))
+        self.unions.variant(ty)
     }
 
     pub fn union_members(&self, ty: &Type) -> Vec<Type> {
@@ -108,21 +98,12 @@ impl Type {
         }
     }
 
-    pub fn is_event_handler(&self) -> bool {
-        matches!(&self.kind, TypeKind::Named(name) if matches!(name.as_str(),
-            "EventHandlerNonNull" | "OnErrorEventHandlerNonNull" | "OnBeforeUnloadEventHandlerNonNull"))
-    }
-
     pub fn is(&self, expected: TypeName) -> bool {
         matches!(&self.kind, TypeKind::Named(name) if *name == expected)
     }
 
     pub fn is_any_or_object(&self) -> bool {
         matches!(self.kind, TypeKind::Named(TypeName::Any | TypeName::Object))
-    }
-
-    pub fn is_identifier(&self, expected: &str) -> bool {
-        matches!(&self.kind, TypeKind::Named(TypeName::Identifier(name)) if name == expected)
     }
 }
 
@@ -131,7 +112,7 @@ impl TypeMapper<'_, '_> {
         self.map(&self.model.resolve_type(ty), site)
     }
 
-    fn map(&self, ty: &Type, site: UseSite) -> Result<RustType, String> {
+    pub(crate) fn map(&self, ty: &Type, site: UseSite) -> Result<RustType, String> {
         for attribute in &ty.extended_attributes.0 {
             match attribute.name.as_str() {
                 "AllowShared" | "AllowResizable" | "Clamp" | "EnforceRange" | "LegacyNullToEmptyString" => {}
@@ -241,20 +222,11 @@ impl TypeMapper<'_, '_> {
                 if !self.model.interfaces[name].implemented_in_rust() {
                     return Err(format!("{name} is not implemented in Rust"));
                 }
-                let polymorphic = if result {
-                    POLYMORPHIC_RESULTS.contains(&name)
+                let path = definition_path(name, path);
+                if self.model.descendants.contains_key(name) {
+                    Ok(RustType::Polymorphic(path))
                 } else {
-                    self.model.descendants.contains_key(name)
-                };
-                if polymorphic && borrows_base(name) {
-                    Ok(RustType::Receiver(definition_path(name, path)))
-                } else if polymorphic {
-                    Ok(RustType::Definition {
-                        path: definition_path(&format!("Any{name}"), path),
-                        borrows_vm: false,
-                    })
-                } else {
-                    Ok(RustType::Exact(definition_path(name, path)))
+                    Ok(RustType::Exact(path))
                 }
             }
             _ => Err(format!("{name} cannot be used as a value type")),
@@ -318,19 +290,28 @@ impl TypeMapper<'_, '_> {
         }))
     }
 
-    fn union(&self, ty: &Type) -> Result<RustType, String> {
-        if let Some(name) = self.unions.runtime_type(ty) {
-            return Ok(RustType::Buffer(name));
+    pub(crate) fn union_representation<'a>(&self, idl_type: &'a Type) -> UnionRepresentation<'a> {
+        if let Some(buffer) = self.unions.runtime_type(idl_type) {
+            UnionRepresentation::Buffer(buffer)
+        } else if let Some(other) = idl_type.member_or_undefined() {
+            UnionRepresentation::Optional(other)
+        } else {
+            UnionRepresentation::Defined
         }
-        if let Some(other) = ty.member_or_undefined() {
-            return Ok(self.map(other, UseSite::Conversion)?.optional());
+    }
+
+    fn union(&self, idl_type: &Type) -> Result<RustType, String> {
+        match self.union_representation(idl_type) {
+            UnionRepresentation::Buffer(buffer) => return Ok(RustType::Buffer(buffer)),
+            UnionRepresentation::Optional(other) => return Ok(self.map(other, UseSite::Conversion)?.optional()),
+            UnionRepresentation::Defined => {}
         }
         let mut borrows_vm = false;
-        for member in self.unions.members(ty) {
+        for member in self.unions.members(idl_type) {
             borrows_vm |= self.map(&member, UseSite::Stored)?.borrows_vm();
         }
         Ok(RustType::Definition {
-            path: self.unions.path(self.model, ty)?,
+            path: self.unions.path(self.model, idl_type)?,
             borrows_vm,
         })
     }

@@ -43,7 +43,7 @@ pub enum RustType {
     ValueOfOtherWorlds,
     Definition { path: String, borrows_vm: bool },
     Exact(String),
-    Receiver(String),
+    Polymorphic(String),
     Optional(Box<Self>),
     Sequence { element: Box<Self>, rooted: bool },
     Pair(Box<Self>, Box<Self>),
@@ -79,7 +79,7 @@ impl RustType {
             Self::Definition { path, borrows_vm: true } => format!("{path}<{lifetime}>"),
             Self::Definition { path, .. } => path.clone(),
             Self::Exact(target) => format!("crate::bindings::interface::Ref<{target}>"),
-            Self::Receiver(target) => format!("crate::bindings::interface::Receiver<{target}>"),
+            Self::Polymorphic(_) => "_".to_owned(),
             Self::Optional(inner) => format!("Option<{}>", inner.with_vm_lifetime(lifetime)),
             Self::Sequence { element, rooted } => {
                 let element = element.with_vm_lifetime(lifetime);

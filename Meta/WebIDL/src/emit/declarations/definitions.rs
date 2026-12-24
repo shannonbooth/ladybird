@@ -6,7 +6,7 @@
 
 use super::{
     dictionary_from_js, dictionary_json_conversions, dictionary_to_js, empty_dictionary, enumeration_conversions,
-    polymorphic_from_js, union_from_js, union_to_js,
+    union_from_js, union_to_js,
 };
 use crate::emit::{Source, rust};
 use crate::names::rust_identifier;
@@ -59,9 +59,6 @@ pub fn definitions(mapper: &TypeMapper<'_, '_>, usage: &DefinitionUsage) -> Resu
         if union.directions.to_js {
             emit(union_to_js(mapper, &union.ty).map_err(|error| format!("{name}: {error}"))?);
         }
-    }
-    for name in &usage.polymorphic_inputs {
-        emit(polymorphic_from_js(mapper, name)?);
     }
     if body.is_empty() {
         return Ok(body);

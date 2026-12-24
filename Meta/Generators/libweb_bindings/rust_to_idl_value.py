@@ -21,7 +21,6 @@ from Generators.libweb_bindings.rust_types import FLOATING_POINT_TYPES
 from Generators.libweb_bindings.rust_types import INTEGER_TYPES
 from Generators.libweb_bindings.rust_types import TYPED_ARRAY_NAMES
 from Generators.libweb_bindings.rust_types import UnsupportedByRustBindings
-from Generators.libweb_bindings.rust_types import borrows_base
 from Generators.libweb_bindings.rust_types import callback_interface_rust_type
 from Generators.libweb_bindings.rust_types import cpp_interface
 from Generators.libweb_bindings.rust_types import cpp_interface_name_constant
@@ -30,8 +29,6 @@ from Generators.libweb_bindings.rust_types import dom_node_interface
 from Generators.libweb_bindings.rust_types import holds_cells
 from Generators.libweb_bindings.rust_types import inheriting_interfaces
 from Generators.libweb_bindings.rust_types import is_callback_interface
-from Generators.libweb_bindings.rust_types import is_event_interface
-from Generators.libweb_bindings.rust_types import is_implemented_in_rust
 from Generators.libweb_bindings.rust_types import is_named_union
 from Generators.libweb_bindings.rust_types import is_promise_type
 from Generators.libweb_bindings.rust_types import is_record_of_cells
@@ -42,7 +39,6 @@ from Generators.libweb_bindings.rust_types import member_other_than_undefined
 from Generators.libweb_bindings.rust_types import node_class_name
 from Generators.libweb_bindings.rust_types import resolved_dictionary
 from Generators.libweb_bindings.rust_types import runtime_union_type
-from Generators.libweb_bindings.rust_types import rust_any_interface_path
 from Generators.libweb_bindings.rust_types import rust_dictionary_path
 from Generators.libweb_bindings.rust_types import rust_enumeration_path
 from Generators.libweb_bindings.rust_types import rust_enumeration_variant
@@ -248,7 +244,7 @@ def rust_to_idl_value(
     interface = rust_interface(idl_type, context)
     if interface is not None:
         if inheriting_interfaces(interface, context):
-            return f"<{rust_any_interface_path(interface)}>::from_js(vm, {value})"
+            return f"crate::bindings::interface::to_polymorphic::<{rust_interface_path(interface)}, _>(vm, {value})"
         return f"to_interface::<{rust_interface_path(interface)}>(vm, {value})"
     if is_window_proxy(idl_type):
         return f"to_window_proxy(vm, {value})"
@@ -673,63 +669,6 @@ def write_enumeration_from_js(out: TextIO, context: GenerationContext, enumerati
     )
 
 
-def write_any_interface_from_js(out: TextIO, interface: Interface, context: GenerationContext) -> None:
-    """The conversion of a JS value to a native argument of an interface with subclasses."""
-    interface_path = rust_interface_path(interface)
-    if borrows_base(interface):
-        descendants = inheriting_interfaces(interface, context)
-        for child in descendants:
-            if not is_implemented_in_rust(child):
-                raise UnsupportedByRustBindings(f"cannot borrow a Rust base of {child.name} implemented in C++")
-        imports = "".join(f"        use {rust_interface_path(child)};\n" for child in descendants)
-        checks = "".join(
-            f"""        assert!(<{child.name} as Inherits<{child.parent_name}>>::PARENT_IS_AT_START);
-        assert!(Wrapped::<{child.name}>::IMPLEMENTATION_OFFSET_IN_CELL == Wrapped::<{child.parent_name}>::IMPLEMENTATION_OFFSET_IN_CELL);
-"""
-            for child in descendants
-        )
-        out.write(
-            f"""
-    const _: () = {{
-        use crate::bindings::interface::{{Inherits, Wrapped}};
-        use {interface_path};
-{imports}
-{checks}    }};
-    impl crate::bindings::interface::InlineSubclasses for {interface_path} {{}}
-"""
-        )
-        return
-    any_interface_path = rust_any_interface_path(interface)
-    arms = "".join(
-        f"""                if let Some(object) = implementation_if::<{rust_interface_path(implementing)}>(value.as_object()) {{
-                    return Ok(Self::{implementing.name}(object));
-                }}
-"""
-        for implementing in [interface] + inheriting_interfaces(interface, context)
-    )
-    arms += """                unreachable!("a wrapper of the interface wraps an object of it or of an interface that inherits from it");
-"""
-    if is_event_interface(interface, context):
-        arms = f"""                return Ok({any_interface_path}::of_wrapper(value.as_object()));
-"""
-    out.write(
-        f"""
-    /// The conversion of a JS value to an object of the interface {interface.name} or of one that inherits from it,
-    /// https://webidl.spec.whatwg.org/#js-interface
-    impl FromJs for {any_interface_path} {{
-        fn from_js(vm: &Vm, value: Value) -> ThrowCompletionOr<Self> {{
-            // 1. If V implements I, then return the IDL interface type value that represents a reference to that
-            //    platform object.
-            if value.is_object() && is_host_instance_of(&value.as_object(), <{interface_path} as Interface>::wrapper_class()) {{
-{arms}            }}
-            // 2. Throw a TypeError.
-            vm.throw_completion(ErrorKind::TypeError, ErrorType::NotAnObjectOfType, &[&"{interface.name}"])
-        }}
-    }}
-"""
-    )
-
-
 def write_union_from_js(out: TextIO, context: GenerationContext, union_type: IDLUnionType) -> None:
     """The conversion of a JS value to the enum of a union, with the steps of https://webidl.spec.whatwg.org/#js-union
     that apply to its members, in the order of the C++ bindings."""
@@ -796,24 +735,11 @@ def write_union_from_js(out: TextIO, context: GenerationContext, union_type: IDL
                 )
                 continue
             if rust_interface(interface_type, context) is not None and inheriting_interfaces(interface, context):
-                # NB: A wrapper of the interface wraps an object of the interface or of one that inherits from it,
-                #     which the variant holds as such.
                 interface_path = rust_interface_path(interface)
-                any_interface_path = rust_any_interface_path(interface)
                 steps.append(
-                    f"""                if is_host_instance_of(&value.as_object(), <{interface_path} as Interface>::wrapper_class()) {{
-"""
-                )
-                for implementing in [interface] + inheriting_interfaces(interface, context):
-                    steps.append(
-                        f"""                    if let Some(object) = implementation_if::<{rust_interface_path(implementing)}>(value.as_object()) {{
-                        return Ok(Self::{rust_union_variant(interface_type)}({any_interface_path}::{implementing.name}(object)));
-                    }}
-"""
-                    )
-                steps.append(
-                    """                    unreachable!("a wrapper of the interface wraps an object of it or of an interface that inherits from it");
-                }
+                    f"""                if let Some(object) = crate::bindings::interface::InterfaceArgument::<{interface_path}>::from_wrapper(value.as_object()) {{
+                    return Ok(Self::{rust_union_variant(interface_type)}(object));
+                }}
 """
                 )
                 continue

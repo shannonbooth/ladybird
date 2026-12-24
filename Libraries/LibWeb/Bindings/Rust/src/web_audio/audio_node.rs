@@ -631,32 +631,34 @@ impl AudioNode {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Trace)]
-#[allow(clippy::enum_variant_names, reason = "the variants have the interfaces’ names")]
-pub(crate) enum AnyAudioNode {
-    AudioNode(Ref<AudioNode>),
-    AudioScheduledSourceNode(Ref<AudioScheduledSourceNode>),
-    AnalyserNode(Ref<AnalyserNode>),
-    AudioBufferSourceNode(Ref<AudioBufferSourceNode>),
-    AudioDestinationNode(Ref<AudioDestinationNode>),
-    AudioWorkletNode(Ref<AudioWorkletNode>),
-    BiquadFilterNode(Ref<BiquadFilterNode>),
-    ChannelMergerNode(Ref<ChannelMergerNode>),
-    ChannelSplitterNode(Ref<ChannelSplitterNode>),
-    ConstantSourceNode(Ref<ConstantSourceNode>),
-    ConvolverNode(Ref<ConvolverNode>),
-    DelayNode(Ref<DelayNode>),
-    DynamicsCompressorNode(Ref<DynamicsCompressorNode>),
-    GainNode(Ref<GainNode>),
-    IIRFilterNode(Ref<IIRFilterNode>),
-    MediaElementAudioSourceNode(Ref<MediaElementAudioSourceNode>),
-    MediaStreamAudioDestinationNode(Ref<MediaStreamAudioDestinationNode>),
-    MediaStreamAudioSourceNode(Ref<MediaStreamAudioSourceNode>),
-    OscillatorNode(Ref<OscillatorNode>),
-    PannerNode(Ref<PannerNode>),
-    ScriptProcessorNode(Ref<ScriptProcessorNode>),
-    StereoPannerNode(Ref<StereoPannerNode>),
-    WaveShaperNode(Ref<WaveShaperNode>),
+crate::bindings::interface::interface_family! {
+    #[derive(Clone, Copy, PartialEq, Trace)]
+    #[allow(clippy::enum_variant_names, reason = "the variants have the interfaces’ names")]
+    pub(crate) enum AnyAudioNode {
+        AudioNode,
+        AudioScheduledSourceNode,
+        AnalyserNode,
+        AudioBufferSourceNode,
+        AudioDestinationNode,
+        AudioWorkletNode,
+        BiquadFilterNode,
+        ChannelMergerNode,
+        ChannelSplitterNode,
+        ConstantSourceNode,
+        ConvolverNode,
+        DelayNode,
+        DynamicsCompressorNode,
+        GainNode,
+        IIRFilterNode,
+        MediaElementAudioSourceNode,
+        MediaStreamAudioDestinationNode,
+        MediaStreamAudioSourceNode,
+        OscillatorNode,
+        PannerNode,
+        ScriptProcessorNode,
+        StereoPannerNode,
+        WaveShaperNode,
+    }
 }
 
 impl Deref for AnyAudioNode {

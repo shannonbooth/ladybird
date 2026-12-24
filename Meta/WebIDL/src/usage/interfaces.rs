@@ -26,7 +26,7 @@ impl DefinitionUsage {
                 MemberKind::Attribute { ty, readonly, .. } => {
                     let ty = model.resolve_type(ty);
                     let from_js = !readonly || ty.observable_array_element().is_some();
-                    if !ty.is_event_handler() && (from_js || !returns_js_value) {
+                    if !model.is_event_handler(&ty) && (from_js || !returns_js_value) {
                         self.name_type(
                             mapper,
                             &ty,

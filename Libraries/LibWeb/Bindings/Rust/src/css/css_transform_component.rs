@@ -43,18 +43,20 @@ pub(crate) enum Is2D {
     Yes,
 }
 
-/// An object of CSSTransformComponent or of an interface that inherits from it.
-#[derive(Clone, Copy, Trace)]
-pub(crate) enum AnyCSSTransformComponent {
-    CSSTransformComponent(Ref<CSSTransformComponent>),
-    CSSMatrixComponent(Ref<CSSMatrixComponent>),
-    CSSPerspective(Ref<CSSPerspective>),
-    CSSRotate(Ref<CSSRotate>),
-    CSSScale(Ref<CSSScale>),
-    CSSSkew(Ref<CSSSkew>),
-    CSSSkewX(Ref<CSSSkewX>),
-    CSSSkewY(Ref<CSSSkewY>),
-    CSSTranslate(Ref<CSSTranslate>),
+crate::bindings::interface::interface_family! {
+    /// An object of CSSTransformComponent or of an interface that inherits from it.
+    #[derive(Clone, Copy, Trace)]
+    pub(crate) enum AnyCSSTransformComponent {
+        CSSTransformComponent,
+        CSSMatrixComponent,
+        CSSPerspective,
+        CSSRotate,
+        CSSScale,
+        CSSSkew,
+        CSSSkewX,
+        CSSSkewY,
+        CSSTranslate,
+    }
 }
 
 impl Deref for AnyCSSTransformComponent {

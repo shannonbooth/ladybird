@@ -484,16 +484,17 @@ impl Deref for AnyEvent {
     }
 }
 
+impl crate::bindings::interface::InterfaceArgument<Event> for AnyEvent {
+    fn from_wrapper(wrapper: Gc<Object>) -> Option<Self> {
+        Receiver::from_wrapper(wrapper).map(Self)
+    }
+}
+
 impl AnyEvent {
     pub(crate) fn of_cell(event: &EventCell) -> Self {
         // SAFETY: The reference keeps the cell alive, and the implementation in the cell of an event starts with its
         //         Event.
         Self(unsafe { Receiver::from_cell(Gc::from_non_null(NonNull::from(event).cast())) })
-    }
-
-    #[inline(always)]
-    pub(crate) fn of_wrapper(wrapper: Gc<Object>) -> Self {
-        Self(Receiver::from_wrapper(wrapper).expect("an event wrapper"))
     }
 
     #[inline(always)]

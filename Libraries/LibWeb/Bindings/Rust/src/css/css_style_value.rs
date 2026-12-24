@@ -38,25 +38,27 @@ pub(crate) enum PerformTypeCheck {
     Yes,
 }
 
-/// An object of CSSStyleValue or of an interface that inherits from it.
-#[derive(Clone, Copy, Trace)]
-#[expect(clippy::enum_variant_names, reason = "the variants are named after the interfaces")]
-pub(crate) enum AnyCSSStyleValue {
-    CSSStyleValue(Ref<CSSStyleValue>),
-    CSSImageValue(Ref<CSSImageValue>),
-    CSSKeywordValue(Ref<CSSKeywordValue>),
-    CSSMathClamp(Ref<CSSMathClamp>),
-    CSSMathInvert(Ref<CSSMathInvert>),
-    CSSMathMax(Ref<CSSMathMax>),
-    CSSMathMin(Ref<CSSMathMin>),
-    CSSMathNegate(Ref<CSSMathNegate>),
-    CSSMathProduct(Ref<CSSMathProduct>),
-    CSSMathSum(Ref<CSSMathSum>),
-    CSSMathValue(Ref<CSSMathValue>),
-    CSSNumericValue(Ref<CSSNumericValue>),
-    CSSTransformValue(Ref<CSSTransformValue>),
-    CSSUnitValue(Ref<CSSUnitValue>),
-    CSSUnparsedValue(Ref<CSSUnparsedValue>),
+crate::bindings::interface::interface_family! {
+    /// An object of CSSStyleValue or of an interface that inherits from it.
+    #[derive(Clone, Copy, Trace)]
+    #[expect(clippy::enum_variant_names, reason = "the variants are named after the interfaces")]
+    pub(crate) enum AnyCSSStyleValue {
+        CSSStyleValue,
+        CSSImageValue,
+        CSSKeywordValue,
+        CSSMathClamp,
+        CSSMathInvert,
+        CSSMathMax,
+        CSSMathMin,
+        CSSMathNegate,
+        CSSMathProduct,
+        CSSMathSum,
+        CSSMathValue,
+        CSSNumericValue,
+        CSSTransformValue,
+        CSSUnitValue,
+        CSSUnparsedValue,
+    }
 }
 
 impl AnyCSSStyleValue {

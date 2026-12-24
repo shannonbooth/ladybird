@@ -11,7 +11,7 @@ pub mod legacy;
 use super::argument::conversion;
 use super::{Expr, Ident, Literal, Path, Source, rust};
 use crate::syntax::{ExtendedAttributes, InterfaceKind, Type, TypeKind, TypeName};
-use crate::types::TypeMapper;
+use crate::types::{RustType, TypeMapper, UseSite};
 
 pub struct CollectionMethods {
     pub insert: bool,
@@ -75,6 +75,12 @@ fn collection_value(mapper: &TypeMapper<'_, '_>, value: &Type) -> Result<Source,
         rust! {r#"
             let converted = $convert?;
             Ok(Value::from_string(libjs_rust::api::PrimitiveString::create(vm, converted)))
+        "#}
+    } else if let RustType::Polymorphic(path) = mapper.map(value, UseSite::Conversion)? {
+        let base = Path::new(path);
+        rust! {r#"
+            let _: interface::Receiver<$base> = $convert?;
+            Ok(value)
         "#}
     } else {
         rust! {r#"

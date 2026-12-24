@@ -155,7 +155,6 @@ def baseline(context: GenerationContext) -> dict:
             "dictionaries": {name: asdict(directions) for name, directions in usage.rust_dictionaries.items()},
             "enumerations": {name: asdict(directions) for name, directions in usage.rust_enumerations.items()},
             "unions": {str(union): asdict(directions) for union, directions in usage.rust_unions.items()},
-            "polymorphic_inputs": list(usage.rust_any_interfaces),
             "cpp_interfaces_named_by_rust": list(usage.cpp_interfaces_named_by_rust),
             "rust_interfaces_named_by_cpp": list(usage.rust_interfaces_named_by_cpp),
         },

@@ -87,11 +87,13 @@ pub(crate) fn cell_of_range<T: Interface + Inherits<AbstractRange>>(range: &Ref<
     unsafe { range.as_non_null().cast::<RangeCell>().as_ref() }
 }
 
-#[derive(Clone, Copy, Trace)]
-pub(crate) enum AnyAbstractRange {
-    AbstractRange(Ref<AbstractRange>),
-    Range(Ref<Range>),
-    StaticRange(Ref<StaticRange>),
+crate::bindings::interface::interface_family! {
+    #[derive(Clone, Copy, Trace)]
+    pub(crate) enum AnyAbstractRange {
+        AbstractRange,
+        Range,
+        StaticRange,
+    }
 }
 
 impl AnyAbstractRange {

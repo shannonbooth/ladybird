@@ -131,7 +131,7 @@ impl<'a> Bindings<'a> {
                 Some(Setter::ObservableArray(array.clone()))
             };
             (Getter::ObservableArray(array), set)
-        } else if resolved.is_event_handler() {
+        } else if self.model.is_event_handler(&resolved) {
             if *readonly || !name.starts_with("on") {
                 return Err("invalid event handler attribute".into());
             }

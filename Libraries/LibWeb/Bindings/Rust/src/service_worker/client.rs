@@ -90,10 +90,12 @@ impl Wrappable for Client {
     }
 }
 
-#[derive(Clone, Trace)]
-pub(crate) enum AnyClient {
-    Client(Ref<Client>),
-    WindowClient(Ref<WindowClient>),
+crate::bindings::interface::interface_family! {
+    #[derive(Clone, Trace)]
+    pub(crate) enum AnyClient {
+        Client,
+        WindowClient,
+    }
 }
 
 impl Deref for AnyClient {

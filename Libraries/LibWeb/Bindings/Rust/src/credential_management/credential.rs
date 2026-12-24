@@ -97,10 +97,12 @@ impl Credential {
     }
 }
 
-#[derive(Clone, Copy, Trace)]
-pub(crate) enum AnyCredential {
-    Credential(Ref<Credential>),
-    FederatedCredential(Ref<FederatedCredential>),
-    PasswordCredential(Ref<PasswordCredential>),
-    PublicKeyCredential(Ref<PublicKeyCredential>),
+crate::bindings::interface::interface_family! {
+    #[derive(Clone, Copy, Trace)]
+    pub(crate) enum AnyCredential {
+        Credential,
+        FederatedCredential,
+        PasswordCredential,
+        PublicKeyCredential,
+    }
 }

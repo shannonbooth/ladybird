@@ -5,7 +5,7 @@
  */
 
 use super::{TypeMapper, native::plain_data};
-use crate::syntax::{DeclarationKind, Type, TypeKind, TypeName};
+use crate::syntax::{DeclarationKind, Type, TypeKind};
 
 pub(super) fn is_promise(ty: &Type) -> bool {
     matches!(&ty.kind, TypeKind::Promise(_))
@@ -93,11 +93,6 @@ impl TypeMapper<'_, '_> {
             TypeKind::Union(members) => {
                 if self.unions.runtime_type(ty).is_some() {
                     return Storage::CELL;
-                }
-                if self.unions.aliases(ty).is_empty()
-                    && matches!(members.as_slice(), [node, string] if node.is_identifier("Node") && string.is(TypeName::DomString))
-                {
-                    return Storage::default();
                 }
                 Storage::combine(members.iter().map(|member| self.storage(member, enclosing)))
             }

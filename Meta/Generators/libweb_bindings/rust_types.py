@@ -704,24 +704,6 @@ def rust_interface_path(interface: Interface) -> str:
     return f"{rust_module_path(interface.path)}::{interface.name}"
 
 
-def borrows_base(interface: Interface) -> bool:
-    """Whether all arguments of this type need only the base implementation."""
-    return interface.name in (
-        "DOMMatrixReadOnly",
-        "DOMRectReadOnly",
-        "FileSystemHandle",
-        "HTMLCollection",
-        "SourceBuffer",
-    )
-
-
-def rust_any_interface_path(interface: Interface) -> str:
-    """The native argument type for an interface with subclasses."""
-    if borrows_base(interface):
-        return f"crate::bindings::interface::Receiver<{rust_interface_path(interface)}>"
-    return f"{rust_module_path(interface.path)}::Any{interface.name}"
-
-
 def rust_dictionary_path(dictionary: Dictionary, context: GenerationContext) -> str:
     """The Rust path of the struct of a dictionary, which is in the module of the IDL file that defines the
     dictionary: crate::encoding::text_encoder::TextEncoderEncodeIntoResult."""
@@ -992,12 +974,8 @@ def rust_type(idl_type: IDLType, context: GenerationContext, what: str, is_resul
         return callback_interface_rust_type()
     interface = rust_interface(idl_type, context)
     if interface is not None:
-        if interface.name in ("DOMException", "Event"):
-            return rust_any_interface_path(interface)
-        if inheriting_interfaces(interface, context) and not is_result:
-            # NB: An object of such a type is a cell of any of several classes, which Ref<T> cannot express. An object
-            #     that an implementation returns is one of exactly the interface, whose cell it created.
-            return rust_any_interface_path(interface)
+        if inheriting_interfaces(interface, context):
+            return "_"
         return f"Ref<{rust_interface_path(interface)}>"
     if dom_node_interface(idl_type, context) is not None:
         return "DomNode"

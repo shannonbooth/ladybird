@@ -8,11 +8,11 @@ mod interfaces;
 #[cfg(test)]
 mod tests;
 
-use indexmap::{IndexMap, IndexSet, map::Entry};
+use indexmap::{IndexMap, map::Entry};
 use serde_json::{Value, json};
 
 use crate::syntax::{DeclarationKind, Type, TypeKind};
-use crate::types::{RustType, TypeMapper, UseSite};
+use crate::types::{TypeMapper, UnionRepresentation};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ConversionDirections {
@@ -54,7 +54,6 @@ pub struct DefinitionUsage {
     pub dictionaries: IndexMap<String, ConversionDirections>,
     pub enumerations: IndexMap<String, ConversionDirections>,
     pub unions: IndexMap<String, UnionUse>,
-    pub polymorphic_inputs: IndexSet<String>,
 }
 
 impl DefinitionUsage {
@@ -106,7 +105,6 @@ impl DefinitionUsage {
             "dictionaries": directions(&self.dictionaries),
             "enumerations": directions(&self.enumerations),
             "unions": unions,
-            "polymorphic_inputs": self.polymorphic_inputs.iter().collect::<Vec<_>>(),
         })
     }
 
@@ -123,8 +121,6 @@ impl DefinitionUsage {
                     && let Some((_, result)) = mapper.typed_callback_signature(name)
                 {
                     self.name_type(mapper, &result, ConversionDirections::FROM_JS)?;
-                } else if directions.from_js && model.descendants.contains_key(name.as_str()) {
-                    self.polymorphic_inputs.insert(name.clone());
                 } else if model.dictionaries.contains_key(name.as_str()) {
                     self.name_dictionary(mapper, name, directions)?;
                 } else if model
@@ -151,11 +147,11 @@ impl DefinitionUsage {
                 }
             }
             TypeKind::Union(_) => {
-                let mut union = ty.clone();
-                union.nullable = false;
-                match mapper.rust_type(&union, UseSite::Conversion)? {
-                    RustType::Buffer(_) => return Ok(()),
-                    RustType::Definition { .. } => {
+                match mapper.union_representation(ty) {
+                    UnionRepresentation::Buffer(_) => return Ok(()),
+                    UnionRepresentation::Defined => {
+                        let mut union = ty.clone();
+                        union.nullable = false;
                         // Outer attributes are applied by the caller. Member attributes belong to the shared converter.
                         union.extended_attributes = Default::default();
                         match self.unions.entry(union.kind.spelling()) {
@@ -174,8 +170,7 @@ impl DefinitionUsage {
                             }
                         }
                     }
-                    RustType::Optional(_) => {}
-                    _ => return Err(format!("unexpected representation for {}", ty.kind.spelling())),
+                    UnionRepresentation::Optional(_) => {}
                 }
                 for member in mapper.union_members(ty) {
                     self.name_type(mapper, &member, directions)?;
@@ -200,10 +195,8 @@ impl DefinitionUsage {
             return Ok(());
         }
         let dictionary = &model.dictionaries[name];
-        for ancestor in model.dictionary_chain(dictionary) {
-            for (_, member) in &ancestor.members {
-                self.name_type(mapper, &model.resolve_type(&member.ty), directions)?;
-            }
+        for (_, member) in &dictionary.members {
+            self.name_type(mapper, &model.resolve_type(&member.ty), directions)?;
         }
         if let Some(parent) = dictionary.parent {
             self.name_dictionary(mapper, parent, directions)?;

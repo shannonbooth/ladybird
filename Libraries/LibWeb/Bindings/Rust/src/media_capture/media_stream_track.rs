@@ -417,11 +417,13 @@ impl MediaStreamTrack {
     }
 }
 
-/// An object of MediaStreamTrack or of an interface that inherits from it.
-#[derive(Clone, Copy, PartialEq, Trace)]
-pub(crate) enum AnyMediaStreamTrack {
-    MediaStreamTrack(Ref<MediaStreamTrack>),
-    CanvasCaptureMediaStreamTrack(Ref<CanvasCaptureMediaStreamTrack>),
+crate::bindings::interface::interface_family! {
+    /// An object of MediaStreamTrack or of an interface that inherits from it.
+    #[derive(Clone, Copy, PartialEq, Trace)]
+    pub(crate) enum AnyMediaStreamTrack {
+        MediaStreamTrack,
+        CanvasCaptureMediaStreamTrack,
+    }
 }
 
 impl Deref for AnyMediaStreamTrack {

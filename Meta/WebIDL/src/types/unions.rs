@@ -20,8 +20,8 @@ impl<'a> Unions<'a> {
     pub fn new(model: &Model<'a>) -> Self {
         let mut unions = Self::default();
         for (&name, definition) in &model.definitions {
-            if let DeclarationKind::Typedef(ty) = &definition.declaration.kind {
-                let resolved = model.resolve_type(ty);
+            if let DeclarationKind::Typedef(_) = &definition.declaration.kind {
+                let resolved = &model.typedefs[name];
                 if matches!(resolved.kind, TypeKind::Union(_)) {
                     unions.aliases.entry(resolved.kind.spelling()).or_default().push(name);
                 }

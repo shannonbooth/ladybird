@@ -224,21 +224,6 @@ fn runtime_and_optional_unions_need_no_new_enum() {
 }
 
 #[test]
-fn only_polymorphic_inputs_need_a_family_converter() {
-    let usage = collect(&[(
-        "API/Sink.idl",
-        "
-        [ImplementedIn=Rust] interface Base {};
-        [ImplementedIn=Rust] interface Derived : Base {};
-        [ImplementedIn=Rust] interface Other {};
-        [ImplementedIn=Rust] interface Leaf : Other {};
-        [ImplementedIn=Rust] interface Sink { Other test(Base input); };
-    ",
-    )]);
-    assert_eq!(usage.polymorphic_inputs.iter().collect::<Vec<_>>(), ["Base"]);
-}
-
-#[test]
 fn raw_js_results_do_not_require_shared_conversions() {
     let usage = collect(&[(
         "API/Example.idl",

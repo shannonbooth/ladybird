@@ -5,6 +5,7 @@
  */
 
 use super::*;
+use crate::emit::Bindings;
 use crate::resolve::Module;
 
 fn module(text: &str) -> Module {
@@ -12,7 +13,7 @@ fn module(text: &str) -> Module {
 }
 
 #[test]
-fn results_distinguish_concrete_objects_from_families() {
+fn infer_polymorphic_types_from_native_signatures() {
     let modules = [module(
         "
         [ImplementedIn=Rust] interface Blob {};
@@ -32,16 +33,13 @@ fn results_distinguish_concrete_objects_from_families() {
     else {
         panic!()
     };
-    assert_eq!(
-        mapper.rust_type(return_type, UseSite::Result).unwrap().to_string(),
-        "crate::bindings::interface::Ref<crate::example::fixture::Blob>"
-    );
+    assert_eq!(mapper.rust_type(return_type, UseSite::Result).unwrap().to_string(), "_");
     assert_eq!(
         mapper
             .rust_type(&arguments[0].ty, UseSite::Argument)
             .unwrap()
             .to_string(),
-        "crate::example::fixture::AnyBlob"
+        "_"
     );
     let MemberKind::Operation { return_type, .. } = &members[1].member.kind else {
         panic!()
@@ -49,7 +47,7 @@ fn results_distinguish_concrete_objects_from_families() {
     let tracks = mapper.rust_type(return_type, UseSite::Result).unwrap();
     assert_eq!(
         tracks.with_vm_lifetime("'vm"),
-        "libjs_rust::api::MarkedVec<'vm, Option<crate::example::fixture::AnyMediaStreamTrack>>"
+        "libjs_rust::api::MarkedVec<'vm, Option<_>>"
     );
 }
 
@@ -163,4 +161,36 @@ fn a_rooted_union_has_a_lifetime_in_both_conversion_directions() {
     for site in [UseSite::Argument, UseSite::Conversion, UseSite::Stored, UseSite::Result] {
         assert!(mapper.rust_type(ty, site).unwrap().borrows_vm());
     }
+}
+
+#[test]
+fn infer_the_implementation_but_check_the_declared_interface() {
+    let modules = [module(
+        "[ImplementedIn=Rust] interface Base {};
+         [ImplementedIn=Rust] interface Derived : Base {};
+         [ImplementedIn=Rust] interface Sink {
+             Base copy(Base input);
+             setlike<Base>;
+         };",
+    )];
+    let model = Model::resolve(&modules).unwrap();
+    let source = Bindings::new(&model).interface("Sink").unwrap().into_string();
+    assert!(source.contains("to_polymorphic::<crate::example::fixture::Base, _>"));
+    assert!(source.contains("let _: interface::Receiver<crate::example::fixture::Base>"));
+    assert!(source.contains("let result: _"));
+    assert!(!source.contains("AnyBase"));
+}
+
+#[test]
+fn event_handlers_follow_the_callback_attribute_through_aliases() {
+    let modules = [module(
+        "[LegacyTreatNonObjectAsNull] callback Handler = undefined();
+         typedef Handler? Listener;
+         [ImplementedIn=Rust] interface Sink { attribute Listener onpause; };",
+    )];
+    let model = Model::resolve(&modules).unwrap();
+    model.rust_binding(&model.interfaces["Sink"]).unwrap();
+    let source = Bindings::new(&model).interface("Sink").unwrap().into_string();
+    assert!(source.contains("event_target::event_handler_attribute"));
+    assert!(source.contains("event_target::set_event_handler_attribute"));
 }

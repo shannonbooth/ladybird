@@ -101,11 +101,13 @@ pub(crate) enum EndOfStreamError {
     Decode,
 }
 
-/// An object of MediaSource or of ManagedMediaSource, which inherits from it.
-#[derive(Clone, Copy, Trace)]
-pub(crate) enum AnyMediaSource {
-    MediaSource(Ref<MediaSource>),
-    ManagedMediaSource(Ref<ManagedMediaSource>),
+crate::bindings::interface::interface_family! {
+    /// An object of MediaSource or of ManagedMediaSource, which inherits from it.
+    #[derive(Clone, Copy, Trace)]
+    pub(crate) enum AnyMediaSource {
+        MediaSource,
+        ManagedMediaSource,
+    }
 }
 
 impl Deref for AnyMediaSource {
