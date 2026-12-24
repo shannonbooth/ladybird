@@ -151,7 +151,7 @@ def check_invalid_bindings(bindings: Path) -> None:
         ],
         cwd=ROOT,
         env={**os.environ, "LIBWEB_RUST_BINDINGS": str(bindings)},
-        stdout=subprocess.PIPE,
+        capture_output=True,
         text=True,
     )
     for line in result.stdout.splitlines():
@@ -166,7 +166,7 @@ def check_invalid_bindings(bindings: Path) -> None:
                     break
                 span = span["expansion"]["span"] if span["expansion"] else None
     if not result.returncode or expected:
-        raise ValueError(f"Expected compiler errors in {fixture.name} at {sorted(expected)}")
+        raise ValueError(f"Expected compiler errors in {fixture.name} at {sorted(expected)}\n{result.stderr}")
 
 
 def check_bindings(
