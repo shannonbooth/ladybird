@@ -22,6 +22,7 @@ pub struct Interface<'a> {
     pub module: Ident,
     pub idl: &'a resolve::Interface<'a>,
     pub functions: IndexSet<String>,
+    pub host_members: indexmap::IndexMap<String, String>,
     pub inheritance: Inheritance,
     pub layout: Layout,
     pub collections: Collections,
@@ -100,13 +101,17 @@ pub(super) fn module(mapper: &TypeMapper<'_, '_>, interface: &Interface<'_>) -> 
     let implementation = Path::new(implementation_path(idl.name, &idl.definition.source.path));
     let mut imports = rust! {r#"
         #[allow(unused_imports)]
-        use libjs_rust::api::{ErrorKind, ErrorType, Gc, Object, Realm, ThrowCompletionOr, Value, Vm};
+        use libjs_rust::api::{
+            ErrorKind, ErrorType, Gc, HostAddress, HostMember, HostMemberKind, HostReceiver, Object,
+            RawNativeFunctionPointer, RawNativeFunctionResult, Realm, ThrowCompletionOr, Value, Vm, raw_native_returning_result,
+        };
         #[allow(unused_imports)]
         use crate::bindings::{
             CallContext, WebIdlResultExt,
             conversions::{self, ToJs},
             properties::{Condition, Property},
             world_boundary::web_native,
+            host_member::host_member,
         };
     "#};
     if interface.properties.iter().any(|property| {
@@ -203,7 +208,7 @@ pub(super) fn module(mapper: &TypeMapper<'_, '_>, interface: &Interface<'_>) -> 
         methods.newline();
     }
     if has_receiver && !has_descendants && !interface.layout.location {
-        methods.append(&rust!("use interface::ExactReceiver;"));
+        methods.append(&rust!("#[allow(unused_imports)]\nuse interface::ExactReceiver;"));
         methods.newline();
     } else if inline_receiver {
         methods.append(&rust! {r#"
@@ -353,7 +358,7 @@ fn indirect_receiver(interface: &Interface<'_>) -> Source {
     }
 
     rust! {r#"
-        enum Receiver {
+        pub(super) enum Receiver {
             $variants
         }
 
@@ -868,9 +873,9 @@ mod tests {
         );
         assert!(module.contains("fn run_function("));
         assert!(module.contains("Some(super::parent::INTERFACE_NAME)"));
-        assert!(module.contains("web_native!(key_getter), web_native!(key_setter)"));
-        assert!(module.contains("web_native!(value_getter), None"));
-        assert!(module.contains("web_native!(run_function), 1"));
+        assert!(module.contains("KEY_GETTER_NATIVE, KEY_SETTER_NATIVE"));
+        assert!(module.contains("VALUE_GETTER_NATIVE, None"));
+        assert!(module.contains("RUN_FUNCTION_NATIVE, 1"));
         assert!(module.rfind("Property::attribute").unwrap() < module.find("Property::operation").unwrap());
         assert!(module.contains("web_constructor!(construct);"));
         assert!(module.contains("Implementation::construct(cx)"));
@@ -915,7 +920,8 @@ mod tests {
 
     #[test]
     fn leaf_receivers_share_the_checked_implementation() {
-        let module = emit("[ImplementedIn=Rust] interface Example { readonly attribute long value; };");
+        let module =
+            emit("[ImplementedIn=Rust] interface Example { [NeedsCallerRealm] readonly attribute long value; };");
         assert!(module.contains("use interface::ExactReceiver;"));
         assert!(module.contains("Implementation::this_implementation(vm,"));
         assert!(!module.contains("fn this_implementation("));

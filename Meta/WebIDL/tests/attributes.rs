@@ -22,13 +22,13 @@ fn descriptor_aliases_share_accessors_but_keep_their_own_security_identifiers() 
     let modules = [Module::parse(SourceFile {
         path: "Example/Control.idl".to_owned(),
         text: r#"
-            typedef DOMString CSSOMString;
+            typedef DOMString DescriptorString;
             [ImplementedIn=Rust] interface Control {
-                [AttributeCallbackName=width, ImplementedAs=font_width] attribute CSSOMString fontWidth;
-                [AttributeCallbackName=stretch, ImplementedAs=font_width] attribute CSSOMString fontStretch;
-                [AttributeCallbackName=dashed, ImplementedAs=font_width] attribute CSSOMString font-width;
-                [LegacyNullToEmptyString, AttributeCallbackName=size, ImplementedAs=font_size] attribute CSSOMString fontSize;
-                [AttributeCallbackName=size_dashed, ImplementedAs=font_size] attribute CSSOMString font-size;
+                [AttributeCallbackName=width, ImplementedAs=font_width] attribute DescriptorString fontWidth;
+                [AttributeCallbackName=stretch, ImplementedAs=font_width] attribute DescriptorString fontStretch;
+                [AttributeCallbackName=dashed, ImplementedAs=font_width] attribute DescriptorString font-width;
+                [LegacyNullToEmptyString, AttributeCallbackName=size, ImplementedAs=font_size] attribute DescriptorString fontSize;
+                [AttributeCallbackName=size_dashed, ImplementedAs=font_size] attribute DescriptorString font-size;
             };
         "#.to_owned(),
     }).unwrap()];
@@ -42,17 +42,14 @@ fn descriptor_aliases_share_accessors_but_keep_their_own_security_identifiers() 
         ("dashed", "font-width"),
     ] {
         for kind in ["getter", "setter"] {
-            assert!(source.contains(&format!("web_native!({callback}_{kind})")));
-            let body = source.split_once(&format!("fn {callback}_{kind}(")).unwrap().1;
-            let body = body.split_once('}').unwrap().0;
-            assert!(body.contains(&format!("shared_font_width_{kind}(vm, {name:?})")));
+            let native = format!("{callback}_{kind}_NATIVE").to_ascii_uppercase();
+            let entry = source.split_once(&format!("{native},")).unwrap().1;
+            let body = entry.split_once('}').unwrap().0;
+            assert!(body.contains(&format!("Implementation::NAME, {name:?}")));
+            assert!(body.contains(&format!("shared_font_width_{kind}(vm, implementation, cx)")));
         }
     }
-    for kind in ["Getter", "Setter"] {
-        assert!(source.contains(&format!(
-            "this_implementation(vm, identifier, SecurityCheckType::{kind})"
-        )));
-    }
+    assert!(!source.contains("this_implementation("));
     assert_eq!(source.matches("Implementation::set_font_size(").count(), 2);
     assert_eq!(source.matches("to_dom_string_treating_null_as_empty(").count(), 1);
 }

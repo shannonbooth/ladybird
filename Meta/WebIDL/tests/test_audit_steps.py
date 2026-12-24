@@ -202,6 +202,12 @@ class AuditTests(unittest.TestCase):
         suffix = ["            4. Array.", "            5. Set.", "        3. Get.", "        4. Return."]
         suffix += ["And then, if an exception E was thrown:", "    1. Reject.", "    2. Propagate."]
         steps = ["1. Steps:", *prefix, *checks, *suffix]
+        self.assert_required_steps(
+            "dfn-attribute-getter",
+            steps,
+            "fn getter(vm: &Vm, implementation: Ref<Implementation>, cx: CallContext<'_>)",
+            [*prefix, checks[1], *suffix],
+        )
         for check, code in zip(checks, ("perform_a_security_check();", "")):
             self.assert_required_steps(
                 "dfn-attribute-getter", steps, code + "this_implementation();", [*prefix, check, *suffix]

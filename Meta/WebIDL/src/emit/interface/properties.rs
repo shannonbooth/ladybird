@@ -206,12 +206,12 @@ pub(super) fn define_the_attributes(interface: &Interface<'_>, site: Site) -> So
 
         //     1. If attr is not exposed in realm, then continue.
         //     2. Let getter be the result of creating an attribute getter given attr, definition, and realm.
-        let getter = Expr::new(format!("web_native!({getter})"));
+        let getter = interface.native(getter);
 
         //     3. Let setter be the result of creating an attribute setter given attr, definition, and realm.
         //     Note: the algorithm to create an attribute setter returns undefined if attr is read only.
         let setter = match setter {
-            Some(setter) => Expr::new(format!("web_native!({setter})")),
+            Some(setter) => interface.native(setter),
             None => Expr::new("None"),
         };
 
@@ -309,7 +309,7 @@ pub(super) fn define_the_operations(interface: &Interface<'_>, site: Site) -> So
         let method = if *returns_values_of_other_worlds {
             Expr::new(format!("libjs_rust::api::raw_native!({function})"))
         } else {
-            Expr::new(format!("web_native!({function})"))
+            interface.native(function)
         };
 
         //     3. Let modifiable be false if op is unforgeable and true otherwise.

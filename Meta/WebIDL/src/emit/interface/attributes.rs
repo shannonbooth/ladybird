@@ -7,11 +7,15 @@
 use super::*;
 use crate::emit::Literal;
 use crate::emit::argument::{self, setter_value};
-use crate::emit::member::{Accessor, Getter, Setter, attribute_getter, attribute_setter};
+use crate::emit::member::{Getter, Setter, attribute_getter, attribute_setter};
 use crate::names::implementation_path;
 use crate::types::UseSite;
 
-fn first_descriptor_alias<'a>(receiver: &resolve::Interface<'a>, usage: &MemberUse<'_>) -> Option<&'a str> {
+fn first_descriptor_alias<'a>(
+    model: &Model<'_>,
+    receiver: &resolve::Interface<'a>,
+    usage: &MemberUse<'_>,
+) -> Option<&'a str> {
     let attributes = &usage.extended_attributes;
     attributes.get("AttributeCallbackName")?;
     let method = attributes.get("ImplementedAs")?;
@@ -34,7 +38,8 @@ fn first_descriptor_alias<'a>(receiver: &resolve::Interface<'a>, usage: &MemberU
             return None;
         };
         let other = &member.extended_attributes;
-        if !ty.is_named("CSSOMString")
+        let ty = model.resolve_type(ty);
+        if !ty.is_named("DOMString")
             || ty.nullable
             || !ty.extended_attributes.0.is_empty()
             || !other.contains("AttributeCallbackName")
@@ -180,40 +185,36 @@ impl<'a> Bindings<'a> {
             };
             (get, self.setter(usage, target, &method)?)
         };
-        let setter = if let Some(first) = first_descriptor_alias(receiver, usage) {
-            let shared_getter = Ident::new(format!("shared_{}_getter", stem(&method)));
-            let shared_setter = Ident::new(format!("shared_{}_setter", stem(&method)));
-            if first == name {
-                let set = set.expect("CSS descriptors have setters");
-                let get = attribute_getter(target, Accessor::Shared(&shared_getter), get);
-                let set = attribute_setter(target, Accessor::Shared(&shared_setter), set);
-                output.add_native(&shared_getter, get)?;
-                output.add_native(&shared_setter, set)?;
-            }
-            let id = Literal(name);
+        let alias = first_descriptor_alias(self.model, receiver, usage)
+            .filter(|_| matches!(target, Target::Instance(_)) && !output.layout.location);
+        let getter_steps = alias.map(|_| Ident::new(format!("shared_{}_getter", stem(&method))));
+        let steps = getter_steps.as_ref().unwrap_or(&getter);
+        let getter_target = if matches!(get, Getter::Method(..) | Getter::Inherited(..))
+            && !matches!(&resolved.kind, TypeKind::Parameterized { name, .. } if name == "Promise")
+        {
+            output.host_entry(target, attributes, &getter, steps, "Getter")
+        } else {
+            target
+        };
+        if alias.is_none_or(|first| first == name) {
+            output.add_native(steps, attribute_getter(getter_target, steps, get))?;
+        }
+
+        let setter = if let Some(set) = set {
             let setter = Ident::new(format!("{callback}_setter"));
-            let get = rust! {r#"
-                pub(super) fn $getter(vm: &Vm) -> ThrowCompletionOr<Value> {
-                    $shared_getter(vm, $id)
-                }
-            "#};
-            let set = rust! {r#"
-                fn $setter(vm: &Vm) -> ThrowCompletionOr<Value> {
-                    $shared_setter(vm, $id)
-                }
-            "#};
-            output.add_native(&getter, get)?;
-            output.add_native(&setter, set)?;
+            let setter_steps = alias.map(|_| Ident::new(format!("shared_{}_setter", stem(&method))));
+            let steps = setter_steps.as_ref().unwrap_or(&setter);
+            let setter_target = if matches!(set, Setter::Method { .. }) {
+                output.host_entry(target, attributes, &setter, steps, "Setter")
+            } else {
+                target
+            };
+            if alias.is_none_or(|first| first == name) {
+                output.add_native(steps, attribute_setter(setter_target, steps, set))?;
+            }
             Some(setter)
         } else {
-            output.add_native(&getter, attribute_getter(target, Accessor::Named(&getter), get))?;
-            if let Some(set) = set {
-                let setter = Ident::new(format!("{callback}_setter"));
-                output.add_native(&setter, attribute_setter(target, Accessor::Named(&setter), set))?;
-                Some(setter)
-            } else {
-                None
-            }
+            None
         };
         output.properties.push(Property::Attribute {
             is_static: *is_static,

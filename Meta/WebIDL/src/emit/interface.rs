@@ -112,6 +112,10 @@ impl<'a> Bindings<'a> {
     }
 
     pub fn interface(&self, name: &str) -> Result<Source, String> {
+        self.interface_with_members(name).map(|(source, _)| source)
+    }
+
+    pub(crate) fn interface_with_members(&self, name: &str) -> Result<(Source, Vec<String>), String> {
         let receiver = self
             .model
             .interfaces
@@ -155,6 +159,7 @@ impl<'a> Bindings<'a> {
             idl: receiver,
             module: Ident::new(module_name(name)),
             functions: IndexSet::new(),
+            host_members: Default::default(),
             inheritance: crate::inheritance::inheritance(self.model, receiver)
                 .map_err(|error| format!("{location}: {name}: {error}"))?,
             layout: layout::layout(self.model, receiver),
@@ -192,7 +197,8 @@ impl<'a> Bindings<'a> {
                 }
             "#});
         }
-        objects::module(&self.mapper, &output)
+        let source = objects::module(&self.mapper, &output)?;
+        Ok((source, output.host_members.into_values().collect()))
     }
 
     fn member(&self, usage: &MemberUse<'a>, output: &mut Interface<'a>) -> Result<(), String> {
@@ -225,6 +231,61 @@ impl<'a> Bindings<'a> {
 }
 
 impl Interface<'_> {
+    fn host_entry<'a>(
+        &mut self,
+        target: Target<'a>,
+        attributes: &ExtendedAttributes,
+        function: &Ident,
+        steps: &Ident,
+        kind: &str,
+    ) -> Target<'a> {
+        use crate::emit::{HostReceiver, Literal};
+        let Target::Instance(name) = target else { return target };
+        if self.layout.location
+            || [
+                "CreatesPromise",
+                "Default",
+                "LegacyUnforgeable",
+                "ReturnsValuesOfOtherWorlds",
+            ]
+            .iter()
+            .any(|name| attributes.contains(name))
+        {
+            return target;
+        }
+
+        let (receiver, how) = if self.inheritance.descendants.is_empty() {
+            (HostReceiver::Exact, "implementation")
+        } else if self.idl.name == "WritableStream" {
+            (HostReceiver::Indirect, "receiver")
+        } else {
+            (HostReceiver::Inline, "inline")
+        };
+        let wrapper = Ident::new(crate::names::wrapper_host_class(self.idl.name));
+        let how = Ident::new(how);
+        let kind = Ident::new(kind);
+        let id = Literal(name);
+        let stem = function.as_str().strip_suffix("_function").unwrap_or(function.as_str());
+        let record = Ident::new(format!("{}_MEMBER", stem.to_ascii_uppercase()));
+        let native = Ident::new(format!("{}_NATIVE", function.as_str().to_ascii_uppercase()));
+        let entry = Ident::new(format!("{stem}_entry"));
+        self.host_members.insert(function.to_string(), record.to_string());
+        self.append_native(&rust! {r#"
+            host_member!($record, $native, $entry, $wrapper $how, $kind, Implementation::NAME, $id,
+                |vm, cx, implementation| { $steps(vm, implementation, cx) }
+            );
+        "#});
+        Target::Host(name, receiver)
+    }
+
+    fn native(&self, function: &Ident) -> Expr {
+        if self.host_members.contains_key(function.as_str()) {
+            Expr::new(format!("{}_NATIVE", function.as_str().to_ascii_uppercase()))
+        } else {
+            Expr::new(format!("web_native!({function})"))
+        }
+    }
+
     fn add_native(&mut self, function: &Ident, source: Source) -> Result<(), String> {
         if !self.functions.insert(function.to_string()) {
             return Err(format!("overloaded or duplicate function {function}"));

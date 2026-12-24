@@ -324,7 +324,7 @@ mod tests {
         let model = Model::resolve(&modules).unwrap();
         let module = Bindings::new(&model).interface("Example").unwrap().into_string();
         assert!(module.contains("matches!(field.kind, Float64)"));
-        assert!(module.contains("web_native!(x_setter)"));
+        assert!(module.contains("X_SETTER_NATIVE"));
     }
 
     #[test]

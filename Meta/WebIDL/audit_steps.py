@@ -231,7 +231,7 @@ def specialized_steps(anchor: str, steps: list[str], code: str) -> list[str]:
     if anchor == "dfn-attribute-getter":
         receiver = "1.1.2"
         result = [sections["1.1"][0], sections["1.1.1"][0], sections[receiver][0]]
-        if "this_implementation(" in code or "::backing_array(" in code:
+        if "this_implementation(" in code or "::backing_array(" in code or "implementation: " in code:
             result += span(receiver, 1, 2)
             result.append(sections[receiver + ".3"][0])
             lenient = "perform_a_security_check(" in code

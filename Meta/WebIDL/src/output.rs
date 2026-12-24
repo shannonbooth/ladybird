@@ -41,7 +41,7 @@ impl Output {
         let mut output = Self::default();
         let mut manifest = serde_json::Map::new();
         for name in names {
-            let source = bindings.interface(name)?;
+            let (source, host_members) = bindings.interface_with_members(name)?;
             let file = format!("{name}.rs");
             if output.files.contains_key(&file) {
                 return Err(format!("duplicate output {file}"));
@@ -49,7 +49,7 @@ impl Output {
             let interface = &bindings.model.interfaces[name.as_str()];
             manifest.insert(
                 name.clone(),
-                json!({"file": file, "source":interface.definition.source.path, "id":interface.id}),
+                json!({"file": file, "source":interface.definition.source.path, "id":interface.id, "host_members":host_members}),
             );
             output.files.insert(file, source.into_string());
         }

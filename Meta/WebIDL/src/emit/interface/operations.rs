@@ -263,6 +263,14 @@ impl<'a> Bindings<'a> {
         let f: Vec<_> = overloads.iter().map(|overload| overload.parameters).collect();
         let prefix = if is_static { "static_" } else { "" };
         let function = Ident::new(format!("{prefix}{}_function", stem(&rust_identifier(name))));
+        let target = if group.len() == 1
+            && promise == Some(false)
+            && collections::property_key(self.model, usage) != Some(collections::PropertyKey::Indexed)
+        {
+            output.host_entry(target, &usage.extended_attributes, &function, &function, "Operation")
+        } else {
+            target
+        };
         let (native, length) =
             create_operation_function(&self.mapper, target, &function, &f, operations, promise.unwrap())?;
         output.add_native(&function, native)?;
@@ -319,7 +327,7 @@ mod tests {
         )
         .unwrap();
         assert!(module.contains("raw_native!(evaluate_in_world_function)"));
-        assert!(module.contains("web_native!(evaluate_function)"));
+        assert!(module.contains("EVALUATE_FUNCTION_NATIVE"));
         assert_eq!(module.matches("Ok(result.into_value_for_script())").count(), 1);
         assert_eq!(module.matches("Ok(cx.return_value(result))").count(), 1);
 

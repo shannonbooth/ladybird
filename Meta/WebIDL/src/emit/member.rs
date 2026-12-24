@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use super::{Expr, Ident, Literal, Path, Return, Source, Target, native_call, rust};
+use super::{Expr, HostReceiver, Ident, Literal, Path, Return, Source, Target, native_call, rust};
 use crate::overloads::compute_the_effective_overload_set;
 use crate::syntax::Argument;
 
@@ -48,11 +48,6 @@ pub enum Setter {
     EventHandler(Option<Path>),
 }
 
-pub enum Accessor<'a> {
-    Named(&'a Ident),
-    Shared(&'a Ident),
-}
-
 pub(super) fn vm_type(script_arguments: bool) -> &'static str {
     if script_arguments {
         "crate::bindings::world::NativeCall<'_>"
@@ -77,26 +72,20 @@ pub(super) fn with_context(script_arguments: bool, body: Source) -> Source {
     }
 }
 
-impl Accessor<'_> {
-    fn signature(self, name: &str, script_value: bool) -> (Expr, Expr) {
-        let vm = vm_type(script_value);
-        match self {
-            Self::Named(function) => (
-                Expr::new(format!("{function}(vm: &{vm})")),
-                Expr::new(format!("{name:?}")),
-            ),
-            Self::Shared(function) => (
-                Expr::new(format!("{function}(vm: &{vm}, identifier: &str)")),
-                Expr::new("identifier"),
-            ),
-        }
-    }
+fn signature(function: &Ident, target: Target<'_>, script_arguments: bool) -> Expr {
+    let vm = vm_type(script_arguments);
+    let receiver = match target {
+        Target::Host(_, HostReceiver::Exact) => ", implementation: Ref<Implementation>, cx: CallContext<'_>",
+        Target::Host(_, _) => ", implementation: Receiver, cx: CallContext<'_>",
+        _ => "",
+    };
+    Expr::new(format!("{function}(vm: &{vm}{receiver})"))
 }
 
 // https://webidl.spec.whatwg.org/#dfn-attribute-getter
-pub fn attribute_getter(target: Target<'_>, getter: Accessor<'_>, implementation: Getter) -> Source {
-    let name = target.name();
-    let (getter, id) = getter.signature(name, false);
+pub fn attribute_getter(target: Target<'_>, getter: &Ident, implementation: Getter) -> Source {
+    let getter = signature(getter, target, false);
+    let id = Literal(target.name());
     let promise = matches!(
         implementation,
         Getter::Method(_, Return::Promise) | Getter::Inherited(_, _, Return::Promise)
@@ -162,13 +151,17 @@ pub fn attribute_getter(target: Target<'_>, getter: Accessor<'_>, implementation
             //                observable array exotic object for attribute.
         "#});
         if !observable_array {
-            let context = Expr::new(if event_handler { "_" } else { "cx" });
-            let (context, caller_realm) = receiver_context(target, context);
             receiver.append(&rust! {r#"
                 //             5. Set idlObject to the IDL interface type value that represents a reference to jsValue.
-                let (implementation, $context) = Implementation::this_implementation(vm, $id, SecurityCheckType::Getter)?;
             "#});
-            receiver.append(&caller_realm);
+            if !matches!(target, Target::Host(..)) {
+                let context = Expr::new(if event_handler { "_" } else { "cx" });
+                let (context, caller_realm) = receiver_context(target, context);
+                receiver.append(&rust! {r#"
+                    let (implementation, $context) = Implementation::this_implementation(vm, $id, SecurityCheckType::Getter)?;
+                    $caller_realm
+                "#});
+            }
         }
     } else {
         receiver.append(&rust! {r#"
@@ -186,7 +179,7 @@ pub fn attribute_getter(target: Target<'_>, getter: Accessor<'_>, implementation
             Getter::Inherited(receiver, method, result) => native_call(Some(receiver), &method, &[], result, false),
             Getter::ObservableArray(_) => unreachable!(),
             Getter::EventHandler => {
-                let event_type = Literal(name.strip_prefix("on").unwrap());
+                let event_type = Literal(target.name().strip_prefix("on").unwrap());
                 let call = rust! {r#"
                     let object: &Implementation = &implementation;
                     let result = crate::bindings::event_target::event_handler_attribute(vm, object, $event_type);
@@ -274,7 +267,7 @@ pub fn create_operation_function(
 ) -> Result<(Source, usize), String> {
     // 1. Let id be op’s identifier.
     let script_arguments = super::argument::has_script_arguments(mapper.model, parameters);
-    let vm = Expr::new(vm_type(script_arguments));
+    let signature = signature(function, target, script_arguments);
     let id = Literal(target.name());
 
     // 2. Let steps be the following series of steps, given function argument values args:
@@ -290,7 +283,9 @@ pub fn create_operation_function(
         //             3. If jsValue does not implement the interface target, throw a TypeError.
         //             4. Set idlObject to the IDL interface type value that represents a reference to jsValue.
     "#};
-    if target.is_instance() {
+    if matches!(target, Target::Host(..)) {
+        // NB: The entry receives the checked implementation from the adapter or JIT.
+    } else if target.is_instance() {
         let (context, caller_realm) = receiver_context(target, Expr::new("cx"));
         receiver.append(&rust! {r#"
             let (implementation, $context) = Implementation::this_implementation(vm, $id, SecurityCheckType::Method)?;
@@ -419,7 +414,7 @@ pub fn create_operation_function(
     // NB: define_operation creates the built-in function when installing the property.
     let function = rust! {r#"
         // https://webidl.spec.whatwg.org/#dfn-create-operation-function
-        fn $function(vm: &$vm) -> ThrowCompletionOr<Value> {
+        fn $signature -> ThrowCompletionOr<Value> {
             $steps
         }
     "#};
@@ -427,13 +422,13 @@ pub fn create_operation_function(
 }
 
 // https://webidl.spec.whatwg.org/#dfn-attribute-setter
-pub fn attribute_setter(target: Target<'_>, setter: Accessor<'_>, implementation: Setter) -> Source {
-    let name = target.name();
+pub fn attribute_setter(target: Target<'_>, setter: &Ident, implementation: Setter) -> Source {
     let script_value = matches!(
         implementation,
         Setter::EventHandler(Some(_)) | Setter::Method { script_value: true, .. }
     );
-    let (setter, id) = setter.signature(name, script_value);
+    let setter = signature(setter, target, script_value);
+    let id = Literal(target.name());
     let read = if script_value {
         Expr::new("vm.script_argument(0)")
     } else {
@@ -580,7 +575,7 @@ pub fn attribute_setter(target: Target<'_>, setter: Accessor<'_>, implementation
                     vm, Implementation::wrapper_class(), Implementation::NAME, $id, SecurityCheckType::Setter,
                 )?;
             "#});
-        } else {
+        } else if !matches!(target, Target::Host(..)) {
             let context = Expr::new(if matches!(implementation, Setter::EventHandler(None)) {
                 "_"
             } else {
@@ -654,7 +649,7 @@ pub fn attribute_setter(target: Target<'_>, setter: Accessor<'_>, implementation
                     (conversion, invoke)
                 }
                 Setter::EventHandler(None) => {
-                    let event_type = Literal(name.strip_prefix("on").unwrap());
+                    let event_type = Literal(target.name().strip_prefix("on").unwrap());
                     let call = rust! {r#"
                         let object: &Implementation = &implementation;
                         crate::bindings::event_target::set_event_handler_attribute(vm, object, $event_type, v);
@@ -738,7 +733,7 @@ mod tests {
     fn promise_getter_rejects_exceptions_from_the_entire_call() {
         let getter = attribute_getter(
             Target::Instance("ready"),
-            Accessor::Named(&Ident::new("ready_getter")),
+            &Ident::new("ready_getter"),
             Getter::Method(Path::new("Implementation::ready"), Return::Promise),
         );
         let source = getter.as_str();

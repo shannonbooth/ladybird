@@ -34,9 +34,16 @@ fn encoding_modules_are_reproducible_and_keep_the_existing_native_api() {
     assert!(encoder.contains("Implementation::encode_into(&implementation, cx, idl_source, idl_destination)"));
     assert!(encoder.contains("allow_shared: true"));
     assert!(encoder.contains("allow_resizable: false"));
-    assert!(encoder.contains("web_native!(encode_function), 0"));
-    assert!(encoder.contains("web_native!(encode_into_function), 2"));
-    let receiver = encoder.find(r#"this_implementation(vm, "encodeInto""#).unwrap();
+    assert!(encoder.contains("ENCODE_FUNCTION_NATIVE, 0"));
+    assert!(encoder.contains("ENCODE_INTO_FUNCTION_NATIVE, 2"));
+    assert_eq!(
+        manifest["TextEncoder"]["host_members"],
+        serde_json::json!(["ENCODE_MEMBER", "ENCODE_INTO_MEMBER", "ENCODING_GETTER_MEMBER"])
+    );
+    assert!(!encoder.contains("this_implementation("));
+    let receiver = encoder
+        .find(r#"implementation, Operation, Implementation::NAME, "encodeInto""#)
+        .unwrap();
     let arity = encoder.find("if vm.argument_count() < 2").unwrap();
     let source = encoder.find("let idl_source").unwrap();
     let destination = encoder.find("let idl_destination").unwrap();

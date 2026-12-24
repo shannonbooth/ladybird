@@ -18,8 +18,16 @@ pub use source::{Arguments, Expr, Ident, Literal, Path, Source, Type};
 pub use webidl_template::rust;
 
 #[derive(Clone, Copy)]
+pub enum HostReceiver {
+    Exact,
+    Inline,
+    Indirect,
+}
+
+#[derive(Clone, Copy)]
 pub enum Target<'a> {
     Instance(&'a str),
+    Host(&'a str, HostReceiver),
     InstanceInCallerRealm(&'a str),
     LegacyLenientThis { name: &'a str, needs_caller_realm: bool },
     Static(&'a str),
@@ -29,6 +37,7 @@ impl<'a> Target<'a> {
     pub fn name(self) -> &'a str {
         match self {
             Self::Instance(name)
+            | Self::Host(name, _)
             | Self::InstanceInCallerRealm(name)
             | Self::LegacyLenientThis { name, .. }
             | Self::Static(name) => name,
@@ -91,7 +100,7 @@ pub fn native_call(
     } else {
         rust!("let $binding = $method$arguments")
     };
-    invocation.chain(&rust!(".or_throw(cx.vm())?;"));
+    invocation.chain(&rust!(".or_throw(vm)?;"));
     call.append(&invocation);
     (call, completion)
 }
@@ -165,7 +174,7 @@ mod tests {
         assert_eq!(
             call.as_str(),
             r#"let result: ak::Utf16String = Implementation::encode(&implementation, cx, input)
-    .or_throw(cx.vm())?;
+    .or_throw(vm)?;
 result.to_js(cx)
 "#
         );
@@ -180,7 +189,7 @@ result.to_js(cx)
         assert_eq!(
             call.as_str(),
             r#"let () = Implementation::stop_propagation(&implementation, cx)
-    .or_throw(cx.vm())?;
+    .or_throw(vm)?;
 Ok(Value::UNDEFINED)
 "#
         );
