@@ -15,7 +15,7 @@ interface FileSystemHandle {
     // https://github.com/whatwg/fs/pull/10
     [ImplementedAs=move_to_name] Promise<undefined> move(USVString name);
     [ImplementedAs=move_to_directory] Promise<undefined> move(FileSystemDirectoryHandle parent);
-    [ImplementedAs=move_to_directory] Promise<undefined> move(FileSystemDirectoryHandle parent, USVString name);
+    [ImplementedAs=move_to_directory_with_name] Promise<undefined> move(FileSystemDirectoryHandle parent, USVString name);
 
     // https://github.com/whatwg/fs/pull/9
     Promise<undefined> remove(optional FileSystemRemoveOptions options = {});

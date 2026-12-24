@@ -173,8 +173,7 @@ impl FileSystemHandle {
         cx: &mut BrandedCallContext<'w>,
         name: UsvString,
     ) -> WebIdlResult<world::Promise<'w>> {
-        let promise = self.r#move(cx, None, Some(name.to_utf8()));
-        Ok(promise.load(cx))
+        self.r#move(cx, None, Some(name))
     }
 
     // https://github.com/whatwg/fs/pull/10
@@ -182,23 +181,29 @@ impl FileSystemHandle {
         &self,
         cx: &mut BrandedCallContext<'w>,
         parent: Ref<FileSystemDirectoryHandle>,
-        name: Option<UsvString>,
     ) -> WebIdlResult<world::Promise<'w>> {
-        let parent: &FileSystemDirectoryHandle = &parent;
-        let destination = parent.parent().locator();
-        let promise = self.r#move(cx, Some(destination), name.map(|name| name.to_utf8()));
-        Ok(promise.load(cx))
+        self.r#move(cx, Some(&parent), None)
     }
 
-    /// The steps of move(), which make the entry of this's locator the child of the directory entry that
-    /// `destination` locates, or of the one that it is a child of, that is called `name`, or what it is called. A
-    /// file takes the place of a file that is called that already.
-    fn r#move(
+    // https://github.com/whatwg/fs/pull/10
+    pub(crate) fn move_to_directory_with_name<'w>(
         &self,
-        cx: &BrandedCallContext<'_>,
-        destination: Option<FileSystemLocator>,
-        name: Option<String>,
-    ) -> StoredPromise {
+        cx: &mut BrandedCallContext<'w>,
+        parent: Ref<FileSystemDirectoryHandle>,
+        name: UsvString,
+    ) -> WebIdlResult<world::Promise<'w>> {
+        self.r#move(cx, Some(&parent), Some(name))
+    }
+
+    // https://github.com/whatwg/fs/pull/10
+    fn r#move<'w>(
+        &self,
+        cx: &mut BrandedCallContext<'w>,
+        parent: Option<&FileSystemDirectoryHandle>,
+        name: Option<UsvString>,
+    ) -> WebIdlResult<world::Promise<'w>> {
+        let destination = parent.map(|parent| parent.parent().locator());
+        let name = name.map(|name| name.to_utf8());
         let result = StoredPromise::create(cx.vm(), self.realm);
 
         // NB: The entry and where it is to be are held until the steps have run.
@@ -252,7 +257,7 @@ impl FileSystemHandle {
                 Err(None) => Err(Exception::type_error("The name is not a valid file name")),
             },
         );
-        result
+        Ok(result.load(cx))
     }
 
     // https://github.com/whatwg/fs/pull/9

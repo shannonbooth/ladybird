@@ -87,8 +87,27 @@ impl LockManager {
         })
     }
 
+    pub(crate) fn request_without_options<'w>(
+        &self,
+        cx: &mut BrandedCallContext<'w>,
+        name: Utf16String,
+        callback: PromiseCallbackFunction,
+    ) -> WebIdlResult<world::Promise<'w>> {
+        self.request(cx, name, None, callback)
+    }
+
+    pub(crate) fn request_with_options<'w>(
+        &self,
+        cx: &mut BrandedCallContext<'w>,
+        name: Utf16String,
+        options: LockOptions,
+        callback: PromiseCallbackFunction,
+    ) -> WebIdlResult<world::Promise<'w>> {
+        self.request(cx, name, Some(options), callback)
+    }
+
     // https://w3c.github.io/web-locks/#dom-lockmanager-request
-    pub(crate) fn request<'w>(
+    fn request<'w>(
         &self,
         cx: &mut BrandedCallContext<'w>,
         name: Utf16String,
