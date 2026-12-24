@@ -4497,6 +4497,7 @@ version = "0.1.0"
 dependencies = [
  "indexmap",
  "libcore_rust",
+ "proc-macro2",
  "serde_json",
  "tempfile",
  "webidl_template",

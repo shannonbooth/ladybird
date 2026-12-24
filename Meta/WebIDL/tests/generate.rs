@@ -8,6 +8,7 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
 
+use proc_macro2::{TokenStream, TokenTree};
 use serde_json::Value;
 
 fn generate(directory: &Path, names: &[&str]) -> Output {
@@ -145,6 +146,44 @@ fn reaction_scope_surrounds_the_setter_after_argument_conversion() {
     fs::remove_dir_all(directory).unwrap();
 }
 
+fn contains_unsafe_code(tokens: TokenStream) -> bool {
+    let mut tokens = tokens.into_iter().peekable();
+    while let Some(token) = tokens.next() {
+        match token {
+            TokenTree::Group(group) if contains_unsafe_code(group.stream()) => return true,
+            TokenTree::Ident(name) if name == "unsafe" => return true,
+            TokenTree::Punct(star) if star.as_char() == '*' => {
+                if matches!(tokens.peek(), Some(TokenTree::Ident(name)) if name == "const" || name == "mut") {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+fn check_safe_source(path: &Path) {
+    // Check the generated tokens before expansion of the runtime's ABI macros.
+    let tokens = fs::read_to_string(path).unwrap().parse().unwrap();
+    assert!(!contains_unsafe_code(tokens), "unsafe code in {}", path.display());
+}
+
+#[test]
+fn unsafe_code_check_includes_macro_arguments_and_ignores_literals() {
+    for source in [
+        "unsafe impl Sync for Entry {}",
+        "entry!({ unsafe { call() } })",
+        "fn f(_: *mut ()) {}",
+        "type Ptr = *const u8;",
+    ] {
+        assert!(contains_unsafe_code(source.parse().unwrap()));
+    }
+    assert!(!contains_unsafe_code(
+        r#"fn remove_unsafe() { let _ = "unsafe"; }"#.parse().unwrap()
+    ));
+}
+
 #[test]
 fn full_generation_publishes_all_groups_only_after_validation() {
     let directory = std::env::temp_dir().join(format!("webidl-all-{}", std::process::id()));
@@ -165,14 +204,14 @@ fn full_generation_publishes_all_groups_only_after_validation() {
     assert!(rest.contains("Implementation::construct("));
     for name in names {
         let file = index[name.as_str().unwrap()]["file"].as_str().unwrap();
-        assert!(modules.join(file).is_file());
+        check_safe_source(&modules.join(file));
     }
     let libweb = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Libraries/LibWeb");
     for input in manifest["inputs"].as_array().unwrap() {
         assert!(libweb.join(input.as_str().unwrap()).is_file());
     }
     for path in manifest["shared"].as_object().unwrap().values() {
-        assert!(directory.join(path.as_str().unwrap()).is_file());
+        check_safe_source(&directory.join(path.as_str().unwrap()));
     }
     let result = manifest["native"]["crate::encoding::text_encoder::TextEncoderEncodeIntoResult"]
         .as_str()
@@ -180,7 +219,7 @@ fn full_generation_publishes_all_groups_only_after_validation() {
     let declaration = fs::read_to_string(directory.join(result)).unwrap();
     assert!(declaration.contains("struct TextEncoderEncodeIntoResult"));
     for file in manifest["native"].as_object().unwrap().values() {
-        assert!(directory.join(file.as_str().unwrap()).is_file());
+        check_safe_source(&directory.join(file.as_str().unwrap()));
     }
     let encoder = modules.join("TextEncoder.rs");
     let stamp = fs::metadata(&encoder).unwrap().modified().unwrap();

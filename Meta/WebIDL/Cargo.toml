@@ -11,5 +11,8 @@ serde_json = { version = "1", features = ["preserve_order"] }
 tempfile = { version = "3", default-features = false }
 webidl_template = { path = "Template" }
 
+[dev-dependencies]
+proc-macro2 = "1"
+
 [lints]
 workspace = true
