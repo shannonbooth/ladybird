@@ -305,7 +305,13 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type, distinguishes_overl
         } else {
             Expr::new("Vec::new()")
         };
-        let convert = converter(mapper, element, &Expr::string_literal("value"), "value", true, false)?;
+        let convert = converter(
+            mapper,
+            element,
+            &Expr::string_literal("value"),
+            "value",
+            UseSite::Stored,
+        )?;
         Ok((storage, convert))
     };
     if let Some(element) = &types.sequence_element {
@@ -346,7 +352,7 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type, distinguishes_overl
             &ty.extended_attributes,
             &Expr::string_literal("value"),
             "v",
-            false,
+            UseSite::Conversion,
         )?;
         rust! {objects, r#"
             //     5. If types includes a record type, then return the result of converting V to that record type.
@@ -506,14 +512,8 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type, distinguishes_overl
             }
         "#}
     } else {
-        let includes_undefined = if types.undefined {
-            rust!("const INCLUDES_UNDEFINED: bool = true;")
-        } else {
-            Source::default()
-        };
         rust! {output, r#"
             impl conversions::FromJs for $path {
-                $includes_undefined
                 $link
                 fn from_js(vm: &Vm, v: Value) -> ThrowCompletionOr<Self> {
                     $steps
@@ -626,7 +626,6 @@ mod tests {
     #[test]
     fn undefined_takes_precedence_over_a_nullable_member() {
         let source = emit("typedef (DOMString? or boolean or undefined) Choice;");
-        assert!(source.contains("const INCLUDES_UNDEFINED: bool = true;"));
         let undefined = source.find("return Ok(Self::Undefined)").unwrap();
         let null = source.find("return Ok(Self::Null)").unwrap();
         let boolean = source.find("if v.is_boolean()").unwrap();

@@ -83,7 +83,7 @@ impl Parser<'_> {
         let ty = self.const_type()?;
         let name = self.identifier()?;
         self.expect("=")?;
-        let value = self.constant_value()?;
+        let value = self.constant_value()?.to_owned();
         Ok(MemberKind::Constant { name, ty, value })
     }
 

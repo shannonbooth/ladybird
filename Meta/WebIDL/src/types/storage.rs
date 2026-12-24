@@ -30,7 +30,7 @@ enum Storage {
 }
 
 impl TypeMapper<'_, '_> {
-    pub fn brands(&self, ty: &Type) -> bool {
+    pub fn needs_world_brand(&self, ty: &Type) -> bool {
         let ty = self.model.resolve_type(ty);
         is_script_value(&ty) || stored_collection(&ty)
     }

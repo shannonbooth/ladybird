@@ -11,7 +11,7 @@ use std::fmt;
 pub enum UseSite {
     Argument,
     Result,
-    DictionaryMember,
+    Stored,
     Conversion,
 }
 
@@ -70,51 +70,30 @@ impl RustType {
     }
 
     pub fn with_vm_lifetime(&self, lifetime: &str) -> String {
-        self.render(lifetime, false)
-    }
-
-    pub fn declaration_type(&self) -> String {
-        self.render("'vm", true)
-    }
-
-    pub(crate) fn local_type(&self) -> String {
-        self.render("'_", true)
-    }
-
-    fn render(&self, lifetime: &str, qualified: bool) -> String {
-        let path = |module: &str, name: &str| {
-            if qualified {
-                format!("{module}::{name}")
-            } else {
-                name.to_owned()
-            }
-        };
-        let gc = |name| format!("{}<{}>", path("libjs_rust::api", "Gc"), path("libjs_rust::api", name));
+        let gc = |name: &str| format!("libjs_rust::api::Gc<libjs_rust::api::{name}>");
         match self {
             Self::Literal(name) => (*name).to_owned(),
-            Self::AkString(name) => path("ak", name),
-            Self::Conversion(name) => path("crate::bindings::conversions", name),
-            Self::Callback(name) => path("crate::bindings::callback", name),
-            Self::Buffer(kind) => path("crate::bindings::conversions", kind.name()),
+            Self::AkString(name) => format!("ak::{name}"),
+            Self::Conversion(name) => format!("crate::bindings::conversions::{name}"),
+            Self::Callback(name) => format!("crate::bindings::callback::{name}"),
+            Self::Buffer(kind) => format!("crate::bindings::conversions::{}", kind.name()),
             Self::Gc(name) => gc(name),
             Self::TypedArray(_) => gc("TypedArrayBase"),
-            Self::Value => path("libjs_rust::api", "Value"),
-            Self::WorldValue if qualified => format!("crate::bindings::world::Value<{lifetime}>"),
-            Self::WorldValue => "Value<'w>".to_owned(),
-            Self::WorldPromise if qualified => format!("crate::bindings::world::Promise<{lifetime}>"),
-            Self::WorldPromise => "Promise<'w>".to_owned(),
-            Self::StoredValue => path("crate::bindings::world", "StoredValue"),
-            Self::ValueOfOtherWorlds => path("crate::bindings::world", "ValueOfOtherWorlds"),
-            Self::WebIdlPromise => path("crate::bindings::promise", "WebIdlPromise"),
+            Self::Value => "libjs_rust::api::Value".to_owned(),
+            Self::WorldValue => format!("crate::bindings::world::Value<{lifetime}>"),
+            Self::WorldPromise => format!("crate::bindings::world::Promise<{lifetime}>"),
+            Self::StoredValue => "crate::bindings::world::StoredValue".to_owned(),
+            Self::ValueOfOtherWorlds => "crate::bindings::world::ValueOfOtherWorlds".to_owned(),
+            Self::WebIdlPromise => "crate::bindings::promise::WebIdlPromise".to_owned(),
             Self::Definition { path, borrows_vm: true } => format!("{path}<{lifetime}>"),
             Self::Definition { path, .. } => path.clone(),
-            Self::Exact(target) => format!("{}<{target}>", path("crate::bindings::interface", "Ref")),
+            Self::Exact(target) => format!("crate::bindings::interface::Ref<{target}>"),
             Self::Receiver(target) => format!("crate::bindings::interface::Receiver<{target}>"),
-            Self::Optional(inner) => format!("Option<{}>", inner.render(lifetime, qualified)),
+            Self::Optional(inner) => format!("Option<{}>", inner.with_vm_lifetime(lifetime)),
             Self::Sequence { element, rooted } => {
-                let element = element.render(lifetime, qualified);
+                let element = element.with_vm_lifetime(lifetime);
                 if *rooted {
-                    format!("{}<{lifetime}, {element}>", path("libjs_rust::api", "MarkedVec"))
+                    format!("libjs_rust::api::MarkedVec<{lifetime}, {element}>")
                 } else {
                     format!("Vec<{element}>")
                 }
@@ -122,15 +101,15 @@ impl RustType {
             Self::Pair(key, value) => {
                 format!(
                     "({}, {})",
-                    key.render(lifetime, qualified),
-                    value.render(lifetime, qualified)
+                    key.with_vm_lifetime(lifetime),
+                    value.with_vm_lifetime(lifetime)
                 )
             }
             Self::TypedCallback { result, interface } => {
                 let kind = if *interface { "Interface" } else { "Function" };
                 format!(
                     "crate::bindings::callback::TypedCallback{kind}<{}>",
-                    result.render(lifetime, qualified)
+                    result.with_vm_lifetime(lifetime)
                 )
             }
         }

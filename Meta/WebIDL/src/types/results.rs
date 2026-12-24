@@ -63,9 +63,9 @@ impl TypeMapper<'_, '_> {
             return Ok(Return::CreatesPromise);
         }
         if attributes.contains("ReturnsJSValue") && !promise && !ty.is(TypeName::Undefined) {
-            let branded = self.brands(&ty)
+            let branded = self.needs_world_brand(&ty)
                 || matches!(&usage.member.kind, MemberKind::Operation { arguments, .. }
-                    if arguments.iter().any(|arg| self.brands(&arg.ty)));
+                    if arguments.iter().any(|arg| self.needs_world_brand(&arg.ty)));
             let native = if branded { RustType::WorldValue } else { RustType::Value };
             return Ok(Return::Value(native, ty));
         }

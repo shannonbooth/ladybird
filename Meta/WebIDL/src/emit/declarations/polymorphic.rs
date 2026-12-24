@@ -63,6 +63,7 @@ pub fn polymorphic_from_js(mapper: &TypeMapper<'_, '_>, name: &str) -> Result<So
     "#})
 }
 
+// These families provide their own AnyT::of_wrapper.
 pub(super) fn has_wrapper_conversion(model: &Model<'_>, name: &str) -> bool {
     matches!(name, "AbstractRange" | "DOMException")
         || model
@@ -74,6 +75,7 @@ pub(super) fn has_wrapper_conversion(model: &Model<'_>, name: &str) -> bool {
 pub(super) fn variant_cases(model: &Model<'_>, name: &str, union: Option<&Path>) -> Source {
     let mut cases = Source::default();
     for candidate in std::iter::once(name).chain(model.descendants[name].iter().copied()) {
+        // These enums have variants only for concrete descendants.
         if matches!(candidate, "PerformanceEntry" | "FileSystemEntry") {
             continue;
         }

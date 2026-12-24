@@ -34,7 +34,7 @@ fn results_distinguish_concrete_objects_from_families() {
     };
     assert_eq!(
         mapper.rust_type(return_type, UseSite::Result).unwrap().to_string(),
-        "Ref<crate::example::fixture::Blob>"
+        "crate::bindings::interface::Ref<crate::example::fixture::Blob>"
     );
     assert_eq!(
         mapper.parameter(&arguments[0]).unwrap().to_string(),
@@ -46,7 +46,7 @@ fn results_distinguish_concrete_objects_from_families() {
     let tracks = mapper.rust_type(return_type, UseSite::Result).unwrap();
     assert_eq!(
         tracks.with_vm_lifetime("'vm"),
-        "MarkedVec<'vm, Option<crate::example::fixture::AnyMediaStreamTrack>>"
+        "libjs_rust::api::MarkedVec<'vm, Option<crate::example::fixture::AnyMediaStreamTrack>>"
     );
 }
 
@@ -77,7 +77,7 @@ fn parameter_presence_and_script_value_storage() {
             "Option<Option<Object<'w>>>",
             "bool",
             "crate::bindings::world::StoredPromise",
-            "MarkedVec<'_, StoredValue>",
+            "libjs_rust::api::MarkedVec<'_, crate::bindings::world::StoredValue>",
         ]
     );
 }
@@ -95,7 +95,7 @@ fn bigint_and_async_sequences_are_gc_values() {
     let MemberKind::Operation { arguments, .. } = &model.interfaces["Sink"].members[0].member.kind else {
         panic!()
     };
-    let native = |index: usize| mapper.parameter(&arguments[index]).unwrap().declaration_type();
+    let native = |index: usize| mapper.parameter(&arguments[index]).unwrap().with_vm_lifetime("'vm");
     assert_eq!(
         native(0),
         "libjs_rust::api::MarkedVec<'vm, libjs_rust::api::Gc<libjs_rust::api::BigInt>>"
@@ -117,13 +117,16 @@ fn frozen_array_inputs_preserve_identity_and_existing_setters_take_elements() {
     let model = Model::resolve(&modules).unwrap();
     let mapper = TypeMapper::new(&model);
     let ty = &model.dictionaries["Settings"].members[0].1.ty;
-    for site in [UseSite::Argument, UseSite::Conversion, UseSite::DictionaryMember] {
+    for site in [UseSite::Argument, UseSite::Conversion, UseSite::Stored] {
         let native = mapper.rust_type(ty, site).unwrap();
         assert_eq!(native.to_string(), "crate::bindings::conversions::FrozenArray");
     }
     assert!(!mapper.dictionary_borrows_vm("Settings"));
     assert!(mapper.holds_cells(ty));
-    assert_eq!(mapper.setter(ty).unwrap().to_string(), "MarkedVec<'_, StoredValue>");
+    assert_eq!(
+        mapper.setter(ty).unwrap().to_string(),
+        "libjs_rust::api::MarkedVec<'_, crate::bindings::world::StoredValue>"
+    );
 }
 
 #[test]
@@ -142,8 +145,8 @@ fn dictionary_roots_survive_nesting_and_inheritance() {
     assert!(!mapper.dictionary_borrows_vm("Recursive"));
     let field = &model.dictionaries["Leaf"].members[0].1.ty;
     assert_eq!(
-        mapper.rust_type(field, UseSite::DictionaryMember).unwrap().to_string(),
-        "MarkedVec<'_, StoredValue>"
+        mapper.rust_type(field, UseSite::Stored).unwrap().to_string(),
+        "libjs_rust::api::MarkedVec<'_, crate::bindings::world::StoredValue>"
     );
 }
 
@@ -178,12 +181,7 @@ fn a_rooted_union_has_a_lifetime_in_both_conversion_directions() {
     let model = Model::resolve(&modules).unwrap();
     let mapper = TypeMapper::new(&model);
     let ty = &model.dictionaries["Options"].members[0].1.ty;
-    for site in [
-        UseSite::Argument,
-        UseSite::Conversion,
-        UseSite::DictionaryMember,
-        UseSite::Result,
-    ] {
+    for site in [UseSite::Argument, UseSite::Conversion, UseSite::Stored, UseSite::Result] {
         assert!(mapper.rust_type(ty, site).unwrap().borrows_vm());
     }
 }

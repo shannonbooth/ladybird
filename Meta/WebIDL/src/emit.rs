@@ -80,7 +80,7 @@ pub fn native_call(
     }
     let binding = match result {
         Return::CreatesPromise | Return::Undefined => Expr::new("()"),
-        _ => Expr::new(format!("result: {}", result.native_type().local_type())),
+        _ => Expr::new(format!("result: {}", result.native_type())),
     };
     let completion = match result {
         Return::Promise | Return::Value(RustType::WorldValue, _) => rust!("Ok(cx.return_value(result))"),

@@ -5,7 +5,6 @@
  */
 
 use super::*;
-use crate::emit::overload::Overload;
 use crate::syntax::TypeName;
 
 impl<'a> Bindings<'a> {
@@ -41,30 +40,9 @@ impl<'a> Bindings<'a> {
                 if attributes.contains("CreatesPromise") {
                     return Err("[CreatesPromise] requires a promise-returning operation".into());
                 }
-                check_attributes(attributes, &["ImplementedAs"])?;
+                check_attributes(member, &["ImplementedAs"])?;
             } else if attributes.contains("Default") {
-                check_attributes(attributes, &["Default", "Unscopable"])?;
-            } else {
-                check_attributes(
-                    attributes,
-                    &[
-                        "ImplementedAs",
-                        "SameObject",
-                        "CreatesPromise",
-                        "DirectGetter",
-                        "Unscopable",
-                        "LegacyUnforgeable",
-                        "CEReactions",
-                        "NewObject",
-                        "ReturnsJSValue",
-                        "ReturnsValuesOfOtherWorlds",
-                        "NeedsCallerRealm",
-                        "SecureContext",
-                        "Experimental",
-                        "Exposed",
-                        "NavigatorCompatibilityMode",
-                    ],
-                )?;
+                check_attributes(member, &["Default", "Unscopable"])?;
             }
             if attributes.contains("DirectGetter")
                 && (indices.len() != 1
@@ -170,13 +148,12 @@ impl<'a> Bindings<'a> {
         }
         let prefix = if is_static { "static_" } else { "" };
         let function = Ident::new(format!("{prefix}{}_function", stem(&rust_identifier(name))));
-        let host = indices.len() == 1 && !promise && usage.property_key != Some(resolve::PropertyKey::Indexed);
         let (target, method) = output.native_entry(
             target,
-            &usage.extended_attributes,
+            usage,
             &function,
             &function,
-            host.then_some("Operation"),
+            NativeMember::Operation(&operations),
         );
         let (native, length) = create_operation_function(&self.mapper, target, &function, operations)?;
         output.add_native(&function, native)?;

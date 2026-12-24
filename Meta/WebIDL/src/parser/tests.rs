@@ -82,17 +82,20 @@ fn preserves_nested_type_attributes_and_defaults() {
     assert!(members[0].required);
     assert!(members[0].extended_attributes.contains("EnforceRange"));
     assert!(members[0].ty.is(TypeName::UnsignedLongLong));
-    assert_eq!(members[1].default_value.as_deref(), Some("-3.4e+38"));
-    assert_eq!(members[2].default_value.as_deref(), Some("0xFF"));
-    assert_eq!(members[3].default_value.as_deref(), Some("[]"));
+    assert_eq!(members[1].default_value, Some(DefaultValue::Number("-3.4e+38".into())));
+    assert_eq!(members[2].default_value, Some(DefaultValue::Number("0xFF".into())));
+    assert_eq!(members[3].default_value, Some(DefaultValue::EmptySequence));
 
     let DeclarationKind::Callback { arguments, .. } = &declarations[2].kind else {
         panic!()
     };
     assert!(arguments[0].is_optional());
     assert!(arguments[0].extended_attributes.contains("Clamp"));
-    assert_eq!(arguments[1].default_value(), Some(r#""// ;,)]""#));
-    assert_eq!(arguments[2].default_value(), Some("{}"));
+    assert_eq!(
+        arguments[1].default_value(),
+        Some(&DefaultValue::String("// ;,)]".into()))
+    );
+    assert_eq!(arguments[2].default_value(), Some(&DefaultValue::EmptyDictionary));
 }
 
 #[test]
@@ -354,7 +357,7 @@ fn reports_invalid_token_offsets() {
 fn legacy_factory_arguments_use_the_operation_grammar() {
     let arguments = legacy_factory_arguments("Make(optional sequence<DOMString> names = [])").unwrap();
     assert_eq!(arguments[0].name, "names");
-    assert_eq!(arguments[0].default_value(), Some("[]"));
+    assert_eq!(arguments[0].default_value(), Some(&DefaultValue::EmptySequence));
     assert!(legacy_factory_arguments("Make() suffix").is_err());
     assert!(legacy_factory_arguments("Make(long a,)").is_err());
 }

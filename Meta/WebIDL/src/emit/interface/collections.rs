@@ -125,7 +125,6 @@ impl<'a> Bindings<'a> {
                 let method = if let MemberKind::Attribute { name, .. } = &usage.member.kind {
                     method_name(attributes, name)?
                 } else {
-                    check_attributes(attributes, &["Exposed", "LegacyUnforgeable", "SecureContext"])?;
                     "to_string".to_owned()
                 };
                 output.collections.has_receiver = true;
@@ -144,7 +143,7 @@ impl<'a> Bindings<'a> {
                 value_type, readonly, ..
             }
             | MemberKind::Setlike { value_type, readonly } => {
-                check_attributes(attributes, &[])?;
+                check_attributes(usage, &[])?;
                 if !output.collections.iterable.is_empty() {
                     return Err("multiple collection declarations".into());
                 }
@@ -186,7 +185,7 @@ impl<'a> Bindings<'a> {
                 output.collections.iterable = registration;
             }
             MemberKind::Iterable { key_type, .. } => {
-                check_attributes(attributes, &[])?;
+                check_attributes(usage, &[])?;
                 let iterator = if key_type.is_some() {
                     IteratorKind::Pair
                 } else {
@@ -209,7 +208,7 @@ impl<'a> Bindings<'a> {
                 let nullable = self.model.resolve_type(return_type).nullable;
                 match usage.property_key {
                     Some(PropertyKey::Indexed) => {
-                        check_attributes(attributes, &["ImplementedAs"])?;
+                        check_attributes(usage, &["ImplementedAs"])?;
                         if properties.indexed.is_some() {
                             return Err("duplicate indexed property getter".into());
                         }
@@ -235,7 +234,7 @@ impl<'a> Bindings<'a> {
                             return Err("duplicate named property getter".into());
                         }
                         let method = if let Some(name) = name {
-                            check_attributes(attributes, &["ImplementedAs"])?;
+                            check_attributes(usage, &["ImplementedAs"])?;
                             if !nullable {
                                 return Err(
                                     "a named property getter with an identifier must return a nullable type".into()
@@ -243,7 +242,7 @@ impl<'a> Bindings<'a> {
                             }
                             method_name(attributes, name)?
                         } else {
-                            check_attributes(attributes, &[])?;
+                            check_attributes(usage, &[])?;
                             "determine_value_of_named_property".to_owned()
                         };
                         properties.named = Some(NamedGetter {
@@ -271,10 +270,10 @@ impl<'a> Bindings<'a> {
                     return Err("expected an undefined property setter or an undefined or boolean deleter".into());
                 }
                 let method = if let Some(name) = name {
-                    check_attributes(attributes, &["ImplementedAs", "CEReactions"])?;
+                    check_attributes(usage, &["ImplementedAs", "CEReactions"])?;
                     Some(Ident::new(method_name(attributes, name)?))
                 } else {
-                    check_attributes(attributes, &["CEReactions"])?;
+                    check_attributes(usage, &["CEReactions"])?;
                     None
                 };
                 let ce_reactions = attributes.contains("CEReactions");
@@ -325,22 +324,15 @@ impl<'a> Bindings<'a> {
             MemberKind::AsyncIterable {
                 key_type, arguments, ..
             } => {
-                check_attributes(attributes, &[])?;
+                check_attributes(usage, &[])?;
                 if declarations.async_iterator.is_some() {
                     return Err("duplicate asynchronous iterable declaration".into());
                 }
                 let mut locals = IndexSet::new();
                 for parameter in arguments {
-                    check_attributes(
-                        &parameter.extended_attributes,
-                        &[
-                            "Clamp",
-                            "EnforceRange",
-                            "LegacyNullToEmptyString",
-                            "AllowShared",
-                            "AllowResizable",
-                        ],
-                    )?;
+                    if parameter.extended_attributes.contains("FlyString") {
+                        return Err("unsupported [FlyString] on asynchronous iterator argument".into());
+                    }
                     if !parameter.is_optional() {
                         return Err("an asynchronous iterator takes only optional arguments".into());
                     }

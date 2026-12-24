@@ -15,7 +15,8 @@ mod reflect;
 
 use indexmap::IndexSet;
 
-use crate::emit::member::{Operation, create_operation_function};
+use crate::emit::member::{Getter, Operation, Setter, create_operation_function};
+use crate::emit::overload::Overload;
 use crate::emit::{Expr, Ident, Path, Source, Target, rust};
 use crate::names::{local_name, module_name, rust_identifier};
 use crate::resolve::{self, MemberUse, Model};
@@ -39,8 +40,11 @@ fn member_target<'a>(
     }
 }
 
-fn check_attributes(attributes: &ExtendedAttributes, supported: &[&str]) -> Result<(), String> {
-    for attribute in &attributes.0 {
+fn check_attributes(usage: &MemberUse<'_>, supported: &[&str]) -> Result<(), String> {
+    for attribute in &usage.extended_attributes.0 {
+        if attribute.name == "Exposed" && usage.exposure.is_none() {
+            continue;
+        }
         if !supported.contains(&attribute.name.as_str()) {
             return Err(format!("unsupported [{}]", attribute.name));
         }
@@ -95,30 +99,9 @@ impl<'a> Bindings<'a> {
         if !matches!(receiver.kind, InterfaceKind::Interface | InterfaceKind::Namespace) {
             return Err(format!("{location}: {name}: unsupported {:?}", receiver.kind));
         }
-        let interface_attributes: &[&str] = if receiver.kind == InterfaceKind::Namespace {
-            &["ImplementedIn", "Exposed", "WithInitializer"]
-        } else {
-            &[
-                "ImplementedIn",
-                "Exposed",
-                "Global",
-                "SecureContext",
-                "Experimental",
-                "NavigatorCompatibilityMode",
-                // The shared registries still own exposure, serialization and wrapper identity.
-                "Serializable",
-                "Transferable",
-                "NotSharedAcrossWorlds",
-                "LegacyNamespace",
-                "LegacyWindowAlias",
-                "LegacyNoInterfaceObject",
-                "LegacyUnenumerableNamedProperties",
-                "LegacyOverrideBuiltIns",
-                "DefinesAsyncIteratorReturn",
-            ]
-        };
-        check_attributes(&receiver.extended_attributes, interface_attributes)
-            .map_err(|error| format!("{location}: {name}: {error}"))?;
+        if receiver.extended_attributes.contains("LegacyFactoryFunction") {
+            return Err(format!("{location}: {name}: unsupported [LegacyFactoryFunction]"));
+        }
         let mut output = Interface {
             idl: receiver,
             module: Ident::new(module_name(name)),
@@ -171,7 +154,7 @@ impl<'a> Bindings<'a> {
                 output.properties.push(Property::UnimplementedAttribute { name });
             }
             MemberKind::Constant { name, ty, value } => {
-                check_attributes(attributes, &[])?;
+                check_attributes(usage, &[])?;
                 let TypeKind::Named(ty) = self.model.resolve_type(ty).kind else {
                     return Err("unsupported constant type".into());
                 };
@@ -191,28 +174,44 @@ impl<'a> Bindings<'a> {
     }
 }
 
+enum NativeMember<'a> {
+    Getter(&'a Getter),
+    Setter(&'a Setter),
+    Operation(&'a [Overload<'a, Operation>]),
+}
+
 impl Interface<'_> {
     fn native_entry<'a>(
         &mut self,
         target: Target<'a>,
-        attributes: &ExtendedAttributes,
+        usage: &MemberUse<'_>,
         function: &Ident,
         steps: &Ident,
-        host_kind: Option<&str>,
+        member: NativeMember<'_>,
     ) -> (Target<'a>, Expr) {
         use crate::emit::{HostReceiver, Literal};
+        let attributes = &usage.extended_attributes;
         if attributes.contains("ReturnsValuesOfOtherWorlds") {
             return (target, Expr::new(format!("libjs_rust::api::raw_native!({function})")));
         }
-        let (name, kind) = match (target, host_kind) {
-            (Target::Instance(name), Some(kind))
-                if !self.layout.location
-                    && !attributes.contains("Default")
-                    && !attributes.contains("LegacyUnforgeable") =>
-            {
-                (name, kind)
+        let ordinary = || (target, Expr::new(format!("web_native!({function})")));
+        let Target::Instance(name) = target else {
+            return ordinary();
+        };
+        if self.layout.location || attributes.contains("Default") || attributes.contains("LegacyUnforgeable") {
+            return ordinary();
+        }
+        let kind = match member {
+            NativeMember::Getter(getter) if getter.method_result().is_some_and(|result| !result.is_promise()) => {
+                "Getter"
             }
-            _ => return (target, Expr::new(format!("web_native!({function})"))),
+            NativeMember::Setter(Setter::Method { .. }) => "Setter",
+            NativeMember::Operation([operation])
+                if !operation.call.returns_promise() && usage.property_key != Some(resolve::PropertyKey::Indexed) =>
+            {
+                "Operation"
+            }
+            _ => return ordinary(),
         };
 
         let receiver = self.layout.receiver;

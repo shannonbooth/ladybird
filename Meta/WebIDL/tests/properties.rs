@@ -133,7 +133,7 @@ fn observable_arrays_keep_per_attribute_backing_lists_and_convert_before_replaci
 fn reflected_attributes_preserve_unscopables_and_reject_unsupported_guards() {
     let module = emit(
         "Element",
-        "[ImplementedIn=Rust, Exposed=Window] interface Element { [CEReactions, Unscopable, Reflect] attribute DOMString slot; };",
+        "[ImplementedIn=Rust, Exposed=Window] interface Element { [Exposed=Window, CEReactions, Unscopable, Reflect] attribute DOMString slot; };",
     );
     assert!(module.contains(r#"unscopable_names.push("slot")"#));
     for guard in ["SecureContext", "Experimental", "Exposed=Window"] {

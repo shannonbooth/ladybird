@@ -68,7 +68,9 @@ impl TypeMapper<'_, '_> {
                     return Ok(json!({"kind": "observable array", "name": name}));
                 }
                 if resolved.is_event_handler() {
-                    let setter = attributes.contains("ImplementedAs").then_some("Value<'w>");
+                    let setter = attributes
+                        .contains("ImplementedAs")
+                        .then_some("crate::bindings::world::Value<'_>");
                     return Ok(json!({"kind": "event handler", "name": name, "setter": setter}));
                 }
                 let mut row =
@@ -99,7 +101,7 @@ impl TypeMapper<'_, '_> {
                     "creates_promise": matches!(result, super::Return::CreatesPromise)
                 })
             }
-            MemberKind::Stringifier => json!({"kind": "stringifier", "result": "Utf16String"}),
+            MemberKind::Stringifier => json!({"kind": "stringifier", "result": "ak::Utf16String"}),
             MemberKind::AsyncIterable { arguments: args, .. } => {
                 json!({"kind": "async iterable", "arguments": arguments(args)?})
             }
@@ -129,7 +131,7 @@ mod tests {
         let model = Model::resolve(&modules).unwrap();
         let coverage = TypeMapper::new(&model).coverage().unwrap();
         let members = &coverage["Test"]["members"];
-        assert_eq!(members[0]["result"], "Promise<'w>");
+        assert_eq!(members[0]["result"], "crate::bindings::world::Promise<'_>");
         assert_eq!(members[0]["creates_promise"], false);
         assert_eq!(members[1]["result"], "()");
         assert_eq!(members[1]["creates_promise"], true);
@@ -152,7 +154,7 @@ mod tests {
         let coverage = TypeMapper::new(&model).coverage().unwrap();
         let members = &coverage["Test"]["members"];
         assert_eq!(members[0]["arguments"][0]["type"], "i32");
-        assert_eq!(members[1]["arguments"][0]["type"], "Utf16String");
+        assert_eq!(members[1]["arguments"][0]["type"], "ak::Utf16String");
         assert_eq!(coverage["Incomplete"]["members"], json!([]));
     }
 }

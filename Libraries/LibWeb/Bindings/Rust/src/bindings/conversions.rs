@@ -658,19 +658,6 @@ pub(crate) fn to_shared_array_buffer(
     Ok(buffer)
 }
 
-pub(crate) fn typed_array_if(
-    vm: &Vm,
-    object: Gc<Object>,
-    kind: TypedArrayKind,
-    rules: &BufferSourceRules,
-) -> ThrowCompletionOr<Option<Gc<TypedArrayBase>>> {
-    let Some(array) = object.downcast::<TypedArrayBase>().filter(|array| array.kind() == kind) else {
-        return Ok(None);
-    };
-    check_buffer_of_buffer_source(vm, &array.viewed_array_buffer(), array.class_name(), rules)?;
-    Ok(Some(array))
-}
-
 // https://webidl.spec.whatwg.org/#js-buffer-source-types
 pub(crate) fn to_typed_array(
     vm: &Vm,
@@ -682,18 +669,20 @@ pub(crate) fn to_typed_array(
     // 1. Let T be the IDL type V is being converted to.
     // 2. If V is not an Object, or V does not have a [[TypedArrayName]] internal slot with a value equal to T’s name,
     //    then throw a TypeError.
+    let Some(typed_array) = value
+        .is_object()
+        .then(|| value.as_object().downcast::<TypedArrayBase>())
+        .flatten()
+        .filter(|array| array.kind() == kind)
+    else {
+        return vm.throw_completion(ErrorKind::TypeError, ErrorType::NotAnObjectOfType, &[&name]);
+    };
+
     // 3. If the conversion is not to an IDL type associated with the [AllowShared] extended attribute, and
     //    IsSharedArrayBuffer(V.[[ViewedArrayBuffer]]) is true, then throw a TypeError.
     // 4. If the conversion is not to an IDL type associated with the [AllowResizable] extended attribute, and
     //    IsFixedLengthArrayBuffer(V.[[ViewedArrayBuffer]]) is false, then throw a TypeError.
-    let typed_array = if value.is_object() {
-        typed_array_if(vm, value.as_object(), kind, rules)?
-    } else {
-        None
-    };
-    let Some(typed_array) = typed_array else {
-        return vm.throw_completion(ErrorKind::TypeError, ErrorType::NotAnObjectOfType, &[&name]);
-    };
+    check_buffer_of_buffer_source(vm, &typed_array.viewed_array_buffer(), name, rules)?;
 
     // 5. Return the IDL value of type T that is a reference to the same object as V.
     Ok(typed_array)
@@ -945,28 +934,15 @@ impl ArrayBufferView {
     }
 }
 
-pub(crate) fn buffer_source_for_overload(
-    vm: &Vm,
-    object: Gc<Object>,
-    rules: &BufferSourceRules,
-) -> ThrowCompletionOr<Option<BufferSource>> {
+// https://webidl.spec.whatwg.org/#js-union
+pub(crate) fn to_buffer_source(vm: &Vm, value: Value, rules: &BufferSourceRules) -> ThrowCompletionOr<BufferSource> {
     let types = BufferSourceTypes {
         array_buffer_type: Some(rules),
         shared_array_buffer_type: rules.allow_shared.then_some(rules),
         array_buffer_view_type: Some(rules),
     };
-    let source = buffer_source_if(vm, object, types)?;
-    // NB: A disallowed shared buffer still selects this overload and must fail its union conversion.
-    if source.is_none() && object.is::<ArrayBuffer>() {
-        return throw_no_union_types_matched(vm);
-    }
-    Ok(source)
-}
-
-// https://webidl.spec.whatwg.org/#js-union
-pub(crate) fn to_buffer_source(vm: &Vm, value: Value, rules: &BufferSourceRules) -> ThrowCompletionOr<BufferSource> {
     if value.is_object()
-        && let Some(buffer_source) = buffer_source_for_overload(vm, value.as_object(), rules)?
+        && let Some(buffer_source) = buffer_source_if(vm, value.as_object(), types)?
     {
         return Ok(buffer_source);
     }
@@ -1264,21 +1240,7 @@ pub(crate) fn record_from_js<K: RecordKey, V, R: RecordStorage<K, V>>(
 /// The types of the IDL definitions that a JS value converts to, with the conversions that the generated bindings
 /// write for them.
 pub(crate) trait FromJs: Sized {
-    const INCLUDES_UNDEFINED: bool = false;
-
     fn from_js(vm: &Vm, value: Value) -> ThrowCompletionOr<Self>;
-}
-
-impl FromJs for Utf16String {
-    fn from_js(vm: &Vm, value: Value) -> ThrowCompletionOr<Self> {
-        to_dom_string(vm, value)
-    }
-}
-
-impl FromJs for UsvString {
-    fn from_js(vm: &Vm, value: Value) -> ThrowCompletionOr<Self> {
-        to_usv_string(vm, value)
-    }
 }
 
 impl FromJs for Gc<BigInt> {
@@ -1292,58 +1254,11 @@ impl FromJs for Gc<BigInt> {
     }
 }
 
-impl FromJs for ByteString {
-    fn from_js(vm: &Vm, value: Value) -> ThrowCompletionOr<Self> {
-        to_byte_string(vm, value)
-    }
-}
-
 #[repr(transparent)]
 pub(crate) struct Record<K, V>(pub(crate) Vec<(K, V)>);
 
-impl<K: FromJs + RecordKey, V: FromJs> FromJs for Record<K, V> {
-    fn from_js(vm: &Vm, value: Value) -> ThrowCompletionOr<Self> {
-        record_from_js(
-            vm,
-            value,
-            Vec::new(),
-            |key| K::from_js(vm, key),
-            |value| V::from_js(vm, value),
-        )
-        .map(Self)
-    }
-}
-
 #[repr(transparent)]
 pub(crate) struct MaybeUndefined<T>(pub(crate) Option<T>);
-
-impl<T: FromJs> FromJs for MaybeUndefined<T> {
-    const INCLUDES_UNDEFINED: bool = true;
-
-    // https://webidl.spec.whatwg.org/#js-to-union
-    fn from_js(vm: &Vm, value: Value) -> ThrowCompletionOr<Self> {
-        // 1. If the union type includes undefined and V is undefined, then return the unique undefined value.
-        if value.is_undefined() {
-            return Ok(Self(None));
-        }
-
-        // NB: There is only one remaining member type.
-        T::from_js(vm, value).map(|value| Self(Some(value)))
-    }
-}
-
-impl<T: FromJs> FromJs for Option<T> {
-    fn from_js(vm: &Vm, value: Value) -> ThrowCompletionOr<Self> {
-        nullable_from_js(value, T::INCLUDES_UNDEFINED, || T::from_js(vm, value))
-    }
-}
-
-impl<T: FromJs> FromJs for Vec<T> {
-    fn from_js(vm: &Vm, value: Value) -> ThrowCompletionOr<Self> {
-        // NB: The generator uses MarkedVec for elements that hold cells.
-        sequence_from_js(vm, value, Vec::new(), |element| T::from_js(vm, element))
-    }
-}
 
 // https://webidl.spec.whatwg.org/#js-to-nullable
 pub(crate) fn nullable_from_js<T>(

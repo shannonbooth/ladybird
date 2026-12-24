@@ -7,7 +7,7 @@
 use super::*;
 use crate::emit::Literal;
 use crate::emit::argument::{self, setter_value};
-use crate::emit::member::{Getter, Setter, attribute_getter, attribute_setter};
+use crate::emit::member::{attribute_getter, attribute_setter};
 use crate::names::implementation_path;
 use crate::syntax::TypeName;
 use crate::types::UseSite;
@@ -44,7 +44,7 @@ fn first_descriptor_alias<'a>(
             || !other.contains("AttributeCallbackName")
             || other.contains("LegacyNullToEmptyString") != attributes.contains("LegacyNullToEmptyString")
             || check_attributes(
-                other,
+                member,
                 &["AttributeCallbackName", "ImplementedAs", "LegacyNullToEmptyString"],
             )
             .is_err()
@@ -79,34 +79,11 @@ impl<'a> Bindings<'a> {
             });
             return Ok(());
         }
-        check_attributes(
-            attributes,
-            &[
-                "ImplementedAs",
-                "SameObject",
-                "NewObject",
-                "ReturnsJSValue",
-                "NeedsCallerRealm",
-                "SecureContext",
-                "Experimental",
-                "Exposed",
-                "NavigatorCompatibilityMode",
-                "AttributeCallbackName",
-                "Unscopable",
-                "LegacyUnforgeable",
-                "DirectGetter",
-                "CachedAccessor",
-                "CachedAttribute",
-                "LegacyLenientSetter",
-                "LegacyLenientThis",
-                "PutForwards",
-                "Replaceable",
-                "Clamp",
-                "EnforceRange",
-                "LegacyNullToEmptyString",
-                "CEReactions",
-            ],
-        )?;
+        if let Some(attribute) = attributes.0.iter().find(|attribute| {
+            attribute.name.starts_with("Reflect") || matches!(attribute.name.as_str(), "Enumerated" | "URL")
+        }) {
+            return Err(format!("[{}] requires [Reflect]", attribute.name));
+        }
         let is_static = *modifier == AttributeModifier::Static;
         let target = member_target(receiver, attributes, name, is_static);
         let target = if let Some(value) = attributes.get("LegacyLenientThis") {
@@ -158,7 +135,7 @@ impl<'a> Bindings<'a> {
                 return Err("invalid event handler attribute".into());
             }
             check_attributes(
-                attributes,
+                usage,
                 &[
                     "ImplementedAs",
                     "SecureContext",
@@ -187,8 +164,7 @@ impl<'a> Bindings<'a> {
             .filter(|_| matches!(target, Target::Instance(_)) && !output.layout.location);
         let getter_steps = alias.map(|_| Ident::new(format!("shared_{}_getter", stem(&method))));
         let steps = getter_steps.as_ref().unwrap_or(&getter);
-        let host = get.method_result().is_some_and(|result| !result.is_promise());
-        let (getter_target, getter) = output.native_entry(target, attributes, &getter, steps, host.then_some("Getter"));
+        let (getter_target, getter) = output.native_entry(target, usage, &getter, steps, NativeMember::Getter(&get));
         if alias.is_none_or(|first| first == name) {
             output.add_native(steps, attribute_getter(&self.mapper, getter_target, steps, get)?)?;
         }
@@ -197,9 +173,8 @@ impl<'a> Bindings<'a> {
             let setter = Ident::new(format!("{callback}_setter"));
             let setter_steps = alias.map(|_| Ident::new(format!("shared_{}_setter", stem(&method))));
             let steps = setter_steps.as_ref().unwrap_or(&setter);
-            let host = matches!(set, Setter::Method { .. });
             let (setter_target, setter) =
-                output.native_entry(target, attributes, &setter, steps, host.then_some("Setter"));
+                output.native_entry(target, usage, &setter, steps, NativeMember::Setter(&set));
             if alias.is_none_or(|first| first == name) {
                 output.add_native(steps, attribute_setter(setter_target, steps, set))?;
             }
@@ -221,14 +196,14 @@ impl<'a> Bindings<'a> {
     fn observable_array(&self, array: &Ident, name: &str, element: &Type) -> Result<Source, String> {
         let ty = self.model.resolve_type(element);
         let id = Literal(name);
-        let native = crate::emit::Type::new(self.mapper.rust_type(&ty, UseSite::Conversion)?.declaration_type());
+        let native = crate::emit::Type::new(self.mapper.rust_type(&ty, UseSite::Conversion)?.with_vm_lifetime("'vm"));
         let from_js = argument::converted_value(
             &self.mapper,
             &ty,
             &ty.extended_attributes,
             &Expr::string_literal(name),
             "value",
-            false,
+            UseSite::Conversion,
         )?;
         let to_js = crate::emit::declarations::to_js(&self.mapper, &ty, &Expr::new("idl_value"))?;
         Ok(rust! {r#"

@@ -11,38 +11,9 @@ use crate::names::definition_path;
 use crate::resolve::Model;
 use crate::syntax::{DeclarationKind, Type, TypeKind, TypeName};
 
-// Only for finding the declaration of a union. Conversion still uses the annotated type at the use site.
-#[derive(Debug, Eq, PartialEq, Hash)]
-enum Shape {
-    Named(TypeName),
-    Compound(std::mem::Discriminant<TypeKind>, Vec<Shape>),
-    Nullable(Box<Shape>),
-}
-
-impl Shape {
-    fn of(ty: &Type) -> Self {
-        let shape = Self::non_nullable(ty);
-        if ty.nullable {
-            Self::Nullable(Box::new(shape))
-        } else {
-            shape
-        }
-    }
-
-    fn non_nullable(ty: &Type) -> Self {
-        match &ty.kind {
-            TypeKind::Named(name) => Self::Named(name.clone()),
-            kind => Self::Compound(
-                std::mem::discriminant(kind),
-                kind.children().iter().map(Self::of).collect(),
-            ),
-        }
-    }
-}
-
 #[derive(Default)]
 pub(super) struct Unions<'a> {
-    aliases: IndexMap<Shape, Vec<&'a str>>,
+    aliases: IndexMap<String, Vec<&'a str>>,
 }
 
 impl<'a> Unions<'a> {
@@ -52,11 +23,7 @@ impl<'a> Unions<'a> {
             if let DeclarationKind::Typedef(ty) = &definition.declaration.kind {
                 let resolved = model.resolve_type(ty);
                 if matches!(resolved.kind, TypeKind::Union(_)) {
-                    unions
-                        .aliases
-                        .entry(Shape::non_nullable(&resolved))
-                        .or_default()
-                        .push(name);
+                    unions.aliases.entry(resolved.kind.spelling()).or_default().push(name);
                 }
             }
         }
@@ -64,7 +31,7 @@ impl<'a> Unions<'a> {
     }
 
     pub fn aliases(&self, ty: &Type) -> &[&'a str] {
-        self.aliases.get(&Shape::non_nullable(ty)).map_or(&[], Vec::as_slice)
+        self.aliases.get(&ty.kind.spelling()).map_or(&[], Vec::as_slice)
     }
 
     pub fn runtime_type(&self, ty: &Type) -> Option<BufferUnion> {

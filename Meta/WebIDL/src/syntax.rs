@@ -137,7 +137,7 @@ pub struct DictionaryMember {
     pub name: String,
     pub ty: Type,
     pub required: bool,
-    pub default_value: Option<String>,
+    pub default_value: Option<DefaultValue>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -150,16 +150,27 @@ pub struct Argument {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub enum DefaultValue {
+    Null,
+    Undefined,
+    Boolean(bool),
+    Number(String),
+    String(String),
+    EmptySequence,
+    EmptyDictionary,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ArgumentKind {
     Required,
-    Optional { default: Option<String> },
+    Optional { default: Option<DefaultValue> },
     Variadic,
 }
 
 impl Argument {
-    pub fn default_value(&self) -> Option<&str> {
+    pub fn default_value(&self) -> Option<&DefaultValue> {
         match &self.kind {
-            ArgumentKind::Optional { default } => default.as_deref(),
+            ArgumentKind::Optional { default } => default.as_ref(),
             _ => None,
         }
     }
@@ -271,6 +282,28 @@ pub enum TypeKind {
 }
 
 impl TypeKind {
+    // Union lookup ignores annotations and outer nullability, but preserves nullable member types.
+    pub(crate) fn spelling(&self) -> String {
+        if let Self::Named(name) = self {
+            return name.to_string();
+        }
+        let parameters = self
+            .children()
+            .iter()
+            .map(|ty| {
+                let mut name = ty.kind.spelling();
+                if ty.nullable {
+                    name.push('?');
+                }
+                name
+            })
+            .collect::<Vec<_>>();
+        match self {
+            Self::Union(_) => format!("({})", parameters.join(" or ")),
+            _ => format!("{}<{}>", self.name(), parameters.join(", ")),
+        }
+    }
+
     pub fn name(&self) -> &str {
         match self {
             Self::Named(name) => name.as_str(),

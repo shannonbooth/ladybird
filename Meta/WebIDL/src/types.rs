@@ -23,6 +23,22 @@ use storage::{is_promise, is_script_value, stored_collection};
 pub use union_members::UnionMembers;
 use unions::Unions;
 
+// These handwritten APIs return AnyT. Other bases with descendants return Ref<T>, e.g. Blob.slice().
+const POLYMORPHIC_RESULTS: &[&str] = &[
+    "AnimationEffect",
+    "AnimationTimeline",
+    "BaseAudioContext",
+    "CSSNumericValue",
+    "CSSRule",
+    "CSSStyleValue",
+    "DOMException",
+    "Event",
+    "FileSystemEntry",
+    "MediaStreamTrack",
+    "PerformanceEntry",
+    "TextTrackCue",
+];
+
 // These arguments only expose the base. Returning the object to JS requires its concrete interface.
 pub(crate) fn borrows_base(name: &str) -> bool {
     matches!(
@@ -116,7 +132,7 @@ impl TypeMapper<'_, '_> {
         let ty = self.model.resolve_type(&argument.ty);
         let mut native = if argument.is_variadic() {
             let site = if is_script_value(&ty) {
-                UseSite::DictionaryMember
+                UseSite::Stored
             } else {
                 UseSite::Conversion
             };
@@ -159,9 +175,7 @@ impl TypeMapper<'_, '_> {
             TypeKind::Named(name) => self.named(ty, name, site)?,
             TypeKind::Union(_) => self.union(ty)?,
             TypeKind::Promise(_) => match site {
-                UseSite::Argument | UseSite::DictionaryMember => {
-                    RustType::Literal("crate::bindings::world::StoredPromise")
-                }
+                UseSite::Argument | UseSite::Stored => RustType::Literal("crate::bindings::world::StoredPromise"),
                 UseSite::Result => RustType::WorldPromise,
                 UseSite::Conversion => RustType::WebIdlPromise,
             },
@@ -195,9 +209,9 @@ impl TypeMapper<'_, '_> {
         Ok(if ty.nullable { native.optional() } else { native })
     }
 
-    fn element_site(&self, ty: &Type, site: UseSite) -> UseSite {
+    pub(crate) fn element_site(&self, ty: &Type, site: UseSite) -> UseSite {
         if site != UseSite::Conversion && stored_collection(ty) {
-            UseSite::DictionaryMember
+            UseSite::Stored
         } else if site == UseSite::Argument {
             UseSite::Conversion
         } else {
@@ -222,7 +236,7 @@ impl TypeMapper<'_, '_> {
                     UseSite::Conversion => RustType::Value,
                     UseSite::Argument if matches!(name, TypeName::Object) => RustType::Literal("Object<'w>"),
                     UseSite::Argument | UseSite::Result => RustType::WorldValue,
-                    UseSite::DictionaryMember => RustType::StoredValue,
+                    UseSite::Stored => RustType::StoredValue,
                 });
             }
             TypeName::ArrayBuffer | TypeName::SharedArrayBuffer => return Ok(RustType::Gc("ArrayBuffer")),
@@ -258,22 +272,11 @@ impl TypeMapper<'_, '_> {
                 if !self.model.interfaces[name].implemented_in_rust() {
                     return Err(format!("{name} is not implemented in Rust"));
                 }
-                let polymorphic = matches!(name, "DOMException" | "Event")
-                    || (!result && self.model.descendants.contains_key(name))
-                    || (result
-                        && matches!(
-                            name,
-                            "CSSNumericValue"
-                                | "CSSRule"
-                                | "CSSStyleValue"
-                                | "TextTrackCue"
-                                | "MediaStreamTrack"
-                                | "PerformanceEntry"
-                                | "AnimationEffect"
-                                | "AnimationTimeline"
-                                | "FileSystemEntry"
-                                | "BaseAudioContext"
-                        ));
+                let polymorphic = if result {
+                    POLYMORPHIC_RESULTS.contains(&name)
+                } else {
+                    self.model.descendants.contains_key(name)
+                };
                 if polymorphic && borrows_base(name) {
                     Ok(RustType::Receiver(definition_path(name, path)))
                 } else if polymorphic {
@@ -355,7 +358,7 @@ impl TypeMapper<'_, '_> {
         }
         let mut borrows_vm = false;
         for member in self.unions.members(ty) {
-            borrows_vm |= self.map(&member, UseSite::DictionaryMember)?.borrows_vm();
+            borrows_vm |= self.map(&member, UseSite::Stored)?.borrows_vm();
         }
         Ok(RustType::Definition {
             path: self.unions.path(self.model, ty)?,

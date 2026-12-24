@@ -6,6 +6,7 @@
 
 use crate::emit::{Expr, Ident, Path, Source, argument::default_value, rust};
 use crate::names::{definition_path, rust_identifier};
+use crate::syntax::DefaultValue;
 use crate::types::{TypeMapper, UseSite};
 
 pub fn empty_dictionary(mapper: &TypeMapper<'_, '_>, name: &str) -> Result<Source, String> {
@@ -35,15 +36,15 @@ pub fn empty_dictionary(mapper: &TypeMapper<'_, '_>, name: &str) -> Result<Sourc
     }
     for (origin, member) in &dictionary.members {
         let field = Ident::new(rust_identifier(&member.name));
-        let value = match member.default_value.as_deref() {
+        let value = match member.default_value.as_ref() {
             None => Expr::new("None"),
             Some(literal) => {
-                if matches!(literal, "[]" | "{}")
-                    && mapper.rust_type(&member.ty, UseSite::DictionaryMember)?.borrows_vm()
+                if matches!(literal, DefaultValue::EmptySequence | DefaultValue::EmptyDictionary)
+                    && mapper.rust_type(&member.ty, UseSite::Stored)?.borrows_vm()
                 {
                     needs_vm = true;
                 }
-                default_value(mapper, &member.ty, literal, UseSite::DictionaryMember).map_err(|error| {
+                default_value(mapper, &member.ty, literal, UseSite::Stored).map_err(|error| {
                     let location = origin.source.location(member.span.start);
                     format!("{location}: {name}.{}: {error}", member.name)
                 })?

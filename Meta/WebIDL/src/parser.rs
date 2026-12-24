@@ -15,8 +15,8 @@ use std::fmt;
 use indexmap::IndexSet;
 
 use crate::syntax::{
-    Argument, ArgumentKind, Declaration, DeclarationKind, DictionaryMember, ExtendedAttribute, ExtendedAttributes,
-    InterfaceKind, Member, MemberKind, Span,
+    Argument, ArgumentKind, Declaration, DeclarationKind, DefaultValue, DictionaryMember, ExtendedAttribute,
+    ExtendedAttributes, InterfaceKind, Member, MemberKind, Span,
 };
 use lexer::{Kind, Lexer, Token};
 
@@ -457,30 +457,39 @@ impl<'a> Parser<'a> {
     }
 
     // https://webidl.spec.whatwg.org/#prod-ConstValue
-    fn constant_value(&mut self) -> Result<String, ParseError> {
+    fn constant_value(&mut self) -> Result<&'a str, ParseError> {
         if self.token.kind == Kind::Number
             || matches!(self.token.text, "true" | "false" | "-Infinity" | "Infinity" | "NaN")
         {
-            return Ok(self.advance()?.to_owned());
+            return self.advance();
         }
         Err(self.error("expected constant value"))
     }
 
     // https://webidl.spec.whatwg.org/#prod-DefaultValue
-    fn default_value(&mut self) -> Result<Option<String>, ParseError> {
+    fn default_value(&mut self) -> Result<Option<DefaultValue>, ParseError> {
         if !self.consume("=")? {
             return Ok(None);
         }
-        let value = if self.token.kind == Kind::String || matches!(self.token.text, "null" | "undefined") {
-            self.advance()?.to_owned()
+        let value = if self.token.kind == Kind::String {
+            let text = self.advance()?;
+            DefaultValue::String(text[1..text.len() - 1].to_owned())
+        } else if self.consume("null")? {
+            DefaultValue::Null
+        } else if self.consume("undefined")? {
+            DefaultValue::Undefined
         } else if self.consume("[")? {
             self.expect("]")?;
-            "[]".to_owned()
+            DefaultValue::EmptySequence
         } else if self.consume("{")? {
             self.expect("}")?;
-            "{}".to_owned()
+            DefaultValue::EmptyDictionary
         } else {
-            self.constant_value()?
+            match self.constant_value()? {
+                "true" => DefaultValue::Boolean(true),
+                "false" => DefaultValue::Boolean(false),
+                number => DefaultValue::Number(number.to_owned()),
+            }
         };
         Ok(Some(value))
     }

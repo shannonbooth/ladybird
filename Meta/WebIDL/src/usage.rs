@@ -79,9 +79,8 @@ impl DefinitionUsage {
                 let location = origin.location();
                 format!("{location}: {}: {error}", interface.name)
             })?;
-            for mut ty in binding.distinguishing_unions.iter().cloned() {
-                ty.nullable = false;
-                if let Some(union) = usage.unions.get_mut(&spelling(&ty)) {
+            for ty in &binding.distinguishing_unions {
+                if let Some(union) = usage.unions.get_mut(&ty.kind.spelling()) {
                     union.distinguishes_overloads = true;
                 }
             }
@@ -159,7 +158,7 @@ impl DefinitionUsage {
                     RustType::Definition { .. } => {
                         // Outer attributes are applied by the caller. Member attributes belong to the shared converter.
                         union.extended_attributes = Default::default();
-                        match self.unions.entry(spelling(&union)) {
+                        match self.unions.entry(union.kind.spelling()) {
                             Entry::Vacant(entry) => {
                                 entry.insert(UnionUse {
                                     distinguishes_overloads: false,
@@ -176,7 +175,7 @@ impl DefinitionUsage {
                         }
                     }
                     RustType::Optional(_) => {}
-                    _ => return Err(format!("unexpected representation for {}", spelling(ty))),
+                    _ => return Err(format!("unexpected representation for {}", ty.kind.spelling())),
                 }
                 for member in mapper.union_members(ty) {
                     self.name_type(mapper, &member, directions)?;
@@ -213,23 +212,4 @@ impl DefinitionUsage {
         }
         Ok(())
     }
-}
-
-fn spelling(ty: &Type) -> String {
-    let mut result = match &ty.kind {
-        TypeKind::Named(name) => name.to_string(),
-        TypeKind::Union(members) => {
-            let members = members.iter().map(spelling).collect::<Vec<_>>().join(" or ");
-            format!("({members})")
-        }
-        kind => {
-            let name = kind.name();
-            let parameters = kind.children().iter().map(spelling).collect::<Vec<_>>().join(", ");
-            format!("{name}<{parameters}>")
-        }
-    };
-    if ty.nullable {
-        result.push('?');
-    }
-    result
 }

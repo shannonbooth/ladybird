@@ -6,7 +6,7 @@
 
 use indexmap::IndexMap;
 
-use super::argument::{ArgumentValue, argument, async_sequence_converter, buffer_rules, converter, default_value};
+use super::argument::{ArgumentValue, argument, async_sequence_converter, converter, default_value};
 use super::source::Inline;
 use super::{Arguments, Expr, Ident, Literal, Source, rust};
 use crate::names::{definition_path, local_name};
@@ -15,59 +15,13 @@ use crate::overloads::{
     includes_a_dictionary_type, includes_a_nullable_type, includes_undefined,
 };
 use crate::syntax::{Argument, Type, TypeKind, TypeName};
-use crate::types::{BufferUnion, RustType, TypeMapper, UseSite};
+use crate::types::{TypeMapper, UseSite};
 
 fn member_types(ty: &Type) -> Vec<&Type> {
     match &ty.kind {
         TypeKind::Union(members) => members.iter().flat_map(member_types).collect(),
         _ => vec![ty],
     }
-}
-
-fn object_conversion(mapper: &TypeMapper<'_, '_>, parameter: &Argument) -> Result<Option<Expr>, String> {
-    let ty = mapper.model.resolve_type(&parameter.ty);
-    if parameter.is_optional()
-        || ty.nullable
-        || ty
-            .extended_attributes
-            .0
-            .iter()
-            .chain(&parameter.extended_attributes.0)
-            .any(|attribute| !matches!(attribute.name.as_str(), "AllowShared" | "AllowResizable"))
-    {
-        return Ok(None);
-    }
-    let conversion = match mapper.rust_type(&ty, UseSite::Conversion)? {
-        RustType::Exact(path) => {
-            format!("crate::bindings::interface::implementation_if_wrapper::<{path}>(v.as_object())")
-        }
-        RustType::TypedArray(name) => {
-            let rules = buffer_rules(&ty, &parameter.extended_attributes);
-            format!("conversions::typed_array_if(vm, v.as_object(), libjs_rust::api::TypedArrayKind::{name}, {rules})?")
-        }
-        RustType::Buffer(BufferUnion::BufferSource) => {
-            let members = member_types(&ty);
-            let includes = |expected| {
-                members
-                    .iter()
-                    .any(|member| matches!(&member.kind, TypeKind::Named(name) if *name == expected))
-            };
-            if members.len() != crate::syntax::TYPED_ARRAY_TYPES.len() + 2
-                || !includes(TypeName::ArrayBuffer)
-                || !includes(TypeName::DataView)
-                || !crate::syntax::TYPED_ARRAY_TYPES
-                    .iter()
-                    .all(|name| includes(TypeName::TypedArray(name)))
-                || includes_a_nullable_type(&ty)
-            {
-                return Ok(None);
-            }
-            let rules = buffer_rules(&ty, &parameter.extended_attributes);
-            format!("conversions::buffer_source_for_overload(vm, v.as_object(), {rules})?")
-        }
-        _ => return Ok(None),
-    };
-    Ok(Some(Expr::new(conversion)))
 }
 
 pub struct Overload<'a, T = Source> {
@@ -179,7 +133,6 @@ pub fn overload_resolution_algorithm(
         }
 
         let mut tests = Vec::new();
-        let mut selected = Vec::new();
         let mut fallback = Some(entries[0].callable);
 
         // 12. If i = d, then:
@@ -313,10 +266,7 @@ pub fn overload_resolution_algorithm(
                 objects.entry(callable).or_default().push(test);
             }
             for (callable, checks) in objects {
-                let check = if let Some(conversion) = object_conversion(mapper, &f[callable].parameters[i])? {
-                    selected.push(callable);
-                    format!("let Some(selected) = {conversion}")
-                } else if checks.len() == 1 {
+                let check = if checks.len() == 1 {
                     checks[0].clone()
                 } else {
                     format!("({})", checks.join(" || "))
@@ -547,8 +497,7 @@ pub fn overload_resolution_algorithm(
                                 element,
                                 &Expr::string_literal(&parameter.name),
                                 "value",
-                                mapper.brands(&ty),
-                                false,
+                                mapper.element_site(&ty, UseSite::Argument),
                             )?;
                             format!("conversions::{function}(vm, v, {method}, {storage}, {convert})?")
                         }
@@ -590,10 +539,7 @@ pub fn overload_resolution_algorithm(
                 //            default value.
                 //         2. Otherwise, append to values the special value “missing”.
                 //     5. Otherwise, append to values the result of converting V to IDL type type.
-                let input = if Some(i) == d && selected.contains(&callable) {
-                    // NB: Bind the parameter only after renaming any common prefix that used its name.
-                    ArgumentValue::Converted(Expr::new("selected"))
-                } else if Some(i) == d {
+                let input = if Some(i) == d {
                     ArgumentValue::Distinguishing
                 } else {
                     ArgumentValue::Read
@@ -856,27 +802,16 @@ mod tests {
     }
 
     #[test]
-    fn a_required_leaf_interface_binds_the_checked_object() {
-        let output = emit(
-            "[ImplementedIn=Rust] interface Directory {};
-             interface A { undefined f(DOMString name); undefined f(Directory parent); };",
-        )
-        .unwrap();
-        assert!(output.contains("if v.is_object() && let Some(selected) = crate::bindings::interface::implementation_if_wrapper::<crate::dom::a::Directory>(v.as_object())"));
-        assert!(output.contains("let idl_parent = selected;"));
-        assert!(!output.contains("to_interface::"));
-        assert!(!output.contains("is_wrapper_of::"));
-    }
-
-    #[test]
-    fn retaining_a_checked_interface_does_not_shadow_the_prefix() {
+    fn converting_the_distinguishing_argument_does_not_shadow_the_prefix() {
         let output = emit(
             "[ImplementedIn=Rust] interface Directory {};
              interface A { undefined f(long parent, DOMString name); undefined f(long count, Directory parent); };",
         )
         .unwrap();
         let prefix = output.find("let idl_count = idl_parent;").unwrap();
-        let selected = output.find("let idl_parent = selected;").unwrap();
+        let selected = output
+            .find("let idl_parent = crate::bindings::interface::to_interface::")
+            .unwrap();
         assert!(prefix < selected);
     }
 
@@ -887,52 +822,22 @@ mod tests {
              interface A { undefined f(DOMString name); undefined f(Directory? parent); };",
         )
         .unwrap();
-        assert!(!output.contains("implementation_if_wrapper"));
         assert!(output.contains("is_wrapper_of::<crate::dom::a::Directory>"));
         assert!(output.contains("|| v.is_nullish()"));
         assert!(output.contains("to_interface::<crate::dom::a::Directory>"));
     }
 
     #[test]
-    fn a_typed_array_overload_checks_the_kind_and_buffer_once() {
+    fn a_typed_array_overload_preserves_buffer_rules() {
         let output = emit(
             "typedef Uint8ClampedArray ImageDataArray;
              interface A { undefined f(unsigned long width); undefined f([AllowShared, AllowResizable] ImageDataArray pixels); };"
         ).unwrap();
-        assert_eq!(output.matches("TypedArrayKind::Uint8ClampedArray").count(), 1);
-        assert!(output.contains("let Some(selected) = conversions::typed_array_if(vm, v.as_object(),"));
+        assert!(output.contains("TypedArrayKind::Uint8ClampedArray"));
         assert!(output.contains("allow_shared: true, allow_resizable: true"));
-        assert!(output.contains("let idl_pixels = selected;"));
-        assert!(!output.contains("to_typed_array("));
+        assert!(output.contains("let idl_pixels = conversions::to_typed_array("));
         assert!(!output.contains("v.is_number()"));
         assert!(output.contains("let idl_width = conversions::to_unsigned_long(vm, v)?;"));
-    }
-
-    #[test]
-    fn a_complete_buffer_source_binds_the_checked_union() {
-        let types = crate::syntax::TYPED_ARRAY_TYPES.join(" or ");
-        let output = emit(&format!(
-            "typedef (DataView or {types}) ArrayBufferView;
-             typedef (ArrayBufferView or ArrayBuffer) BufferSource;
-             [ImplementedIn=Rust] interface Module {{}};
-             interface A {{ undefined f(BufferSource bytes); undefined f(Module moduleObject); }};"
-        ))
-        .unwrap();
-        assert_eq!(output.matches("buffer_source_for_overload(").count(), 1);
-        assert!(output.contains("let idl_bytes = selected;"));
-        assert!(output.contains("let idl_module_object = selected;"));
-        assert!(!output.contains("to_buffer_source("));
-        assert!(!output.contains("TypedArrayKind::"));
-        assert!(!output.contains("is::<libjs_rust::api::ArrayBuffer>()"));
-        assert!(output.contains("ErrorType::OverloadResolutionFailed"));
-
-        let partial = emit(
-            "typedef (DataView or ArrayBuffer) BufferSource;
-             interface A { undefined f(BufferSource bytes); undefined f(long value); };",
-        )
-        .unwrap();
-        assert!(!partial.contains("buffer_source_for_overload("));
-        assert!(partial.contains("to_buffer_source("));
     }
 
     #[test]

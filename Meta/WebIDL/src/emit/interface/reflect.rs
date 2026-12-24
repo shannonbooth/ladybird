@@ -25,7 +25,7 @@ pub(super) fn reflected_attribute_number(
         return Err("[Reflect] requires a writable regular attribute".into());
     };
     if receiver.name == "ElementInternals" {
-        check_attributes(&usage.extended_attributes, &["Reflect", "CEReactions"])?;
+        check_attributes(usage, &["Reflect", "CEReactions"])?;
         let supported = match &ty.kind {
             TypeKind::Named(TypeName::DomString) => true,
             TypeKind::Named(TypeName::Identifier(name)) => name == "Element",
@@ -43,7 +43,7 @@ pub(super) fn reflected_attribute_number(
         return Err(format!("{} is not a reflection target", receiver.name));
     } else {
         check_attributes(
-            &usage.extended_attributes,
+            usage,
             &[
                 "CEReactions",
                 "Enumerated",

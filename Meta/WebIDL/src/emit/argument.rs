@@ -8,10 +8,12 @@ use super::{Expr, Ident, Source, rust};
 use crate::names::{enumeration_variant, local_name};
 use crate::overloads::{includes_a_nullable_type, includes_undefined};
 use crate::resolve::Model;
-use crate::syntax::{Argument, ArgumentKind, DeclarationKind, ExtendedAttributes, Type, TypeKind, TypeName};
+use crate::syntax::{
+    Argument, ArgumentKind, DeclarationKind, DefaultValue, ExtendedAttributes, Type, TypeKind, TypeName,
+};
 use crate::types::{BufferUnion, RustType, TypeMapper, UseSite};
 
-pub(super) fn buffer_rules(ty: &Type, attributes: &ExtendedAttributes) -> Expr {
+fn buffer_rules(ty: &Type, attributes: &ExtendedAttributes) -> Expr {
     let has = |name| ty.extended_attributes.contains(name) || attributes.contains(name);
     let shared = has("AllowShared");
     let resizable = has("AllowResizable");
@@ -52,7 +54,15 @@ pub(super) fn conversion(
             "Vec::new()"
         }
     };
-    let convert = |element: &Type, name: &str| converter(mapper, element, identifier, name, mapper.brands(ty), false);
+    let convert = |element: &Type, name: &str| {
+        converter(
+            mapper,
+            element,
+            identifier,
+            name,
+            mapper.element_site(ty, UseSite::Argument),
+        )
+    };
     let expression = match &ty.kind {
         TypeKind::Named(n) if n.is_integer() => {
             let suffix = match (has("Clamp"), has("EnforceRange")) {
@@ -144,7 +154,7 @@ pub(super) fn conversion(
                 let (operation, return_type) = mapper
                     .typed_callback_signature(name)
                     .ok_or_else(|| format!("{name} has no typed callback signature"))?;
-                let convert = converter(mapper, &return_type, identifier, "value", false, true)?;
+                let convert = callback_converter(mapper, &return_type, identifier)?;
                 if let Some(operation) = operation {
                     format!(
                         "crate::bindings::callback::TypedCallbackInterface::from_js(vm, {value}, {operation:?}, {convert})"
@@ -161,32 +171,13 @@ pub(super) fn conversion(
     Ok(Expr::new(expression))
 }
 
-fn uses_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type) -> bool {
-    if !ty.extended_attributes.0.is_empty() {
-        return false;
-    }
-    match &ty.kind {
-        TypeKind::Named(name) => {
-            name.is_string()
-                || matches!(name, TypeName::BigInt)
-                || mapper.model.definitions.get(name.as_str()).is_some_and(|definition| {
-                    matches!(definition.declaration.kind, DeclarationKind::Enumeration(_))
-                        || mapper.model.dictionaries.contains_key(name.as_str())
-                            && !mapper.dictionary_borrows_vm(name.as_str())
-                })
-        }
-        TypeKind::Sequence(element) => !mapper.holds_cells(element) && uses_from_js(mapper, element),
-        _ => false,
-    }
-}
-
 pub(super) fn converted_value(
     mapper: &TypeMapper<'_, '_>,
     ty: &Type,
     attributes: &ExtendedAttributes,
     identifier: &Expr,
     name: &str,
-    stored: bool,
+    site: UseSite,
 ) -> Result<Expr, String> {
     if matches!(ty.kind, TypeKind::Union(_))
         && ty.member_or_undefined().is_none()
@@ -205,7 +196,7 @@ pub(super) fn converted_value(
             for list in [&mut ty.extended_attributes, &mut attributes] {
                 list.0.retain(|attribute| attribute.name != "LegacyNullToEmptyString");
             }
-            let conversion = converted_value(mapper, &ty, &attributes, identifier, name, stored)?;
+            let conversion = converted_value(mapper, &ty, &attributes, identifier, name, site)?;
             // 1. If V is null and the conversion is to an IDL type associated with the [LegacyNullToEmptyString]
             //    extended attribute, then return the DOMString value that represents the empty string.
             return Ok(Expr::new(format!(
@@ -213,44 +204,20 @@ pub(super) fn converted_value(
             )));
         }
     }
-    if (ty.nullable || matches!(&ty.kind, TypeKind::Sequence(_))) && attributes.0.is_empty() && uses_from_js(mapper, ty)
-    {
-        return Ok(Expr::new(format!("conversions::FromJs::from_js(vm, {name})")));
-    }
-    let unannotated = attributes.0.is_empty() && ty.extended_attributes.0.is_empty();
-    if let Some(other) = ty.member_or_undefined()
-        && unannotated
-        && uses_from_js(mapper, other)
-    {
-        let unwrap = if ty.nullable {
-            "|value: Option<_>| value.map(|conversions::MaybeUndefined(value)| value)"
-        } else {
-            "|conversions::MaybeUndefined(value)| value"
-        };
-        return Ok(Expr::new(format!(
-            "conversions::FromJs::from_js(vm, {name}).map({unwrap})"
-        )));
-    }
     let mut expression = if let Some(other) = ty.member_or_undefined() {
-        let conversion = converted_value(mapper, other, attributes, identifier, name, false)?;
+        let conversion = converted_value(mapper, other, attributes, identifier, name, UseSite::Conversion)?;
         // 1. If the union type includes undefined and V is undefined, then return the unique undefined value.
         format!("if {name}.is_undefined() {{ Ok(None) }} else {{ {conversion}.map(Some) }}")
-    } else if let TypeKind::Record(parameters) = &ty.kind
-        && unannotated
-        && !mapper.holds_cells(ty)
-        && parameters.iter().all(|parameter| uses_from_js(mapper, parameter))
-    {
-        format!("conversions::FromJs::from_js(vm, {name}).map(|conversions::Record(entries)| entries)")
     } else {
         conversion(mapper, ty, attributes, identifier, &Ident::new(name))?.to_string()
     };
-    if stored && ty.is(TypeName::Any) {
+    if site == UseSite::Stored && ty.is(TypeName::Any) {
         expression.push_str(".map(crate::bindings::world::StoredValue::from)");
-    } else if stored && ty.is(TypeName::Object) {
+    } else if site == UseSite::Stored && ty.is(TypeName::Object) {
         expression.push_str(
             ".map(|object| crate::bindings::world::StoredValue::from(libjs_rust::api::Value::from_object(object)))",
         );
-    } else if stored && matches!(&ty.kind, TypeKind::Promise(_)) {
+    } else if site == UseSite::Stored && matches!(&ty.kind, TypeKind::Promise(_)) {
         expression.push_str(".map(crate::bindings::world::StoredPromise::from)");
     }
     if ty.nullable {
@@ -266,14 +233,14 @@ pub(super) fn async_sequence_converter(
     identifier: &Expr,
 ) -> Result<Expr, String> {
     let element = mapper.model.resolve_type(element);
-    let native = super::Type::new(mapper.rust_type(&element, UseSite::DictionaryMember)?.local_type());
+    let native = super::Type::new(mapper.rust_type(&element, UseSite::Stored)?.to_string());
     let conversion = converted_value(
         mapper,
         &element,
         &ExtendedAttributes::default(),
         identifier,
         "value",
-        true,
+        UseSite::Stored,
     )?;
     let result = if element.is_frozen_array() {
         rust!("element.to_js(cx)")
@@ -302,13 +269,12 @@ pub(super) fn async_sequence_converter(
     ))
 }
 
-pub(super) fn converter(
+fn element_conversion(
     mapper: &TypeMapper<'_, '_>,
     ty: &Type,
     identifier: &Expr,
     name: &str,
-    stored: bool,
-    callback: bool,
+    site: UseSite,
 ) -> Result<Expr, String> {
     if let TypeKind::Named(dictionary) = &ty.kind
         && mapper.model.dictionaries.contains_key(dictionary.as_str())
@@ -318,30 +284,42 @@ pub(super) fn converter(
             "cannot use dictionary {dictionary} containing rooted collections as an element in {identifier}"
         ));
     }
-    if matches!(&ty.kind, TypeKind::Sequence(_) | TypeKind::Record(_)) && mapper.holds_cells(ty) && !stored {
+    if matches!(&ty.kind, TypeKind::Sequence(_) | TypeKind::Record(_))
+        && mapper.holds_cells(ty)
+        && site != UseSite::Stored
+    {
         return Err(format!("nested collection of cells in {identifier}"));
     }
-    let expression = converted_value(mapper, ty, &ExtendedAttributes::default(), identifier, name, stored)?;
-    let vm = if !callback {
-        ""
-    } else if ty.is(TypeName::Boolean) {
-        "_vm, "
-    } else {
-        "vm, "
-    };
-    Ok(Expr::new(format!("|{vm}{name}| {expression}")))
+    converted_value(mapper, ty, &ExtendedAttributes::default(), identifier, name, site)
+}
+
+pub(super) fn converter(
+    mapper: &TypeMapper<'_, '_>,
+    ty: &Type,
+    identifier: &Expr,
+    name: &str,
+    site: UseSite,
+) -> Result<Expr, String> {
+    let expression = element_conversion(mapper, ty, identifier, name, site)?;
+    Ok(Expr::new(format!("|{name}| {expression}")))
+}
+
+fn callback_converter(mapper: &TypeMapper<'_, '_>, ty: &Type, identifier: &Expr) -> Result<Expr, String> {
+    let expression = element_conversion(mapper, ty, identifier, "value", UseSite::Conversion)?;
+    let vm = if ty.is(TypeName::Boolean) { "_vm" } else { "vm" };
+    Ok(Expr::new(format!("|{vm}, value| {expression}")))
 }
 
 pub(crate) fn default_value(
     mapper: &TypeMapper<'_, '_>,
     ty: &Type,
-    literal: &str,
+    literal: &DefaultValue,
     site: UseSite,
 ) -> Result<Expr, String> {
     let model = mapper.model;
     let ty = &model.resolve_type(ty);
     if ty.nullable {
-        if literal == "null" {
+        if matches!(literal, DefaultValue::Null) {
             return Ok(Expr::new("None"));
         }
         let mut inner = ty.clone();
@@ -350,33 +328,34 @@ pub(crate) fn default_value(
         return Ok(Expr::new(format!("Some({value})")));
     }
     let native = mapper.rust_type(ty, site)?;
-    let string = literal.strip_prefix('"').and_then(|s| s.strip_suffix('"'));
-    let invalid = || format!("unsupported default {literal} for {native}");
+    let invalid = || format!("unsupported default {literal:?} for {native}");
     let expression = match &ty.kind {
-        TypeKind::Named(name) => match name {
-            _ if name.is_string() => {
-                let text = string.filter(|s| s.is_ascii()).ok_or_else(invalid)?;
-                match name {
-                    TypeName::UsvString => format!("conversions::UsvString::from_ascii(b{text:?})"),
-                    TypeName::ByteString => format!("conversions::ByteString::from_bytes(b{text:?})"),
-                    _ => format!("ak::Utf16String::from_ascii(b{text:?})"),
-                }
-            }
-            TypeName::Boolean if matches!(literal, "true" | "false") => literal.to_owned(),
-            TypeName::Any if matches!(literal, "null" | "undefined") => {
+        TypeKind::Named(name) => match (name, literal) {
+            (_, DefaultValue::String(text)) if name.is_string() && text.is_ascii() => match name {
+                TypeName::UsvString => format!("conversions::UsvString::from_ascii(b{text:?})"),
+                TypeName::ByteString => format!("conversions::ByteString::from_bytes(b{text:?})"),
+                _ => format!("ak::Utf16String::from_ascii(b{text:?})"),
+            },
+            (TypeName::Boolean, DefaultValue::Boolean(value)) => value.to_string(),
+            (TypeName::Any, DefaultValue::Null | DefaultValue::Undefined) => {
                 let value = match native {
                     RustType::WorldValue => "crate::bindings::world::Value",
                     RustType::StoredValue => "crate::bindings::world::StoredValue",
                     RustType::Value => "libjs_rust::api::Value",
                     _ => return Err(invalid()),
                 };
-                format!("{value}::{}", literal.to_ascii_uppercase())
+                let constant = if matches!(literal, DefaultValue::Null) {
+                    "NULL"
+                } else {
+                    "UNDEFINED"
+                };
+                format!("{value}::{constant}")
             }
-            _ if name.is_integer() => {
+            (_, DefaultValue::Number(literal)) if name.is_integer() => {
                 let value = crate::integer::integer_value(name, literal)?;
                 format!("{value}_{native}")
             }
-            _ if name.is_numeric() => {
+            (_, DefaultValue::Number(literal)) if name.is_numeric() => {
                 let digits = literal.strip_prefix('-').unwrap_or(literal);
                 if digits.starts_with("0x")
                     || digits.starts_with("0X")
@@ -395,8 +374,8 @@ pub(crate) fn default_value(
                 let RustType::Definition { path, borrows_vm } = &native else {
                     return Err(invalid());
                 };
-                match &model.definitions[name.as_str()].declaration.kind {
-                    DeclarationKind::Dictionary { .. } if literal == "{}" => {
+                match (&model.definitions[name.as_str()].declaration.kind, literal) {
+                    (DeclarationKind::Dictionary { .. }, DefaultValue::EmptyDictionary) => {
                         if let Some(name) = model.required_member_owner(name.as_str()) {
                             return Err(format!("{name} has required members and cannot default to {{}}"));
                         }
@@ -406,17 +385,14 @@ pub(crate) fn default_value(
                             format!("<{path} as conversions::EmptyDictionary>::empty()")
                         }
                     }
-                    DeclarationKind::Enumeration(values) => {
-                        let value = string
-                            .filter(|value| values.iter().any(|variant| variant == value))
-                            .ok_or_else(invalid)?;
+                    (DeclarationKind::Enumeration(values), DefaultValue::String(value)) if values.contains(value) => {
                         format!("{path}::{}", enumeration_variant(value)?)
                     }
                     _ => return Err(invalid()),
                 }
             }
         },
-        TypeKind::Sequence(_) if literal == "[]" => {
+        TypeKind::Sequence(_) if matches!(literal, DefaultValue::EmptySequence) => {
             if native.borrows_vm() {
                 "libjs_rust::api::MarkedVec::new(vm)".to_owned()
             } else {
@@ -425,7 +401,7 @@ pub(crate) fn default_value(
         }
         TypeKind::Union(_) => {
             if let Some(other) = ty.member_or_undefined() {
-                if literal == "undefined" {
+                if matches!(literal, DefaultValue::Undefined) {
                     return Ok(Expr::new("None"));
                 }
                 let value = default_value(mapper, other, literal, UseSite::Conversion)?;
@@ -434,10 +410,10 @@ pub(crate) fn default_value(
             let RustType::Definition { path, .. } = &native else {
                 return Err(invalid());
             };
-            if literal == "undefined" && includes_undefined(ty) {
+            if matches!(literal, DefaultValue::Undefined) && includes_undefined(ty) {
                 return Ok(Expr::new(format!("{path}::Undefined")));
             }
-            if literal == "null" && includes_a_nullable_type(ty) {
+            if matches!(literal, DefaultValue::Null) && includes_a_nullable_type(ty) {
                 return Ok(Expr::new(format!("{path}::Null")));
             }
             let mut candidates = Vec::new();
@@ -498,7 +474,14 @@ pub(crate) fn property_setter_value(
     attributes: &ExtendedAttributes,
     identifier: &str,
 ) -> Result<Source, String> {
-    let conversion = converted_value(mapper, ty, attributes, &Expr::string_literal(identifier), "v", false)?;
+    let conversion = converted_value(
+        mapper,
+        ty,
+        attributes,
+        &Expr::string_literal(identifier),
+        "v",
+        UseSite::Conversion,
+    )?;
     Ok(rust!("let idl_value = $conversion?;"))
 }
 
@@ -547,17 +530,6 @@ pub(super) fn argument(
     input: ArgumentValue,
 ) -> Result<Source, String> {
     let model = mapper.model;
-    for attribute in &argument.extended_attributes.0 {
-        if !matches!(
-            attribute.name.as_str(),
-            "Clamp" | "EnforceRange" | "FlyString" | "LegacyNullToEmptyString" | "AllowShared" | "AllowResizable"
-        ) {
-            return Err(format!(
-                "unsupported [{}] on argument {}",
-                attribute.name, argument.name
-            ));
-        }
-    }
     let ty = model.resolve_type(&argument.ty);
     let local = Ident::new(local_name(&argument.name));
     let script_value = !argument.is_variadic() && ty.is_any_or_object();
@@ -582,7 +554,11 @@ pub(super) fn argument(
             &argument.extended_attributes,
             &Expr::string_literal(&argument.name),
             "v",
-            argument.is_variadic(),
+            if argument.is_variadic() {
+                UseSite::Stored
+            } else {
+                UseSite::Conversion
+            },
         )?;
         Expr::new(format!("{conversion}?"))
     };
@@ -746,7 +722,7 @@ mod tests {
         assert!(source.contains(r#"ByteString::from_bytes(b"GET")"#));
         assert!(source.contains("crate::encoding::codec::Kind::AB"));
         assert!(source.contains("Some(conversions::nullable_from_js(v, false, || conversions::to_long(vm, v))?)"));
-        assert!(source.contains("conversions::FromJs::from_js(vm, v)?"));
+        assert!(source.contains("nullable_from_js(v, false, || conversions::to_dom_string(vm, v))"));
     }
 
     #[test]
@@ -863,8 +839,8 @@ mod tests {
         assert!(
             output.contains("<libjs_rust::api::Gc<libjs_rust::api::BigInt> as conversions::FromJs>::from_js(vm, v)?")
         );
-        assert!(output.contains("let idl_size = conversions::FromJs::from_js(vm, v)?;"));
-        assert!(output.contains("map(|conversions::MaybeUndefined(value)| value)"));
+        assert!(output.contains("let idl_size = conversions::nullable_from_js(v, false,"));
+        assert!(output.contains("let idl_limit = if v.is_undefined() { Ok(None) }"));
     }
 
     #[test]
@@ -933,14 +909,19 @@ mod tests {
     }
 
     #[test]
-    fn infer_only_unannotated_unrooted_sequences() {
+    fn sequence_conversions_preserve_element_types_and_annotations() {
         let source = emit(
             r#"enum Kind { "kind" }; [ImplementedIn=Rust] interface Item {};"#,
             "sequence<Kind?> kinds, sequence<USVString>? names, sequence<Item> items, sequence<[Clamp] unsigned long> limits",
         )
         .unwrap();
-        assert!(source.contains("let idl_kinds = conversions::FromJs::from_js(vm, v)?;"));
-        assert!(source.contains("let idl_names = conversions::FromJs::from_js(vm, v)?;"));
+        assert!(source.contains(
+            "let idl_kinds = conversions::sequence_from_js(vm, v, Vec::new(), |value| conversions::nullable_from_js("
+        ));
+        assert!(
+            source
+                .contains("let idl_names = conversions::nullable_from_js(v, false, || conversions::sequence_from_js(")
+        );
         assert!(
             source.contains("let idl_items = conversions::sequence_from_js(vm, v, libjs_rust::api::MarkedVec::new(vm)")
         );
@@ -973,9 +954,9 @@ mod tests {
             "(DOMString or undefined) label, (undefined or USVString)? name, DOMString? nullable",
         )
         .unwrap();
-        assert!(source.contains("map(|conversions::MaybeUndefined(value)| value)?"));
-        assert!(source.contains("map(|value: Option<_>| value.map(|conversions::MaybeUndefined(value)| value))?"));
-        assert!(source.contains("let idl_nullable = conversions::FromJs::from_js(vm, v)?"));
+        assert!(source.contains("let idl_label = if v.is_undefined() { Ok(None) }"));
+        assert!(source.contains("let idl_name = conversions::nullable_from_js(v, true, || if v.is_undefined()"));
+        assert!(source.contains("let idl_nullable = conversions::nullable_from_js(v, false,"));
     }
 
     #[test]
@@ -985,8 +966,8 @@ mod tests {
             "record<USVString, USVString> params, record<ByteString, ByteString> headers, sequence<USVString> values",
         )
         .unwrap();
-        assert_eq!(source.matches("map(|conversions::Record(entries)| entries)").count(), 2);
-        assert!(source.contains("let idl_values = conversions::FromJs::from_js(vm, v)?"));
+        assert_eq!(source.matches("conversions::record_from_js(").count(), 2);
+        assert!(source.contains("let idl_values = conversions::sequence_from_js("));
     }
 
     #[test]
