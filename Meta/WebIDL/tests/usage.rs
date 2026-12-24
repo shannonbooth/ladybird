@@ -8,18 +8,14 @@ use std::path::Path;
 
 use webidl::emit::declarations::definitions;
 use webidl::input::read_libweb;
-use webidl::resolve::{Model, Module};
+use webidl::resolve::Model;
 use webidl::types::{TypeMapper, UseSite};
 use webidl::usage::DefinitionUsage;
 
 #[test]
 fn shared_conversions_require_only_rust_types() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let modules = read_libweb(&root.join("../../Libraries/LibWeb"))
-        .unwrap()
-        .into_iter()
-        .map(|source| Module::parse(source).unwrap())
-        .collect::<Vec<_>>();
+    let modules = read_libweb(&root.join("../../Libraries/LibWeb")).unwrap().modules;
     let model = Model::resolve(&modules).unwrap();
     let mapper = TypeMapper::new(&model);
     let usage = DefinitionUsage::collect(&mapper).unwrap();

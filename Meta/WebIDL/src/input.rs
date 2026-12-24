@@ -12,6 +12,8 @@ use std::path::Path;
 use indexmap::IndexSet;
 use serde_json::Value;
 
+use crate::resolve::Module;
+
 #[derive(Debug)]
 pub struct SourceFile {
     pub path: String,
@@ -68,13 +70,20 @@ fn css_numeric_factories(units: &str) -> Result<String, String> {
     Ok(idl)
 }
 
-pub fn read_libweb(libweb: &Path) -> Result<Vec<SourceFile>, String> {
-    let read = |file: &str| {
+pub struct Inputs {
+    pub modules: Vec<Module>,
+    pub dependencies: Vec<String>,
+}
+
+pub fn read_libweb(libweb: &Path) -> Result<Inputs, String> {
+    let mut dependencies = Vec::new();
+    let mut read = |file: &str| {
+        dependencies.push(file.to_owned());
         let path = libweb.join(file);
         fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))
     };
     let manifest = read("idl_files.cmake")?;
-    let mut files = Vec::new();
+    let mut modules = Vec::new();
     for name in manifest_entries(&manifest)? {
         let path = format!("{name}.idl");
         let text = if name == "CSS/GeneratedCSSNumericFactoryMethods" {
@@ -82,9 +91,9 @@ pub fn read_libweb(libweb: &Path) -> Result<Vec<SourceFile>, String> {
         } else {
             read(&path)?
         };
-        files.push(SourceFile { path, text });
+        modules.push(Module::parse(SourceFile { path, text })?);
     }
-    Ok(files)
+    Ok(Inputs { modules, dependencies })
 }
 
 #[cfg(test)]

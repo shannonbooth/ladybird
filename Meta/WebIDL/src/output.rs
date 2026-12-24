@@ -12,7 +12,6 @@ use indexmap::IndexMap;
 use serde_json::{Value, json};
 
 use crate::emit::{Bindings, declarations, registry};
-use crate::resolve::Module;
 use crate::usage::DefinitionUsage;
 
 pub fn shared(bindings: &Bindings<'_>) -> Result<registry::Sections, String> {
@@ -57,7 +56,7 @@ impl Output {
         Ok(output)
     }
 
-    pub fn all(bindings: &Bindings<'_>, modules: &[Module]) -> Result<Self, String> {
+    pub fn all(bindings: &Bindings<'_>, inputs: &[String]) -> Result<Self, String> {
         let mut output = Self::default();
         let mut names = Vec::new();
         let mut deferred = serde_json::Map::new();
@@ -87,13 +86,6 @@ impl Output {
             output.files.insert(file, section.into_string());
         }
 
-        let mut inputs = vec!["idl_files.cmake"];
-        for module in modules {
-            inputs.push(match module.source.path.as_str() {
-                "CSS/GeneratedCSSNumericFactoryMethods.idl" => "CSS/Units.json",
-                path => path,
-            });
-        }
         output.add_manifest(
             json!({"inputs": inputs, "modules": names, "deferred": deferred, "shared": shared, "usage": usage.inventory()}),
         )?;

@@ -130,12 +130,7 @@ fn global_members_belong_to_the_instance_and_the_named_getter_to_its_prototype_c
 #[test]
 fn global_registry_uses_ordinary_hooks_and_installs_a_separate_named_properties_object() {
     let libweb = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Libraries/LibWeb");
-    let mut modules = read_libweb(&libweb)
-        .unwrap()
-        .into_iter()
-        .map(Module::parse)
-        .collect::<Result<Vec<_>, _>>()
-        .unwrap();
+    let mut modules = read_libweb(&libweb).unwrap().modules;
     modules.push(fixture(
         r#"[ImplementedIn=Rust, Global=(Example,Test), Exposed=Example] interface Realm {
                getter DOMString (DOMString key);

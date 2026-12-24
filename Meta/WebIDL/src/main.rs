@@ -16,7 +16,7 @@ use webidl::emit::Bindings;
 use webidl::input::read_libweb;
 use webidl::inventory::inventory;
 use webidl::output::{self, Output};
-use webidl::resolve::{Model, Module};
+use webidl::resolve::Model;
 use webidl::usage::DefinitionUsage;
 
 #[derive(Clone, Copy)]
@@ -90,11 +90,8 @@ fn run(options: Options, positional: &[String]) -> Result<(), String> {
     let root = options
         .root
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."));
-    let modules = read_libweb(&root.join("Libraries/LibWeb"))?
-        .into_iter()
-        .map(Module::parse)
-        .collect::<Result<Vec<_>, _>>()?;
-    let model = Model::resolve(&modules)?;
+    let inputs = read_libweb(&root.join("Libraries/LibWeb"))?;
+    let model = Model::resolve(&inputs.modules)?;
     let bindings = Bindings::new(&model);
     match (command.as_str(), args) {
         ("check", []) => {
@@ -113,12 +110,12 @@ fn run(options: Options, positional: &[String]) -> Result<(), String> {
             }
             println!(
                 "{} inputs, {} interfaces and namespaces, {rust} Rust bindings, {deferred} deferred",
-                modules.len(),
+                inputs.modules.len(),
                 model.interfaces.len()
             );
             Ok(())
         }
-        ("inventory", []) => print_json(inventory(&modules, &model)),
+        ("inventory", []) => print_json(inventory(&inputs.modules, &model)),
         ("usage", []) => print_json(DefinitionUsage::collect(&bindings.mapper)?.inventory()),
         ("shared", []) => print_json(Value::Object(
             output::shared(&bindings)?
@@ -140,7 +137,7 @@ fn run(options: Options, positional: &[String]) -> Result<(), String> {
         ("generate", names) => {
             let directory = options.output_directory.ok_or("generate requires --output-dir DIR")?;
             let mut output = match (options.all, names) {
-                (true, []) => Output::all(&bindings, &modules)?,
+                (true, []) => Output::all(&bindings, &inputs.dependencies)?,
                 (false, [_, ..]) => Output::selected(&bindings, names)?,
                 _ => return Err("generate requires either --all or one or more interface names".into()),
             };

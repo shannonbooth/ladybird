@@ -63,12 +63,7 @@ mod tests {
     #[test]
     fn libweb_registry() {
         let libweb = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Libraries/LibWeb");
-        let modules = read_libweb(&libweb)
-            .unwrap()
-            .into_iter()
-            .map(Module::parse)
-            .collect::<Result<Vec<_>, _>>()
-            .unwrap();
+        let modules = read_libweb(&libweb).unwrap().modules;
         let model = Model::resolve(&modules).unwrap();
         let registry = registry(&model).unwrap();
         let id = |name: &str| model.interfaces[name].id.unwrap();

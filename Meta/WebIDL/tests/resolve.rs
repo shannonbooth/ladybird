@@ -19,12 +19,8 @@ fn module(path: &str, text: &str) -> Module {
 
 #[test]
 fn resolves_libweb() {
-    let inputs = read_libweb(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Libraries/LibWeb")).unwrap();
-    let modules = inputs
-        .into_iter()
-        .map(Module::parse)
-        .collect::<Result<Vec<_>, _>>()
-        .unwrap();
+    let libweb = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Libraries/LibWeb");
+    let modules = read_libweb(&libweb).unwrap().modules;
     let model = Model::resolve(&modules).unwrap();
     assert!(model.interfaces["TextEncoder"].implemented_in_rust());
     assert!(
