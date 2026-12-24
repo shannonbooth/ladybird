@@ -564,12 +564,38 @@ mod tests {
     }
 
     #[test]
+    fn common_argument_annotations_can_come_from_typedefs() {
+        let modules = parse(
+            "typedef [Clamp] short Clamped;
+             interface A {
+                 undefined f(Clamped x, long y);
+                 undefined f([Clamp] short x, DOMString y);
+             };",
+        );
+        let model = Model::resolve(&modules).unwrap();
+        let s = compute_the_effective_overload_set(arguments(&model).into_iter(), 2);
+        validate_overloads(&model, &s, 2).unwrap();
+    }
+
+    #[test]
     fn invalid_overloads_are_diagnosed() {
         for (a, b, size, error) in [
             ("", "", 0, "no distinguishing argument index"),
             ("DOMString x", "USVString x", 1, "no distinguishing argument index"),
             ("long x", "bigint x", 1, "bigint and numeric"),
             ("long x, long y", "double x, DOMString y", 2, "different types"),
+            (
+                "[Clamp] short x, long y",
+                "[EnforceRange] short x, DOMString y",
+                2,
+                "different types",
+            ),
+            (
+                "[EnforceRange] short x, DOMString y",
+                "[Clamp] short x, long y",
+                2,
+                "different types",
+            ),
         ] {
             let modules = parse(&format!("interface A {{ undefined f({a}); undefined f({b}); }};"));
             let model = Model::resolve(&modules).unwrap();

@@ -431,7 +431,8 @@ impl<'a> Parser<'a> {
             self.append_extended_attributes(&mut extended_attributes)?;
         }
         check_attributes(&extended_attributes, "argument", TYPE_ATTRIBUTES)?;
-        let ty = self.ty()?;
+        let mut ty = self.ty()?;
+        ty.extended_attributes = extended_attributes;
         let variadic = !optional && self.consume("...")?;
         let name = if self.token.kind == Kind::ArgumentNameKeyword {
             self.advance()?.to_owned()
@@ -452,7 +453,6 @@ impl<'a> Parser<'a> {
             name,
             ty,
             kind,
-            extended_attributes,
         })
     }
 

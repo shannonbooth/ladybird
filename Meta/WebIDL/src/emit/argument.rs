@@ -545,13 +545,13 @@ pub(super) fn argument(
         && !argument.is_variadic()
     {
         value.clone()
-    } else if ty.is(TypeName::Any) && ty.extended_attributes.0.is_empty() && argument.extended_attributes.0.is_empty() {
+    } else if ty.is(TypeName::Any) && ty.extended_attributes.0.is_empty() {
         Expr::new("crate::bindings::world::StoredValue::from(v)")
     } else {
         let conversion = converted_value(
             mapper,
             &ty,
-            &argument.extended_attributes,
+            &ExtendedAttributes::default(),
             &Expr::string_literal(&argument.name),
             "v",
             if argument.is_variadic() {

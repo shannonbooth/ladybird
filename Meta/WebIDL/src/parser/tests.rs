@@ -90,7 +90,7 @@ fn preserves_nested_type_attributes_and_defaults() {
         panic!()
     };
     assert!(arguments[0].is_optional());
-    assert!(arguments[0].extended_attributes.contains("Clamp"));
+    assert!(arguments[0].ty.extended_attributes.contains("Clamp"));
     assert_eq!(
         arguments[1].default_value(),
         Some(&DefaultValue::String("// ;,)]".into()))

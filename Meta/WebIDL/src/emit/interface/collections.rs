@@ -186,7 +186,7 @@ impl<'a> Bindings<'a> {
             let conversion = property_setter_value(
                 &self.mapper,
                 &self.model.resolve_type(&value.ty),
-                &value.extended_attributes,
+                &Default::default(),
                 &value.name,
             )?;
             let slot = match key {
@@ -299,7 +299,7 @@ impl<'a> Bindings<'a> {
                 }
                 let mut locals = IndexSet::new();
                 for parameter in arguments {
-                    if parameter.extended_attributes.contains("FlyString") {
+                    if parameter.ty.extended_attributes.contains("FlyString") {
                         return Err("unsupported [FlyString] on asynchronous iterator argument".into());
                     }
                     if !parameter.is_optional() {

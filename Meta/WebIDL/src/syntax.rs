@@ -143,7 +143,6 @@ pub struct DictionaryMember {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Argument {
     pub span: Span,
-    pub extended_attributes: ExtendedAttributes,
     pub name: String,
     pub ty: Type,
     pub kind: ArgumentKind,

@@ -55,7 +55,7 @@ pub fn convert_arguments_for_an_asynchronous_iterator_method(
         let convert = conversion(
             mapper,
             &ty,
-            &parameter.extended_attributes,
+            &Default::default(),
             &Expr::string_literal(&parameter.name),
             &Ident::new("v"),
         )?;
