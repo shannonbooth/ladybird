@@ -165,7 +165,7 @@ impl<'a> Bindings<'a> {
                 if *modifier == AttributeModifier::Static {
                     continue;
                 }
-                let exposure = Exposure::new(i.name, &i.extended_attributes, name, &attr.extended_attributes)?;
+                let exposure = Exposure::new(i.name, name, attr)?;
 
                 //     1. If attr’s type is not a JSON type, then continue.
                 if !json_type(self.model, ty, &mut Vec::new()) {

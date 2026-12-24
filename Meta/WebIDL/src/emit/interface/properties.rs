@@ -6,7 +6,7 @@
 
 use super::{Interface, Property};
 use crate::emit::{Expr, Literal, Source, rust};
-use crate::syntax::ExtendedAttributes;
+use crate::resolve::MemberUse;
 
 #[derive(Default)]
 pub struct Exposure {
@@ -14,24 +14,19 @@ pub struct Exposure {
 }
 
 impl Exposure {
-    pub fn new(
-        interface_name: &str,
-        interface: &ExtendedAttributes,
-        name: &str,
-        member: &ExtendedAttributes,
-    ) -> Result<Self, String> {
+    pub fn new(interface_name: &str, name: &str, usage: &MemberUse<'_>) -> Result<Self, String> {
+        let member = &usage.extended_attributes;
         let mut conditions = Vec::new();
         if member.contains("SecureContext") {
             conditions.push("Condition::SecureContext".to_owned());
         }
-        if let Some(exposure) = member.get("Exposed") {
-            match exposure.replace(' ', "").as_str() {
-                "Window" => conditions.push("Condition::Window".to_owned()),
-                "(Window,Worker)" => conditions.push("Condition::WindowOrWorker".to_owned()),
-                "DedicatedWorker" => conditions.push("Condition::DedicatedWorker".to_owned()),
-                value if interface.get("Exposed").is_some_and(|s| s.replace(' ', "") == value) => {}
-                _ => return Err(format!("unsupported member exposure [Exposed={exposure}]")),
-            }
+        if let Some(globals) = &usage.exposure {
+            let condition = match globals.first().copied() {
+                Some("Window") if globals.len() == 1 => "Condition::Window",
+                Some("DedicatedWorkerGlobalScope") if globals.len() == 1 => "Condition::DedicatedWorker",
+                _ => return Err(format!("unsupported member exposure {globals:?}")),
+            };
+            conditions.push(condition.to_owned());
         }
         if let Some(mode) = member.get("NavigatorCompatibilityMode") {
             if !matches!(mode, "Chrome" | "Gecko" | "WebKit") {
@@ -280,16 +275,29 @@ mod tests {
     use super::*;
     use crate::resolve::Module;
 
-    fn attributes(list: &str) -> ExtendedAttributes {
-        let module = Module::fixture("Test/Example.idl", format!("[{list}] interface Example {{}};")).unwrap();
-        module.declarations.into_iter().next().unwrap().extended_attributes
+    fn exposure(owner: &str, member: &str) -> Result<Exposure, String> {
+        let modules = [Module::fixture(
+            "Test/Example.idl",
+            format!(
+                "
+            [Global=Window] interface Window {{}};
+            [Global=(Worker,DedicatedWorker)] interface DedicatedWorkerGlobalScope {{}};
+            [Global=(Worker,SharedWorker)] interface SharedWorkerGlobalScope {{}};
+            [ImplementedIn=Rust, Exposed={owner}] interface Example {{ [{member}] attribute long value; }};
+        "
+            ),
+        )?];
+        let model = crate::resolve::Model::resolve(&modules)?;
+        Exposure::new("Example", "value", &model.interfaces["Example"].members[0])
     }
 
     #[test]
     fn exposure_combines_realm_mode_and_experimental_checks_in_order() {
-        let owner = attributes("Exposed=*");
-        let member = attributes("Exposed=Window, Experimental, SecureContext, NavigatorCompatibilityMode=WebKit");
-        let exposure = Exposure::new("Example", &owner, "value", &member).unwrap();
+        let exposure = exposure(
+            "*",
+            "Exposed=Window, Experimental, SecureContext, NavigatorCompatibilityMode=WebKit",
+        )
+        .unwrap();
         let code = exposure.guard(rust!("install();")).into_string();
         let secure = code.find("Condition::SecureContext.is_satisfied(realm)").unwrap();
         let window = code.find("Condition::Window.is_satisfied(realm)").unwrap();
@@ -303,9 +311,8 @@ mod tests {
 
     #[test]
     fn exposure_rejects_an_unsupported_subset_but_allows_the_declaring_interfaces_exposure() {
-        let worker = attributes("Exposed=Worker");
-        assert!(Exposure::new("Example", &attributes("Exposed=*"), "value", &worker).is_err());
-        let exposure = Exposure::new("Example", &worker, "value", &worker).unwrap();
+        assert!(exposure("*", "Exposed=Worker").is_err());
+        let exposure = exposure("Worker", "Exposed=(Worker,Window)").unwrap();
         assert_eq!(exposure.guard(rust!("install();")).as_str(), "install();\n");
     }
 }

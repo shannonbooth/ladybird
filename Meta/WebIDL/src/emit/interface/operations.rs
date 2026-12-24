@@ -79,11 +79,13 @@ impl<'a> Bindings<'a> {
             if indices.len() > 1 && !attributes.contains("ImplementedAs") {
                 return Err(format!("overload of {name} has no [ImplementedAs]"));
             }
+            if member.exposure != usage.exposure {
+                return Err(format!("overloads of {name} have different [Exposed]"));
+            }
             for attribute in [
                 "LegacyUnforgeable",
                 "NeedsCallerRealm",
                 "ReturnsValuesOfOtherWorlds",
-                "Exposed",
                 "SecureContext",
                 "Experimental",
                 "NavigatorCompatibilityMode",
@@ -200,7 +202,7 @@ mod tests {
     fn emit(declarations: &str, members: &str) -> Result<String, String> {
         let modules = [Module::fixture(
             "DOM/A.idl",
-            format!("{declarations} [Exposed=Window, ImplementedIn=Rust] interface A {{ {members} }};"),
+            format!("{declarations} [Exposed=*, ImplementedIn=Rust] interface A {{ {members} }};"),
         )?];
         let model = Model::resolve(&modules)?;
         Ok(Bindings::new(&model).interface("A")?.into_string())

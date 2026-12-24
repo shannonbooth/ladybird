@@ -31,7 +31,7 @@ fn generate_accepts_options_before_and_after_the_interface() {
     fs::write(libweb.join("idl_files.cmake"), "libweb_js_bindings(Test/Example)\n").unwrap();
     fs::write(
         libweb.join("Test/Example.idl"),
-        "[Exposed=Window, ImplementedIn=Rust] interface Example { readonly attribute long size; };",
+        "[Exposed=*, ImplementedIn=Rust] interface Example { readonly attribute long size; };",
     )
     .unwrap();
     let output = Command::new(WEBIDL)

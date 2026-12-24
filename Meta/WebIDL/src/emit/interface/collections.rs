@@ -132,7 +132,7 @@ impl<'a> Bindings<'a> {
                 let unforgeable = attributes.contains("LegacyUnforgeable");
                 let (native, registration) = collections::stringifier(&Ident::new(method), unforgeable, target);
                 output.add_native(&Ident::new("to_string_function"), native)?;
-                let exposure = Exposure::new(receiver.name, &receiver.extended_attributes, "toString", attributes)?;
+                let exposure = Exposure::new(receiver.name, "toString", usage)?;
                 let registration = exposure.guard(registration);
                 if unforgeable {
                     output.collections.unforgeable.append(&registration);
@@ -374,7 +374,10 @@ mod tests {
     fn emit_with_attributes(attributes: &str, members: &str) -> Result<String, String> {
         let modules = [Module::fixture(
             "DOM/A.idl",
-            format!("[Exposed=*, ImplementedIn=Rust{attributes}] interface A {{ {members} }};"),
+            format!(
+                "[Global=Window] interface Window {{}}; [Global=Other] interface Other {{}};
+                    [Exposed=*, ImplementedIn=Rust{attributes}] interface A {{ {members} }};"
+            ),
         )?];
         let model = Model::resolve(&modules)?;
         Ok(Bindings::new(&model).interface("A")?.into_string())
@@ -415,7 +418,7 @@ mod tests {
         assert!(!module.contains("-> ThrowCompletionOr"));
         assert!(!module.contains("MaplikeDeclaration"));
         let error = emit("maplike<long, long>;").unwrap_err();
-        assert!(error.contains("DOM/A.idl:1:"));
+        assert!(error.contains("DOM/A.idl:2:"));
         assert!(error.contains("maplike keys must be DOMString in maplike<long, long>;"));
     }
 

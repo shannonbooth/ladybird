@@ -533,14 +533,35 @@ fn exposure_is_intersected_per_host_after_including_mixins() {
     let model = Model::resolve(&modules).unwrap();
     let worker = &model.interfaces["A"].members;
     assert_eq!(worker.len(), 2);
-    assert!(!worker[0].extended_attributes.contains("Exposed"));
+    assert!(worker[0].exposure.is_none());
+    assert!(worker[0].extended_attributes.contains("Exposed"));
     assert!(worker[0].extended_attributes.contains("SecureContext"));
-    assert_eq!(worker[1].extended_attributes.get("Exposed"), Some("DedicatedWorker"));
+    assert_eq!(
+        worker[1].exposure.as_ref().unwrap().iter().copied().collect::<Vec<_>>(),
+        ["Dedicated"]
+    );
     let window = &model.interfaces["B"].members;
     assert_eq!(window.len(), 2);
+    assert!(window.iter().all(|member| member.exposure.is_none()));
     assert!(
-        !window
+        window
             .iter()
-            .any(|member| member.extended_attributes.contains("Exposed"))
+            .all(|member| member.extended_attributes.contains("Exposed"))
     );
+}
+
+#[test]
+fn unknown_exposure_names_fail_before_intersection() {
+    for idl in [
+        "[Exposed=Widnow] interface A {};",
+        "[Exposed=Window, ImplementedIn=Rust] interface A { [Exposed=(Window,Widnow)] undefined f(); };",
+        "[Exposed=Window, ImplementedIn=Rust] interface A {}; [Exposed=Widnow] partial interface A { undefined f(); };",
+    ] {
+        let modules = [module(
+            "A.idl",
+            &format!("[Global=Window] interface Window {{}}; {idl}"),
+        )];
+        let error = Model::resolve(&modules).unwrap_err();
+        assert!(error.contains("unknown [Exposed] name Widnow"), "{error}");
+    }
 }

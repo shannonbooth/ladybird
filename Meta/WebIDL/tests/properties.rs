@@ -8,10 +8,13 @@ use webidl::emit::Bindings;
 use webidl::input::SourceFile;
 use webidl::resolve::{Model, Module};
 
+const GLOBALS: &str = "[Global=Window] interface Window {};
+                       [Global=(Worker,DedicatedWorker)] interface DedicatedWorkerGlobalScope {};";
+
 fn emit(name: &str, idl: &str) -> String {
     let modules = [Module::parse(SourceFile {
         path: format!("Example/{name}.idl"),
-        text: idl.to_owned(),
+        text: format!("{GLOBALS} {idl}"),
     })
     .unwrap()];
     let model = Model::resolve(&modules).unwrap();
@@ -137,7 +140,7 @@ fn reflected_attributes_preserve_unscopables_and_reject_unsupported_guards() {
         let modules = [Module::parse(SourceFile {
             path: "DOM/Element.idl".into(),
             text: format!(
-                "[ImplementedIn=Rust, Exposed=*] interface Element {{ [Reflect, {guard}] attribute DOMString slot; }};"
+                "{GLOBALS} [ImplementedIn=Rust, Exposed=*] interface Element {{ [Reflect, {guard}] attribute DOMString slot; }};"
             ),
         })
         .unwrap()];

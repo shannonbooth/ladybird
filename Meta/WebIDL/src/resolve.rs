@@ -63,6 +63,7 @@ pub struct MemberUse<'a> {
     pub origin: Definition<'a>,
     pub member: &'a Member,
     pub(crate) property_key: Option<PropertyKey>,
+    pub exposure: Option<IndexSet<&'a str>>,
     pub extended_attributes: ExtendedAttributes,
 }
 
@@ -96,6 +97,7 @@ pub struct Interface<'a> {
     pub parent: Option<&'a str>,
     pub extended_attributes: ExtendedAttributes,
     pub members: Vec<MemberUse<'a>>,
+    pub(crate) exposure: Option<IndexSet<&'a str>>,
     pub id: Option<u16>,
     binding: std::cell::OnceCell<Result<RustBinding, String>>,
 }
@@ -261,6 +263,7 @@ impl<'a> Model<'a> {
                         parent: parent.as_deref(),
                         extended_attributes: declaration.extended_attributes.clone(),
                         members: model.members(definition)?,
+                        exposure: None,
                         id: None,
                         binding: std::cell::OnceCell::new(),
                     };
@@ -336,7 +339,7 @@ impl<'a> Model<'a> {
         model.descendants = descendants;
         model.check_references(modules)?;
         model.check_global_interfaces()?;
-        model.simplify_member_exposure();
+        model.resolve_exposures()?;
         Ok(model)
     }
 
@@ -381,46 +384,56 @@ impl<'a> Model<'a> {
         Ok(())
     }
 
-    fn simplify_member_exposure(&mut self) {
-        let globals: Vec<_> = self
-            .interfaces
-            .values()
-            .filter_map(|interface| interface.extended_attributes.get("Global").map(str::to_owned))
-            .collect();
-        let exposure = |value: &str| {
-            let names: Vec<_> = identifiers(value).collect();
-            if names
-                .iter()
-                .any(|&name| name != "*" && !globals.iter().any(|global| identifiers(global).any(|n| n == name)))
-            {
-                return None;
-            }
-            Some(
-                globals
-                    .iter()
-                    .filter(|global| value == "*" || identifiers(global).any(|n| names.contains(&n)))
-                    .collect::<Vec<_>>(),
-            )
-        };
-
-        for interface in self.interfaces.values_mut().filter(|i| i.implemented_in_rust()) {
-            let Some(owner) = interface.extended_attributes.get("Exposed").and_then(exposure) else {
-                continue;
-            };
-            if owner.is_empty() {
-                continue;
-            }
-            interface.members.retain_mut(|usage| {
-                let attributes = &mut usage.extended_attributes;
-                let Some(member) = attributes.get("Exposed").and_then(exposure) else {
-                    return true;
-                };
-                if owner.iter().all(|global| member.contains(global)) {
-                    attributes.0.retain(|attribute| attribute.name != "Exposed");
+    fn resolve_exposures(&mut self) -> Result<(), String> {
+        let mut globals = IndexMap::<String, IndexSet<&str>>::new();
+        for interface in self.interfaces.values() {
+            if let Some(names) = interface.extended_attributes.get("Global") {
+                for name in identifiers(names).chain(["*"]) {
+                    globals.entry(name.to_owned()).or_default().insert(interface.name);
                 }
-                owner.iter().any(|global| member.contains(global))
-            });
+            }
         }
+
+        let own_exposure_set = |value: &str| {
+            let mut set = IndexSet::new();
+            for name in identifiers(value) {
+                match globals.get(name) {
+                    Some(matches) => set.extend(matches.iter().copied()),
+                    None if matches!(name, "*" | "Nobody" | "LayoutWorklet" | "PaintWorklet") => {}
+                    None => return Err(format!("unknown [Exposed] name {name}")),
+                }
+            }
+            Ok(set)
+        };
+        for interface in self.interfaces.values_mut() {
+            let owner = interface
+                .extended_attributes
+                .get("Exposed")
+                .map(own_exposure_set)
+                .transpose()
+                .map_err(|error| format!("{}: {} has {error}", interface.definition.location(), interface.name))?;
+            for usage in &mut interface.members {
+                let Some(exposed) = usage.extended_attributes.get("Exposed") else {
+                    continue;
+                };
+                let mut set = own_exposure_set(exposed)
+                    .map_err(|error| format!("{}: {} member has {error}", usage.location(), interface.name))?;
+                if let Some(owner) = &owner {
+                    set.retain(|global| owner.contains(global));
+                    if set == *owner {
+                        continue;
+                    }
+                }
+                usage.exposure = Some(set);
+            }
+            if interface.implemented_in_rust() {
+                interface
+                    .members
+                    .retain(|usage| usage.exposure.as_ref().is_none_or(|set| !set.is_empty()));
+            }
+            interface.exposure = owner;
+        }
+        Ok(())
     }
 
     fn check_collection_names(&self, interface: &Interface<'_>) -> Result<(), String> {
@@ -657,6 +670,7 @@ impl<'a> Model<'a> {
                 origin,
                 member,
                 property_key,
+                exposure: None,
                 extended_attributes: member.extended_attributes.clone(),
             });
         }

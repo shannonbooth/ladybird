@@ -124,7 +124,7 @@ pub fn property_layout(
         .map(|field| direct_getter(model, ty, name, field))
         .transpose()?;
     Ok(PropertyLayout {
-        exposure: Exposure::new(interface.name, &interface.extended_attributes, name, attributes)?,
+        exposure: Exposure::new(interface.name, name, usage)?,
         direct_getter,
         cached_accessor,
         cached_attribute,

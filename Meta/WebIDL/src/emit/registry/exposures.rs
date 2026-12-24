@@ -9,6 +9,7 @@ use crate::emit::{Expr, Ident, Literal, Source, rust};
 use crate::names::module_name;
 use crate::resolve::{Interface, Model, identifiers};
 use crate::syntax::InterfaceKind;
+use indexmap::IndexSet;
 
 const GLOBAL_INTERFACE_ORDER: &[&str] = &[
     "Window",
@@ -21,7 +22,6 @@ const GLOBAL_INTERFACE_ORDER: &[&str] = &[
 struct Global<'a> {
     interface: &'a str,
     id: usize,
-    names: Vec<&'a str>,
     entries: Source,
     count: usize,
 }
@@ -43,7 +43,7 @@ impl Global<'_> {
 }
 
 // https://webidl.spec.whatwg.org/#dfn-exposure-set
-fn exposure_set<'a>(c: &'a Interface<'_>) -> Result<Vec<&'a str>, String> {
+fn exposure_set<'a>(c: &'a Interface<'_>) -> Result<&'a IndexSet<&'a str>, String> {
     // 1. Assert: C is an interface, callback interface, namespace, interface member, interface mixin member, or
     //    namespace member.
     // 2. Let H be C’s host interface if C is an interface mixin member, or null otherwise.
@@ -68,24 +68,23 @@ fn exposure_set<'a>(c: &'a Interface<'_>) -> Result<Vec<&'a str>, String> {
 
     // 7. Assert: The [Exposed] extended attribute is specified on C.
     let exposed = c
-        .extended_attributes
-        .get("Exposed")
+        .exposure
+        .as_ref()
         .ok_or_else(|| format!("{} requires [Exposed]", c.name))?;
 
     // 8. Return C’s own exposure set.
-    Ok(identifiers(exposed).collect())
+    Ok(exposed)
 }
 
 pub(super) fn exposure_tables(model: &Model<'_>) -> Result<Source, String> {
     let mut globals = Vec::new();
     for interface in model.interfaces.values() {
-        let Some(names) = interface.extended_attributes.get("Global") else {
+        if !interface.extended_attributes.contains("Global") {
             continue;
-        };
+        }
         globals.push(Global {
             interface: interface.name,
             id: interface_id(model, interface.name)?,
-            names: identifiers(names).collect(),
             entries: Source::default(),
             count: 0,
         });
@@ -115,17 +114,9 @@ pub(super) fn exposure_tables(model: &Model<'_>) -> Result<Source, String> {
         };
         let attributes = &interface.extended_attributes;
         let exposure = exposure_set(interface)?;
-        for candidate in &exposure {
-            if !matches!(*candidate, "*" | "Nobody" | "LayoutWorklet" | "PaintWorklet")
-                && !globals.iter().any(|global| global.names.contains(candidate))
-            {
-                return Err(format!("{} has unknown [Exposed] name {candidate}", interface.name));
-            }
-        }
-
         let mut ids = Vec::new();
         for global in &mut globals {
-            if !exposure.contains(&"*") && !global.names.iter().any(|name| exposure.contains(name)) {
+            if !exposure.contains(global.interface) {
                 continue;
             }
             ids.push(global.id.to_string());
