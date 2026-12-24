@@ -52,7 +52,7 @@ impl Definition<'_> {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(crate) enum PropertyKey {
     Named,
     Indexed,
@@ -62,7 +62,7 @@ pub(crate) enum PropertyKey {
 pub struct MemberUse<'a> {
     pub origin: Definition<'a>,
     pub member: &'a Member,
-    pub(crate) property_key: Option<PropertyKey>,
+    pub(crate) special_operation: Option<(PropertyKey, SpecialOperation)>,
     pub exposure: Option<IndexSet<&'a str>>,
     pub extended_attributes: ExtendedAttributes,
 }
@@ -77,15 +77,12 @@ impl MemberUse<'_> {
         &self.origin.source.text[span.start..span.end]
     }
 
+    pub(crate) fn has_identifier(&self) -> bool {
+        matches!(self.member.kind, MemberKind::Operation { name: Some(_), .. })
+    }
+
     fn is_getter(&self, key: PropertyKey) -> bool {
-        self.property_key == Some(key)
-            && matches!(
-                self.member.kind,
-                MemberKind::Operation {
-                    special: Some(SpecialOperation::Getter),
-                    ..
-                }
-            )
+        self.special_operation == Some((key, SpecialOperation::Getter))
     }
 }
 
@@ -97,6 +94,7 @@ pub struct Interface<'a> {
     pub parent: Option<&'a str>,
     pub extended_attributes: ExtendedAttributes,
     pub members: Vec<MemberUse<'a>>,
+    special_operations: IndexMap<(PropertyKey, SpecialOperation), usize>,
     pub(crate) exposure: Option<IndexSet<&'a str>>,
     pub id: Option<u16>,
     binding: std::cell::OnceCell<Result<RustBinding, String>>,
@@ -119,8 +117,32 @@ impl Interface<'_> {
         identifier.to_owned()
     }
 
+    fn collect_special_operations(&mut self) -> Result<(), String> {
+        for (index, usage) in self.members.iter().enumerate() {
+            let Some((key, operation)) = usage.special_operation else {
+                continue;
+            };
+            if let Some(first) = self.special_operations.insert((key, operation), index) {
+                let description = format!("{key:?} property {operation:?}").to_ascii_lowercase();
+                return Err(format!(
+                    "{}: duplicate {description} on {}, first defined at {}",
+                    usage.location(),
+                    self.name,
+                    self.members[first].location()
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn property_operation(&self, key: PropertyKey, operation: SpecialOperation) -> Option<&MemberUse<'_>> {
+        self.special_operations
+            .get(&(key, operation))
+            .map(|&index| &self.members[index])
+    }
+
     pub(crate) fn has_property_getter(&self, key: PropertyKey) -> bool {
-        self.members.iter().any(|usage| usage.is_getter(key))
+        self.property_operation(key, SpecialOperation::Getter).is_some()
     }
 
     pub fn declares_unforgeable_members(&self) -> bool {
@@ -168,12 +190,16 @@ impl ExtendedAttributes {
     }
 }
 
-impl<'a> Model<'a> {
-    pub fn resolve(modules: &'a [Module]) -> Result<Self, String> {
-        let mut definitions: IndexMap<&str, Definition> = IndexMap::new();
-        let mut partials: IndexMap<&str, Vec<Definition>> = IndexMap::new();
-        let mut includes: IndexMap<&str, IndexMap<&str, Definition>> = IndexMap::new();
+#[derive(Default)]
+struct Declarations<'a> {
+    definitions: IndexMap<&'a str, Definition<'a>>,
+    partials: IndexMap<&'a str, Vec<Definition<'a>>>,
+    includes: IndexMap<&'a str, IndexMap<&'a str, Definition<'a>>>,
+}
 
+impl<'a> Declarations<'a> {
+    fn collect(modules: &'a [Module]) -> Result<Self, String> {
+        let mut declarations = Self::default();
         for module in modules {
             for declaration in &module.declarations {
                 let definition = Definition {
@@ -182,10 +208,15 @@ impl<'a> Model<'a> {
                 };
                 let name = declaration.name.as_str();
                 if let DeclarationKind::Includes { mixin } = &declaration.kind {
-                    includes.entry(name).or_default().entry(mixin).or_insert(definition);
+                    declarations
+                        .includes
+                        .entry(name)
+                        .or_default()
+                        .entry(mixin)
+                        .or_insert(definition);
                 } else if declaration.partial {
-                    partials.entry(name).or_default().push(definition);
-                } else if let Some(first) = definitions.insert(name, definition) {
+                    declarations.partials.entry(name).or_default().push(definition);
+                } else if let Some(first) = declarations.definitions.insert(name, definition) {
                     return Err(format!(
                         "{}: duplicate definition of {name}, first defined at {}",
                         definition.location(),
@@ -194,10 +225,13 @@ impl<'a> Model<'a> {
                 }
             }
         }
+        Ok(declarations)
+    }
 
-        for (name, parts) in &partials {
+    fn check_partials_and_includes(&self) -> Result<(), String> {
+        for (name, parts) in &self.partials {
             for part in parts {
-                let Some(base) = definitions.get(name) else {
+                let Some(base) = self.definitions.get(name) else {
                     return Err(format!("{}: partial definition of unknown {name}", part.location()));
                 };
                 match (&base.declaration.kind, &part.declaration.kind) {
@@ -214,10 +248,10 @@ impl<'a> Model<'a> {
                 }
             }
         }
-        for (&name, mixins) in &includes {
+        for (&name, mixins) in &self.includes {
             for (&mixin, include) in mixins {
                 for (target, expected) in [(name, InterfaceKind::Interface), (mixin, InterfaceKind::Mixin)] {
-                    let Some(definition) = definitions.get(target) else {
+                    let Some(definition) = self.definitions.get(target) else {
                         return Err(format!(
                             "{}: unknown {expected:?} {target} in includes statement",
                             include.location()
@@ -234,9 +268,12 @@ impl<'a> Model<'a> {
                 }
             }
         }
+        Ok(())
+    }
 
+    fn build_interfaces_and_dictionaries(self) -> Result<Model<'a>, String> {
         let mut model = Model {
-            definitions,
+            definitions: self.definitions,
             interfaces: IndexMap::new(),
             dictionaries: IndexMap::new(),
             descendants: IndexMap::new(),
@@ -244,7 +281,7 @@ impl<'a> Model<'a> {
         };
         model.resolve_typedefs()?;
         let parts = |name| {
-            partials
+            self.partials
                 .get(name)
                 .into_iter()
                 .flatten()
@@ -263,6 +300,7 @@ impl<'a> Model<'a> {
                         parent: parent.as_deref(),
                         extended_attributes: declaration.extended_attributes.clone(),
                         members: model.members(definition)?,
+                        special_operations: IndexMap::new(),
                         exposure: None,
                         id: None,
                         binding: std::cell::OnceCell::new(),
@@ -270,7 +308,7 @@ impl<'a> Model<'a> {
                     for part in parts(name) {
                         interface.add_members(&model, part, None)?;
                     }
-                    if let Some(mixins) = includes.get(name) {
+                    if let Some(mixins) = self.includes.get(name) {
                         for &mixin in mixins.keys() {
                             let mixin_definition = model.definitions[mixin];
                             interface.add_members(&model, mixin_definition, None)?;
@@ -328,6 +366,15 @@ impl<'a> Model<'a> {
                 _ => (),
             }
         }
+        Ok(model)
+    }
+}
+
+impl<'a> Model<'a> {
+    pub fn resolve(modules: &'a [Module]) -> Result<Self, String> {
+        let declarations = Declarations::collect(modules)?;
+        declarations.check_partials_and_includes()?;
+        let mut model = declarations.build_interfaces_and_dictionaries()?;
         model.check_inheritance()?;
         let mut descendants = IndexMap::<_, Vec<_>>::new();
         for interface in model.interfaces.values() {
@@ -340,6 +387,9 @@ impl<'a> Model<'a> {
         model.check_references(modules)?;
         model.check_global_interfaces()?;
         model.resolve_exposures()?;
+        for interface in model.interfaces.values_mut() {
+            interface.collect_special_operations()?;
+        }
         Ok(model)
     }
 
@@ -637,7 +687,7 @@ impl<'a> Model<'a> {
         };
         let mut uses = Vec::with_capacity(members.len());
         for member in members {
-            let property_key = if let MemberKind::Operation {
+            let special_operation = if let MemberKind::Operation {
                 special: Some(operation),
                 arguments,
                 ..
@@ -652,9 +702,9 @@ impl<'a> Model<'a> {
                 let key = self.resolve_type(&identifier.ty);
                 let required = !key.nullable && identifier.kind == ArgumentKind::Required;
                 match key.kind {
-                    TypeKind::Named(TypeName::DomString) if required => Some(PropertyKey::Named),
+                    TypeKind::Named(TypeName::DomString) if required => Some((PropertyKey::Named, *operation)),
                     TypeKind::Named(TypeName::UnsignedLong) if required && *operation != SpecialOperation::Deleter => {
-                        Some(PropertyKey::Indexed)
+                        Some((PropertyKey::Indexed, *operation))
                     }
                     _ => {
                         return Err(format!(
@@ -669,7 +719,7 @@ impl<'a> Model<'a> {
             uses.push(MemberUse {
                 origin,
                 member,
-                property_key,
+                special_operation,
                 exposure: None,
                 extended_attributes: member.extended_attributes.clone(),
             });

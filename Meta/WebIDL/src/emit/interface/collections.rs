@@ -18,7 +18,6 @@ use crate::syntax::TypeName;
 
 #[derive(Default)]
 struct Declarations {
-    properties: LegacyProperties,
     iterator: Option<IteratorKind>,
     async_iterator: Option<AsyncIterator>,
 }
@@ -32,21 +31,16 @@ impl<'a> Bindings<'a> {
             Expr::new("prototype")
         };
         let mut declarations = Declarations::default();
+        let mut properties = LegacyProperties::default();
         for usage in &receiver.members {
-            self.collection_member(usage, output, &mut declarations, &target)
-                .map_err(|error| {
-                    let source = usage.origin.source;
-                    let span = usage.member.span;
-                    let location = source.location(span.start);
-                    format!(
-                        "{location}: {}: {error} in {}",
-                        receiver.name,
-                        &source.text[span.start..span.end]
-                    )
-                })?;
+            let result = if let Some((key, operation)) = usage.special_operation {
+                self.property_operation(receiver, usage, key, operation, &mut properties)
+            } else {
+                self.collection_member(usage, output, &mut declarations, &target)
+            };
+            result.map_err(|error| format!("{}: {}: {error} in {}", usage.location(), receiver.name, usage.text()))?;
         }
         let Declarations {
-            properties,
             iterator,
             async_iterator,
         } = declarations;
@@ -106,6 +100,112 @@ impl<'a> Bindings<'a> {
         Ok(())
     }
 
+    fn property_operation(
+        &self,
+        receiver: &resolve::Interface<'a>,
+        usage: &MemberUse<'a>,
+        key: PropertyKey,
+        operation: SpecialOperation,
+        properties: &mut LegacyProperties,
+    ) -> Result<(), String> {
+        let MemberKind::Operation {
+            return_type,
+            arguments,
+            name,
+            ..
+        } = &usage.member.kind
+        else {
+            unreachable!()
+        };
+        let attributes = &usage.extended_attributes;
+        let result = self.model.resolve_type(return_type);
+        if operation == SpecialOperation::Getter {
+            if arguments.len() != 1 {
+                return Err("a property getter must take one argument".into());
+            }
+            match key {
+                PropertyKey::Indexed => {
+                    check_attributes(usage, &["ImplementedAs"])?;
+                    let length = receiver.members.iter().find(|other| matches!(
+                        &other.member.kind,
+                        MemberKind::Attribute { name, modifier, .. } if *modifier != AttributeModifier::Static && name == "length"
+                    )).ok_or("indexed properties require a length attribute")?;
+                    let method = method_name(attributes, name.as_deref().unwrap_or("item"))?;
+                    properties.indexed = Some(IndexedGetter {
+                        method: Ident::new(method),
+                        length: Ident::new(method_name(&length.extended_attributes, "length")?),
+                        nullable: result.nullable,
+                    });
+                }
+                PropertyKey::Named => {
+                    let method = if let Some(name) = name {
+                        check_attributes(usage, &["ImplementedAs"])?;
+                        if !result.nullable {
+                            return Err("a named property getter with an identifier must return a nullable type".into());
+                        }
+                        method_name(attributes, name)?
+                    } else {
+                        check_attributes(usage, &[])?;
+                        "determine_value_of_named_property".to_owned()
+                    };
+                    properties.named = Some(NamedGetter {
+                        method: Ident::new(method),
+                        anonymous: name.is_none(),
+                    });
+                }
+            }
+            return Ok(());
+        }
+        if !receiver.has_property_getter(key) {
+            return Err("a setter or deleter requires a matching property getter".into());
+        }
+        let returns_boolean = operation == SpecialOperation::Deleter && result.is(TypeName::Boolean);
+        if result.nullable || !(result.is(TypeName::Undefined) || returns_boolean) {
+            return Err("expected an undefined property setter or an undefined or boolean deleter".into());
+        }
+        let method = if let Some(name) = name {
+            check_attributes(usage, &["ImplementedAs", "CEReactions"])?;
+            Some(Ident::new(method_name(attributes, name)?))
+        } else {
+            check_attributes(usage, &["CEReactions"])?;
+            None
+        };
+        let ce_reactions = attributes.contains("CEReactions");
+        if operation == SpecialOperation::Setter {
+            let [_, value] = arguments.as_slice() else {
+                return Err("a setter takes two arguments".into());
+            };
+            if value.kind != ArgumentKind::Required {
+                return Err("a setter requires a single non-optional value".into());
+            }
+            let conversion = property_setter_value(
+                &self.mapper,
+                &self.model.resolve_type(&value.ty),
+                &value.extended_attributes,
+                &value.name,
+            )?;
+            let slot = match key {
+                PropertyKey::Indexed => &mut properties.indexed_setter,
+                PropertyKey::Named => &mut properties.named_setter,
+            };
+            *slot = Some(legacy::Setter {
+                method,
+                conversion,
+                ce_reactions,
+            });
+        } else {
+            if arguments.len() != 1 {
+                return Err("a deleter takes one property name".into());
+            }
+            properties.deleter = Some(legacy::Deleter {
+                method,
+                ce_reactions,
+                returns_boolean,
+            });
+        }
+        Ok(())
+    }
+
     fn collection_member(
         &self,
         usage: &MemberUse<'a>,
@@ -114,7 +214,6 @@ impl<'a> Bindings<'a> {
         target: &Expr,
     ) -> Result<(), String> {
         let receiver = output.idl;
-        let properties = &mut declarations.properties;
         let attributes = &usage.extended_attributes;
         match &usage.member.kind {
             MemberKind::Stringifier
@@ -193,132 +292,6 @@ impl<'a> Bindings<'a> {
                 };
                 if declarations.iterator.replace(iterator).is_some() {
                     return Err("duplicate iterable declaration".into());
-                }
-            }
-            MemberKind::Operation {
-                special: Some(SpecialOperation::Getter),
-                name,
-                arguments,
-                return_type,
-                ..
-            } => {
-                if arguments.len() != 1 {
-                    return Err("a property getter must take one argument".into());
-                }
-                let nullable = self.model.resolve_type(return_type).nullable;
-                match usage.property_key {
-                    Some(PropertyKey::Indexed) => {
-                        check_attributes(usage, &["ImplementedAs"])?;
-                        if properties.indexed.is_some() {
-                            return Err("duplicate indexed property getter".into());
-                        }
-                        let length = receiver
-                            .members
-                            .iter()
-                            .find(|other| {
-                                matches!(
-                                    &other.member.kind,
-                                    MemberKind::Attribute { name, modifier, .. } if *modifier != AttributeModifier::Static && name == "length"
-                                )
-                            })
-                            .ok_or("indexed properties require a length attribute")?;
-                        let method = method_name(attributes, name.as_deref().unwrap_or("item"))?;
-                        properties.indexed = Some(IndexedGetter {
-                            method: Ident::new(method),
-                            length: Ident::new(method_name(&length.extended_attributes, "length")?),
-                            nullable,
-                        });
-                    }
-                    Some(PropertyKey::Named) => {
-                        if properties.named.is_some() {
-                            return Err("duplicate named property getter".into());
-                        }
-                        let method = if let Some(name) = name {
-                            check_attributes(usage, &["ImplementedAs"])?;
-                            if !nullable {
-                                return Err(
-                                    "a named property getter with an identifier must return a nullable type".into()
-                                );
-                            }
-                            method_name(attributes, name)?
-                        } else {
-                            check_attributes(usage, &[])?;
-                            "determine_value_of_named_property".to_owned()
-                        };
-                        properties.named = Some(NamedGetter {
-                            method: Ident::new(method),
-                            anonymous: name.is_none(),
-                        });
-                    }
-                    None => return Err("unsupported property getter key".into()),
-                }
-            }
-            MemberKind::Operation {
-                special: Some(special @ (SpecialOperation::Setter | SpecialOperation::Deleter)),
-                name,
-                arguments,
-                return_type,
-                ..
-            } => {
-                let key = usage.property_key.ok_or("unsupported property key")?;
-                if !receiver.has_property_getter(key) {
-                    return Err("a setter or deleter requires a matching property getter".into());
-                }
-                let result = self.model.resolve_type(return_type);
-                let returns_boolean = *special == SpecialOperation::Deleter && result.is(TypeName::Boolean);
-                if result.nullable || !(result.is(TypeName::Undefined) || returns_boolean) {
-                    return Err("expected an undefined property setter or an undefined or boolean deleter".into());
-                }
-                let method = if let Some(name) = name {
-                    check_attributes(usage, &["ImplementedAs", "CEReactions"])?;
-                    Some(Ident::new(method_name(attributes, name)?))
-                } else {
-                    check_attributes(usage, &["CEReactions"])?;
-                    None
-                };
-                let ce_reactions = attributes.contains("CEReactions");
-                if *special == SpecialOperation::Setter {
-                    let [_, value] = arguments.as_slice() else {
-                        return Err("a setter takes two arguments".into());
-                    };
-                    if value.kind != ArgumentKind::Required {
-                        return Err("a setter requires a single non-optional value".into());
-                    }
-                    let conversion = property_setter_value(
-                        &self.mapper,
-                        &self.model.resolve_type(&value.ty),
-                        &value.extended_attributes,
-                        &value.name,
-                    )?;
-                    let setter = match key {
-                        PropertyKey::Indexed => &mut properties.indexed_setter,
-                        PropertyKey::Named => &mut properties.named_setter,
-                    };
-                    if setter
-                        .replace(legacy::Setter {
-                            method,
-                            conversion,
-                            ce_reactions,
-                        })
-                        .is_some()
-                    {
-                        return Err("duplicate property setter".into());
-                    }
-                } else {
-                    if key != PropertyKey::Named || arguments.len() != 1 {
-                        return Err("a deleter takes one property name".into());
-                    }
-                    if properties
-                        .deleter
-                        .replace(legacy::Deleter {
-                            method,
-                            ce_reactions,
-                            returns_boolean,
-                        })
-                        .is_some()
-                    {
-                        return Err("duplicate property deleter".into());
-                    }
                 }
             }
             MemberKind::AsyncIterable {

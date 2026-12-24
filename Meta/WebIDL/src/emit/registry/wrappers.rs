@@ -10,7 +10,7 @@ use crate::emit::{Expr, Ident, Literal, Path, Source, rust};
 use crate::names::{implementation_path, module_name, wrapper_host_class};
 use crate::resolve::PropertyKey;
 use crate::resolve::{Interface, Model};
-use crate::syntax::{InterfaceKind, MemberKind, SpecialOperation};
+use crate::syntax::{InterfaceKind, SpecialOperation};
 
 // Sorting root-to-leaf paths puts each class immediately before its entire subtree.
 // Include Rust implementations whose bindings are still emitted by Python.
@@ -235,20 +235,9 @@ fn legacy_platform_object_info(
     if let Some(indexed) = indexed {
         rust!(flags, "supports_indexed_properties: true,");
         hooks.append(&hook(indexed, "item_value"));
-        for usage in &indexed.members {
-            let MemberKind::Operation {
-                name,
-                special: Some(SpecialOperation::Setter),
-                ..
-            } = &usage.member.kind
-            else {
-                continue;
-            };
-            if usage.property_key != Some(PropertyKey::Indexed) {
-                continue;
-            }
+        if let Some(setter) = indexed.property_operation(PropertyKey::Indexed, SpecialOperation::Setter) {
             rust!(flags, "has_indexed_property_setter: true,");
-            if name.is_some() {
+            if setter.has_identifier() {
                 rust!(flags, "indexed_property_setter_has_identifier: true,");
                 hooks.append(&hook(indexed, "set_value_of_indexed_property"));
             } else {
@@ -279,34 +268,22 @@ fn legacy_platform_object_info(
                 "has_legacy_override_built_ins_interface_extended_attribute: true,"
             );
         }
-        for usage in &named.members {
-            let MemberKind::Operation {
-                name,
-                special: Some(special),
-                ..
-            } = &usage.member.kind
-            else {
-                continue;
-            };
-            if *special == SpecialOperation::Getter || usage.property_key != Some(PropertyKey::Named) {
-                continue;
-            }
-            if *special == SpecialOperation::Setter {
-                rust!(flags, "has_named_property_setter: true,");
-                if name.is_some() {
-                    rust!(flags, "named_property_setter_has_identifier: true,");
-                    hooks.append(&hook(named, "set_value_of_named_property"));
-                } else {
-                    hooks.append(&hook(named, "set_value_of_new_named_property"));
-                    hooks.append(&hook(named, "set_value_of_existing_named_property"));
-                }
+        if let Some(setter) = named.property_operation(PropertyKey::Named, SpecialOperation::Setter) {
+            rust!(flags, "has_named_property_setter: true,");
+            if setter.has_identifier() {
+                rust!(flags, "named_property_setter_has_identifier: true,");
+                hooks.append(&hook(named, "set_value_of_named_property"));
             } else {
-                rust!(flags, "has_named_property_deleter: true,");
-                if name.is_some() {
-                    rust!(flags, "named_property_deleter_has_identifier: true,");
-                }
-                hooks.append(&hook(named, "delete_value"));
+                hooks.append(&hook(named, "set_value_of_new_named_property"));
+                hooks.append(&hook(named, "set_value_of_existing_named_property"));
             }
+        }
+        if let Some(deleter) = named.property_operation(PropertyKey::Named, SpecialOperation::Deleter) {
+            rust!(flags, "has_named_property_deleter: true,");
+            if deleter.has_identifier() {
+                rust!(flags, "named_property_deleter_has_identifier: true,");
+            }
+            hooks.append(&hook(named, "delete_value"));
         }
         hooks.append(&hook(named, "supported_property_names"));
         hooks.append(&hook(named, "is_supported_property_name"));
@@ -406,12 +383,15 @@ mod tests {
             "DOM/A.idl",
             "[ImplementedIn=Rust] interface A {
                 readonly attribute unsigned long length;
-                getter DOMString (unsigned long index);
+                [Exposed=Nobody] setter undefined (unsigned long index, DOMString value);
                 setter undefined setItem(unsigned long index, DOMString value);
-            };",
+            };
+            partial interface A { getter DOMString (unsigned long index); };",
         )
         .unwrap()];
         let model = Model::resolve(&modules).unwrap();
+        let module = crate::emit::Bindings::new(&model).interface("A").unwrap();
+        assert!(module.as_str().contains("fn web_rust_a_set_value_of_indexed_property("));
         let output = wrapper_classes(&model).into_string();
         assert!(output.contains("indexed_property_setter_has_identifier: true"));
         assert!(

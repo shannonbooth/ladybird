@@ -207,7 +207,8 @@ impl Interface<'_> {
             }
             NativeMember::Setter(Setter::Method { .. }) => "Setter",
             NativeMember::Operation([operation])
-                if !operation.call.returns_promise() && usage.property_key != Some(resolve::PropertyKey::Indexed) =>
+                if !operation.call.returns_promise()
+                    && !matches!(usage.special_operation, Some((resolve::PropertyKey::Indexed, _))) =>
             {
                 "Operation"
             }
