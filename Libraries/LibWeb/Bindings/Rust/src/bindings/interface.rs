@@ -28,7 +28,7 @@ use libjs_rust::api::{
     JS_HOST_OBJECT_HOST_DATA_OFFSET, JS_HOST_OBJECT_WRAPPABLE_OFFSET, JSHostClass, NativeAccessorFunctions, Object,
     PrimitiveString, PropertyAttributes, PropertyKey, RawNativeFunction, RawNativeFunctionPointer, Realm,
     ScriptOrModule, ThrowCompletionOr, Trace, Value, Vm, WrapperOffsets, get_function_realm, host_class_of,
-    host_data_of, is_host_instance_of,
+    is_host_instance_of,
 };
 use libweb_rust::dom::bindings::InterfaceObjectRef;
 
@@ -426,14 +426,19 @@ fn this_is_no_object_of_host_class(
 }
 
 /// The object that a wrapper of exactly the interface wraps.
+#[inline(always)]
 pub(crate) fn implementation_of<T: Interface>(wrapper: Gc<Object>) -> Ref<T> {
     implementation_if(wrapper).expect("a wrapper holds the cell of its object")
 }
 
 /// The object that the wrapper of an interface implemented in Rust wraps, if it is an object of exactly this
 /// interface and not of one that inherits from it.
+#[inline(always)]
 pub(crate) fn implementation_if<T: Interface>(wrapper: Gc<Object>) -> Option<Ref<T>> {
-    let host_data = host_data_of(&wrapper).expect("a wrapper holds the cell of its object");
+    let wrapper = wrapper
+        .downcast::<HostObject>()
+        .expect("a Rust wrapper is a host object");
+    let host_data = wrapper.host_data.get().expect("a wrapper holds the cell of its object");
     // SAFETY: The wrapper is a host object of the wrapper class of an interface implemented in Rust, whose host data
     //         the bindings set to the cell of an object of such an interface.
     unsafe { T::CELL_CLASS.downcast(host_data) }
