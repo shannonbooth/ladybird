@@ -73,7 +73,7 @@ impl<'a> Bindings<'a> {
             unreachable!()
         };
         if attributes.contains("Reflect") {
-            let number = reflect::reflected_attribute_number(self.model, receiver, usage)?;
+            let number = reflect::reflected_attribute_number(receiver, usage)?;
             output.properties.push(Property::ReflectedAttribute {
                 name,
                 layout: layout::property_layout(self.model, receiver, usage)?,
@@ -152,7 +152,7 @@ impl<'a> Bindings<'a> {
 
             (Getter::EventHandler, Some(Setter::EventHandler(custom)))
         } else {
-            let result = self.mapper.result(receiver, usage)?;
+            let result = self.mapper.result(usage)?;
             let get = if *modifier == AttributeModifier::Inherit {
                 let (object, method) = self.inherited_getter(receiver, name)?;
                 Getter::Inherited(object, method, result)

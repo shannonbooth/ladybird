@@ -177,7 +177,7 @@ mod tests {
             Target::Instance("encode").receiver(),
             &Path::new("Implementation::encode"),
             &[Expr::new("input")],
-            mapper.result(interface, &interface.members[0]).unwrap(),
+            mapper.result(&interface.members[0]).unwrap(),
             false,
         )
         .unwrap();

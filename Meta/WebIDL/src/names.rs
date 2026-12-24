@@ -5,6 +5,13 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+pub(crate) fn is_ident(text: &str) -> bool {
+    let text = text.strip_prefix("r#").unwrap_or(text);
+    text != "_"
+        && text.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && text.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+}
+
 pub fn module_name(name: &str) -> String {
     let mut result = String::with_capacity(name.len());
     let mut previous_is_lowercase = false;

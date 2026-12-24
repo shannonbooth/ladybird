@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+use crate::names::is_ident;
 use std::fmt::{self, Write};
 
 #[derive(Clone, Debug, Default)]
@@ -103,13 +104,6 @@ impl<T: Inline> Inline for &T {
     }
 }
 
-fn is_ident(text: &str) -> bool {
-    let text = text.strip_prefix("r#").unwrap_or(text);
-    text != "_"
-        && text.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-        && text.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
-}
-
 macro_rules! fragment {
     ($name:ident, $validate:expr) => {
         #[derive(Clone, Debug, Eq, PartialEq)]
@@ -156,7 +150,7 @@ pub struct Literal<'a>(pub &'a str);
 
 impl Inline for Literal<'_> {
     fn write_to(&self, line: &mut String) {
-        line.push_str(&format!("{:?}", self.0));
+        write!(line, "{:?}", self.0).unwrap();
     }
 }
 
@@ -180,7 +174,7 @@ impl<T: Inline> Inline for Option<T> {
 
 impl Inline for usize {
     fn write_to(&self, line: &mut String) {
-        line.push_str(&self.to_string());
+        write!(line, "{self}").unwrap();
     }
 }
 

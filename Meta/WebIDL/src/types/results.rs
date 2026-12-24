@@ -5,7 +5,7 @@
  */
 
 use super::{RustType, TypeMapper, UseSite, storage::is_promise};
-use crate::resolve::{Interface, MemberUse};
+use crate::resolve::MemberUse;
 use crate::syntax::{MemberKind, Type, TypeName};
 
 pub enum Return {
@@ -23,19 +23,13 @@ impl Return {
 }
 
 impl TypeMapper<'_, '_> {
-    pub fn result(&self, interface: &Interface<'_>, usage: &MemberUse<'_>) -> Result<Return, String> {
-        let (name, ty) = match &usage.member.kind {
-            MemberKind::Attribute { name, ty, .. } => (name.as_str(), ty),
-            MemberKind::Operation { name, return_type, .. } => (name.as_deref().unwrap_or("<special>"), return_type),
+    pub fn result(&self, usage: &MemberUse<'_>) -> Result<Return, String> {
+        let result_type = match &usage.member.kind {
+            MemberKind::Attribute { ty, .. } => ty,
+            MemberKind::Operation { return_type, .. } => return_type,
             _ => return Err("only attributes and operations have an IDL result".to_owned()),
         };
-        self.member_result(usage, self.model.resolve_type(ty)).map_err(|error| {
-            let location = usage.location();
-            format!("{location}: {}.{name}: {error}", interface.name)
-        })
-    }
-
-    fn member_result(&self, usage: &MemberUse<'_>, ty: Type) -> Result<Return, String> {
+        let ty = self.model.resolve_type(result_type);
         let attributes = &usage.extended_attributes;
         let operation = matches!(usage.member.kind, MemberKind::Operation { .. });
         if attributes.contains("ReturnsValuesOfOtherWorlds") {
@@ -64,13 +58,12 @@ impl TypeMapper<'_, '_> {
         if !operation && ty.is_frozen_array() {
             return Ok(Return::FrozenArray(self.map(&ty, UseSite::Conversion)?));
         }
-        let native = self.map(&ty, UseSite::Result)?;
         Ok(if promise {
             Return::Promise
         } else if ty.is(TypeName::Undefined) {
             Return::Undefined
         } else {
-            Return::Value(native, ty)
+            Return::Value(self.map(&ty, UseSite::Result)?, ty)
         })
     }
 }

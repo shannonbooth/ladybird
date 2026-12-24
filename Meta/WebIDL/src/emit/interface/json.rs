@@ -173,7 +173,7 @@ impl<'a> Bindings<'a> {
                 let id = name.as_str();
 
                 //     3. Let value be the result of running the getter steps of attr with object as this.
-                let result = self.mapper.result(i, attr)?;
+                let result = self.mapper.result(attr)?;
                 let (receiver, method) = if *modifier == AttributeModifier::Inherit {
                     self.inherited_getter(object, id)?
                 } else {

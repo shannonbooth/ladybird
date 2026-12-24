@@ -41,8 +41,7 @@ impl<'a> Bindings<'a> {
         let target = member_target(receiver, &usage.extended_attributes, name, is_static);
         let mut operations = Vec::new();
         let mut methods = IndexSet::new();
-        for &index in indices {
-            let member = &receiver.members[index];
+        let mut add_overload = |member: &'a MemberUse<'a>| -> Result<(), String> {
             let attributes = &member.extended_attributes;
             if constructor {
                 if attributes.contains("CreatesPromise") {
@@ -127,9 +126,9 @@ impl<'a> Bindings<'a> {
                         method,
                         arguments,
                     });
-                    continue;
+                    return Ok(());
                 }
-                let result = self.mapper.result(receiver, member)?;
+                let result = self.mapper.result(member)?;
                 let ce_reactions = attributes.contains("CEReactions");
                 if ce_reactions && result.is_promise() {
                     return Err("promise-returning operation with [CEReactions]".into());
@@ -142,17 +141,23 @@ impl<'a> Bindings<'a> {
                 }
             };
             operations.push(Overload { parameters, call });
+            Ok(())
+        };
+        for &index in indices {
+            let member = &receiver.members[index];
+            add_overload(member).map_err(|error| member.diagnostic(receiver.name, error))?;
         }
         if constructor {
             return Ok(());
         }
 
+        let diagnostic = |error| usage.diagnostic(receiver.name, error);
         let promise = operations[0].call.returns_promise();
         if operations
             .iter()
             .any(|operation| operation.call.returns_promise() != promise)
         {
-            return Err(format!("only some overloads of {name} return a promise"));
+            return Err(diagnostic(format!("only some overloads of {name} return a promise")));
         }
         let prefix = if is_static { "static_" } else { "" };
         let function = Ident::new(format!("{prefix}{}_function", stem(&rust_identifier(name))));
@@ -163,14 +168,18 @@ impl<'a> Bindings<'a> {
             &function,
             NativeMember::Operation(&operations),
         );
-        let (native, length) = create_operation_function(&self.mapper, target, &function, operations)?;
-        output.add_native(&function, native)?;
+        let (native, length) =
+            create_operation_function(&self.mapper, target, &function, operations).map_err(diagnostic)?;
+        output.add_native(&function, native).map_err(diagnostic)?;
         if usage.extended_attributes.contains("Default") {
-            output.add_native(&Ident::new("default_to_json"), self.default_to_json(receiver)?)?;
+            output.add_native(
+                &Ident::new("default_to_json"),
+                self.default_to_json(receiver).map_err(diagnostic)?,
+            )?;
         }
         output.properties.push(Property::Operation {
             is_static,
-            layout: layout::property_layout(self.model, receiver, usage)?,
+            layout: layout::property_layout(self.model, receiver, usage).map_err(diagnostic)?,
             name,
             method,
             length,
@@ -230,6 +239,20 @@ mod tests {
                     .contains("requires an operation returning any")
             );
         }
+    }
+
+    #[test]
+    fn overload_errors_point_to_the_failing_declaration_once() {
+        let error = emit(
+            "",
+            "[ImplementedAs=first, ReturnsValuesOfOtherWorlds] any read(long index);\n[ImplementedAs=second, ReturnsValuesOfOtherWorlds] DOMString read(DOMString key);",
+        ).unwrap_err();
+        assert_eq!(error.matches("DOM/A.idl:").count(), 1, "{error}");
+        assert!(error.starts_with("DOM/A.idl:2:1:"), "{error}");
+        assert!(
+            error.contains("ImplementedAs=second") && !error.contains("ImplementedAs=first"),
+            "{error}"
+        );
     }
 
     #[test]

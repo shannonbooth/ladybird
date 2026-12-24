@@ -53,10 +53,7 @@ fn check_attributes(usage: &MemberUse<'_>, supported: &[&str]) -> Result<(), Str
 
 fn method_name(attributes: &ExtendedAttributes, name: &str) -> Result<String, String> {
     let name = attributes.get("ImplementedAs").unwrap_or(name);
-    if !name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-        || !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
-        || name == "_"
-    {
+    if !crate::names::is_ident(name) {
         return Err(format!("invalid Rust method name {name:?}"));
     }
     Ok(rust_identifier(name))
@@ -115,11 +112,12 @@ impl<'a> Bindings<'a> {
             constructors: Vec::new(),
         };
         for (index, usage) in receiver.members.iter().enumerate() {
-            let result = match binding.overloads.get(&index) {
-                Some(group) => self.operation(usage, group, &mut output),
-                None => self.member(usage, &mut output),
-            };
-            result.map_err(|error| format!("{}: {name}: {error} in {}", usage.location(), usage.text()))?;
+            match binding.overloads.get(&index) {
+                Some(group) => self.operation(usage, group, &mut output)?,
+                None => self
+                    .member(usage, &mut output)
+                    .map_err(|error| usage.diagnostic(name, error))?,
+            }
         }
         self.collections(&mut output)?;
         if receiver.name == "CSSStyleProperties" {

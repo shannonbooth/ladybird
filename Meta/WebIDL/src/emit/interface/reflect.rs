@@ -7,58 +7,35 @@
 use super::check_attributes;
 use crate::emit::Path;
 use crate::names::module_name;
-use crate::resolve::{Interface, MemberUse, Model};
-use crate::syntax::{AttributeModifier, MemberKind, TypeKind, TypeName};
+use crate::resolve::{Interface, MemberUse};
+use crate::syntax::{AttributeModifier, MemberKind};
 
-pub(super) fn reflected_attribute_number(
-    model: &Model<'_>,
-    receiver: &Interface<'_>,
-    usage: &MemberUse<'_>,
-) -> Result<Path, String> {
+pub(super) fn reflected_attribute_number(receiver: &Interface<'_>, usage: &MemberUse<'_>) -> Result<Path, String> {
     let MemberKind::Attribute {
         name,
-        ty,
         readonly: false,
         modifier: AttributeModifier::Regular,
+        ..
     } = &usage.member.kind
     else {
         return Err("[Reflect] requires a writable regular attribute".into());
     };
-    if receiver.name == "ElementInternals" {
-        check_attributes(usage, &["Reflect", "CEReactions"])?;
-        let supported = match &ty.kind {
-            TypeKind::Named(TypeName::DomString) => true,
-            TypeKind::Named(TypeName::Identifier(name)) => name == "Element",
-            TypeKind::FrozenArray(element) => element.is_identifier("Element") && !element.nullable,
-            _ => false,
-        };
-        if !ty.nullable || !ty.extended_attributes.0.is_empty() || !supported {
-            return Err(format!("unsupported reflected type on ElementInternals.{name}"));
-        }
-    } else if !model
-        .inheritance_stack(receiver)
-        .iter()
-        .any(|base| base.name == "Element")
-    {
-        return Err(format!("{} is not a reflection target", receiver.name));
-    } else {
-        check_attributes(
-            usage,
-            &[
-                "CEReactions",
-                "Enumerated",
-                "LegacyNullToEmptyString",
-                "Reflect",
-                "ReflectDefault",
-                "ReflectRange",
-                "ReflectNonNegative",
-                "ReflectPositive",
-                "ReflectPositiveWithFallback",
-                "URL",
-                "Unscopable",
-            ],
-        )?;
-    }
+    check_attributes(
+        usage,
+        &[
+            "CEReactions",
+            "Enumerated",
+            "LegacyNullToEmptyString",
+            "Reflect",
+            "ReflectDefault",
+            "ReflectRange",
+            "ReflectNonNegative",
+            "ReflectPositive",
+            "ReflectPositiveWithFallback",
+            "URL",
+            "Unscopable",
+        ],
+    )?;
 
     // The shared reflection table assigns the numbers across all implementation languages.
     let interface = module_name(receiver.name).to_ascii_uppercase();

@@ -77,6 +77,10 @@ impl MemberUse<'_> {
         &self.origin.source.text[span.start..span.end]
     }
 
+    pub(crate) fn diagnostic(&self, interface: &str, error: String) -> String {
+        format!("{}: {interface}: {error} in {}", self.location(), self.text())
+    }
+
     pub(crate) fn has_identifier(&self) -> bool {
         matches!(self.member.kind, MemberKind::Operation { name: Some(_), .. })
     }
@@ -169,7 +173,7 @@ pub struct Model<'a> {
     pub dictionaries: IndexMap<&'a str, Dictionary<'a>>,
     pub(crate) wrapper_paths: Vec<Vec<&'a str>>,
     pub descendants: IndexMap<&'a str, Vec<&'a str>>,
-    typedefs: IndexMap<&'a str, Type>,
+    pub(crate) typedefs: IndexMap<&'a str, Type>,
 }
 
 pub(crate) fn identifiers(value: &str) -> impl Iterator<Item = &str> {
@@ -326,6 +330,12 @@ impl<'a> Declarations<'a> {
                     interface.check_member_names()?;
                     if *kind == InterfaceKind::Mixin {
                         continue;
+                    }
+                    if !crate::names::is_ident(name) {
+                        return Err(format!(
+                            "{}: invalid Rust interface name {name:?}",
+                            definition.location()
+                        ));
                     }
                     if *kind != InterfaceKind::CallbackInterface
                         || interface
