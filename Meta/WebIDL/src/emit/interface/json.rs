@@ -183,7 +183,7 @@ impl<'a> Bindings<'a> {
                 let (receiver, method) = if *modifier == AttributeModifier::Inherit {
                     self.inherited_getter(object, id)?
                 } else {
-                    let method = method_name(&attr.extended_attributes, id)?;
+                    let method = method_name(&attr.extended_attributes, id);
                     let (receiver, path) = if i.name == object.name {
                         ("implementation".to_owned(), "Implementation".to_owned())
                     } else {

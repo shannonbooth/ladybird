@@ -4,7 +4,6 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use crate::names::is_ident;
 use std::fmt::{self, Write};
 
 #[derive(Clone, Debug, Default)]
@@ -105,15 +104,13 @@ impl<T: Inline> Inline for &T {
 }
 
 macro_rules! fragment {
-    ($name:ident, $validate:expr) => {
+    ($name:ident) => {
         #[derive(Clone, Debug, Eq, PartialEq)]
         pub struct $name(String);
 
         impl $name {
             pub fn new(text: impl Into<String>) -> Self {
-                let text = text.into();
-                assert!($validate(&text), "invalid {}: {text:?}", stringify!($name));
-                Self(text)
+                Self(text.into())
             }
 
             pub fn as_str(&self) -> &str {
@@ -141,10 +138,10 @@ macro_rules! fragment {
     };
 }
 
-fragment!(Ident, is_ident);
-fragment!(Path, |text: &str| text.split("::").all(is_ident));
-fragment!(Type, |text: &str| !text.is_empty() && !text.contains(['\n', '\r']));
-fragment!(Expr, |text: &str| !text.is_empty() && !text.contains('\r'));
+fragment!(Ident);
+fragment!(Path);
+fragment!(Type);
+fragment!(Expr);
 
 impl Expr {
     pub fn string_literal(value: &str) -> Self {

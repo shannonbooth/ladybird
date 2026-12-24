@@ -333,12 +333,6 @@ impl<'a> Declarations<'a> {
                     if *kind == InterfaceKind::Mixin {
                         continue;
                     }
-                    if !crate::names::is_ident(name) {
-                        return Err(format!(
-                            "{}: invalid Rust interface name {name:?}",
-                            definition.location()
-                        ));
-                    }
                     if *kind != InterfaceKind::CallbackInterface
                         || interface
                             .members

@@ -113,7 +113,7 @@ impl<'a> Bindings<'a> {
             let call = if attributes.contains("Default") {
                 Operation::DefaultToJson
             } else {
-                let identifier = method_name(attributes, if constructor { "construct" } else { name })?;
+                let identifier = method_name(attributes, if constructor { "construct" } else { name });
                 let method = Path::new(format!("Implementation::{identifier}"));
                 if indices.len() > 1 && !methods.insert(identifier) {
                     return Err(format!(

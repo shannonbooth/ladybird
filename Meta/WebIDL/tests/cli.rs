@@ -44,30 +44,6 @@ fn generate_accepts_options_before_and_after_the_interface() {
 }
 
 #[test]
-fn invalid_rust_identifiers_report_the_idl_location() {
-    let root = tempfile::tempdir().unwrap();
-    let libweb = root.path().join("Libraries/LibWeb");
-    fs::create_dir_all(libweb.join("Test")).unwrap();
-    fs::write(libweb.join("idl_files.cmake"), "libweb_js_bindings(Test/Example)\n").unwrap();
-    fs::write(
-        libweb.join("Test/Example.idl"),
-        "[Exposed=*, ImplementedIn=Rust] interface Bad-name {};",
-    )
-    .unwrap();
-    let output = Command::new(WEBIDL)
-        .current_dir(root.path())
-        .args(["--root=.", "generate", "Bad-name", "--output-dir=generated"])
-        .output()
-        .unwrap();
-    let error = String::from_utf8_lossy(&output.stderr);
-    assert_eq!(output.status.code(), Some(1), "{error}");
-    assert!(
-        error.contains("Test/Example.idl:1:1: invalid Rust interface name"),
-        "{error}"
-    );
-}
-
-#[test]
 fn invalid_options_and_selections_never_publish_output() {
     let root = tempfile::tempdir().unwrap();
     let libweb = root.path().join("Libraries/LibWeb");

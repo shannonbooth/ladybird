@@ -53,12 +53,8 @@ fn check_attributes(usage: &MemberUse<'_>, supported: &[&str]) -> Result<(), Str
     Ok(())
 }
 
-fn method_name(attributes: &ExtendedAttributes, name: &str) -> Result<String, String> {
-    let name = attributes.get("ImplementedAs").unwrap_or(name);
-    if !crate::names::is_ident(name) {
-        return Err(format!("invalid Rust method name {name:?}"));
-    }
-    Ok(rust_identifier(name))
+fn method_name(attributes: &ExtendedAttributes, name: &str) -> String {
+    rust_identifier(attributes.get("ImplementedAs").unwrap_or(name))
 }
 
 fn stem(name: &str) -> &str {

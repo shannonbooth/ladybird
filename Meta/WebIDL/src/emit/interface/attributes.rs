@@ -99,7 +99,7 @@ impl<'a> Bindings<'a> {
         } else {
             target
         };
-        let method = method_name(attributes, name)?;
+        let method = method_name(attributes, name);
         if !target.is_instance() && !*readonly {
             return Err("writable static attribute".into());
         }
@@ -311,7 +311,7 @@ impl<'a> Bindings<'a> {
             object = format!("<{path} as interface::Inherits<{parent}>>::parent({object})");
             path = parent;
         }
-        let method = method_name(&getter.extended_attributes, name)?;
+        let method = method_name(&getter.extended_attributes, name);
         Ok((Expr::new(object), Path::new(format!("{path}::{method}"))))
     }
 }

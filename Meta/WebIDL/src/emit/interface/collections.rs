@@ -135,10 +135,10 @@ impl<'a> Bindings<'a> {
                         &other.member.kind,
                         MemberKind::Attribute { name, modifier, .. } if *modifier != AttributeModifier::Static && name == "length"
                     )).ok_or("indexed properties require a length attribute")?;
-                    let method = method_name(attributes, name.as_deref().unwrap_or("item"))?;
+                    let method = method_name(attributes, name.as_deref().unwrap_or("item"));
                     properties.indexed = Some(IndexedGetter {
                         method: Ident::new(method),
-                        length: Ident::new(method_name(&length.extended_attributes, "length")?),
+                        length: Ident::new(method_name(&length.extended_attributes, "length")),
                         nullable: result.nullable,
                     });
                 }
@@ -148,7 +148,7 @@ impl<'a> Bindings<'a> {
                         if !result.nullable {
                             return Err("a named property getter with an identifier must return a nullable type".into());
                         }
-                        method_name(attributes, name)?
+                        method_name(attributes, name)
                     } else {
                         check_attributes(usage, &[])?;
                         "determine_value_of_named_property".to_owned()
@@ -170,7 +170,7 @@ impl<'a> Bindings<'a> {
         }
         let method = if let Some(name) = name {
             check_attributes(usage, &["ImplementedAs", "CEReactions"])?;
-            Some(Ident::new(method_name(attributes, name)?))
+            Some(Ident::new(method_name(attributes, name)))
         } else {
             check_attributes(usage, &["CEReactions"])?;
             None
@@ -227,7 +227,7 @@ impl<'a> Bindings<'a> {
                 ..
             } => {
                 let method = if let MemberKind::Attribute { name, .. } = &usage.member.kind {
-                    method_name(attributes, name)?
+                    method_name(attributes, name)
                 } else {
                     "to_string".to_owned()
                 };
