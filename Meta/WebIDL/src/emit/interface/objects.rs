@@ -187,8 +187,13 @@ pub(super) fn module(mapper: &TypeMapper<'_, '_>, interface: &Interface<'_>) -> 
         });
 
     let mut methods = Source::default();
-    if let Some(event) = &interface.layout.event {
-        methods.append(&layout::event_interface(event));
+    if interface.layout.event {
+        rust! {methods, r#"
+            const _: () = {
+                fn require_event<T: crate::dom::event::EventInterface>() {}
+                let _ = require_event::<Implementation>;
+            };
+        "#}
         methods.newline();
     }
     let direct_getters = layout::direct_getters(interface);
@@ -198,10 +203,6 @@ pub(super) fn module(mapper: &TypeMapper<'_, '_>, interface: &Interface<'_>) -> 
     } else {
         Source::default()
     };
-    if has_descendants && (has_receiver || !direct_getters.is_empty()) {
-        methods.append(&layout::subclass_layout(interface));
-        methods.newline();
-    }
     if !direct_getters.is_empty() {
         methods.append(&direct_getters);
         methods.newline();
@@ -211,7 +212,6 @@ pub(super) fn module(mapper: &TypeMapper<'_, '_>, interface: &Interface<'_>) -> 
         methods.newline();
     } else if has_receiver && has_descendants {
         rust! {methods, r#"
-            const _: () = assert!(SUBCLASSES_SHARE_LAYOUT);
             type Receiver = interface::Receiver<Implementation>;
 
             impl Implementation {
@@ -282,7 +282,7 @@ pub(super) fn module(mapper: &TypeMapper<'_, '_>, interface: &Interface<'_>) -> 
         pub(crate) mod $module {
             $imports
             #[allow(unused_imports)]
-            use crate::bindings::interface::{self, Interface, Ref, SecurityCheckType, Wrapped, this_object};
+            use crate::bindings::interface::{self, Interface, Ref, SecurityCheckType, this_object};
             use $implementation as Implementation;
 
             pub(crate) const INTERFACE_NAME: u16 = $id;
@@ -594,7 +594,7 @@ fn create_an_interface_object(
             });
         }
         let dispatch = overload_resolution_algorithm(mapper, &calls, interface.idl.name)?;
-        let initialize_event = if interface.layout.event.is_some() {
+        let initialize_event = if interface.layout.event {
             rust! {r#"
                 let implementation: interface::Ref<Implementation> =
                     interface::ConstructedObject::into_object(implementation, vm);
@@ -843,9 +843,7 @@ mod tests {
             [ImplementedIn=Rust] interface Leaf : Derived {};
         ",
         );
-        assert!(module.contains("<Leaf as Inherits<Derived>>::PARENT_IS_AT_START"));
-        assert!(module.contains("<Derived as Inherits<Implementation>>::PARENT_IS_AT_START"));
-        assert!(module.contains("const _: () = assert!(SUBCLASSES_SHARE_LAYOUT);"));
+        assert!(module.contains("::Leaf>::new().parent::<crate::dom::example::Derived>().parent::<Self>()"));
         assert!(module.contains("Receiver::this_implementation(vm, identifier, check_type)"));
         assert!(module.contains(".parent::<Self>()"));
         assert!(!module.contains("use interface::ExactReceiver;"));

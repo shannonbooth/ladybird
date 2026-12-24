@@ -156,8 +156,13 @@ class PropertyTests(unittest.TestCase):
     def test_receivers_compare_checked_classes(self) -> None:
         start = SOURCE.index("    fn this_implementation")
         end = SOURCE.index("    fn item_function")
+        classes = (
+            "    const SUBCLASSES: &[InlineClass<Self>] = "
+            "&[InlineClass::<crate::sample::Child>::new().parent::<Self>()];\n"
+        )
         python = (
             SOURCE[:start]
+            + classes
             + """
     fn receiver_of(object: Gc<Object>) -> Receiver {
         if let Some(object) = implementation_if::<Implementation>(object) { return Receiver::Sample(object); }
@@ -167,25 +172,13 @@ class PropertyTests(unittest.TestCase):
 """
             + SOURCE[end:]
         )
-        rust = (
-            SOURCE[:start]
-            + """
-    const SUBCLASSES_SHARE_LAYOUT: bool = {
-        use crate::bindings::interface::Inherits;
-        use crate::sample::Child;
-        <Child as Inherits<Implementation>>::PARENT_IS_AT_START
-    };
-    const _: () = assert!(SUBCLASSES_SHARE_LAYOUT);
-    type Receiver = interface::Receiver<Implementation>;
-"""
-            + SOURCE[end:]
-        )
+        rust = SOURCE[:start] + classes + "    type Receiver = interface::Receiver<Implementation>;\n" + SOURCE[end:]
         self.assertEqual(fingerprint(python), fingerprint(rust))
         wrapped = python.replace("::<crate::sample::Child>", "::<\n            crate::sample::Child,\n        >")
         self.assertEqual(fingerprint(python), fingerprint(wrapped))
         self.assertNotEqual(fingerprint(python), fingerprint(rust.replace("Child", "Other")))
         with self.assertRaisesRegex(ValueError, "unchecked inherited receiver"):
-            fingerprint(rust.replace("assert!", "debug_assert!"))
+            fingerprint(rust.replace(classes, ""))
 
     def test_templates_may_change_layout_and_imports(self) -> None:
         source = SOURCE.replace("define_operation(vm,", "interface::define_operation(\n                vm,")
@@ -286,22 +279,16 @@ class PropertyTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "layout"):
             fingerprint(rust.replace("field, false", "field, true"))
 
-    def test_shared_layout_checks_each_descendant_cell_offset(self) -> None:
+    def test_direct_getters_cover_the_registered_subclasses(self) -> None:
         field = "let field = Implementation::LENGTH_GETTER; assert!(matches!(field.kind, Uint32));"
-        getter = field + " rust_direct_getter::<Implementation>(field, SUBCLASSES_SHARE_LAYOUT)"
-        parent = "<Child as Inherits<Implementation>>::PARENT_IS_AT_START"
-        layout = (
-            parent
-            + " && Wrapped::<Child>::IMPLEMENTATION_OFFSET_IN_CELL\n == Wrapped::<Implementation>::IMPLEMENTATION_OFFSET_IN_CELL"
-        )
-        inline = getter.replace("SUBCLASSES_SHARE_LAYOUT", parent)
+        getter = field + " rust_direct_getter::<Implementation>(field, true)"
+        python = getter.replace("true", "<Child as Inherits<Implementation>>::PARENT_IS_AT_START")
         self.assertEqual(
-            compare_properties.descriptor(getter, "Sample", layout),
-            compare_properties.descriptor(inline, "Sample", ""),
+            compare_properties.descriptor(getter, "Sample", {"Child"}),
+            compare_properties.descriptor(python, "Sample", {"Child"}),
         )
-        for invalid in [parent, layout.replace("Wrapped::<Child>", "Wrapped::<Other>"), layout.replace("==", "!=")]:
-            with self.assertRaisesRegex(ValueError, "offsets"):
-                compare_properties.descriptor(getter, "Sample", invalid)
+        with self.assertRaisesRegex(ValueError, "conditions"):
+            compare_properties.descriptor(python, "Sample", {"Other"})
 
     def test_overloads_compare_targets_per_argument_count(self) -> None:
         functions = {

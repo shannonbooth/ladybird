@@ -4,8 +4,6 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-mod borrowed;
-
 use crate::emit::{Ident, Literal, Path, Source, rust};
 use crate::names::{definition_path, implementation_path, module_name};
 use crate::resolve::Model;
@@ -24,7 +22,12 @@ pub fn polymorphic_from_js(mapper: &TypeMapper<'_, '_>, name: &str) -> Result<So
     let file = &interface.definition.source.path;
     let base = Path::new(implementation_path(name, file));
     if crate::types::borrows_base(name) {
-        return borrowed::layout(mapper, &base, descendants);
+        for &child in descendants {
+            if !model.interfaces[child].implemented_in_rust() {
+                return Err(format!("cannot borrow a Rust base of {child} implemented in C++"));
+            }
+        }
+        return Ok(rust!("impl crate::bindings::interface::InlineSubclasses for $base {}"));
     }
     let any = Path::new(definition_path(&format!("Any{name}"), file));
     let conversion = if has_wrapper_conversion(model, name) {
@@ -94,7 +97,10 @@ pub(super) fn variant_cases(model: &Model<'_>, name: &str, union: Option<&Path>)
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::emit::Bindings;
+    use crate::emit::declarations::definitions;
     use crate::resolve::{Model, Module};
+    use crate::usage::DefinitionUsage;
 
     #[test]
     fn selects_the_most_derived_wrapper_with_one_class_lookup() {
@@ -119,5 +125,53 @@ mod tests {
             )));
         }
         assert!(polymorphic_from_js(&mapper, "Leaf").is_err());
+    }
+
+    #[test]
+    fn borrowing_does_not_change_return_types() {
+        let modules = [Module::fixture(
+            "Example/Fixture.idl",
+            r#"
+                [ImplementedIn=Rust] interface DOMMatrixReadOnly {};
+                [ImplementedIn=Rust] interface DOMMatrix : DOMMatrixReadOnly {};
+                [ImplementedIn=Rust] interface Child : DOMMatrix {};
+                [ImplementedIn=Rust] interface Sink {
+                    DOMMatrixReadOnly copy(DOMMatrixReadOnly input);
+                };
+            "#,
+        )
+        .unwrap()];
+        let model = Model::resolve(&modules).unwrap();
+        let mapper = TypeMapper::new(&model);
+        let usage = DefinitionUsage::collect(&mapper).unwrap();
+        let shared = definitions(&mapper, &usage).unwrap().into_string();
+        assert_eq!(
+            shared
+                .matches("impl crate::bindings::interface::InlineSubclasses")
+                .count(),
+            1
+        );
+        let sink = Bindings::new(&model).interface("Sink").unwrap().into_string();
+        assert!(sink.contains("Receiver<crate::example::fixture::DOMMatrixReadOnly> as conversions::FromJs"));
+        assert!(
+            sink.contains("let result: crate::bindings::interface::Ref<crate::example::fixture::DOMMatrixReadOnly>")
+        );
+        assert!(!sink.contains("AnyDOMMatrixReadOnly"));
+    }
+
+    #[test]
+    fn borrowing_requires_every_subclass_to_have_a_rust_layout() {
+        let modules = [Module::fixture(
+            "Example/Fixture.idl",
+            "[ImplementedIn=Rust] interface FileSystemHandle {}; interface Other : FileSystemHandle {};",
+        )
+        .unwrap()];
+        let model = Model::resolve(&modules).unwrap();
+        let mapper = TypeMapper::new(&model);
+        assert!(
+            polymorphic_from_js(&mapper, "FileSystemHandle")
+                .unwrap_err()
+                .contains("Other")
+        );
     }
 }

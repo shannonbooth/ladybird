@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use crate::emit::{Ident, Path};
+use crate::emit::Path;
 use crate::names::{implementation_path, module_name};
 use crate::resolve::{Interface, Model};
 
@@ -17,7 +17,6 @@ pub struct Inheritance {
 }
 
 pub struct Descendant {
-    pub name: Ident,
     pub implementation: Path,
     pub intermediate_parents: Vec<Path>,
 }
@@ -58,7 +57,6 @@ pub fn inheritance(model: &Model<'_>, interface: &Interface<'_>) -> Result<Inher
                 .map(implementation)
                 .collect();
             descendants.push(Descendant {
-                name: Ident::new(name),
                 implementation: implementation(child),
                 intermediate_parents,
             });
@@ -98,7 +96,6 @@ mod tests {
         assert_eq!(base.parent_id.unwrap().as_str(), "super::root::INTERFACE_NAME");
         assert_eq!(base.descendants.len(), 2);
         assert!(base.descendants[0].intermediate_parents.is_empty());
-        assert_eq!(base.descendants[1].name.as_str(), "Leaf");
         assert_eq!(base.descendants[1].implementation.as_str(), "crate::test::leaf::Leaf");
         assert_eq!(
             base.descendants[1].intermediate_parents,

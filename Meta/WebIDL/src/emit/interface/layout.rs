@@ -5,14 +5,14 @@
  */
 
 use super::{Exposure, Interface, MemberUse};
-use crate::emit::{Expr, HostReceiver, Ident, Literal, Path, Source, rust};
-use crate::names::{implementation_path, module_name};
+use crate::emit::{Expr, HostReceiver, Ident, Literal, Source, rust};
+use crate::names::module_name;
 use crate::resolve::{self, Model};
 use crate::syntax::{InterfaceKind, MemberKind, Type, TypeKind, TypeName};
 
 pub struct Layout {
     pub receiver: HostReceiver,
-    pub event: Option<Event>,
+    pub event: bool,
     pub location: bool,
 }
 
@@ -23,10 +23,6 @@ pub struct PropertyLayout {
     pub cached_attribute: bool,
     pub unforgeable: bool,
     pub unscopable: bool,
-}
-
-pub struct Event {
-    pub parent: Option<Path>,
 }
 
 pub struct DirectGetter {
@@ -80,14 +76,7 @@ pub fn layout(model: &Model<'_>, interface: &resolve::Interface<'_>) -> Layout {
     };
     Layout {
         receiver,
-        event: event.then(|| Event {
-            parent: interface.parent.map(|name| {
-                Path::new(implementation_path(
-                    name,
-                    &model.interfaces[name].definition.source.path,
-                ))
-            }),
-        }),
+        event,
         location: interface.name == "Location",
     }
 }
@@ -145,27 +134,6 @@ pub fn property_layout(
     })
 }
 
-pub(super) fn event_interface(event: &Event) -> Source {
-    let assertions = if let Some(parent) = &event.parent {
-        rust! {r#"
-            const _: () = assert!(
-                <Implementation as interface::Inherits<$parent>>::PARENT_IS_AT_START
-                    && Wrapped::<Implementation>::IMPLEMENTATION_OFFSET_IN_CELL
-                        == Wrapped::<$parent>::IMPLEMENTATION_OFFSET_IN_CELL
-            );
-        "#}
-    } else {
-        Source::default()
-    };
-    rust! {r#"
-        $assertions
-        const _: () = {
-            fn require_event<T: crate::dom::event::EventInterface>() {}
-            let _ = require_event::<Implementation>;
-        };
-    "#}
-}
-
 pub(super) fn inline_classes(interface: &Interface<'_>) -> Source {
     let mut descendants: Vec<_> = interface.inheritance.descendants.iter().collect();
     // Match the root-to-leaf order of the class registry.
@@ -195,51 +163,12 @@ pub(super) fn inline_classes(interface: &Interface<'_>) -> Source {
     "#}
 }
 
-pub(super) fn subclass_layout(interface: &Interface<'_>) -> Source {
-    let mut imports = Source::default();
-    let mut checks = Source::default();
-    for (index, descendant) in interface.inheritance.descendants.iter().enumerate() {
-        let path = &descendant.implementation;
-        let name = &descendant.name;
-        rust!(imports, "use $path;");
-        let parent = match descendant.intermediate_parents.first() {
-            Some(path) => path.as_str().rsplit("::").next().unwrap(),
-            None => "Implementation",
-        };
-        let check = Expr::new(format!("<{name} as Inherits<{parent}>>::PARENT_IS_AT_START"));
-        if index == 0 {
-            rust!(checks, "$check");
-        } else {
-            checks.block(4, &rust!("&& $check"));
-        }
-        checks.block(
-            4,
-            &rust! {r#"
-                && Wrapped::<$name>::IMPLEMENTATION_OFFSET_IN_CELL
-                    == Wrapped::<Implementation>::IMPLEMENTATION_OFFSET_IN_CELL
-            "#},
-        );
-    }
-    rust! {r#"
-            const SUBCLASSES_SHARE_LAYOUT: bool = {
-                use crate::bindings::interface::Inherits;
-                $imports
-
-                $checks
-            };
-        "#}
-}
-
 pub(super) fn direct_getters(interface: &Interface<'_>) -> Source {
     let mut result = Source::default();
     let getters = interface
         .property_layouts()
         .filter_map(|(name, layout)| layout.direct_getter.as_ref().map(|getter| (name, getter)));
-    let subclasses = if interface.inheritance.descendants.is_empty() {
-        Expr::new("false")
-    } else {
-        Expr::new("SUBCLASSES_SHARE_LAYOUT")
-    };
+    let subclasses = Expr::new((!interface.inheritance.descendants.is_empty()).to_string());
     for (name, getter) in getters {
         let descriptor = &getter.descriptor;
         let field = &getter.field;
@@ -296,18 +225,14 @@ mod tests {
         assert!(event.contains("Receiver::this_implementation(vm, identifier, check_type)"));
         assert!(event.contains("let field = Implementation::EVENT_TARGET_GETTER;"));
         assert!(event.contains("matches!(field.kind, Pointer | CompressedPointer)"));
-        assert!(event.contains("<PointerEvent as Inherits<MouseEvent>>::PARENT_IS_AT_START"));
-        assert!(event.contains("&& Wrapped::<PointerEvent>::IMPLEMENTATION_OFFSET_IN_CELL"));
-        assert!(event.contains("== Wrapped::<Implementation>::IMPLEMENTATION_OFFSET_IN_CELL"));
-        assert_eq!(event.matches("const SUBCLASSES_SHARE_LAYOUT:").count(), 1);
+        assert!(event.contains("::PointerEvent>::new().parent::<crate::dom::event::MouseEvent>().parent::<Self>()"));
         assert!(event.contains("fn define_unforgeable_members("));
         assert!(event.contains("Some(&*IS_TRUSTED_DIRECT_GETTER)"));
         let prototype = event.split_once("fn initialize_prototype(").unwrap().1;
         assert!(!prototype.contains("isTrusted"));
 
         let child = emit("KeyboardEvent");
-        assert!(child.contains("::PARENT_IS_AT_START"));
-        assert!(child.contains("Wrapped::<Implementation>::IMPLEMENTATION_OFFSET_IN_CELL"));
+        assert!(child.contains("let _ = require_event::<Implementation>;"));
         assert!(child.contains("Some(super::event::INTERFACE_NAME)"));
         assert!(!child.contains("fn define_unforgeable_members("));
         assert!(child.find(".set_is_trusted(false)").unwrap() < child.find("interface::construct_wrapper").unwrap());

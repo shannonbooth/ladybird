@@ -470,8 +470,7 @@ mod tests {
             .unwrap()];
             let model = Model::resolve(&modules).unwrap();
             let module = Bindings::new(&model).interface("Collection").unwrap().into_string();
-            assert!(module.contains("const _: () = assert!(SUBCLASSES_SHARE_LAYOUT);"));
-            assert!(module.contains("<Leaf as Inherits<Derived>>::PARENT_IS_AT_START"));
+            assert!(module.contains("::Leaf>::new().parent::<crate::example::collection::Derived>().parent::<Self>()"));
             assert!(!module.contains("enum Receiver"));
             let classes = wrapper_classes(&model).into_string();
             for hook in hooks {

@@ -162,31 +162,19 @@ def normalized(source: str) -> str:
     )
 
 
-def descriptor(source: str, implementation: str, subclasses: str) -> str:
+def descriptor(source: str, implementation: str, subclasses: set[str]) -> str:
     field = re.search(r"let field = Implementation::(\w+);", source)
     kinds = re.search(r"matches!\(field.kind, ([^)]*)\)", source)
     if not field or not kinds or "rust_direct_getter::<Implementation>" not in source:
         raise ValueError(f"unrecognized direct getter for {implementation}")
-    shared_layout = "SUBCLASSES_SHARE_LAYOUT" in source
-    if shared_layout:
-        source = subclasses
-    parents = []
-    for child, parent in re.findall(r"<([\w:]+) as Inherits<([\w:]+)>>::PARENT_IS_AT_START", source):
-        parent = implementation if parent == "Implementation" else parent
-        parents.append((child.split("::")[-1], parent.split("::")[-1]))
-    if shared_layout:
-        offsets = re.findall(
-            r"&&\s*Wrapped::<(\w+)>::IMPLEMENTATION_OFFSET_IN_CELL\s*==\s*Wrapped::<Implementation>::IMPLEMENTATION_OFFSET_IN_CELL",
-            source,
-        )
-        if offsets != [child for child, _ in parents]:
-            raise ValueError(f"unrecognized direct getter offsets for {implementation}")
-    expected_checks = len(parents) * (2 if shared_layout else 1)
-    if parents and (source.count("&&") != expected_checks - 1 or "||" in source.split("PARENT_IS_AT_START", 1)[1]):
-        raise ValueError(f"unrecognized direct getter conditions for {implementation}")
-    if not parents and not re.search(r",\s*false\)", source):
+    parents = re.findall(r"<([\w:]+) as Inherits<[\w:]+>>::PARENT_IS_AT_START", source)
+    if parents:
+        conditions = source.split("PARENT_IS_AT_START", 1)[1]
+        if set(parents) != subclasses or conditions.count("&&") != len(parents) - 1 or "||" in conditions:
+            raise ValueError(f"unrecognized direct getter conditions for {implementation}")
+    elif not re.search(rf",\s*{str(bool(subclasses)).lower()},?\s*\)", source):
         raise ValueError(f"unrecognized direct getter layout for {implementation}")
-    return f"DirectGetter({field[1]}, {kinds[1]}, {parents})"
+    return f"DirectGetter({field[1]}, {kinds[1]}, {bool(subclasses)})"
 
 
 def property_condition(guard: str) -> str:
@@ -236,18 +224,16 @@ def expand_property_tables(source: str) -> str:
     return re.sub(r"Property::define\(vm,realm,(\w+),const\{&\[(.*?)\]\}\);", expand, source)
 
 
-def installations(body: str, functions: dict[str, str], implementation: str) -> dict[str, str]:
-    # The old generator places a lazy static inline. The new one hoists it and shares the subclass layout check.
+def installations(body: str, functions: dict[str, str], implementation: str, subclasses: set[str]) -> dict[str, str]:
     descriptors = {}
-    subclasses = re.search(r"const SUBCLASSES_SHARE_LAYOUT: bool = \{(.*?)\n    \};", body, re.DOTALL)
     for match in re.finditer(r"static (\w+_DIRECT_GETTER): .*?\n +\}\);", body, re.DOTALL):
-        descriptors[match[1]] = descriptor(match[0], implementation, subclasses[1] if subclasses else "")
+        descriptors[match[1]] = descriptor(match[0], implementation, subclasses)
     result = {}
     for name in INSTALLERS & functions.keys():
         source = functions[name]
         source = re.sub(
             r"\{ static GETTER: .*?&\*GETTER \}",
-            lambda m: descriptor(m[0], implementation, ""),
+            lambda m: descriptor(m[0], implementation, subclasses),
             source,
             flags=re.DOTALL,
         )
@@ -322,7 +308,9 @@ def fingerprint(body: str) -> dict[str, str]:
     implementation = re.search(r"use ([\w:]+) as Implementation;", body)
     if not implementation:
         raise ValueError("missing implementation import")
-    result = installations(body, functions, implementation[1])
+    projections = re.findall(r"InlineClass::<([\w:]+)>::new\(\)((?:\s*\.parent::<[\w:]+>\(\))+)", normalized(body))
+    subclasses = {child for child, _ in projections}
+    result = installations(body, functions, implementation[1], subclasses)
     if not result:
         raise ValueError("missing property initializers")
     result["implementation"] = implementation[1]
@@ -361,21 +349,15 @@ def fingerprint(body: str) -> dict[str, str]:
             "let (object, realm) = this_object(vm, Implementation::wrapper_class(), Implementation::NAME, identifier, check_type)?;"
             "Ok((implementation_of(object), CallContext::new(vm, realm)))"
         )
-    projections = re.findall(r"InlineClass::<([\w:]+)>::new\(\)((?:\s*\.parent::<[\w:]+>\(\))+)", normalized(body))
     if projections:
         result["projections"] = str([(child, re.findall(r"parent::<([\w:]+)>", chain)) for child, chain in projections])
-    if "Receiver::<Implementation>::this_implementation(" in body:
-        result["receiver_of"] = str(sorted([implementation[1], *(child for child, _ in projections)]))
-    if "type Receiver = interface::Receiver<Implementation>;" in body:
-        layout = re.search(r"const SUBCLASSES_SHARE_LAYOUT: bool = \{(.*?)\n    \};", body, re.DOTALL)
-        if not layout or "const _: () = assert!(SUBCLASSES_SHARE_LAYOUT);" not in body:
+    if (
+        "Receiver::<Implementation>::this_implementation(" in body
+        or "type Receiver = interface::Receiver<Implementation>;" in body
+    ):
+        if not projections:
             raise ValueError("unchecked inherited receiver")
-        # Compare the classes checked at compile time with the Python generator's chain of downcasts.
-        children = re.findall(r"use (crate::(?!bindings::interface::Inherits;)[\w:]+);", layout[1])
-        checked = re.findall(r"<(\w+) as Inherits<\w+>>::PARENT_IS_AT_START", layout[1])
-        if not checked or sorted(checked) != sorted(path.split("::")[-1] for path in children):
-            raise ValueError("missing inherited receiver checks")
-        result["receiver_of"] = str(sorted([implementation[1], *children]))
+        result["receiver_of"] = str(sorted([implementation[1], *subclasses]))
     if "receiver_of" in functions:
         classes = re.findall(r"implementation_if::<([\w:]+)>\(object\)", normalized(functions["receiver_of"]))
         if not classes or classes[0] != "Implementation":
