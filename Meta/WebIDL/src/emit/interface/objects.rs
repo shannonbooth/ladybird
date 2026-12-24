@@ -28,6 +28,7 @@ pub struct Interface<'a> {
     pub natives: Source,
     pub properties: Vec<Property<'a>>,
     pub constructors: Vec<Constructor<'a>>,
+    pub constructor_overloads: &'a [crate::overloads::Arity],
 }
 
 #[derive(Default)]
@@ -555,7 +556,8 @@ fn create_an_interface_object(
                 call,
             });
         }
-        let dispatch = overload_resolution_algorithm(mapper, &calls, interface.idl.name)?;
+        let dispatch =
+            overload_resolution_algorithm(mapper, &calls, interface.idl.name, interface.constructor_overloads)?;
         rust! {r#"
             // https://webidl.spec.whatwg.org/#create-an-interface-object
             fn construct(vm: &$vm, new_target: Gc<Object>) -> ThrowCompletionOr<Value> {

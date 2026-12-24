@@ -9,18 +9,15 @@ use std::collections::HashSet;
 use indexmap::IndexMap;
 
 use super::{Interface, MemberUse, Model, PropertyKey};
-use crate::overloads::{compute_the_effective_overload_set, validate_overloads};
-use crate::syntax::{
-    Argument, AttributeModifier, DeclarationKind, InterfaceKind, MemberKind, Type, TypeKind, TypeName,
-};
+use crate::overloads::{OverloadGroup, resolve_overloads};
+use crate::syntax::{AttributeModifier, DeclarationKind, InterfaceKind, MemberKind, Type, TypeKind, TypeName};
 
 #[derive(Debug, Default)]
 pub struct RustBinding {
     pub(crate) indexed_getter: Option<usize>,
     pub(crate) named_getter: Option<usize>,
-    pub distinguishing_unions: Vec<Type>,
     // The first declaration fixes property order, even when only a later overload is implemented.
-    pub(crate) overloads: IndexMap<usize, Vec<usize>>,
+    pub(crate) overloads: IndexMap<usize, OverloadGroup>,
 }
 
 impl<'a> Model<'a> {
@@ -77,15 +74,14 @@ impl<'a> Model<'a> {
         let mut groups = IndexMap::new();
         for (index, usage) in interface.members.iter().enumerate() {
             let member = usage.member;
-            if let Some((key, arguments)) = member.kind.overload() {
-                let (first, parameters) = groups.entry(key).or_insert_with(|| (index, Vec::new()));
-                let overloads = binding.overloads.entry(*first).or_default();
+            if let Some(key) = member.kind.overload_key() {
+                let first = *groups.entry(key).or_insert(index);
+                let group = binding.overloads.entry(first).or_default();
                 if !usage.extended_attributes.contains("FIXME") {
-                    overloads.push(index);
-                    parameters.push(arguments);
+                    group.indices.push(index);
                 }
             } else if matches!(member.kind, MemberKind::Operation { name: Some(_), .. }) {
-                binding.overloads.insert(index, vec![index]);
+                binding.overloads.entry(index).or_default().indices.push(index);
             }
             if usage.extended_attributes.contains("FIXME") {
                 if interface.kind == InterfaceKind::Interface
@@ -133,23 +129,29 @@ impl<'a> Model<'a> {
             }
             .map_err(|error| format!("{}: {error}", usage.location()))?;
         }
-        for (key, (_, group)) in groups {
-            if group.len() <= 1 {
+        for (&first, group) in &mut binding.overloads {
+            if group.indices.is_empty() {
                 continue;
             }
-            let s = compute_the_effective_overload_set(group.into_iter(), 0);
-            for size in 0..=s.iter().map(|entry| entry.types.len()).max().unwrap() {
-                let types = validate_overloads(self, &s, size).map_err(|error| {
-                    let name = key.name.unwrap_or(interface.name);
-                    format!(
-                        "{}: {name} with {size} arguments: {error}",
-                        interface.definition.location()
-                    )
-                })?;
-                binding
-                    .distinguishing_unions
-                    .extend(types.into_iter().filter(|ty| matches!(ty.kind, TypeKind::Union(_))));
-            }
+            let parameters = group
+                .indices
+                .iter()
+                .map(|&index| match &interface.members[index].member.kind {
+                    MemberKind::Constructor { arguments } | MemberKind::Operation { arguments, .. } => {
+                        arguments.as_slice()
+                    }
+                    _ => unreachable!(),
+                });
+            group.by_arity = resolve_overloads(self, parameters).map_err(|error| {
+                let member = &interface.members[first];
+                let name = member
+                    .member
+                    .kind
+                    .overload_key()
+                    .and_then(|key| key.name)
+                    .unwrap_or(interface.name);
+                format!("{}: {name} {error}", member.location())
+            })?;
         }
         Ok(binding)
     }
@@ -166,10 +168,6 @@ impl<'a> Model<'a> {
             }
         }
         Ok(())
-    }
-
-    pub fn rust_type(&self, ty: &Type) -> Result<(), String> {
-        self.check_rust_type(ty, &mut HashSet::new())
     }
 
     pub fn rust_dictionary(&self, name: &str) -> Result<(), String> {
@@ -243,28 +241,21 @@ pub(crate) struct OverloadKey<'a> {
 }
 
 impl MemberKind {
-    pub(crate) fn overload(&self) -> Option<(OverloadKey<'_>, &[Argument])> {
+    fn overload_key(&self) -> Option<OverloadKey<'_>> {
         match self {
-            Self::Constructor { arguments } => Some((
-                OverloadKey {
-                    name: None,
-                    is_static: false,
-                },
-                arguments,
-            )),
+            Self::Constructor { .. } => Some(OverloadKey {
+                name: None,
+                is_static: false,
+            }),
             Self::Operation {
                 name: Some(name),
                 special: None,
                 is_static,
-                arguments,
                 ..
-            } => Some((
-                OverloadKey {
-                    name: Some(name),
-                    is_static: *is_static,
-                },
-                arguments,
-            )),
+            } => Some(OverloadKey {
+                name: Some(name),
+                is_static: *is_static,
+            }),
             _ => None,
         }
     }

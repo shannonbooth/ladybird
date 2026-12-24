@@ -111,6 +111,7 @@ impl<'a> Bindings<'a> {
             natives: Source::default(),
             properties: Vec::new(),
             constructors: Vec::new(),
+            constructor_overloads: &[],
         };
         for (index, usage) in receiver.members.iter().enumerate() {
             match binding.overloads.get(&index) {

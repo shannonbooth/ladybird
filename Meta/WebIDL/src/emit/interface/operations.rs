@@ -19,9 +19,10 @@ impl<'a> Bindings<'a> {
     pub(super) fn operation(
         &self,
         usage: &MemberUse<'a>,
-        indices: &[usize],
+        group: &'a crate::overloads::OverloadGroup,
         output: &mut Interface<'a>,
     ) -> Result<(), String> {
+        let indices = &group.indices;
         let receiver = output.idl;
         let (name, is_static, constructor) = match &usage.member.kind {
             MemberKind::Constructor { .. } => (receiver.name, false, true),
@@ -148,6 +149,7 @@ impl<'a> Bindings<'a> {
             add_overload(member).map_err(|error| member.diagnostic(receiver.name, error))?;
         }
         if constructor {
+            output.constructor_overloads = &group.by_arity;
             return Ok(());
         }
 
@@ -168,8 +170,8 @@ impl<'a> Bindings<'a> {
             &function,
             NativeMember::Operation(&operations),
         );
-        let (native, length) =
-            create_operation_function(&self.mapper, target, &function, operations).map_err(diagnostic)?;
+        let (native, length) = create_operation_function(&self.mapper, target, &function, operations, &group.by_arity)
+            .map_err(diagnostic)?;
         output.add_native(&function, native).map_err(diagnostic)?;
         if usage.extended_attributes.contains("Default") {
             output.add_native(

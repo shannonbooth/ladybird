@@ -240,13 +240,10 @@ pub(crate) fn includes_a_dictionary_type(model: &Model<'_>, ty: &Type) -> bool {
 pub fn distinguishable(model: &Model<'_>, a: &Type, b: &Type) -> bool {
     use Category::*;
 
-    let a = model.resolve_type(a);
-    let b = model.resolve_type(b);
-
     // 1. If one type includes a nullable type and the other type either includes a nullable type, is a union type with
     //    flattened member types including a dictionary type, or is a dictionary type, return false.
-    if includes_a_nullable_type(&a) && (includes_a_nullable_type(&b) || includes_a_dictionary_type(model, &b))
-        || includes_a_nullable_type(&b) && includes_a_dictionary_type(model, &a)
+    if includes_a_nullable_type(a) && (includes_a_nullable_type(b) || includes_a_dictionary_type(model, b))
+        || includes_a_nullable_type(b) && includes_a_dictionary_type(model, a)
     {
         return false;
     }
@@ -260,10 +257,10 @@ pub fn distinguishable(model: &Model<'_>, a: &Type, b: &Type) -> bool {
     // 3. If one type is a union type or nullable union type, return true if each member type of the union type is
     //    distinguishable with the non-union type, or false otherwise.
     if let TypeKind::Union(members) = &a.kind {
-        return members.iter().all(|member| distinguishable(model, member, &b));
+        return members.iter().all(|member| distinguishable(model, member, b));
     }
     if let TypeKind::Union(members) = &b.kind {
-        return members.iter().all(|member| distinguishable(model, member, &a));
+        return members.iter().all(|member| distinguishable(model, member, a));
     }
 
     // 4. Consider the two "innermost" types derived by taking each type’s inner type if it is an annotated type, and
@@ -271,7 +268,7 @@ pub fn distinguishable(model: &Model<'_>, a: &Type, b: &Type) -> bool {
     //    or are in categories appearing in the following table and there is a “●” mark in the corresponding entry or
     //    there is a letter in the corresponding entry and the designated additional requirement below the table is
     //    satisfied, then return true. Otherwise return false.
-    let (Some(left), Some(right)) = (category(model, &a), category(model, &b)) else {
+    let (Some(left), Some(right)) = (category(model, a), category(model, b)) else {
         return false;
     };
     match (left, right) {
@@ -337,50 +334,86 @@ pub(crate) fn same_type(a: &Type, b: &Type) -> bool {
         && left.iter().zip(right).all(|(x, y)| same_type(x, y))
 }
 
-// https://webidl.spec.whatwg.org/#dfn-distinguishing-argument-index
-pub fn distinguishing_argument_index(
+#[derive(Debug, Default)]
+pub(crate) struct OverloadGroup {
+    pub indices: Vec<usize>,
+    pub by_arity: Vec<Arity>,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct Arity {
+    pub callables: Vec<usize>,
+    pub distinguishing_index: Option<usize>,
+    pub distinguishing_types: Vec<Type>,
+}
+
+pub(crate) fn resolve_overloads<'a>(
     model: &Model<'_>,
-    s: &[EffectiveOverloadItem<'_>],
-    type_list_size: usize,
-) -> Result<Option<usize>, String> {
+    parameters: impl Iterator<Item = &'a [Argument]> + Clone,
+) -> Result<Vec<Arity>, String> {
+    // NB: One argument beyond the longest fixed signature leaves only variadic candidates.
+    let first_variadic_only_arity = parameters
+        .clone()
+        .filter(|arguments| !arguments.last().is_some_and(Argument::is_variadic))
+        .map(|arguments| arguments.len() + 1)
+        .max()
+        .unwrap_or(0);
+    let s = compute_the_effective_overload_set(parameters, first_variadic_only_arity);
+    let maxarg = s.iter().map(|item| item.types.len()).max().unwrap();
+    let mut groups = vec![Vec::new(); maxarg + 1];
+    for entry in &s {
+        groups[entry.types.len()].push(entry);
+    }
+    groups
+        .into_iter()
+        .enumerate()
+        .map(|(size, entries)| {
+            validate_overloads(model, &entries).map_err(|error| format!("with {size} arguments: {error}"))
+        })
+        .collect()
+}
+
+// https://webidl.spec.whatwg.org/#dfn-distinguishing-argument-index
+fn distinguishing_argument_index(
+    model: &Model<'_>,
+    items: &[&EffectiveOverloadItem<'_>],
+) -> Result<Option<(usize, Vec<Type>)>, String> {
     // If there is more than one item in an effective overload set that has a given type list size, then for those
     // items there must be an index i such that for each pair of items the types at index i are distinguishable. The
     // lowest such index is termed the distinguishing argument index for the items of the effective overload set with
     // the given type list size.
-    let items: Vec<_> = s.iter().filter(|item| item.types.len() == type_list_size).collect();
     if items.len() <= 1 {
         return Ok(None);
     }
-    let Some(i) = (0..type_list_size).find(|&i| {
-        items.iter().enumerate().all(|(index, a)| {
-            items[index + 1..]
-                .iter()
-                .all(|b| distinguishable(model, a.types[i], b.types[i]))
-        })
-    }) else {
-        return Err(format!(
-            "no distinguishing argument index for {type_list_size} arguments"
-        ));
-    };
-
-    Ok(Some(i))
+    let type_list_size = items[0].types.len();
+    for i in 0..type_list_size {
+        let types: Vec<_> = items.iter().map(|item| model.resolve_type(item.types[i])).collect();
+        if types
+            .iter()
+            .enumerate()
+            .all(|(index, a)| types[index + 1..].iter().all(|b| distinguishable(model, a, b)))
+        {
+            return Ok(Some((i, types)));
+        }
+    }
+    Err(format!(
+        "no distinguishing argument index for {type_list_size} arguments"
+    ))
 }
 
 // https://webidl.spec.whatwg.org/#dfn-distinguishing-argument-index
-pub fn validate_overloads(
-    model: &Model<'_>,
-    s: &[EffectiveOverloadItem<'_>],
-    type_list_size: usize,
-) -> Result<Vec<Type>, String> {
-    let Some(i) = distinguishing_argument_index(model, s, type_list_size)? else {
-        return Ok(Vec::new());
+fn validate_overloads(model: &Model<'_>, items: &[&EffectiveOverloadItem<'_>]) -> Result<Arity, String> {
+    let callables = items.iter().map(|item| item.callable).collect();
+    let Some((i, types)) = distinguishing_argument_index(model, items)? else {
+        return Ok(Arity {
+            callables,
+            ..Default::default()
+        });
     };
-    let items: Vec<_> = s.iter().filter(|item| item.types.len() == type_list_size).collect();
 
     // An effective overload set must not contain more than one item with the same type list size, where one item has a
     // bigint argument at the distinguishing argument index and another has a numeric type argument at the
     // distinguishing argument index.
-    let types: Vec<_> = items.iter().map(|item| model.resolve_type(item.types[i])).collect();
     if types.iter().any(|ty| category(model, ty) == Some(Category::BigInt))
         && types.iter().any(|ty| category(model, ty) == Some(Category::Numeric))
     {
@@ -402,7 +435,11 @@ pub fn validate_overloads(
             }
         }
     }
-    Ok(types)
+    Ok(Arity {
+        callables,
+        distinguishing_index: Some(i),
+        distinguishing_types: types,
+    })
 }
 
 #[cfg(test)]
@@ -426,6 +463,10 @@ mod tests {
                 arguments.as_slice()
             })
             .collect()
+    }
+
+    fn of_size<'s, 'a>(s: &'s [EffectiveOverloadItem<'a>], size: usize) -> Vec<&'s EffectiveOverloadItem<'a>> {
+        s.iter().filter(|item| item.types.len() == size).collect()
     }
 
     #[test]
@@ -465,7 +506,10 @@ mod tests {
         assert_eq!(s[2].types, [&f[1][0].ty, &f[1][1].ty, &f[1][2].ty, &f[1][2].ty]);
         for size in 0..=4 {
             let expected = if size < 2 { None } else { Some(0) };
-            assert_eq!(distinguishing_argument_index(&model, &s, size), Ok(expected));
+            assert_eq!(
+                distinguishing_argument_index(&model, &of_size(&s, size)).map(|d| d.map(|(i, _)| i)),
+                Ok(expected)
+            );
         }
     }
 
@@ -526,7 +570,7 @@ mod tests {
             ));
             let model = Model::resolve(&modules).unwrap();
             let pair = arguments(&model)[0];
-            let (a, b) = (&pair[0].ty, &pair[1].ty);
+            let (a, b) = (&model.resolve_type(&pair[0].ty), &model.resolve_type(&pair[1].ty));
             assert_eq!(distinguishable(&model, a, b), result, "{left} and {right}");
             assert_eq!(distinguishable(&model, b, a), result, "{right} and {left}");
         }
@@ -543,7 +587,9 @@ mod tests {
         );
         let model = Model::resolve(&modules).unwrap();
         let s = compute_the_effective_overload_set(arguments(&model).into_iter(), 2);
-        let types = validate_overloads(&model, &s, 2).unwrap();
+        let types = validate_overloads(&model, &of_size(&s, 2))
+            .unwrap()
+            .distinguishing_types;
         assert!(types[0].is(TypeName::DomString));
         assert!(types[1].is(TypeName::Long));
     }
@@ -559,8 +605,15 @@ mod tests {
         );
         let model = Model::resolve(&modules).unwrap();
         let s = compute_the_effective_overload_set(arguments(&model).into_iter(), 2);
-        assert_eq!(distinguishing_argument_index(&model, &s, 2), Ok(Some(1)));
-        assert!(validate_overloads(&model, &s, 2).unwrap_err().contains("optionality"));
+        assert_eq!(
+            distinguishing_argument_index(&model, &of_size(&s, 2)).map(|d| d.map(|(i, _)| i)),
+            Ok(Some(1))
+        );
+        assert!(
+            validate_overloads(&model, &of_size(&s, 2))
+                .unwrap_err()
+                .contains("optionality")
+        );
     }
 
     #[test]
@@ -574,7 +627,7 @@ mod tests {
         );
         let model = Model::resolve(&modules).unwrap();
         let s = compute_the_effective_overload_set(arguments(&model).into_iter(), 2);
-        validate_overloads(&model, &s, 2).unwrap();
+        validate_overloads(&model, &of_size(&s, 2)).unwrap();
     }
 
     #[test]
@@ -600,7 +653,11 @@ mod tests {
             let modules = parse(&format!("interface A {{ undefined f({a}); undefined f({b}); }};"));
             let model = Model::resolve(&modules).unwrap();
             let s = compute_the_effective_overload_set(arguments(&model).into_iter(), size);
-            assert!(validate_overloads(&model, &s, size).unwrap_err().contains(error));
+            assert!(
+                validate_overloads(&model, &of_size(&s, size))
+                    .unwrap_err()
+                    .contains(error)
+            );
         }
     }
 }

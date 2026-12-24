@@ -33,7 +33,8 @@ fn fixture_matches_the_generator() {
         overload(0, rust!("Ok(idl_prefix + idl_values.iter().sum::<i32>())")),
         overload(1, rust!("Ok(idl_prefix + idl_value.len() as i32)")),
     ];
-    let output = overload_resolution_algorithm(&TypeMapper::new(&model), &f, "f").unwrap();
+    let s = crate::overloads::resolve_overloads(&model, f.iter().map(|overload| overload.parameters)).unwrap();
+    let output = overload_resolution_algorithm(&TypeMapper::new(&model), &f, "f", &s).unwrap();
     assert_eq!(
         output.as_str(),
         include_str!("../../../tests/fixtures/overload_iterator.rs.in")

@@ -11,8 +11,7 @@ use super::source::Inline;
 use super::{Arguments, Expr, Ident, Literal, Source, rust};
 use crate::names::{definition_path, local_name};
 use crate::overloads::{
-    Category, Optionality, category, compute_the_effective_overload_set, distinguishing_argument_index,
-    includes_a_dictionary_type, includes_a_nullable_type, includes_undefined,
+    Arity, Category, category, includes_a_dictionary_type, includes_a_nullable_type, includes_undefined,
 };
 use crate::syntax::{Argument, Type, TypeKind, TypeName};
 use crate::types::{TypeMapper, UseSite};
@@ -34,24 +33,12 @@ pub fn overload_resolution_algorithm(
     mapper: &TypeMapper<'_, '_>,
     f: &[Overload<'_>],
     name: &str,
+    s: &[Arity],
 ) -> Result<Source, String> {
     let model = mapper.model;
 
-    if f.is_empty() {
-        return Err(format!("{name}: empty overload group"));
-    }
-    // NB: One argument beyond the longest fixed signature leaves only variadic candidates.
-    let parameters = f.iter().map(|overload| overload.parameters);
-    let first_variadic_only_arity = parameters
-        .clone()
-        .filter(|arguments| !arguments.last().is_some_and(Argument::is_variadic))
-        .map(|arguments| arguments.len() + 1)
-        .max()
-        .unwrap_or(0);
-    let s = compute_the_effective_overload_set(parameters, first_variadic_only_arity);
-
     // 1. Let maxarg be the length of the longest type list of the entries in S.
-    let maxarg = s.iter().map(|entry| entry.types.len()).max().unwrap();
+    let maxarg = s.len() - 1;
 
     // 2. Let n be the size of args.
     let n = Expr::new("vm.argument_count()");
@@ -63,14 +50,14 @@ pub fn overload_resolution_algorithm(
     let mut unmatched = rust!("_ => unreachable!(),");
     // NB: With a single signature the argument converters already handle missing and variadic values.
     let first = if f.len() == 1 { maxarg } else { 0 };
-    for argcount in first..=maxarg {
+    for (argcount, arity) in s.iter().enumerate().skip(first) {
         // 4. Remove from S all entries whose type list is not of length argcount.
-        let entries: Vec<_> = s.iter().filter(|entry| entry.types.len() == argcount).collect();
+        let entries = &arity.callables;
 
         // 5. If S is empty, then throw a TypeError.
         if f.len() == 1 {
             let name = Literal(name);
-            let required = s.iter().map(|entry| entry.types.len()).min().unwrap();
+            let required = s.iter().position(|arity| !arity.callables.is_empty()).unwrap();
             if required == 1 {
                 rust! {dispatch, r#"
                     if vm.argument_count() < 1 {
@@ -102,7 +89,7 @@ pub fn overload_resolution_algorithm(
         // 8. If there is more than one entry in S, then set d to be the distinguishing argument index for the entries
         //    of S.
         if entries.len() > 1 {
-            d = distinguishing_argument_index(model, &s, argcount)?;
+            d = arity.distinguishing_index;
         }
 
         // 9. Initialize values to be an empty list, where each entry will be either an IDL value or the special value
@@ -118,7 +105,7 @@ pub fn overload_resolution_algorithm(
             //     2. Let type be the type at index i in the type list of any entry in S.
             //     Note: All entries in S at this point have the same type and optionality value at index i.
             //     3. Let optionality be the value at index i in the list of optionality values of any entry in S.
-            let parameter = &f[entries[0].callable].parameters[i];
+            let parameter = &f[entries[0]].parameters[i];
 
             //     4. If optionality is “optional” and V is undefined, then:
             //         1. If the argument at index i is declared with a default value, then append to values that
@@ -132,13 +119,13 @@ pub fn overload_resolution_algorithm(
         }
 
         let mut tests = Vec::new();
-        let mut fallback = Some(entries[0].callable);
+        let mut fallback = Some(entries[0]);
 
         // 12. If i = d, then:
         if Some(i) == d {
             //     1. Let V be args[i].
             //     Note: This is the argument that will be used to resolve which overload is selected.
-            let types: Vec<_> = entries.iter().map(|entry| model.resolve_type(entry.types[i])).collect();
+            let types = &arity.distinguishing_types;
             if types.iter().any(|ty| ty.is_any_or_object()) {
                 rust!(values, "let argument = vm.script_argument($i);");
                 rust!(values, "let v = argument.raw();");
@@ -147,11 +134,11 @@ pub fn overload_resolution_algorithm(
             }
             let candidates: Vec<_> = entries
                 .iter()
-                .zip(&types)
+                .zip(types)
                 .flat_map(|(entry, ty)| {
                     member_types(ty)
                         .into_iter()
-                        .map(move |member| (entry.callable, member, category(model, member)))
+                        .map(move |member| (*entry, member, category(model, member)))
                 })
                 .collect();
             let find = |test: fn(Category<'_>) -> bool| {
@@ -164,14 +151,14 @@ pub fn overload_resolution_algorithm(
             let nullish = types
                 .iter()
                 .position(|ty| includes_a_nullable_type(ty) || includes_a_dictionary_type(model, ty))
-                .map(|index| entries[index].callable);
+                .map(|index| entries[index]);
 
             //     2. If V is undefined, and there is an entry in S whose list of optionality values has “optional” at
             //        index i, then remove from S all other entries.
             let optional = entries
                 .iter()
-                .find(|entry| entry.optionality_values[i] == Optionality::Optional)
-                .map(|entry| entry.callable);
+                .copied()
+                .find(|&index| f[index].parameters.get(i).is_some_and(Argument::is_optional));
             if let Some(callable) = optional
                 && optional != nullish
             {
@@ -425,13 +412,12 @@ pub fn overload_resolution_algorithm(
 
         // 13. Let callable be the operation or extended attribute of the single entry in S.
         let mut bodies = vec![Source::default(); f.len()];
-        for entry in &entries {
-            let callable = entry.callable;
+        for (index, &callable) in entries.iter().enumerate() {
             let parameters = f[callable].parameters;
             let mut converted = Source::default();
             // NB: Bind the prefix simultaneously because different signatures may swap argument names.
             let mut renames = Vec::new();
-            let prefix = &f[entries[0].callable].parameters[..i];
+            let prefix = &f[entries[0]].parameters[..i];
             for (parameter, first) in parameters.iter().zip(prefix) {
                 let local = Expr::new(local_name(&parameter.name));
                 let common = Expr::new(local_name(&first.name));
@@ -452,7 +438,7 @@ pub fn overload_resolution_algorithm(
             if Some(i) == d && method == Some(callable) {
                 //     1. Let V be args[i].
                 //     2. Let T be the type at index i in the type list of the remaining entry in S.
-                let ty = model.resolve_type(entry.types[i]);
+                let ty = &arity.distinguishing_types[index];
 
                 //     3. Assert: T is a sequence type.
                 // AD-HOC: Step 12 also selects async sequences, nullable types and unions.
@@ -461,10 +447,10 @@ pub fn overload_resolution_algorithm(
                 //     4. Append to values the result of creating a sequence of type T from V and method.
                 let mut value = match &ty.kind {
                     TypeKind::Union(_) => {
-                        let path = mapper.union_path(&ty)?;
+                        let path = mapper.union_path(ty)?;
                         // NB: Some(None) preserves a lookup that found no method.
                         let mut args = vec![Expr::new("vm"), Expr::new("v"), Expr::new("Some(method)")];
-                        if mapper.classify_union(&ty)?.requires_identifier() {
+                        if mapper.classify_union(ty)?.requires_identifier() {
                             args.push(Expr::new(format!("{:?}", parameter.name)));
                         }
                         format!("{path}::from_js_with_method{}?", Arguments::new(args).inline())
@@ -497,7 +483,7 @@ pub fn overload_resolution_algorithm(
                                 element,
                                 &Expr::string_literal(&parameter.name),
                                 "value",
-                                mapper.element_site(&ty, UseSite::Argument),
+                                mapper.element_site(ty, UseSite::Argument),
                             )?;
                             format!("conversions::{function}(vm, v, {method}, {storage}, {convert})?")
                         }
@@ -505,7 +491,7 @@ pub fn overload_resolution_algorithm(
                     _ => unreachable!("sequence overload has a sequence-like member"),
                 };
                 if ty.nullable {
-                    let test = if includes_undefined(&ty) {
+                    let test = if includes_undefined(ty) {
                         "is_null"
                     } else {
                         "is_nullish"
@@ -639,7 +625,8 @@ mod tests {
                 }
             })
             .collect();
-        Ok(overload_resolution_algorithm(&TypeMapper::new(&model), &f, "f")?.into_string())
+        let s = crate::overloads::resolve_overloads(&model, f.iter().map(|overload| overload.parameters))?;
+        Ok(overload_resolution_algorithm(&TypeMapper::new(&model), &f, "f", &s)?.into_string())
     }
 
     #[test]

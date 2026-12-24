@@ -244,7 +244,7 @@ impl<'a> Bindings<'a> {
             let (attribute, implementation) = if attributes.contains("Replaceable") {
                 ("Replaceable", Setter::Replaceable)
             } else {
-                ("LegacyLenientSetter", Setter::LegacyLenientSetter)
+                ("LegacyLenientSetter", Setter::LegacyLenient)
             };
             if attributes.get(attribute) != Some("") {
                 return Err(format!("[{attribute}] takes no arguments"));

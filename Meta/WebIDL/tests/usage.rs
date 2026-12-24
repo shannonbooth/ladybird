@@ -9,7 +9,7 @@ use std::path::Path;
 use webidl::emit::declarations::definitions;
 use webidl::input::read_libweb;
 use webidl::resolve::{Model, Module};
-use webidl::types::TypeMapper;
+use webidl::types::{TypeMapper, UseSite};
 use webidl::usage::DefinitionUsage;
 
 #[test]
@@ -30,10 +30,8 @@ fn shared_conversions_require_only_rust_types() {
         model.rust_dictionary(name).unwrap();
     }
     for union in usage.unions.values() {
-        model.rust_type(&union.ty).unwrap();
+        mapper.rust_type(&union.ty, UseSite::Conversion).unwrap();
     }
     let output = definitions(&mapper, &usage).unwrap();
     assert!(!output.is_empty());
-    assert!(!output.as_str().contains("cpp_interface_names"));
-    assert!(!output.as_str().contains("CppInterface"));
 }

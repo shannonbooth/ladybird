@@ -7,13 +7,13 @@
 #![forbid(unsafe_code)]
 
 pub mod emit;
-pub mod inheritance;
+mod inheritance;
 pub mod input;
-pub mod integer;
+mod integer;
 pub mod inventory;
-pub mod names;
+mod names;
 pub mod output;
-pub mod overloads;
+mod overloads;
 pub mod parser;
 pub mod resolve;
 pub mod syntax;

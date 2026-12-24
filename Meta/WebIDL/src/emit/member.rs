@@ -47,7 +47,7 @@ impl Getter {
 pub enum Setter {
     ObservableArray(Ident),
     Replaceable,
-    LegacyLenientSetter,
+    LegacyLenient,
     PutForwards(String),
     Method {
         method: Path,
@@ -291,6 +291,7 @@ pub fn create_operation_function(
     target: Target<'_>,
     function: &Ident,
     operations: Vec<Overload<'_, Operation>>,
+    by_arity: &[crate::overloads::Arity],
 ) -> Result<(Source, usize), String> {
     // 1. Let id be op’s identifier.
     let promise = operations[0].call.returns_promise();
@@ -398,7 +399,7 @@ pub fn create_operation_function(
         };
         calls.push(Overload { parameters, call: body });
     }
-    steps.append(&overload_resolution_algorithm(mapper, &calls, target.name())?);
+    steps.append(&overload_resolution_algorithm(mapper, &calls, target.name(), by_arity)?);
 
     let exception = rust! {r#"
         // And then, if an exception E was thrown:
@@ -462,7 +463,7 @@ pub fn attribute_setter(target: Target<'_>, setter: &Ident, implementation: Sett
     //    extended attribute, return undefined; there is no attribute setter function.
     // 3. Assert: attribute’s type is not a promise type.
     // 4. Let steps be the following series of steps:
-    let value = Ident::new(if matches!(implementation, Setter::LegacyLenientSetter) {
+    let value = Ident::new(if matches!(implementation, Setter::LegacyLenient) {
         "_v"
     } else {
         "v"
@@ -514,10 +515,10 @@ pub fn attribute_setter(target: Target<'_>, setter: &Ident, implementation: Sett
     if !lenient
         && matches!(
             implementation,
-            Setter::Replaceable | Setter::PutForwards(_) | Setter::LegacyLenientSetter
+            Setter::Replaceable | Setter::PutForwards(_) | Setter::LegacyLenient
         )
     {
-        let js_value = Ident::new(if matches!(implementation, Setter::LegacyLenientSetter) {
+        let js_value = Ident::new(if matches!(implementation, Setter::LegacyLenient) {
             "_js_value"
         } else {
             "js_value"
@@ -554,7 +555,7 @@ pub fn attribute_setter(target: Target<'_>, setter: &Ident, implementation: Sett
             }
         "#}
     }
-    if matches!(implementation, Setter::LegacyLenientSetter) {
+    if matches!(implementation, Setter::LegacyLenient) {
         rust! {body, r#"
             //         7. If attribute is declared with a [LegacyLenientSetter] extended attribute, then return
             //            undefined.
@@ -641,10 +642,9 @@ pub fn attribute_setter(target: Target<'_>, setter: &Ident, implementation: Sett
             "#}
         } else {
             let (conversion, call) = match implementation {
-                Setter::Replaceable
-                | Setter::LegacyLenientSetter
-                | Setter::PutForwards(_)
-                | Setter::ObservableArray(_) => unreachable!(),
+                Setter::Replaceable | Setter::LegacyLenient | Setter::PutForwards(_) | Setter::ObservableArray(_) => {
+                    unreachable!()
+                }
                 Setter::Method {
                     method,
                     conversion,

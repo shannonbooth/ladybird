@@ -78,7 +78,13 @@ impl DefinitionUsage {
                 let location = origin.location();
                 format!("{location}: {}: {error}", interface.name)
             })?;
-            for ty in &binding.distinguishing_unions {
+            for ty in binding
+                .overloads
+                .values()
+                .flat_map(|group| &group.by_arity)
+                .flat_map(|arity| &arity.distinguishing_types)
+                .filter(|ty| matches!(ty.kind, TypeKind::Union(_)))
+            {
                 if let Some(union) = usage.unions.get_mut(&ty.kind.spelling()) {
                     union.distinguishes_overloads = true;
                 }
