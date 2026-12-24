@@ -555,49 +555,28 @@ pub(crate) fn property_setter_value(
     Ok(rust!("let idl_value = $conversion?;"))
 }
 
+pub(super) fn has_script_arguments(model: &Model<'_>, parameters: &[&[Argument]]) -> bool {
+    parameters.iter().copied().flatten().any(|argument| {
+        let ty = model.resolve_type(&argument.ty);
+        !argument.variadic && (ty.is_named("any") || ty.is_named("object"))
+    })
+}
+
 pub fn branded_arguments(model: &Model<'_>, parameters: &[Argument]) -> Result<Source, String> {
     let mut bindings = Source::default();
     for parameter in parameters {
         let ty = model.resolve_type(&parameter.ty);
         let local = Ident::new(local_name(&parameter.name));
-        let optional = parameter.optional && parameter.default_value.is_none();
-        let layers = usize::from(optional) + usize::from(ty.nullable);
-        let method = if ty.is_named("any") {
-            "argument_unchecked"
-        } else if ty.is_named("object") {
-            "object_argument_unchecked"
-        } else if matches!(&ty.kind, TypeKind::Parameterized {name,..} if name == "Promise") {
-            if layers != 0 || parameter.variadic {
+        if matches!(&ty.kind, TypeKind::Parameterized {name,..} if name == "Promise") {
+            if (parameter.optional && parameter.default_value.is_none()) || ty.nullable || parameter.variadic {
                 return Err(format!("unsupported optional or variadic promise {}", parameter.name));
             }
             bindings.append(&rust!(
                 "let $local = crate::bindings::world::StoredPromise::from($local);"
             ));
-            continue;
-        } else {
-            continue;
-        };
-        if parameter.variadic && ty.is_named("any") {
-            // NB: The argument list already holds StoredValues in a MarkedVec.
-            continue;
-        }
-        if parameter.variadic {
+        } else if parameter.variadic && ty.is_named("object") {
             return Err(format!("variadic script value {}", parameter.name));
         }
-        let method = Ident::new(method);
-        let value = match layers {
-            0 => rust!("let $local = unsafe { cx.$method($local) };"),
-            1 => rust!("let $local = $local.map(|value| unsafe { cx.$method(value) });"),
-            _ => rust! {r#"
-                let $local = $local.map(|value| {
-                    value.map(|value| unsafe { cx.$method(value) })
-                });
-            "#},
-        };
-        bindings.append(&rust! {r#"
-            // SAFETY: The argument comes from the current native call.
-            $value
-        "#});
     }
     Ok(bindings)
 }
@@ -628,16 +607,21 @@ pub(super) fn argument(
     }
     let ty = model.resolve_type(&argument.ty);
     let local = Ident::new(local_name(&argument.name));
-    let value = if let ArgumentValue::Converted(value) = &input
+    let script_value = !argument.variadic && (ty.is_named("any") || ty.is_named("object"));
+    let value = if script_value {
+        if ty.is_named("any") {
+            Expr::new("argument")
+        } else if ty.nullable {
+            Expr::new("if argument.raw().is_nullish() { None } else { Some(argument.to_object(vm)?) }")
+        } else {
+            Expr::new("argument.to_object(vm)?")
+        }
+    } else if let ArgumentValue::Converted(value) = &input
         && !argument.variadic
     {
         value.clone()
     } else if ty.is_named("any") && ty.extended_attributes.0.is_empty() && argument.extended_attributes.0.is_empty() {
-        Expr::new(if argument.variadic {
-            "crate::bindings::world::StoredValue::from(v)"
-        } else {
-            "v"
-        })
+        Expr::new("crate::bindings::world::StoredValue::from(v)")
     } else {
         let conversion = converted_value(
             mapper,
@@ -675,7 +659,11 @@ pub(super) fn argument(
 
     let mut source = Source::default();
     if matches!(input, ArgumentValue::Read) {
-        source.append(&rust!("let v = vm.argument($index);"));
+        if script_value {
+            source.append(&rust!("let argument = vm.script_argument($index);"));
+        } else {
+            source.append(&rust!("let v = vm.argument($index);"));
+        }
     }
     if !argument.optional {
         source.append(&rust!("let $local = $value;"));
@@ -683,12 +671,22 @@ pub(super) fn argument(
     }
 
     let (missing, present) = if let Some(literal) = &argument.default_value {
-        (default_value(model, mapper, &ty, literal)?, value)
+        let default = if ty.is_named("any") {
+            match literal.as_str() {
+                "null" => Expr::new("crate::bindings::world::Value::NULL"),
+                "undefined" => Expr::new("crate::bindings::world::Value::UNDEFINED"),
+                _ => return Err(format!("unsupported default for any: {literal}")),
+            }
+        } else {
+            default_value(model, mapper, &ty, literal)?
+        };
+        (default, value)
     } else {
         (Expr::new("None"), Expr::new(format!("Some({value})")))
     };
+    let input = Ident::new(if script_value { "argument" } else { "v" });
     source.append(&rust! {r#"
-        let $local = if v.is_undefined() {
+        let $local = if $input.is_undefined() {
             $missing
         } else {
             $present
@@ -745,10 +743,13 @@ mod tests {
         let MemberKind::Operation { arguments, .. } = &model.interfaces["Handler"].members[0].member.kind else {
             panic!()
         };
-        let source = branded_arguments(&model, arguments).unwrap().into_string();
-        assert!(source.contains("cx.argument_unchecked(idl_data)"));
-        assert!(source.contains("idl_target.map(|value|"));
-        assert!(source.contains("value.map(|value| unsafe { cx.object_argument_unchecked(value) })"));
+        assert!(has_script_arguments(&model, &[arguments]));
+        let output = emit("", "any data, optional object? target").unwrap();
+        assert!(output.contains("let argument = vm.script_argument(0);"));
+        assert!(output.contains("let idl_data = argument;"));
+        assert!(output.contains("let idl_target = if argument.is_undefined()"));
+        assert!(output.contains("Some(if argument.raw().is_nullish()"));
+        assert!(output.contains("Some(argument.to_object(vm)?)"));
     }
 
     #[test]

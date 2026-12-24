@@ -64,6 +64,61 @@ use crate::bindings::{CallContext, Exception, WebIdlResult};
 /// it to match another, and that names no data.
 type Brand<'w> = PhantomData<fn(&'w ()) -> &'w ()>;
 
+pub(crate) struct NativeCall<'call> {
+    vm: &'call Vm,
+    frame: Option<core::ptr::NonNull<()>>,
+    brand: Brand<'call>,
+}
+
+impl core::ops::Deref for NativeCall<'_> {
+    type Target = Vm;
+
+    fn deref(&self) -> &Vm {
+        self.vm
+    }
+}
+
+#[inline]
+pub(crate) fn with_native_call<R>(vm: &Vm, steps: impl for<'call> FnOnce(&NativeCall<'call>) -> R) -> R {
+    let frame = vm.running_execution_context().map(|frame| frame.cast());
+    steps(&NativeCall {
+        vm,
+        frame,
+        brand: PhantomData,
+    })
+}
+
+impl<'call> NativeCall<'call> {
+    pub(in crate::bindings) fn script_argument(&self, index: usize) -> Value<'call> {
+        assert_eq!(
+            self.vm.running_execution_context().map(|frame| frame.cast()),
+            self.frame
+        );
+        Value::new(self.vm.argument(index))
+    }
+
+    pub(in crate::bindings) fn with_context<R>(
+        &self,
+        context: &CallContext<'_>,
+        steps: impl FnOnce(&mut BrandedCallContext<'call>) -> R,
+    ) -> R {
+        let current = self.vm.current_realm().expect("a native call runs in a realm");
+        if current != context.realm() {
+            super::world_boundary::verify_realms_are_of_same_world(
+                self.vm,
+                current,
+                context.realm(),
+                "the context of a native call",
+                &|| "Web IDL".into(),
+            );
+        }
+        steps(&mut BrandedCallContext {
+            call_context: CallContext::new(self.vm, context.realm()),
+            brand: self.brand,
+        })
+    }
+}
+
 /// A script value of the wrapper world of the call whose context has the brand `'w`.
 #[derive(Clone, Copy)]
 #[repr(transparent)]
@@ -91,6 +146,10 @@ impl<'w> Value<'w> {
 
     pub(crate) fn is_undefined(self) -> bool {
         self.value.is_undefined()
+    }
+
+    pub(in crate::bindings) fn to_object(self, vm: &Vm) -> ThrowCompletionOr<Object<'w>> {
+        crate::bindings::conversions::to_object(vm, self.value).map(Object::new)
     }
 
     /// The object that the value is, which is of the world of the value too.

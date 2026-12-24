@@ -298,20 +298,12 @@ impl<'a> Bindings<'a> {
             None
         } else {
             let value = self.model.resolve_type(ty);
-            let brand = if value.is_named("any") {
-                rust! {r#"
-                    // SAFETY: The first argument belongs to the world of the current native call.
-                    let idl_value = unsafe { cx.argument_unchecked(idl_value) };
-                "#}
-            } else {
-                Source::default()
-            };
             let conversion = setter_value(self.model, &self.mapper, ty, attributes, name)?;
             let path = Path::new(format!("Implementation::set_{}", stem(method)));
             Some(Setter::Method {
                 method: path,
                 conversion,
-                brand,
+                script_value: value.is_named("any"),
                 ce_reactions: attributes.contains("CEReactions"),
             })
         };

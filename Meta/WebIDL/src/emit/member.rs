@@ -42,7 +42,7 @@ pub enum Setter {
     Method {
         method: Path,
         conversion: Source,
-        brand: Source,
+        script_value: bool,
         ce_reactions: bool,
     },
     EventHandler(Option<Path>),
@@ -53,15 +53,40 @@ pub enum Accessor<'a> {
     Shared(&'a Ident),
 }
 
+pub(super) fn vm_type(script_arguments: bool) -> &'static str {
+    if script_arguments {
+        "crate::bindings::world::NativeCall<'_>"
+    } else {
+        "Vm"
+    }
+}
+
+pub(super) fn with_context(script_arguments: bool, body: Source) -> Source {
+    if script_arguments {
+        rust! {r#"
+            vm.with_context(&cx, |cx| {
+                $body
+            })
+        "#}
+    } else {
+        rust! {r#"
+            cx.with_brand(|cx| {
+                $body
+            })
+        "#}
+    }
+}
+
 impl Accessor<'_> {
-    fn signature(self, name: &str) -> (Expr, Expr) {
+    fn signature(self, name: &str, script_value: bool) -> (Expr, Expr) {
+        let vm = vm_type(script_value);
         match self {
             Self::Named(function) => (
-                Expr::new(format!("{function}(vm: &Vm)")),
+                Expr::new(format!("{function}(vm: &{vm})")),
                 Expr::new(format!("{name:?}")),
             ),
             Self::Shared(function) => (
-                Expr::new(format!("{function}(vm: &Vm, identifier: &str)")),
+                Expr::new(format!("{function}(vm: &{vm}, identifier: &str)")),
                 Expr::new("identifier"),
             ),
         }
@@ -71,7 +96,7 @@ impl Accessor<'_> {
 // https://webidl.spec.whatwg.org/#dfn-attribute-getter
 pub fn attribute_getter(target: Target<'_>, getter: Accessor<'_>, implementation: Getter) -> Source {
     let name = target.name();
-    let (getter, id) = getter.signature(name);
+    let (getter, id) = getter.signature(name, false);
     let promise = matches!(
         implementation,
         Getter::Method(_, Return::Promise) | Getter::Inherited(_, _, Return::Promise)
@@ -248,6 +273,8 @@ pub fn create_operation_function(
     promise: bool,
 ) -> Result<(Source, usize), String> {
     // 1. Let id be op’s identifier.
+    let script_arguments = super::argument::has_script_arguments(mapper.model, parameters);
+    let vm = Expr::new(vm_type(script_arguments));
     let id = Literal(target.name());
 
     // 2. Let steps be the following series of steps, given function argument values args:
@@ -323,17 +350,21 @@ pub fn create_operation_function(
             } else {
                 rust!("let cx = CallContext::new(vm, realm);")
             };
+            let invoke = with_context(
+                script_arguments,
+                rust! {r#"
+                $brands
+                $start
+                $otherwise
+                $call
+
+                $end
+                $conversion
+            "#},
+            );
             rust! {r#"
                 $context
-                cx.with_brand(|cx| {
-                    $brands
-                    $start
-                    $otherwise
-                    $call
-
-                    $end
-                    $conversion
-                })
+                $invoke
             "#}
         } else {
             rust! {r#"
@@ -388,7 +419,7 @@ pub fn create_operation_function(
     // NB: define_operation creates the built-in function when installing the property.
     let function = rust! {r#"
         // https://webidl.spec.whatwg.org/#dfn-create-operation-function
-        fn $function(vm: &Vm) -> ThrowCompletionOr<Value> {
+        fn $function(vm: &$vm) -> ThrowCompletionOr<Value> {
             $steps
         }
     "#};
@@ -398,7 +429,16 @@ pub fn create_operation_function(
 // https://webidl.spec.whatwg.org/#dfn-attribute-setter
 pub fn attribute_setter(target: Target<'_>, setter: Accessor<'_>, implementation: Setter) -> Source {
     let name = target.name();
-    let (setter, id) = setter.signature(name);
+    let script_value = matches!(
+        implementation,
+        Setter::EventHandler(Some(_)) | Setter::Method { script_value: true, .. }
+    );
+    let (setter, id) = setter.signature(name, script_value);
+    let read = if script_value {
+        Expr::new("vm.script_argument(0)")
+    } else {
+        Expr::new("vm.argument(0)")
+    };
     // 1. If target is a namespace:
     //     1. Assert: attribute is read only.
     //     2. Return undefined.
@@ -415,7 +455,7 @@ pub fn attribute_setter(target: Target<'_>, setter: Accessor<'_>, implementation
     let mut body = rust! {r#"
         //     1. Let V be undefined.
         //     2. If any arguments were passed, then set V to the value of the first argument passed.
-        let $value = vm.argument(0);
+        let $value = $read;
 
         //     3. Let id be attribute’s identifier.
         //     4. Let idlObject be null.
@@ -593,17 +633,14 @@ pub fn attribute_setter(target: Target<'_>, setter: Accessor<'_>, implementation
                 Setter::Method {
                     method,
                     conversion,
-                    brand,
+                    script_value,
                     ce_reactions,
                 } => {
-                    let mut invoke = if brand.is_empty() {
+                    let mut invoke = if !script_value {
                         rust!("cx.with_brand(|cx| $method(&implementation, cx, idl_value))")
                     } else {
                         rust! {r#"
-                            cx.with_brand(|cx| {
-                                $brand
-                                $method(&implementation, cx, idl_value)
-                            })
+                            vm.with_context(&cx, |cx| $method(&implementation, cx, idl_value))
                         "#}
                     };
                     if ce_reactions {
@@ -626,11 +663,7 @@ pub fn attribute_setter(target: Target<'_>, setter: Accessor<'_>, implementation
                 }
                 Setter::EventHandler(Some(method)) => {
                     let call = rust! {r#"
-                        cx.with_brand(|cx| {
-                            // SAFETY: v is the first argument of this native function.
-                            let value = unsafe { cx.argument_unchecked(v) };
-                            $method(&implementation, cx, value);
-                        });
+                        vm.with_context(&cx, |cx| $method(&implementation, cx, v));
                     "#};
                     (Source::default(), call)
                 }
