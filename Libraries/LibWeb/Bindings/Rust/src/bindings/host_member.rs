@@ -223,11 +223,13 @@ macro_rules! host_member {
             //         native function.
             unsafe { core::hint::assert_unchecked($vm.running_execution_context().is_some()) };
             let $implementation = $crate::bindings::host_member::host_member!(@implementation object, $($receiver)+);
-            let $cx = CallContext::new($vm, object.shape().realm());
-            let steps = || -> ThrowCompletionOr<Value> { $steps };
+            let result = $crate::bindings::world::with_native_call($vm, |$vm| -> ThrowCompletionOr<Value> {
+                let $cx = CallContext::new($vm, object.shape().realm());
+                $steps
+            });
             $crate::bindings::host_member::host_entry_result(
                 $vm,
-                steps(),
+                result,
                 concat!(module_path!(), "::", stringify!($entry)),
             )
         }

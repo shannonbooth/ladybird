@@ -9,12 +9,12 @@
 //!
 //! A `Value<'w>` or a `Promise<'w>` is a value of the wrapper world of one call: the call whose
 //! `BrandedCallContext<'w>` has the same lifetime `'w`. That lifetime is the brand. It is invariant and it names no
-//! data, so it costs nothing at run time. Only `CallContext::with_brand()` creates a branded context, and it hands it
-//! to a closure that must accept a context of any lifetime, so every call of the closure gets a brand of its own that
-//! the compiler cannot equate with any other.
+//! data, so it costs nothing at run time. Both `CallContext::with_brand()` and `with_native_call()` take a closure
+//! that must accept any lifetime. Each invocation gets a fresh brand. The native call shares its brand with the
+//! arguments it reads from its frame and the context it passes to the implementation.
 //!
 //! Why this keeps the worlds apart:
-//! - A branded value cannot outlive the closure of its call: the result of `with_brand()` names no brand, and a field
+//! - A branded value cannot outlive the closure of its call: the result of the closure names no brand, and a field
 //!   of a struct that outlives the call cannot name a lifetime that only the closure knows. So nothing can keep a
 //!   value of one call and return it from another, except through `StoredValue` and `StoredPromise`.
 //! - The brands of two calls never unify, as each is a fresh lifetime that the closure knows nothing about, and the
@@ -63,6 +63,62 @@ use crate::bindings::{CallContext, Exception, WebIdlResult};
 /// The brand of the values of one call: a lifetime that is invariant, so that the compiler never shortens or extends
 /// it to match another, and that names no data.
 type Brand<'w> = PhantomData<fn(&'w ()) -> &'w ()>;
+
+pub(crate) struct NativeCall<'call> {
+    vm: &'call Vm,
+    frame: Option<core::ptr::NonNull<raw::ExecutionContext>>,
+    brand: Brand<'call>,
+}
+
+impl core::ops::Deref for NativeCall<'_> {
+    type Target = Vm;
+
+    fn deref(&self) -> &Vm {
+        self.vm
+    }
+}
+
+#[inline]
+pub(crate) fn with_native_call<R>(vm: &Vm, steps: impl for<'call> FnOnce(&NativeCall<'call>) -> R) -> R {
+    let frame = vm.running_execution_context();
+    steps(&NativeCall {
+        vm,
+        frame,
+        brand: PhantomData,
+    })
+}
+
+impl<'call> NativeCall<'call> {
+    pub(in crate::bindings) fn script_argument(&self, index: usize) -> Value<'call> {
+        assert_eq!(self.vm.running_execution_context(), self.frame);
+        Value::new(self.vm.argument(index))
+    }
+
+    pub(in crate::bindings) fn object_argument(&self, value: Value<'call>) -> ThrowCompletionOr<Object<'call>> {
+        crate::bindings::conversions::to_object(self.vm, value.raw()).map(Object::new)
+    }
+
+    pub(in crate::bindings) fn with_context<R>(
+        &self,
+        context: &CallContext<'_>,
+        steps: impl FnOnce(&mut BrandedCallContext<'call>) -> R,
+    ) -> R {
+        let current = self.vm.current_realm().expect("a native call runs in a realm");
+        if current != context.realm() {
+            super::world_boundary::verify_realms_are_of_same_world(
+                self.vm,
+                current,
+                context.realm(),
+                "the context of a native call",
+                &|| "Web IDL".into(),
+            );
+        }
+        steps(&mut BrandedCallContext {
+            call_context: CallContext::new(self.vm, context.realm()),
+            brand: self.brand,
+        })
+    }
+}
 
 /// A script value of the wrapper world of the call whose context has the brand `'w`.
 #[derive(Clone, Copy)]
