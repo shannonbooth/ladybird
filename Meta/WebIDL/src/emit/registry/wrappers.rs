@@ -14,20 +14,7 @@ use crate::syntax::{InterfaceKind, SpecialOperation};
 // Sorting root-to-leaf paths puts each class immediately before its entire subtree.
 // Include Rust implementations whose bindings are still emitted by Python.
 fn wrapper_ids(model: &Model<'_>) -> Source {
-    let mut paths: Vec<Vec<_>> = model
-        .interfaces
-        .values()
-        .filter(|interface| interface.kind == InterfaceKind::Interface && interface.implemented_in_rust())
-        .map(|interface| {
-            model
-                .inheritance_stack(interface)
-                .into_iter()
-                .rev()
-                .map(|ancestor| ancestor.name)
-                .collect()
-        })
-        .collect();
-    paths.sort_unstable();
+    let paths = &model.wrapper_paths;
     let mut last = std::collections::HashMap::new();
     for (index, path) in paths.iter().enumerate() {
         for &name in path {

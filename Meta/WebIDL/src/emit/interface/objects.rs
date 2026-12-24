@@ -182,17 +182,8 @@ pub(super) fn module(mapper: &TypeMapper<'_, '_>, interface: &Interface<'_>) -> 
         });
 
     let mut methods = Source::default();
-    if interface.layout.event {
-        rust! {methods, r#"
-            const _: () = {
-                fn require_event<T: crate::dom::event::EventInterface>() {}
-                let _ = require_event::<Implementation>;
-            };
-        "#}
-        methods.newline();
-    }
     let direct_getters = layout::direct_getters(interface);
-    let has_descendants = interface.layout.receiver == HostReceiver::Inline;
+    let has_descendants = interface.inheritance.receiver() == HostReceiver::Inline;
     let subclasses = if has_descendants {
         layout::inline_classes(interface)
     } else {
@@ -588,19 +579,6 @@ fn create_an_interface_object(
             });
         }
         let dispatch = overload_resolution_algorithm(mapper, &calls, interface.idl.name)?;
-        let initialize_event = if interface.layout.event {
-            rust! {r#"
-                let implementation: interface::Ref<Implementation> =
-                    interface::ConstructedObject::into_object(implementation, vm);
-                // https://dom.spec.whatwg.org/#dom-event-istrusted
-                // When an event is created the attribute must be initialized to false.
-                <Implementation as crate::dom::event::EventInterface>::event(&implementation)
-                    .core()
-                    .set_is_trusted(false);
-            "#}
-        } else {
-            Source::default()
-        };
         rust! {r#"
             // https://webidl.spec.whatwg.org/#create-an-interface-object
             fn construct(vm: &$vm, new_target: Gc<Object>) -> ThrowCompletionOr<Value> {
@@ -608,7 +586,6 @@ fn create_an_interface_object(
                 let (prototype, implementation) = {
                     $dispatch
                 }?;
-                $initialize_event
 
                 //     10. Let O be object, converted to a JavaScript value.
                 let object = interface::construct_wrapper::<Implementation>(vm, realm, prototype, implementation);

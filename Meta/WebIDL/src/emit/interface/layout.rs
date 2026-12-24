@@ -13,7 +13,6 @@ use crate::syntax::{AttributeModifier, InterfaceKind, MemberKind, Type, TypeKind
 
 pub struct Layout {
     pub receiver: HostReceiver,
-    pub event: bool,
     pub location: bool,
 }
 
@@ -66,10 +65,6 @@ fn direct_getter(model: &Model<'_>, ty: &Type, name: &str, field: &str) -> Resul
 }
 
 pub fn layout(model: &Model<'_>, interface: &resolve::Interface<'_>) -> Layout {
-    let event = model
-        .inheritance_stack(interface)
-        .iter()
-        .any(|ancestor| ancestor.name == "Event");
     let receiver = if !model.descendants.contains_key(interface.name) {
         HostReceiver::Exact
     } else {
@@ -77,7 +72,6 @@ pub fn layout(model: &Model<'_>, interface: &resolve::Interface<'_>) -> Layout {
     };
     Layout {
         receiver,
-        event,
         location: interface.name == "Location",
     }
 }
@@ -135,19 +129,8 @@ pub fn property_layout(
 }
 
 pub(super) fn inline_classes(interface: &Interface<'_>) -> Source {
-    let mut descendants: Vec<_> = interface.inheritance.descendants.iter().collect();
-    // Match the root-to-leaf order of the class registry.
-    descendants.sort_by_cached_key(|child| {
-        child
-            .intermediate_parents
-            .iter()
-            .rev()
-            .chain([&child.implementation])
-            .map(|path| path.as_str().rsplit("::").next().unwrap().to_owned())
-            .collect::<Vec<_>>()
-    });
     let mut entries = Source::default();
-    for child in descendants {
+    for child in &interface.inheritance.descendants {
         let path = &child.implementation;
         let mut projection = format!("interface::InlineClass::<{}>::new()", path.as_str());
         for parent in &child.intermediate_parents {
@@ -221,7 +204,6 @@ mod tests {
         let emit = |name| bindings.interface(name).unwrap().into_string();
 
         let event = emit("Event");
-        assert!(event.contains("let _ = require_event::<Implementation>;"));
         assert!(event.contains("Receiver::this_implementation(vm, identifier, check_type)"));
         assert!(event.contains("let field = Implementation::EVENT_TARGET_GETTER;"));
         assert!(event.contains("matches!(field.kind, Pointer | CompressedPointer)"));
@@ -232,7 +214,6 @@ mod tests {
         assert!(!prototype.contains("isTrusted"));
 
         let child = emit("KeyboardEvent");
-        assert!(child.contains("let _ = require_event::<Implementation>;"));
         assert!(child.contains("Some(super::event::INTERFACE_NAME)"));
         assert!(!child.contains("fn define_unforgeable_members("));
         assert!(child.find(".set_is_trusted(false)").unwrap() < child.find("interface::construct_wrapper").unwrap());

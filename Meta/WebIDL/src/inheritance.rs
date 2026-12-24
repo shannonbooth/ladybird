@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use crate::emit::Path;
+use crate::emit::{HostReceiver, Path};
 use crate::names::{definition_path, module_name};
 use crate::resolve::{Interface, Model};
 
@@ -14,6 +14,16 @@ pub struct Inheritance {
     pub unforgeable_members: Option<Path>,
     pub error_prototype: bool,
     pub descendants: Vec<Descendant>,
+}
+
+impl Inheritance {
+    pub fn receiver(&self) -> HostReceiver {
+        if self.descendants.is_empty() {
+            HostReceiver::Exact
+        } else {
+            HostReceiver::Inline
+        }
+    }
 }
 
 pub struct Descendant {
@@ -46,19 +56,21 @@ pub fn inheritance(model: &Model<'_>, interface: &Interface<'_>) -> Result<Inher
     }
 
     let mut descendants = Vec::new();
-    if let Some(names) = model.descendants.get(interface.name) {
-        for &name in names {
-            let child = &model.interfaces[name];
-            let intermediate_parents = model
-                .inheritance_stack(child)
-                .into_iter()
-                .skip(1)
-                .take_while(|ancestor| ancestor.name != interface.name)
-                .map(implementation)
-                .collect();
+    if model.descendants.contains_key(interface.name) {
+        for path in &model.wrapper_paths {
+            let Some((child, parents)) = path.split_last() else {
+                continue;
+            };
+            let Some(index) = parents.iter().position(|&name| name == interface.name) else {
+                continue;
+            };
             descendants.push(Descendant {
-                implementation: implementation(child),
-                intermediate_parents,
+                implementation: implementation(&model.interfaces[*child]),
+                intermediate_parents: parents[index + 1..]
+                    .iter()
+                    .rev()
+                    .map(|name| implementation(&model.interfaces[*name]))
+                    .collect(),
             });
         }
     }
@@ -88,13 +100,22 @@ mod tests {
                 "Base",
                 "[ImplementedIn=Rust] interface Base : Root { [LegacyUnforgeable] readonly attribute long id; };",
             ),
+            module(
+                "Sibling",
+                "[ImplementedIn=Rust] interface Sibling : Base { undefined use(External input); }; interface External {};",
+            ),
             module("Derived", "[ImplementedIn=Rust] interface Derived : Base {};"),
             module("Leaf", "[ImplementedIn=Rust] interface Leaf : Derived {};"),
         ];
         let model = Model::resolve(&modules).unwrap();
         let base = inheritance(&model, &model.interfaces["Base"]).unwrap();
         assert_eq!(base.parent_id.unwrap().as_str(), "super::root::INTERFACE_NAME");
-        assert_eq!(base.descendants.len(), 2);
+        assert_eq!(base.descendants.len(), 3);
+        assert!(model.rust_binding(&model.interfaces["Sibling"]).is_err());
+        assert_eq!(
+            base.descendants[2].implementation.as_str(),
+            "crate::test::sibling::Sibling"
+        );
         assert!(base.descendants[0].intermediate_parents.is_empty());
         assert_eq!(base.descendants[1].implementation.as_str(), "crate::test::leaf::Leaf");
         assert_eq!(

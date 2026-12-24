@@ -167,6 +167,7 @@ pub struct Model<'a> {
     pub definitions: IndexMap<&'a str, Definition<'a>>,
     pub interfaces: IndexMap<&'a str, Interface<'a>>,
     pub dictionaries: IndexMap<&'a str, Dictionary<'a>>,
+    pub(crate) wrapper_paths: Vec<Vec<&'a str>>,
     pub descendants: IndexMap<&'a str, Vec<&'a str>>,
     typedefs: IndexMap<&'a str, Type>,
 }
@@ -277,6 +278,7 @@ impl<'a> Declarations<'a> {
             interfaces: IndexMap::new(),
             dictionaries: IndexMap::new(),
             descendants: IndexMap::new(),
+            wrapper_paths: Vec::new(),
             typedefs: IndexMap::new(),
         };
         model.resolve_typedefs()?;
@@ -377,13 +379,21 @@ impl<'a> Model<'a> {
         let mut model = declarations.build_interfaces_and_dictionaries()?;
         model.check_inheritance()?;
         let mut descendants = IndexMap::<_, Vec<_>>::new();
+        let mut wrapper_paths = Vec::new();
         for interface in model.interfaces.values() {
             model.check_collection_names(interface)?;
-            for ancestor in model.inheritance_stack(interface).into_iter().skip(1) {
+            let chain = model.inheritance_stack(interface);
+            if interface.kind == InterfaceKind::Interface && interface.implemented_in_rust() {
+                wrapper_paths.push(chain.iter().rev().map(|base| base.name).collect());
+            }
+            for ancestor in chain.into_iter().skip(1) {
                 descendants.entry(ancestor.name).or_default().push(interface.name);
             }
         }
         model.descendants = descendants;
+        // Class IDs and receiver projections both index this order, including Python-generated Rust wrappers.
+        wrapper_paths.sort_unstable();
+        model.wrapper_paths = wrapper_paths;
         model.check_references(modules)?;
         model.check_global_interfaces()?;
         model.resolve_exposures()?;
