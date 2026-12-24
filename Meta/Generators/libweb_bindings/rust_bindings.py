@@ -1615,21 +1615,20 @@ def write_rust_interface(
     out: TextIO, context: GenerationContext, module: Module, interface: Interface, interface_name_value: int
 ) -> None:
     projections = []
-    if interface.name != "WritableStream":
-        for child in inheriting_interfaces(interface, context):
-            if not is_implemented_in_rust(child):
-                continue
-            path = []
-            ancestor = child
-            while ancestor != interface:
-                path.append(ancestor)
-                ancestor = context.interfaces[ancestor.parent_name]
-            projection = f"crate::bindings::interface::InlineClass::<{rust_interface_path(child)}>::new()"
-            for parent in path[1:]:
-                projection += f".parent::<{rust_interface_path(parent)}>()"
-            projections.append(
-                ([item.name for item in reversed(path)], f"            {projection}.parent::<Self>(),\n")
-            )
+    for child in inheriting_interfaces(interface, context):
+        if not is_implemented_in_rust(child):
+            continue
+        path = []
+        ancestor = child
+        while ancestor != interface:
+            path.append(ancestor)
+            ancestor = context.interfaces[ancestor.parent_name]
+        projection = f"crate::bindings::interface::InlineClass::<{rust_interface_path(child)}>::new()"
+        for parent in path[1:]:
+            projection += f".parent::<{rust_interface_path(parent)}>()"
+        projections.append(
+            ([item.name for item in reversed(path)], f"            {projection}.parent::<Self>(),\n")
+        )
     subclasses = ""
     if projections:
         entries = "".join(entry for _, entry in sorted(projections))

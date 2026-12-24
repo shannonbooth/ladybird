@@ -9,7 +9,7 @@ use indexmap::IndexSet;
 use super::layout::{self, Layout, PropertyLayout};
 use super::properties::{Site, define_the_attributes, define_the_operations};
 use crate::emit::overload::{Overload, overload_resolution_algorithm};
-use crate::emit::{Arguments, Expr, HostReceiver, Ident, Literal, Path, Source, Type, rust};
+use crate::emit::{Arguments, Expr, HostReceiver, Ident, Literal, Path, Source, rust};
 use crate::inheritance::Inheritance;
 use crate::names::{implementation_path, wrapper_host_class};
 use crate::overloads::compute_the_effective_overload_set;
@@ -192,14 +192,13 @@ pub(super) fn module(mapper: &TypeMapper<'_, '_>, interface: &Interface<'_>) -> 
         methods.newline();
     }
     let direct_getters = layout::direct_getters(interface);
-    let has_descendants = interface.layout.receiver != HostReceiver::Exact;
-    let inline_receiver = interface.layout.receiver == HostReceiver::Inline;
-    let subclasses = if inline_receiver {
+    let has_descendants = interface.layout.receiver == HostReceiver::Inline;
+    let subclasses = if has_descendants {
         layout::inline_classes(interface)
     } else {
         Source::default()
     };
-    if (has_receiver && inline_receiver) || (has_descendants && !direct_getters.is_empty()) {
+    if has_descendants && (has_receiver || !direct_getters.is_empty()) {
         methods.append(&layout::subclass_layout(interface));
         methods.newline();
     }
@@ -210,7 +209,7 @@ pub(super) fn module(mapper: &TypeMapper<'_, '_>, interface: &Interface<'_>) -> 
     if has_receiver && !has_descendants && !interface.layout.location {
         rust!(methods, "#[allow(unused_imports)]\nuse interface::ExactReceiver;");
         methods.newline();
-    } else if has_receiver && inline_receiver {
+    } else if has_receiver && has_descendants {
         rust! {methods, r#"
             const _: () = assert!(SUBCLASSES_SHARE_LAYOUT);
             type Receiver = interface::Receiver<Implementation>;
@@ -227,35 +226,13 @@ pub(super) fn module(mapper: &TypeMapper<'_, '_>, interface: &Interface<'_>) -> 
         "#}
         methods.newline();
     } else if has_receiver {
-        let (receiver, ty, get) = if !has_descendants {
-            (
-                Source::default(),
-                Type::new("Ref<Implementation>"),
-                Expr::new("interface::implementation_of(object)"),
-            )
-        } else {
-            (
-                indirect_receiver(interface),
-                Type::new("Receiver"),
-                Expr::new("receiver_of(object)"),
-            )
-        };
-        if !receiver.is_empty() {
-            methods.append(&receiver);
-            methods.newline();
-        }
-        let check = if interface.layout.location {
-            rust!("interface::perform_a_security_check(vm, Value::from_object(object), identifier, check_type)?;")
-        } else {
-            Source::default()
-        };
         rust! {methods, r#"
             impl Implementation {
                 fn this_implementation<'vm>(
                     vm: &'vm Vm,
                     identifier: &str,
                     check_type: SecurityCheckType,
-                ) -> ThrowCompletionOr<($ty, CallContext<'vm>)> {
+                ) -> ThrowCompletionOr<(Ref<Implementation>, CallContext<'vm>)> {
                     // AD-HOC: Bindings use the receiver’s realm unless [NeedsCallerRealm] requests the current realm.
                     let (object, realm) = this_object(
                         vm,
@@ -264,8 +241,8 @@ pub(super) fn module(mapper: &TypeMapper<'_, '_>, interface: &Interface<'_>) -> 
                         identifier,
                         check_type,
                     )?;
-                    $check
-                    Ok(($get, CallContext::new(vm, realm)))
+                    interface::perform_a_security_check(vm, Value::from_object(object), identifier, check_type)?;
+                    Ok((interface::implementation_of(object), CallContext::new(vm, realm)))
                 }
             }
 
@@ -325,59 +302,6 @@ pub(super) fn module(mapper: &TypeMapper<'_, '_>, interface: &Interface<'_>) -> 
             $object
         }
     "#})
-}
-
-fn indirect_receiver(interface: &Interface<'_>) -> Source {
-    let name = Ident::new(interface.idl.name);
-    let mut variants = rust!("$name(Ref<Implementation>),");
-    let mut arms = rust!("Self::$name(object) => object,");
-    let mut choices = rust! {r#"
-        if let Some(object) = interface::implementation_if::<Implementation>(object) {
-            return Receiver::$name(object);
-        }
-    "#};
-    for descendant in &interface.inheritance.descendants {
-        let name = &descendant.name;
-        let path = &descendant.implementation;
-        rust!(variants, "$name(Ref<$path>),");
-        let mut steps = rust!("let object: &$path = object;");
-        for parent in &descendant.intermediate_parents {
-            rust!(steps, "let object: &$parent = Inherits::parent(object);");
-        }
-        rust! {arms, r#"
-            Self::$name(object) => {
-                $steps
-                Inherits::parent(object)
-            }
-        "#}
-        rust! {choices, r#"
-            if let Some(object) = interface::implementation_if::<$path>(object) {
-                return Receiver::$name(object);
-            }
-        "#}
-    }
-
-    rust! {r#"
-        pub(super) enum Receiver {
-            $variants
-        }
-
-        impl core::ops::Deref for Receiver {
-            type Target = Implementation;
-
-            fn deref(&self) -> &Implementation {
-                use crate::bindings::interface::Inherits;
-                match self {
-                    $arms
-                }
-            }
-        }
-
-        fn receiver_of(object: Gc<Object>) -> Receiver {
-            $choices
-            unreachable!("the wrapper holds an object of this interface or one that inherits from it")
-        }
-    "#}
 }
 
 // https://webidl.spec.whatwg.org/#create-a-named-properties-object

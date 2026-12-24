@@ -75,9 +75,6 @@ pub fn layout(model: &Model<'_>, interface: &resolve::Interface<'_>) -> Layout {
         .any(|ancestor| ancestor.name == "Event");
     let receiver = if !model.descendants.contains_key(interface.name) {
         HostReceiver::Exact
-    } else if interface.name == "WritableStream" {
-        // NB: FileSystemWritableFileStream keeps its WritableStream in a separate cell.
-        HostReceiver::Indirect
     } else {
         HostReceiver::Inline
     };

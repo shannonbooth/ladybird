@@ -76,8 +76,7 @@ the type of the named field, its offset and both GC cell layouts. The
 binding registers each concrete wrapper with its native type. A borrowed
 receiver checks the actual class against a list of projections through
 those fields. It keeps the original cell alive and exposes only the base
-implementation. `FileSystemWritableFileStream` stores its
-`WritableStream` separately, so that family still dispatches by class.
+implementation.
 
 ## Generate and check the full selection
 

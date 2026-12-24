@@ -227,7 +227,6 @@ impl Interface<'_> {
         let how = match receiver {
             HostReceiver::Exact => "implementation",
             HostReceiver::Inline => "inline",
-            HostReceiver::Indirect => "receiver",
         };
         let wrapper = Ident::new(crate::names::wrapper_host_class(self.idl.name));
         let how = Ident::new(how);

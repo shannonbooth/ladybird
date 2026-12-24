@@ -23,7 +23,6 @@ pub use webidl_template::rust;
 pub enum HostReceiver {
     Exact,
     Inline,
-    Indirect,
 }
 
 #[derive(Clone, Copy)]
