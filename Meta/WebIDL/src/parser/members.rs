@@ -5,14 +5,7 @@
  */
 
 use super::{ParseError, Parser};
-use crate::syntax::{MemberKind, SpecialOperation, Type};
-
-enum AttributeModifier {
-    Regular,
-    Inherit,
-    Static,
-    Stringifier,
-}
+use crate::syntax::{AttributeModifier, MemberKind, SpecialOperation, Type};
 
 enum OperationKind {
     Regular,
@@ -127,9 +120,7 @@ impl Parser<'_> {
             name,
             ty,
             readonly,
-            inherit: matches!(modifier, AttributeModifier::Inherit),
-            is_static: matches!(modifier, AttributeModifier::Static),
-            stringifier: matches!(modifier, AttributeModifier::Stringifier),
+            modifier,
         })
     }
 

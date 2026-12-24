@@ -7,7 +7,7 @@
 use serde_json::{Value, json};
 
 use crate::resolve::{Interface, Model, Module};
-use crate::syntax::{InterfaceKind, MemberKind};
+use crate::syntax::{AttributeModifier, InterfaceKind, MemberKind};
 
 pub fn inventory(modules: &[Module], model: &Model<'_>) -> Value {
     let inputs: Vec<_> = modules.iter().map(|module| &module.source.path).collect();
@@ -30,8 +30,8 @@ fn interface_inventory(interface: &Interface<'_>) -> Value {
     let mut constructors = 0;
     for usage in &interface.members {
         match &usage.member.kind {
-            MemberKind::Attribute { name, is_static, .. } => {
-                if *is_static {
+            MemberKind::Attribute { name, modifier, .. } => {
+                if *modifier == AttributeModifier::Static {
                     static_attributes.push(name);
                 } else {
                     attributes.push(name);

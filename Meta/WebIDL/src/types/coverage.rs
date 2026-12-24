@@ -7,7 +7,7 @@
 use super::TypeMapper;
 use crate::names::implementation_path;
 use crate::resolve::{Interface, MemberUse};
-use crate::syntax::{Argument, MemberKind};
+use crate::syntax::{Argument, AttributeModifier, MemberKind};
 use serde_json::{Value, json};
 
 impl TypeMapper<'_, '_> {
@@ -25,11 +25,9 @@ impl TypeMapper<'_, '_> {
                 if usage.extended_attributes.contains("FIXME") {
                     continue;
                 }
-                let source = usage.origin.source;
-                let span = usage.member.span;
                 let mut row = self.member_coverage(interface, usage)?;
-                row["location"] = json!(source.location(span.start));
-                row["idl"] = json!(&source.text[span.start..span.end]);
+                row["location"] = json!(usage.location());
+                row["idl"] = json!(usage.text());
                 members.push(row);
             }
             interfaces.insert(
@@ -63,9 +61,7 @@ impl TypeMapper<'_, '_> {
                 name,
                 ty,
                 readonly,
-                inherit,
-                is_static,
-                ..
+                modifier,
             } => {
                 let resolved = self.model.resolve_type(ty);
                 if resolved.observable_array_element().is_some() {
@@ -75,8 +71,9 @@ impl TypeMapper<'_, '_> {
                     let setter = attributes.contains("ImplementedAs").then_some("Value<'w>");
                     return Ok(json!({"kind": "event handler", "name": name, "setter": setter}));
                 }
-                let mut row = json!({"kind": "attribute", "name": name, "static": is_static});
-                if !inherit {
+                let mut row =
+                    json!({"kind": "attribute", "name": name, "static": *modifier == AttributeModifier::Static});
+                if *modifier != AttributeModifier::Inherit {
                     row["result"] = json!(self.result(interface, usage)?.native_type().to_string());
                 }
                 if !readonly {

@@ -10,7 +10,9 @@ use indexmap::IndexMap;
 
 use super::{Interface, Model};
 use crate::overloads::{compute_the_effective_overload_set, validate_overloads};
-use crate::syntax::{Argument, DeclarationKind, InterfaceKind, MemberKind, Type, TypeKind, TypeName};
+use crate::syntax::{
+    Argument, AttributeModifier, DeclarationKind, InterfaceKind, MemberKind, Type, TypeKind, TypeName,
+};
 
 #[derive(Debug, Default)]
 pub struct RustBinding {
@@ -53,25 +55,28 @@ impl Model<'_> {
             } else if matches!(member.kind, MemberKind::Operation { name: Some(_), .. }) {
                 binding.overloads.insert(index, vec![index]);
             }
-            let location = || usage.origin.source.location(member.span.start);
             if usage.extended_attributes.contains("FIXME") {
                 if interface.kind == InterfaceKind::Interface
                     && matches!(
                         &member.kind,
-                        MemberKind::Attribute { is_static: false, .. }
-                            | MemberKind::Operation {
-                                name: Some(_),
-                                is_static: false,
-                                special: None,
-                                ..
-                            }
+                        MemberKind::Attribute {
+                            modifier: AttributeModifier::Regular
+                                | AttributeModifier::Inherit
+                                | AttributeModifier::Stringifier,
+                            ..
+                        } | MemberKind::Operation {
+                            name: Some(_),
+                            is_static: false,
+                            special: None,
+                            ..
+                        }
                     )
                 {
                     continue;
                 }
                 return Err(format!(
                     "{}: unsupported [FIXME] member of {}",
-                    location(),
+                    usage.location(),
                     interface.name
                 ));
             }
@@ -84,7 +89,7 @@ impl Model<'_> {
                 }
                 _ => member.kind.check_types(check),
             }
-            .map_err(|error| format!("{}: {error}", location()))?;
+            .map_err(|error| format!("{}: {error}", usage.location()))?;
         }
         for (key, (_, group)) in groups {
             if group.len() <= 1 {

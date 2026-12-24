@@ -159,16 +159,12 @@ impl<'a> Bindings<'a> {
                 if attr.extended_attributes.contains("FIXME") {
                     continue;
                 }
-                let MemberKind::Attribute {
-                    name,
-                    ty,
-                    inherit,
-                    is_static: false,
-                    ..
-                } = &attr.member.kind
-                else {
+                let MemberKind::Attribute { name, ty, modifier, .. } = &attr.member.kind else {
                     continue;
                 };
+                if *modifier == AttributeModifier::Static {
+                    continue;
+                }
                 let exposure = Exposure::new(i.name, &i.extended_attributes, name, &attr.extended_attributes)?;
 
                 //     1. If attr’s type is not a JSON type, then continue.
@@ -181,7 +177,7 @@ impl<'a> Bindings<'a> {
 
                 //     3. Let value be the result of running the getter steps of attr with object as this.
                 let result = self.mapper.result(i, attr)?;
-                let (receiver, method) = if *inherit {
+                let (receiver, method) = if *modifier == AttributeModifier::Inherit {
                     self.inherited_getter(object, id)?
                 } else {
                     let method = method_name(&attr.extended_attributes, id)?;

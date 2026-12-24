@@ -117,7 +117,11 @@ impl<'a> Bindings<'a> {
         let properties = &mut declarations.properties;
         let attributes = &usage.extended_attributes;
         match &usage.member.kind {
-            MemberKind::Stringifier | MemberKind::Attribute { stringifier: true, .. } => {
+            MemberKind::Stringifier
+            | MemberKind::Attribute {
+                modifier: AttributeModifier::Stringifier,
+                ..
+            } => {
                 let method = if let MemberKind::Attribute { name, .. } = &usage.member.kind {
                     method_name(attributes, name)?
                 } else {
@@ -215,7 +219,7 @@ impl<'a> Bindings<'a> {
                             .find(|other| {
                                 matches!(
                                     &other.member.kind,
-                                    MemberKind::Attribute { name, is_static: false, .. } if name == "length"
+                                    MemberKind::Attribute { name, modifier, .. } if *modifier != AttributeModifier::Static && name == "length"
                                 )
                             })
                             .ok_or("indexed properties require a length attribute")?;

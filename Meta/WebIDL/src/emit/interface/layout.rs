@@ -8,7 +8,7 @@ use super::{Exposure, Interface, MemberUse};
 use crate::emit::{Expr, HostReceiver, Ident, Literal, Source, rust};
 use crate::names::module_name;
 use crate::resolve::{self, Model};
-use crate::syntax::{InterfaceKind, MemberKind, Type, TypeKind, TypeName};
+use crate::syntax::{AttributeModifier, InterfaceKind, MemberKind, Type, TypeKind, TypeName};
 
 pub struct Layout {
     pub receiver: HostReceiver,
@@ -91,10 +91,9 @@ pub fn property_layout(
         MemberKind::Attribute {
             name,
             ty,
-            is_static,
+            modifier,
             readonly,
-            ..
-        } => (name, ty, *is_static, *readonly),
+        } => (name, ty, *modifier == AttributeModifier::Static, *readonly),
         MemberKind::Operation {
             name: Some(name),
             return_type,

@@ -19,7 +19,7 @@ use crate::emit::member::{Operation, create_operation_function};
 use crate::emit::{Expr, Ident, Path, Source, Target, rust};
 use crate::names::{local_name, module_name, rust_identifier};
 use crate::resolve::{self, MemberUse, Model};
-use crate::syntax::{ArgumentKind, ExtendedAttributes, InterfaceKind, MemberKind, Type, TypeKind};
+use crate::syntax::{ArgumentKind, AttributeModifier, ExtendedAttributes, InterfaceKind, MemberKind, Type, TypeKind};
 use crate::types::TypeMapper;
 use objects::{Constructor, Interface, Property};
 use properties::Exposure;
@@ -87,10 +87,7 @@ impl<'a> Bindings<'a> {
             .interfaces
             .get(name)
             .ok_or_else(|| format!("unknown interface {name}"))?;
-        let location = receiver
-            .definition
-            .source
-            .location(receiver.definition.declaration.span.start);
+        let location = receiver.definition.location();
         let binding = self
             .model
             .rust_binding(receiver)
@@ -140,12 +137,7 @@ impl<'a> Bindings<'a> {
                 Some(group) => self.operation(usage, group, &mut output),
                 None => self.member(usage, &mut output),
             };
-            result.map_err(|error| {
-                let source = usage.origin.source;
-                let span = usage.member.span;
-                let location = source.location(span.start);
-                format!("{location}: {name}: {error} in {}", &source.text[span.start..span.end])
-            })?;
+            result.map_err(|error| format!("{}: {name}: {error} in {}", usage.location(), usage.text()))?;
         }
         self.collections(&mut output)?;
         if receiver.name == "CSSStyleProperties" {

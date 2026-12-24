@@ -14,8 +14,8 @@ use indexmap::{IndexMap, IndexSet};
 use crate::input::SourceFile;
 use crate::parser;
 use crate::syntax::{
-    ArgumentKind, Declaration, DeclarationKind, DictionaryMember, ExtendedAttributes, InterfaceKind, Member,
-    MemberKind, SpecialOperation, Type, TypeKind, TypeName,
+    ArgumentKind, AttributeModifier, Declaration, DeclarationKind, DictionaryMember, ExtendedAttributes, InterfaceKind,
+    Member, MemberKind, SpecialOperation, Type, TypeKind, TypeName,
 };
 
 #[derive(Debug)]
@@ -47,7 +47,7 @@ pub struct Definition<'a> {
 }
 
 impl Definition<'_> {
-    fn location(&self) -> String {
+    pub(crate) fn location(&self) -> String {
         self.source.location(self.declaration.span.start)
     }
 }
@@ -67,6 +67,15 @@ pub struct MemberUse<'a> {
 }
 
 impl MemberUse<'_> {
+    pub(crate) fn location(&self) -> String {
+        self.origin.source.location(self.member.span.start)
+    }
+
+    pub(crate) fn text(&self) -> &str {
+        let span = self.member.span;
+        &self.origin.source.text[span.start..span.end]
+    }
+
     fn is_getter(&self, key: PropertyKey) -> bool {
         self.property_key == Some(key)
             && matches!(
@@ -365,7 +374,7 @@ impl<'a> Model<'a> {
                 };
                 return Err(format!(
                     "{}: [Global] interface {name} cannot define {member}",
-                    usage.origin.source.location(usage.member.span.start)
+                    usage.location()
                 ));
             }
         }
@@ -443,10 +452,10 @@ impl<'a> Model<'a> {
                     if reserved.contains(&name.as_str()) || (!operation && overridable.contains(&name.as_str())) {
                         return Err(format!(
                             "{}: {}.{name} conflicts with the collection declaration on {} at {}",
-                            other.origin.source.location(other.member.span.start),
+                            other.location(),
                             base.name,
                             interface.name,
-                            usage.origin.source.location(usage.member.span.start)
+                            usage.location()
                         ));
                     }
                 }
@@ -542,15 +551,17 @@ impl<'a> Interface<'a> {
             };
             let reserved = match usage.member.kind {
                 MemberKind::Constant { .. } => matches!(name.as_str(), "prototype" | "length" | "name"),
-                MemberKind::Attribute { is_static: true, .. } | MemberKind::Operation { is_static: true, .. } => {
-                    name == "prototype"
+                MemberKind::Attribute {
+                    modifier: AttributeModifier::Static,
+                    ..
                 }
+                | MemberKind::Operation { is_static: true, .. } => name == "prototype",
                 _ => false,
             };
             if reserved {
                 return Err(format!(
                     "{}: reserved member name {}.{name}",
-                    usage.origin.source.location(usage.member.span.start),
+                    usage.location(),
                     self.name
                 ));
             }
@@ -566,9 +577,9 @@ impl<'a> Interface<'a> {
             }
             return Err(format!(
                 "{}: duplicate member {}.{name}, first defined at {}",
-                usage.origin.source.location(usage.member.span.start),
+                usage.location(),
                 self.name,
-                first.origin.source.location(first.member.span.start)
+                first.location()
             ));
         }
         Ok(())

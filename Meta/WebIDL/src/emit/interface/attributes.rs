@@ -31,9 +31,7 @@ fn first_descriptor_alias<'a>(
             name,
             ty,
             readonly: false,
-            inherit: false,
-            is_static: false,
-            stringifier: false,
+            modifier: AttributeModifier::Regular,
         } = &member.member.kind
         else {
             return None;
@@ -67,9 +65,7 @@ impl<'a> Bindings<'a> {
             name,
             ty,
             readonly,
-            inherit,
-            is_static,
-            stringifier: _,
+            modifier,
         } = &usage.member.kind
         else {
             unreachable!()
@@ -111,7 +107,8 @@ impl<'a> Bindings<'a> {
                 "CEReactions",
             ],
         )?;
-        let target = member_target(receiver, attributes, name, *is_static);
+        let is_static = *modifier == AttributeModifier::Static;
+        let target = member_target(receiver, attributes, name, is_static);
         let target = if let Some(value) = attributes.get("LegacyLenientThis") {
             if !value.is_empty() || !target.is_instance() {
                 return Err("[LegacyLenientThis] takes no arguments and requires a regular attribute".into());
@@ -141,7 +138,7 @@ impl<'a> Bindings<'a> {
         let resolved = self.model.resolve_type(ty);
         let mut observable_array = None;
         let (get, set) = if let Some(element) = resolved.observable_array_element() {
-            if *inherit || !target.is_instance() {
+            if *modifier == AttributeModifier::Inherit || !target.is_instance() {
                 return Err("ObservableArray requires a regular attribute with its own backing list".into());
             }
             let array = Ident::new(format!(
@@ -178,7 +175,7 @@ impl<'a> Bindings<'a> {
             (Getter::EventHandler, Some(Setter::EventHandler(custom)))
         } else {
             let result = self.mapper.result(receiver, usage)?;
-            let get = if *inherit {
+            let get = if *modifier == AttributeModifier::Inherit {
                 let (object, method) = self.inherited_getter(receiver, name)?;
                 Getter::Inherited(object, method, result)
             } else {
@@ -211,7 +208,7 @@ impl<'a> Bindings<'a> {
             Expr::new("None")
         };
         output.properties.push(Property::Attribute {
-            is_static: *is_static,
+            is_static,
             observable_array,
             layout: layout::property_layout(self.model, receiver, usage)?,
             name,
@@ -288,7 +285,7 @@ impl<'a> Bindings<'a> {
                     base.members.iter().any(|usage| {
                         matches!(
                             &usage.member.kind,
-                            MemberKind::Attribute { name, is_static: false, .. } if name == forward_id
+                            MemberKind::Attribute { name, modifier, .. } if *modifier != AttributeModifier::Static && name == forward_id
                         )
                     })
                 })
@@ -324,7 +321,7 @@ impl<'a> Bindings<'a> {
             let parent = implementation_path(base.name, &base.definition.source.path);
             object = format!("<{path} as interface::Inherits<{parent}>>::parent({object})");
             if let Some(usage) = base.members.iter().find(|usage| {
-                matches!(&usage.member.kind, MemberKind::Attribute {name: id, inherit: false, is_static: false, ..} if id == name)
+                matches!(&usage.member.kind, MemberKind::Attribute {name: id, modifier: AttributeModifier::Regular | AttributeModifier::Stringifier, ..} if id == name)
             }) {
                 let method = method_name(&usage.extended_attributes, name)?;
                 return Ok((Expr::new(object), Path::new(format!("{parent}::{method}"))));

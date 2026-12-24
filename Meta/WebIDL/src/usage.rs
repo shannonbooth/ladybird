@@ -76,7 +76,7 @@ impl DefinitionUsage {
             };
             usage.rust_bindings(mapper, interface).map_err(|error| {
                 let origin = interface.definition;
-                let location = origin.source.location(origin.declaration.span.start);
+                let location = origin.location();
                 format!("{location}: {}: {error}", interface.name)
             })?;
             for mut ty in binding.distinguishing_unions.iter().cloned() {

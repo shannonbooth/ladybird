@@ -71,6 +71,14 @@ pub struct Member {
     pub kind: MemberKind,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AttributeModifier {
+    Regular,
+    Inherit,
+    Static,
+    Stringifier,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum MemberKind {
     Constant {
@@ -82,9 +90,7 @@ pub enum MemberKind {
         name: String,
         ty: Type,
         readonly: bool,
-        inherit: bool,
-        is_static: bool,
-        stringifier: bool,
+        modifier: AttributeModifier,
     },
     Operation {
         name: Option<String>,

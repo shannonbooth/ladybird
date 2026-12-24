@@ -8,7 +8,9 @@ use super::{Model, Module};
 use crate::input::SourceFile;
 use crate::overloads::{distinguishable, includes_a_dictionary_type, includes_a_nullable_type};
 use crate::parser::legacy_factory_arguments;
-use crate::syntax::{Argument, ArgumentKind, DeclarationKind, InterfaceKind, MemberKind, Type, TypeKind, TypeName};
+use crate::syntax::{
+    Argument, ArgumentKind, AttributeModifier, DeclarationKind, InterfaceKind, MemberKind, Type, TypeKind, TypeName,
+};
 
 #[derive(Clone, Copy)]
 enum TypePosition {
@@ -220,8 +222,7 @@ impl Model<'_> {
                                 (
                                     InterfaceKind::Interface | InterfaceKind::Mixin,
                                     MemberKind::Attribute {
-                                        is_static: false,
-                                        stringifier: false,
+                                        modifier: AttributeModifier::Regular | AttributeModifier::Inherit,
                                         ..
                                     },
                                 ) => TypePosition::RegularAttribute,

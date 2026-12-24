@@ -5,7 +5,7 @@
  */
 
 use super::*;
-use crate::syntax::{MemberKind, SpecialOperation, TypeKind, TypeName};
+use crate::syntax::{AttributeModifier, MemberKind, SpecialOperation, TypeKind, TypeName};
 
 #[test]
 fn declaration_and_member_spans_are_byte_ranges() {
@@ -120,7 +120,10 @@ fn interface_members_keep_their_declaration_kind() {
     assert!(matches!(members[0].kind, MemberKind::Constructor { .. }));
     assert!(matches!(
         members[1].kind,
-        MemberKind::Attribute { stringifier: true, .. }
+        MemberKind::Attribute {
+            modifier: AttributeModifier::Stringifier,
+            ..
+        }
     ));
     assert!(matches!(
         members[2].kind,

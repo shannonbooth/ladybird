@@ -38,7 +38,7 @@ impl TypeMapper<'_, '_> {
             _ => return Err("only attributes and operations have an IDL result".to_owned()),
         };
         self.member_result(usage, self.model.resolve_type(ty)).map_err(|error| {
-            let location = usage.origin.source.location(usage.member.span.start);
+            let location = usage.location();
             format!("{location}: {}.{name}: {error}", interface.name)
         })
     }

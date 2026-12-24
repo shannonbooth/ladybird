@@ -8,7 +8,7 @@ use super::check_attributes;
 use crate::emit::Path;
 use crate::names::module_name;
 use crate::resolve::{Interface, MemberUse, Model};
-use crate::syntax::{MemberKind, TypeKind, TypeName};
+use crate::syntax::{AttributeModifier, MemberKind, TypeKind, TypeName};
 
 pub(super) fn reflected_attribute_number(
     model: &Model<'_>,
@@ -19,9 +19,7 @@ pub(super) fn reflected_attribute_number(
         name,
         ty,
         readonly: false,
-        is_static: false,
-        inherit: false,
-        stringifier: false,
+        modifier: AttributeModifier::Regular,
     } = &usage.member.kind
     else {
         return Err("[Reflect] requires a writable regular attribute".into());
