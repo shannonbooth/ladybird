@@ -435,6 +435,24 @@ fn unknown_types_are_diagnosed_at_their_use_site() {
 }
 
 #[test]
+fn opaque_promises_do_not_require_a_native_fulfillment_type() {
+    let modules = [module(
+        "Example/Test.idl",
+        "interface External {};
+         typedef Promise<External> Pending;
+         [ImplementedIn=Rust] interface Opaque { Pending forward(Promise<External> input); };
+         [ImplementedIn=Rust] interface Direct { Pending forward(External input); };",
+    )];
+    let model = Model::resolve(&modules).unwrap();
+    model.rust_binding(&model.interfaces["Opaque"]).unwrap();
+    let error = model.rust_binding(&model.interfaces["Direct"]).unwrap_err();
+    assert!(error.contains("External is not implemented in Rust"), "{error}");
+
+    let modules = [module("bad.idl", "interface X { Promise<Missing> get(); };")];
+    assert!(Model::resolve(&modules).unwrap_err().contains("unknown type Missing"));
+}
+
+#[test]
 fn rust_bindings_require_a_complete_native_api() {
     let modules = [module(
         "Example/Test.idl",

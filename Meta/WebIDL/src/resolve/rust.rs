@@ -147,6 +147,10 @@ impl Model<'_> {
     }
 
     fn check_rust_type(&self, ty: &Type, visited: &mut HashSet<String>) -> Result<(), String> {
+        // The native API passes the promise itself without converting its fulfillment value.
+        if matches!(ty.kind, TypeKind::Promise(_)) {
+            return Ok(());
+        }
         let TypeKind::Named(TypeName::Identifier(name)) = &ty.kind else {
             return ty
                 .kind
