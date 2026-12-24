@@ -72,7 +72,6 @@ mod tests {
                 .count(),
             1
         );
-        assert!(usage.polymorphic_families(&mapper).unwrap().is_empty());
         let sink = Bindings::new(&model).interface("Sink").unwrap().into_string();
         assert!(sink.contains("Receiver<crate::example::fixture::DOMMatrixReadOnly> as conversions::FromJs"));
         assert!(

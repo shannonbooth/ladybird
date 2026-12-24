@@ -13,7 +13,6 @@ use std::process::ExitCode;
 use libcore_rust::args_parser::{ArgsParser, PositionalArgument, option, option_with_value};
 use serde_json::{Value, json};
 use webidl::emit::Bindings;
-use webidl::emit::declarations::{self, declaration};
 use webidl::input::read_libweb;
 use webidl::inventory::inventory;
 use webidl::output::{self, Output};
@@ -26,7 +25,6 @@ enum OptionTarget {
     OutputDirectory,
     All,
     Format,
-    From,
 }
 
 const ARGS_PARSER: ArgsParser<'static, OptionTarget> = ArgsParser {
@@ -53,24 +51,17 @@ const ARGS_PARSER: ArgsParser<'static, OptionTarget> = ArgsParser {
             OptionTarget::All,
         ),
         option("Run rustfmt on generated files", "format", None, OptionTarget::Format),
-        option_with_value(
-            "Check native types in a full generation directory",
-            "from",
-            None,
-            Some("DIR"),
-            OptionTarget::From,
-        ),
     ],
     positional_arguments: &[
         PositionalArgument {
             name: "command",
-            help_string: "check, inventory, usage, types, coverage, shared, registry, assert-native-types, generate or declaration",
+            help_string: "check, inventory, usage, types, coverage, shared, registry or generate",
             required: true,
             variadic: false,
         },
         PositionalArgument {
             name: "name",
-            help_string: "Interface names for generate (or use --all), or a type name for declaration",
+            help_string: "Interface names for generate (or use --all)",
             required: false,
             variadic: true,
         },
@@ -83,7 +74,6 @@ struct Options {
     output_directory: Option<PathBuf>,
     all: bool,
     format: bool,
-    from: Option<PathBuf>,
 }
 
 fn print_json(value: Value) -> Result<(), String> {
@@ -105,9 +95,6 @@ fn run(options: Options, positional: &[String]) -> Result<(), String> {
     let (command, args) = positional.split_first().expect("command is required");
     if command != "generate" && (options.format || options.all || options.output_directory.is_some()) {
         return Err("--format, --all and --output-dir require generate".into());
-    }
-    if command != "assert-native-types" && options.from.is_some() {
-        return Err("--from requires assert-native-types".into());
     }
     let root = options
         .root
@@ -139,14 +126,6 @@ fn run(options: Options, positional: &[String]) -> Result<(), String> {
         }
         ("inventory", []) => print_json(inventory(&modules, &model)),
         ("usage", []) => print_json(DefinitionUsage::collect(&bindings.mapper)?.inventory()),
-        ("assert-native-types", []) => {
-            let assertions = match options.from {
-                Some(directory) => Output::check_native_files(&bindings, &root, &directory)?,
-                None => declarations::assert_native_types(&bindings.mapper)?,
-            };
-            print!("{assertions}");
-            Ok(())
-        }
         ("types", []) => print_json(bindings.mapper.coverage()?),
         ("registry", []) => print_sections(webidl::emit::registry::registry(&model)?),
         ("shared", []) => print_sections(output::shared(&bindings)?),
@@ -173,10 +152,6 @@ fn run(options: Options, positional: &[String]) -> Result<(), String> {
             }
             output.write(&directory)
         }
-        ("declaration", [name]) => {
-            print!("{}", declaration(&bindings.mapper, name)?);
-            Ok(())
-        }
         _ => Err(format!(
             "Invalid command or arguments for '{command}'. See --help for usage."
         )),
@@ -195,7 +170,6 @@ fn main() -> ExitCode {
                 _ if value.is_empty() => return false,
                 OptionTarget::Root => options.root = Some(value.into()),
                 OptionTarget::OutputDirectory => options.output_directory = Some(value.into()),
-                OptionTarget::From => options.from = Some(value.into()),
             }
             true
         },

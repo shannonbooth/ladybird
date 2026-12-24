@@ -7,6 +7,7 @@
 use super::{BufferUnion, TypeMapper};
 use crate::overloads::includes_a_nullable_type;
 use crate::syntax::{DeclarationKind, InterfaceKind, Type, TypeKind, TypeName};
+use indexmap::IndexSet;
 
 #[derive(Default, Debug)]
 pub struct UnionMembers {
@@ -54,8 +55,13 @@ impl TypeMapper<'_, '_> {
             nullable: types.iter().any(includes_a_nullable_type),
             ..UnionMembers::default()
         };
+        let mut variants = IndexSet::new();
         for ty in self.unions.members(&ty) {
             use TypeKind::Named;
+            let variant = self.unions.variant(&ty)?;
+            if (members.nullable && variant == "Null") || !variants.insert(variant.clone()) {
+                return Err(format!("duplicate union variant {variant}"));
+            }
             let invalid = || format!("unsupported or indistinguishable union member {}", ty.kind.name());
             match ty.kind {
                 Named(ref name) if name.is_numeric() && members.numeric.is_none() => members.numeric = Some(ty),

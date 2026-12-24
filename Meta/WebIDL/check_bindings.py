@@ -112,12 +112,6 @@ def full_sources(directory: Path, context: GenerationContext) -> tuple[dict[str,
     actual = {file.name for file in (directory / "shared").iterdir()}
     if actual != {Path(path).name for path in paths.values()}:
         raise ValueError("Shared directory contents differ from the manifest")
-    native = manifest.get("native")
-    if not isinstance(native, dict) or not native:
-        raise ValueError("Missing native declaration manifest")
-    native_paths = {path.relative_to(directory).as_posix() for path in (directory / "native").rglob("*.rs")}
-    if native_paths != set(native.values()):
-        raise ValueError("Native declaration files differ from the manifest")
     sources = {name: (directory / path).read_text(encoding="utf-8") for name, path in paths.items()}
     for name, source in sources.items():
         if not source.strip():
@@ -125,16 +119,6 @@ def full_sources(directory: Path, context: GenerationContext) -> tuple[dict[str,
     if not isinstance(manifest.get("usage"), dict):
         raise ValueError("Missing definition usage")
     return sources, manifest["usage"]
-
-
-def native_assertions(directory: Optional[Path]) -> str:
-    command = ["cargo", "run", "--quiet", "--locked", "-p", "webidl", "--", "assert-native-types"]
-    if directory is not None:
-        command.extend(["--from", str(directory.resolve())])
-    result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
-    if result.returncode:
-        raise ValueError(result.stderr.strip())
-    return result.stdout
 
 
 def check_invalid_bindings(bindings: Path) -> None:
@@ -180,19 +164,13 @@ def check_invalid_bindings(bindings: Path) -> None:
 
 
 def check_bindings(
-    directory: Optional[Path],
+    directory: Path,
     spec: Optional[Path] = None,
-    check_native_types: bool = False,
     full: bool = False,
     write_bindings: Optional[Path] = None,
 ) -> int:
     context = load_context(ROOT)
-    assertions = ""
-    if check_native_types:
-        assertions = native_assertions(directory if full else None)
     if full:
-        if directory is None:
-            raise ValueError("Missing full generation directory")
         registry, generated_usage = full_sources(directory, context)
         directory = directory / "modules"
     else:
@@ -200,12 +178,11 @@ def check_bindings(
     if spec is not None:
         audit_steps.check_bindings(spec.read_text(encoding="utf-8"), directory)
         print("Web IDL step comments match the rendered specification.", flush=True)
-    overrides = module_overrides(context, directory) if directory is not None else {}
+    overrides = module_overrides(context, directory)
     interface_sets = collect_interface_sets(context.modules)
-    if directory is not None:
-        manifest = directory / "manifest.json"
-        if manifest.exists():
-            registry["host_members"] = check_manifest(manifest, context, interface_sets, overrides)
+    manifest = directory / "manifest.json"
+    if manifest.exists():
+        registry["host_members"] = check_manifest(manifest, context, interface_sets, overrides)
     usage = DefinitionUsage(context)
     rust_bindings.check_rust_bindings(context, usage, interface_sets.intrinsics, overrides, generated_usage, registry)
 
@@ -215,15 +192,12 @@ def check_bindings(
         bindings = write_bindings or Path(temporary_directory) / "RustBindings.rs"
         with bindings.open("w", encoding="utf-8") as file:
             write_rust_bindings(file, context, usage, interface_sets, overrides, generated_usage, registry)
-            file.write(assertions)
 
         if names := names_that_are_no_constants(context):
             raise ValueError(f"Rust bindings use non-static constant property keys: {names}")
         rust_types.check_raw_script_value_definitions()
 
         selected = list(overrides) if len(overrides) <= 8 else [f"{len(overrides)} modules"]
-        if check_native_types:
-            selected.append("native type checks")
         if registry:
             selected.extend(registry)
         if write_bindings:
@@ -243,24 +217,9 @@ def check_bindings(
             cwd=ROOT,
             env={**os.environ, "LIBWEB_RUST_BINDINGS": str(bindings)},
         )
-        if result.returncode == 0 and full and check_native_types:
+        if result.returncode == 0 and full:
             check_invalid_bindings(bindings)
         return result.returncode
-
-
-def check_full_build(
-    directory: Optional[Path], spec: Optional[Path], check_native_types: bool, write_bindings: Optional[Path] = None
-) -> int:
-    if directory is not None:
-        return check_bindings(
-            directory, spec=spec, check_native_types=check_native_types, full=True, write_bindings=write_bindings
-        )
-    build = ROOT / "Build"
-    build.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="webidl-full-", dir=build) as temp:
-        command = ["cargo", "run", "--quiet", "--locked", "-p", "webidl", "--"]
-        subprocess.run([*command, "generate", "--output-dir", temp, "--all"], cwd=ROOT, check=True)
-        return check_bindings(Path(temp), spec=spec, check_native_types=check_native_types, full=True)
 
 
 def main() -> int:
@@ -268,21 +227,21 @@ def main() -> int:
     parser.add_argument("directory", type=Path, nargs="?", help="Directory containing generated interface modules")
     parser.add_argument("--full", action="store_true", help="Require all eligible Rust modules and shared definitions")
     parser.add_argument("--write-bindings", type=Path, help="Write the test assembly instead of invoking Cargo")
-    parser.add_argument(
-        "--check-native-types", action="store_true", help="Check IDL declarations against the handwritten Rust types"
-    )
     parser.add_argument("--spec", type=Path, help="Audit step comments using this rendered Web IDL HTML file")
     arguments = parser.parse_args()
     if arguments.write_bindings and not (arguments.full and arguments.directory):
         parser.error("--write-bindings requires --full with a persistent generation directory")
-    if not (arguments.directory or arguments.full or arguments.check_native_types):
-        parser.error("Provide a module directory, --full or --check-native-types")
+    if not (arguments.directory or arguments.full):
+        parser.error("Provide a module directory or --full")
     try:
-        if arguments.full:
-            return check_full_build(
-                arguments.directory, arguments.spec, arguments.check_native_types, arguments.write_bindings
-            )
-        return check_bindings(arguments.directory, arguments.spec, arguments.check_native_types)
+        if arguments.directory:
+            return check_bindings(arguments.directory, arguments.spec, arguments.full, arguments.write_bindings)
+        build = ROOT / "Build"
+        build.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="webidl-full-", dir=build) as temp:
+            command = ["cargo", "run", "--quiet", "--locked", "-p", "webidl", "--"]
+            subprocess.run([*command, "generate", "--output-dir", temp, "--all"], cwd=ROOT, check=True)
+            return check_bindings(Path(temp), arguments.spec, full=True)
     except (OSError, ValueError, subprocess.CalledProcessError, rust_bindings.UnsupportedByRustBindings) as error:
         parser.error(str(error))
 

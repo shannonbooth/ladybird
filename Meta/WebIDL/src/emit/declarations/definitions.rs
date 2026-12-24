@@ -9,8 +9,10 @@ use super::{
     polymorphic_from_js, union_from_js, union_to_js,
 };
 use crate::emit::{Source, rust};
+use crate::names::rust_identifier;
 use crate::types::TypeMapper;
 use crate::usage::DefinitionUsage;
+use indexmap::IndexSet;
 
 pub fn definitions(mapper: &TypeMapper<'_, '_>, usage: &DefinitionUsage) -> Result<Source, String> {
     let model = mapper.model;
@@ -22,6 +24,14 @@ pub fn definitions(mapper: &TypeMapper<'_, '_>, usage: &DefinitionUsage) -> Resu
         }
     };
     for (name, directions) in &usage.dictionaries {
+        let dictionary = &model.dictionaries[name.as_str()];
+        let mut fields = IndexSet::new();
+        for (_, member) in &dictionary.members {
+            let field = rust_identifier(&member.name);
+            if (dictionary.parent.is_some() && field == "parent") || !fields.insert(field.clone()) {
+                return Err(format!("{name}: duplicate Rust field {field}"));
+            }
+        }
         if directions.from_js {
             emit(dictionary_from_js(mapper, name)?);
             emit(empty_dictionary(mapper, name)?);
@@ -84,6 +94,33 @@ pub fn definitions(mapper: &TypeMapper<'_, '_>, usage: &DefinitionUsage) -> Resu
 mod tests {
     use super::*;
     use crate::resolve::{Model, Module};
+
+    #[test]
+    fn conversion_names_must_be_distinct_in_rust() {
+        for (idl, reason) in [
+            (
+                r#"enum Mode { "upper-case", "upperCase" };
+                  [ImplementedIn=Rust] interface Sink { undefined set(Mode mode); };"#,
+                "duplicate Rust variant",
+            ),
+            (
+                "[GenerateToValue] dictionary Options { long myField; long my_field; };",
+                "duplicate Rust field",
+            ),
+            (
+                "[ImplementedIn=Rust] interface Sequence {};
+                 [ImplementedIn=Rust] interface Sink { (Sequence or sequence<long>) getItems(); };",
+                "duplicate union variant",
+            ),
+        ] {
+            let modules = [Module::fixture("Example/Fixture.idl", idl).unwrap()];
+            let model = Model::resolve(&modules).unwrap();
+            let mapper = TypeMapper::new(&model);
+            let usage = DefinitionUsage::collect(&mapper).unwrap();
+            let error = definitions(&mapper, &usage).unwrap_err();
+            assert!(error.contains(reason), "{error}");
+        }
+    }
 
     #[test]
     fn emits_only_requested_conversions_once() {

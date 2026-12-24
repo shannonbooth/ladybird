@@ -4,7 +4,6 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use crate::names::definition_path;
 use crate::syntax::TypeName;
 use std::fmt;
 
@@ -49,7 +48,6 @@ pub enum RustType {
     Definition { path: String, borrows_vm: bool },
     Exact(String),
     Receiver(String),
-    Polymorphic { interface: String, source: String },
     Optional(Box<Self>),
     Sequence { element: Box<Self>, rooted: bool },
     Pair(Box<Self>, Box<Self>),
@@ -110,7 +108,6 @@ impl RustType {
             Self::WebIdlPromise => path("crate::bindings::promise", "WebIdlPromise"),
             Self::Definition { path, borrows_vm: true } => format!("{path}<{lifetime}>"),
             Self::Definition { path, .. } => path.clone(),
-            Self::Polymorphic { interface, source } => definition_path(&format!("Any{interface}"), source),
             Self::Exact(target) => format!("{}<{target}>", path("crate::bindings::interface", "Ref")),
             Self::Receiver(target) => format!("crate::bindings::interface::Receiver<{target}>"),
             Self::Optional(inner) => format!("Option<{}>", inner.render(lifetime, qualified)),

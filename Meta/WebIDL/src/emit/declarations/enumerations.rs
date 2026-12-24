@@ -8,6 +8,7 @@ use crate::emit::{Ident, Literal, Path, Source, rust};
 use crate::names::{definition_path, enumeration_variant};
 use crate::resolve::Model;
 use crate::syntax::DeclarationKind;
+use indexmap::IndexSet;
 
 pub fn enumeration_conversions(model: &Model<'_>, name: &str, from_js: bool, to_js: bool) -> Result<Source, String> {
     let definition = model
@@ -22,8 +23,13 @@ pub fn enumeration_conversions(model: &Model<'_>, name: &str, from_js: bool, to_
     let mut literals = Source::default();
     let mut choices = Source::default();
     let mut variants = Source::default();
+    let mut seen = IndexSet::new();
     for value in values {
-        let variant = Ident::new(enumeration_variant(value)?);
+        let variant = enumeration_variant(value)?;
+        if !seen.insert(variant.clone()) {
+            return Err(format!("duplicate Rust variant {variant} for {value:?}"));
+        }
+        let variant = Ident::new(variant);
         let literal = Literal(value);
         rust!(literals, "$literal,");
         rust!(choices, "Self::$variant,");

@@ -12,7 +12,7 @@ const WEBIDL: &str = env!("CARGO_BIN_EXE_webidl");
 #[test]
 fn built_in_options_work_without_idl_files() {
     let root = tempfile::tempdir().unwrap();
-    for (flag, expected) in [("--help", "assert-native-types"), ("--version", "Version")] {
+    for (flag, expected) in [("--help", "generate"), ("--version", "Version")] {
         let output = Command::new(WEBIDL)
             .current_dir(root.path())
             .args(["--root", ".", flag])

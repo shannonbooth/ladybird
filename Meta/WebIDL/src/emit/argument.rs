@@ -154,10 +154,7 @@ pub(super) fn conversion(
                 }
             }
             RustType::Exact(path) => format!("crate::bindings::interface::to_interface::<{path}>(vm, {value})"),
-            RustType::Receiver(path) => {
-                format!("<crate::bindings::interface::Receiver<{path}> as conversions::FromJs>::from_js(vm, {value})")
-            }
-            RustType::Polymorphic { .. } => format!("<{native} as conversions::FromJs>::from_js(vm, {value})"),
+            RustType::Receiver(_) => format!("<{native} as conversions::FromJs>::from_js(vm, {value})"),
             _ => return Err(format!("unsupported conversion for {identifier} of type {name}")),
         },
     };
@@ -1018,6 +1015,18 @@ mod tests {
         assert!(source.contains("TypedCallbackInterface::from_js("));
         assert!(source.contains(r#""test""#));
         assert!(source.contains("|_vm, value| conversions::to_boolean(value)"));
+    }
+
+    #[test]
+    fn callback_results_cannot_borrow_the_callback_vm() {
+        let source = emit(
+            "dictionary Rooted { sequence<object> objects; };
+             callback GetRooted = Rooted ();
+             callback GetObjects = sequence<object> ();",
+            "GetRooted getRooted, GetObjects getObjects",
+        )
+        .unwrap();
+        assert_eq!(source.matches("::CallbackFunction::from_js(").count(), 2);
     }
 
     #[test]

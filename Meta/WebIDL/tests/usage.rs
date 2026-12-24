@@ -32,9 +32,6 @@ fn shared_conversions_require_only_rust_types() {
     for union in usage.unions.values() {
         model.rust_type(&union.ty).unwrap();
     }
-    for callback in usage.callback_inputs.values() {
-        model.rust_type(callback).unwrap();
-    }
     let output = definitions(&mapper, &usage).unwrap();
     assert!(!output.is_empty());
     assert!(!output.as_str().contains("cpp_interface_names"));

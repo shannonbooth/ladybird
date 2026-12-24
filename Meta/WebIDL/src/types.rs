@@ -146,37 +146,6 @@ impl TypeMapper<'_, '_> {
         self.map(&self.model.resolve_type(ty), site)
     }
 
-    pub fn union_member(&self, member: &Type, from_js: bool) -> Result<RustType, String> {
-        // Union variants retain their rooted collections in either conversion direction.
-        if !from_js && member.is(TypeName::ArrayBuffer) {
-            return Ok(RustType::StoredValue);
-        }
-        self.map(member, UseSite::DictionaryMember)
-    }
-
-    pub fn definition_member(&self, ty: &Type, from_js: bool) -> Result<RustType, String> {
-        let ty = self.model.resolve_type(ty);
-        let site = if !from_js && ty.is_frozen_array() {
-            UseSite::Result
-        } else {
-            UseSite::DictionaryMember
-        };
-        let mut native = self.map(&ty, site)?;
-        if !from_js {
-            let storage = match &mut native {
-                RustType::Optional(inner) => inner.as_mut(),
-                value => value,
-            };
-            // Output-only definitions retain the script value and mark sequences during ToJs.
-            if ty.is(TypeName::ArrayBuffer) {
-                *storage = RustType::StoredValue;
-            } else if let RustType::Sequence { rooted, .. } = storage {
-                *rooted = false;
-            }
-        }
-        Ok(native)
-    }
-
     fn map(&self, ty: &Type, site: UseSite) -> Result<RustType, String> {
         for attribute in &ty.extended_attributes.0 {
             match attribute.name.as_str() {
@@ -308,9 +277,9 @@ impl TypeMapper<'_, '_> {
                 if polymorphic && borrows_base(name) {
                     Ok(RustType::Receiver(definition_path(name, path)))
                 } else if polymorphic {
-                    Ok(RustType::Polymorphic {
-                        interface: name.to_owned(),
-                        source: path.to_owned(),
+                    Ok(RustType::Definition {
+                        path: definition_path(&format!("Any{name}"), path),
+                        borrows_vm: false,
                     })
                 } else {
                     Ok(RustType::Exact(definition_path(name, path)))
@@ -386,9 +355,7 @@ impl TypeMapper<'_, '_> {
         }
         let mut borrows_vm = false;
         for member in self.unions.members(ty) {
-            // The same union enum stores its members in every conversion direction.
-            let native = self.union_member(&member, true)?;
-            borrows_vm |= native.borrows_vm();
+            borrows_vm |= self.map(&member, UseSite::DictionaryMember)?.borrows_vm();
         }
         Ok(RustType::Definition {
             path: self.unions.path(self.model, ty)?,

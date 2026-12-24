@@ -4,7 +4,6 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-mod families;
 mod interfaces;
 #[cfg(test)]
 mod tests;
@@ -12,7 +11,7 @@ mod tests;
 use indexmap::{IndexMap, IndexSet, map::Entry};
 use serde_json::{Value, json};
 
-use crate::syntax::{DeclarationKind, InterfaceKind, Type, TypeKind};
+use crate::syntax::{DeclarationKind, Type, TypeKind};
 use crate::types::{RustType, TypeMapper, UseSite};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -56,7 +55,6 @@ pub struct DefinitionUsage {
     pub enumerations: IndexMap<String, ConversionDirections>,
     pub unions: IndexMap<String, UnionUse>,
     pub polymorphic_inputs: IndexSet<String>,
-    pub callback_inputs: IndexMap<String, Type>,
 }
 
 impl DefinitionUsage {
@@ -123,25 +121,9 @@ impl DefinitionUsage {
         match &ty.kind {
             TypeKind::Named(crate::syntax::TypeName::Identifier(name)) => {
                 if directions.from_js
-                    && model.definitions.get(name.as_str()).is_some_and(|definition| {
-                        matches!(
-                            definition.declaration.kind,
-                            DeclarationKind::Callback { .. }
-                                | DeclarationKind::Interface {
-                                    kind: InterfaceKind::CallbackInterface,
-                                    ..
-                                }
-                        )
-                    })
+                    && let Some((_, result)) = mapper.typed_callback_signature(name)
                 {
-                    if let Entry::Vacant(entry) = self.callback_inputs.entry(name.clone()) {
-                        let mut callback = ty.clone();
-                        callback.nullable = false;
-                        entry.insert(callback);
-                        if let Some((_, result)) = mapper.typed_callback_signature(name) {
-                            self.name_type(mapper, &result, ConversionDirections::FROM_JS)?;
-                        }
-                    }
+                    self.name_type(mapper, &result, ConversionDirections::FROM_JS)?;
                 } else if directions.from_js && model.descendants.contains_key(name.as_str()) {
                     self.polymorphic_inputs.insert(name.clone());
                 } else if model.dictionaries.contains_key(name.as_str()) {

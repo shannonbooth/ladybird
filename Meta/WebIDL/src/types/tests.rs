@@ -124,10 +124,6 @@ fn frozen_array_inputs_preserve_identity_and_existing_setters_take_elements() {
     assert!(!mapper.dictionary_borrows_vm("Settings"));
     assert!(mapper.holds_cells(ty));
     assert_eq!(mapper.setter(ty).unwrap().to_string(), "MarkedVec<'_, StoredValue>");
-    assert_eq!(
-        mapper.definition_member(ty, false).unwrap().to_string(),
-        "Vec<StoredValue>"
-    );
 }
 
 #[test]

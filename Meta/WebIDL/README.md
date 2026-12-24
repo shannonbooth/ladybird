@@ -83,7 +83,7 @@ implementation. `FileSystemWritableFileStream` stores its
 
 ```sh
 target/debug/webidl generate --format --output-dir Build/webidl-review --all
-python3 -B Meta/WebIDL/check_bindings.py --full Build/webidl-review --check-native-types
+python3 -B Meta/WebIDL/check_bindings.py --full Build/webidl-review
 python3 -B Meta/WebIDL/compare_properties.py Build/webidl-review
 ```
 
@@ -95,23 +95,19 @@ deferral reasons, conversion directions and generated paths in
 | --- | --- |
 | `modules/` | One file per selected interface or namespace and an index of sources, IDs and host member records |
 | `shared/` | Conversions, interface objects, serialization dispatch and Rust wrapper classes |
-| `native/` | Declaration previews grouped by the Rust module that owns the handwritten types |
 
 `--full` checks that the selection and deferrals account for the Python
 inventory. It builds `libweb_bindings_rust` under `Build/webidl-check`.
 Python supplies the deferred modules, the conversion directions they still
 need, the mixed-language bridges and the reflection and event-handler tables.
-Omit the directory to generate fresh files for this check.
+Omit the directory to generate fresh files for this check. Use a fresh
+output directory if a previous run left files that are no longer generated.
 
 The [type mapper](src/types.rs) derives the native call from resolved IDL,
 extended attributes and the use of each type. It does not parse handwritten
 Rust. Compiling the generated module against LibWeb tests the actual call.
-Use `target/debug/webidl declaration TextEncoderEncodeIntoResult` to inspect
-a native declaration and `target/debug/webidl assert-native-types` to inspect
-the compile-time checks. `--check-native-types` verifies the generated files,
-compiles the previews and checks the fields, variant payloads and conversion
-signatures used by the selected bindings. With `--full` it also checks that
-rustc rejects [invalid registrations, layouts and call brands](tests/fixtures/invalid_bindings.rs).
+The full build also checks that rustc rejects
+[invalid registrations, layouts and call brands](tests/fixtures/invalid_bindings.rs).
 Storage, tracing and API implementations remain handwritten. The
 [anonymous union module](../../Libraries/LibWeb/Bindings/Rust/src/bindings/anonymous_unions.rs)
 re-exports native enums so that a union has the same Rust path wherever it

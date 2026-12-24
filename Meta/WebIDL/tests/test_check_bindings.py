@@ -5,7 +5,6 @@
 # SPDX-License-Identifier: BSD-2-Clause
 
 import json
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -105,38 +104,6 @@ class CheckBindingsTests(unittest.TestCase):
             manifest.write_text(json.dumps({"modules": names, "deferred": {}, "shared": {}}), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "unexpected shared"):
                 check_bindings.full_sources(directory, self.context)
-
-    def test_native_checks_use_the_declared_files_and_reject_stale_output(self) -> None:
-        with tempfile.TemporaryDirectory() as temp:
-            directory = Path(temp)
-            command = ["cargo", "run", "--quiet", "--locked", "-p", "webidl", "--"]
-            subprocess.run([*command, "generate", "--output-dir", temp, "--all"], cwd=check_bindings.ROOT, check=True)
-            manifest = directory / "manifest.json"
-            data = json.loads(manifest.read_text(encoding="utf-8"))
-            files = data["native"]
-            checks = check_bindings.native_assertions(directory)
-            self.assertEqual(checks.count("include!("), len(set(files.values())))
-            self.assertNotIn("struct TextEncoderEncodeIntoResult", checks)
-            self.assertIn("fn check(value: crate::encoding::text_encoder::TextEncoderEncodeIntoResult)", checks)
-
-            path = directory / files["crate::encoding::text_encoder::TextEncoderEncodeIntoResult"]
-            original = path.read_text(encoding="utf-8")
-            path.write_text('compile_error!("broken declaration");\n', encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "text_encoder.rs: stale or modified"):
-                check_bindings.check_full_build(directory, spec=None, check_native_types=True)
-            path.write_text(original, encoding="utf-8")
-
-            path = directory / files["crate::html::fetching::FetchPriorityAttribute"]
-            original = path.read_text(encoding="utf-8")
-            path.write_text(original.replace("    High,", "    OldHigh,"), encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "fetching.rs: stale or modified"):
-                check_bindings.native_assertions(directory)
-            path.write_text(original, encoding="utf-8")
-
-            del files["crate::encoding::text_decoder::TextDecoderOptions"]
-            manifest.write_text(json.dumps(data), encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "native declarations differ from the IDL inventory"):
-                check_bindings.native_assertions(directory)
 
     def test_unknown_definitions_and_cpp_interfaces_are_rejected(self) -> None:
         for name in ("NoSuchInterface", "EventTarget"):
