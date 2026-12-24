@@ -38,7 +38,7 @@ fn declaration_and_member_spans_are_byte_ranges() {
     let MemberKind::Operation { arguments, .. } = &members[1].kind else {
         panic!()
     };
-    assert!(arguments[0].variadic);
+    assert!(arguments[0].is_variadic());
     assert_eq!(text(arguments[0].span), "DOMString... items");
     assert_eq!(text(declarations[1].span), "Example includes More;");
     assert!(matches!(&declarations[1].kind, DeclarationKind::Includes { mixin } if mixin == "More"));
@@ -89,10 +89,10 @@ fn preserves_nested_type_attributes_and_defaults() {
     let DeclarationKind::Callback { arguments, .. } = &declarations[2].kind else {
         panic!()
     };
-    assert!(arguments[0].optional);
+    assert!(arguments[0].is_optional());
     assert!(arguments[0].extended_attributes.contains("Clamp"));
-    assert_eq!(arguments[1].default_value.as_deref(), Some(r#""// ;,)]""#));
-    assert_eq!(arguments[2].default_value.as_deref(), Some("{}"));
+    assert_eq!(arguments[1].default_value(), Some(r#""// ;,)]""#));
+    assert_eq!(arguments[2].default_value(), Some("{}"));
 }
 
 #[test]
@@ -351,7 +351,7 @@ fn reports_invalid_token_offsets() {
 fn legacy_factory_arguments_use_the_operation_grammar() {
     let arguments = legacy_factory_arguments("Make(optional sequence<DOMString> names = [])").unwrap();
     assert_eq!(arguments[0].name, "names");
-    assert_eq!(arguments[0].default_value.as_deref(), Some("[]"));
+    assert_eq!(arguments[0].default_value(), Some("[]"));
     assert!(legacy_factory_arguments("Make() suffix").is_err());
     assert!(legacy_factory_arguments("Make(long a,)").is_err());
 }

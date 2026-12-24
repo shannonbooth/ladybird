@@ -6,13 +6,19 @@
 
 use super::NativeDefinition;
 use crate::emit::argument::conversion;
-use crate::emit::{Ident, Type, rust};
+use crate::emit::{Expr, Ident, Type, rust};
 use crate::syntax::Type as IdlType;
 use crate::types::{TypeMapper, UseSite};
 
 pub(super) fn callback(mapper: &TypeMapper<'_, '_>, name: &str, ty: &IdlType) -> Result<NativeDefinition, String> {
     let native = Type::new(mapper.rust_type(ty, UseSite::Conversion)?.declaration_type());
-    let convert = conversion(mapper, ty, &ty.extended_attributes, name, &Ident::new("value"))?;
+    let convert = conversion(
+        mapper,
+        ty,
+        &ty.extended_attributes,
+        &Expr::string_literal(name),
+        &Ident::new("value"),
+    )?;
     let name = Ident::new(name);
     let source = rust!("pub(crate) type $name = $native;");
     let check = rust! {r#"

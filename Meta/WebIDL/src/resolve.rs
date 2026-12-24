@@ -14,8 +14,8 @@ use indexmap::{IndexMap, IndexSet};
 use crate::input::SourceFile;
 use crate::parser;
 use crate::syntax::{
-    Declaration, DeclarationKind, DictionaryMember, ExtendedAttributes, InterfaceKind, Member, MemberKind,
-    SpecialOperation, Type, TypeKind, TypeName,
+    ArgumentKind, Declaration, DeclarationKind, DictionaryMember, ExtendedAttributes, InterfaceKind, Member,
+    MemberKind, SpecialOperation, Type, TypeKind, TypeName,
 };
 
 #[derive(Debug)]
@@ -626,7 +626,7 @@ impl<'a> Model<'a> {
                     ));
                 };
                 let key = self.resolve_type(&identifier.ty);
-                let required = !key.nullable && !identifier.optional && !identifier.variadic;
+                let required = !key.nullable && identifier.kind == ArgumentKind::Required;
                 match key.kind {
                     TypeKind::Named(TypeName::DomString) if required => Some(PropertyKey::Named),
                     TypeKind::Named(TypeName::UnsignedLong) if required && *operation != SpecialOperation::Deleter => {

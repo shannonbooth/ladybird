@@ -8,7 +8,7 @@ use super::{Model, Module};
 use crate::input::SourceFile;
 use crate::overloads::{distinguishable, includes_a_dictionary_type, includes_a_nullable_type};
 use crate::parser::legacy_factory_arguments;
-use crate::syntax::{Argument, DeclarationKind, InterfaceKind, MemberKind, Type, TypeKind, TypeName};
+use crate::syntax::{Argument, ArgumentKind, DeclarationKind, InterfaceKind, MemberKind, Type, TypeKind, TypeName};
 
 #[derive(Clone, Copy)]
 enum TypePosition {
@@ -43,10 +43,10 @@ impl Model<'_> {
                     argument.name,
                 ));
             }
-            if argument.default_value.is_none()
+            if argument.default_value().is_none()
                 && arguments[index + 1..]
                     .iter()
-                    .all(|later| later.optional || later.variadic)
+                    .all(|later| later.kind != ArgumentKind::Required)
                 && self.includes_dictionary_without_required_members(&ty)
             {
                 return Err(format!(

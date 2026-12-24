@@ -5,7 +5,7 @@
  */
 
 use super::polymorphic::{has_wrapper_conversion, variant_cases};
-use crate::emit::argument::{Conversion, async_sequence_converter, conversion, converted_value, converter};
+use crate::emit::argument::{async_sequence_converter, conversion, converted_value, converter};
 use crate::emit::{Arguments, Expr, Ident, Path, Source, rust};
 use crate::names::{definition_path, implementation_path, module_name};
 use crate::syntax::Type;
@@ -61,8 +61,14 @@ fn buffer_variants(members: &UnionMembers) -> Source {
     "#}
 }
 
-fn member_conversion(mapper: &TypeMapper<'_, '_>, ty: &Type) -> Result<Conversion, String> {
-    conversion(mapper, ty, &ty.extended_attributes, "value", &Ident::new("v"))
+fn member_conversion(mapper: &TypeMapper<'_, '_>, ty: &Type) -> Result<Expr, String> {
+    conversion(
+        mapper,
+        ty,
+        &ty.extended_attributes,
+        &Expr::string_literal("value"),
+        &Ident::new("v"),
+    )
 }
 
 // https://webidl.spec.whatwg.org/#js-to-union
@@ -268,7 +274,7 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type, distinguishes_overl
         rust!("let method = $get_method;")
     };
     if let Some(element) = &types.async_sequence_element {
-        let convert = async_sequence_converter(mapper, element, "value")?;
+        let convert = async_sequence_converter(mapper, element, &Expr::string_literal("value"))?;
         rust! {objects, r#"
             //     1. If types includes an async sequence type, then
             //         1. If types does not include a string type or V does not have a [[StringData]] internal slot, then
@@ -293,43 +299,37 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type, distinguishes_overl
             objects.append(&lookup);
         }
     }
-    let iterable_arguments = |element: &Type| -> Result<Arguments, String> {
+    let iterable_arguments = |element: &Type| -> Result<_, String> {
         let storage = if mapper.holds_cells(element) {
             Expr::new("MarkedVec::new(vm)")
         } else {
             Expr::new("Vec::new()")
         };
-        let convert = converter(mapper, element, "value", "value", true, false)?;
-        Ok(Arguments::new([
-            Expr::new("vm"),
-            Expr::new("v"),
-            Expr::new("method"),
-            storage,
-            convert,
-        ]))
+        let convert = converter(mapper, element, &Expr::string_literal("value"), "value", true, false)?;
+        Ok((storage, convert))
     };
     if let Some(element) = &types.sequence_element {
-        let arguments = iterable_arguments(element)?;
+        let (storage, convert) = iterable_arguments(element)?;
         rust! {objects, r#"
             //     2. If types includes a sequence type, then
             //         1. Let method be ? GetMethod(V, %Symbol.iterator%).
             $get_method
             //         2. If method is not undefined, return the result of creating a sequence of that type from V and method.
             if let Some(method) = method {
-                let sequence = conversions::sequence_from_iterable$arguments?;
+                let sequence = conversions::sequence_from_iterable(vm, v, method, $storage, $convert)?;
                 return Ok(Self::Sequence(sequence));
             }
         "#}
     }
     if let Some(element) = &types.frozen_array_element {
-        let arguments = iterable_arguments(element)?;
+        let (storage, convert) = iterable_arguments(element)?;
         rust! {objects, r#"
             //     3. If types includes a frozen array type, then
             //         1. Let method be ? GetMethod(V, %Symbol.iterator%).
             $get_method
             //         2. If method is not undefined, return the result of creating a frozen array of that type from V and method.
             if let Some(method) = method {
-                let array = conversions::frozen_array_from_iterable$arguments?;
+                let array = conversions::frozen_array_from_iterable(vm, v, method, $storage, $convert)?;
                 return Ok(Self::FrozenArray(array));
             }
         "#}
@@ -340,7 +340,14 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type, distinguishes_overl
             $result
         "#}
     } else if let Some(ty) = &types.record {
-        let record = converted_value(mapper, ty, &ty.extended_attributes, "value", "v", false)?;
+        let record = converted_value(
+            mapper,
+            ty,
+            &ty.extended_attributes,
+            &Expr::string_literal("value"),
+            "v",
+            false,
+        )?;
         rust! {objects, r#"
             //     5. If types includes a record type, then return the result of converting V to that record type.
             return Ok(Self::Record($record?));
@@ -377,10 +384,12 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type, distinguishes_overl
     }
     let numeric = if let Some(ty) = &types.numeric {
         let variant = Ident::new(mapper.union_variant(ty)?);
-        let mut convert = member_conversion(mapper, ty)?;
-        if types.requires_identifier() {
-            convert.arguments = Arguments::new([Expr::new("vm"), Expr::new("v"), Expr::new("identifier")]);
-        }
+        let identifier = if types.requires_identifier() {
+            Expr::new("identifier")
+        } else {
+            Expr::string_literal("value")
+        };
+        let convert = conversion(mapper, ty, &ty.extended_attributes, &identifier, &Ident::new("v"))?;
         // NB: With no intervening alternative, step 17 performs the same conversion.
         if types.string.is_some() || types.enumeration.is_some() || types.bigint {
             rust! {steps, r#"

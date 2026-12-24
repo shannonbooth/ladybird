@@ -5,7 +5,7 @@
  */
 
 use crate::emit::argument::{converted_value, default_value};
-use crate::emit::{Ident, Literal, Path, Source, rust};
+use crate::emit::{Expr, Ident, Literal, Path, Source, rust};
 use crate::names::{definition_path, local_name, rust_identifier};
 use crate::types::{TypeMapper, UseSite};
 
@@ -57,7 +57,7 @@ pub fn dictionary_from_js(mapper: &TypeMapper<'_, '_>, name: &str) -> Result<Sou
             mapper,
             &model.resolve_type(&member.ty),
             &member.extended_attributes,
-            &member.name,
+            &Expr::string_literal(&member.name),
             "js_member_value",
             true,
         )

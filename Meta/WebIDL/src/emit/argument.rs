@@ -4,49 +4,29 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use super::source::Inline;
-use super::{Arguments, Expr, Ident, Source, rust};
+use super::{Expr, Ident, Source, rust};
 use crate::names::{enumeration_variant, local_name};
 use crate::overloads::{includes_a_nullable_type, includes_undefined};
 use crate::resolve::Model;
-use crate::syntax::{Argument, DeclarationKind, ExtendedAttributes, Type, TypeKind, TypeName};
+use crate::syntax::{Argument, ArgumentKind, DeclarationKind, ExtendedAttributes, Type, TypeKind, TypeName};
 use crate::types::{BufferUnion, RustType, TypeMapper, UseSite};
 
-pub(super) struct Conversion {
-    function: Expr,
-    pub(super) arguments: Arguments,
-}
-
-impl super::source::Inline for Conversion {
-    fn write_to(&self, line: &mut String) {
-        self.function.write_to(line);
-        self.arguments.write_to(line);
-    }
-}
-
-pub(super) fn buffer_arguments(args: Vec<Expr>, ty: &Type, attributes: &ExtendedAttributes) -> Arguments {
+pub(super) fn buffer_rules(ty: &Type, attributes: &ExtendedAttributes) -> Expr {
     let has = |name| ty.extended_attributes.contains(name) || attributes.contains(name);
-    let mut arguments = Arguments::new(args);
-    arguments.push_struct(
-        Expr::new("&conversions::BufferSourceRules"),
-        [
-            (Ident::new("allow_shared"), Expr::new(has("AllowShared").to_string())),
-            (
-                Ident::new("allow_resizable"),
-                Expr::new(has("AllowResizable").to_string()),
-            ),
-        ],
-    );
-    arguments
+    let shared = has("AllowShared");
+    let resizable = has("AllowResizable");
+    Expr::new(format!(
+        "&conversions::BufferSourceRules {{ allow_shared: {shared}, allow_resizable: {resizable} }}"
+    ))
 }
 
 pub(super) fn conversion(
     mapper: &TypeMapper<'_, '_>,
     ty: &Type,
     attributes: &ExtendedAttributes,
-    identifier: &str,
+    identifier: &Expr,
     value: &Ident,
-) -> Result<Conversion, String> {
+) -> Result<Expr, String> {
     let has = |name| ty.extended_attributes.contains(name) || attributes.contains(name);
     let mut native = mapper.rust_type(ty, UseSite::Conversion)?;
     if ty.nullable
@@ -61,14 +41,19 @@ pub(super) fn conversion(
         ));
     }
 
-    let mut args = vec![Expr::new("vm"), Expr::new(value.as_str())];
-    let buffer = |method: &str, args| {
-        Ok(Conversion {
-            function: Expr::new(format!("conversions::{method}")),
-            arguments: buffer_arguments(args, ty, attributes),
-        })
+    let buffer = |method: &str| {
+        let rules = buffer_rules(ty, attributes);
+        format!("conversions::{method}(vm, {value}, {rules})")
     };
-    let method = match &ty.kind {
+    let storage = || {
+        if ty.kind.children().iter().any(|ty| mapper.holds_cells(ty)) {
+            "libjs_rust::api::MarkedVec::new(vm)"
+        } else {
+            "Vec::new()"
+        }
+    };
+    let convert = |element: &Type, name: &str| converter(mapper, element, identifier, name, mapper.brands(ty), false);
+    let expression = match &ty.kind {
         TypeKind::Named(n) if n.is_integer() => {
             let suffix = match (has("Clamp"), has("EnforceRange")) {
                 (false, false) => "",
@@ -80,83 +65,64 @@ pub(super) fn conversion(
                     ));
                 }
             };
-            format!("conversions::to_{}{suffix}", name.replace(' ', "_"))
+            format!("conversions::to_{}{suffix}(vm, {value})", name.replace(' ', "_"))
         }
         _ if has("Clamp") || has("EnforceRange") => {
             return Err(format!("integer annotation on {identifier} of type {name}"));
         }
-        TypeKind::Named(TypeName::Boolean) => {
-            args.remove(0);
-            "conversions::to_boolean".to_owned()
-        }
+        TypeKind::Named(TypeName::Boolean) => format!("conversions::to_boolean({value})"),
         TypeKind::Named(TypeName::Float | TypeName::Double) => {
-            args.push(Expr::new(format!("{identifier:?}")));
-            format!("conversions::to_{name}")
+            format!("conversions::to_{name}(vm, {value}, {identifier})")
         }
-        TypeKind::Named(TypeName::UnrestrictedFloat) => "conversions::to_unrestricted_float".to_owned(),
-        TypeKind::Named(TypeName::UnrestrictedDouble) => "conversions::to_unrestricted_double".to_owned(),
+        TypeKind::Named(TypeName::UnrestrictedFloat) => format!("conversions::to_unrestricted_float(vm, {value})"),
+        TypeKind::Named(TypeName::UnrestrictedDouble) => format!("conversions::to_unrestricted_double(vm, {value})"),
         TypeKind::Named(TypeName::DomString) if has("LegacyNullToEmptyString") => {
-            "conversions::to_dom_string_treating_null_as_empty".to_owned()
+            format!("conversions::to_dom_string_treating_null_as_empty(vm, {value})")
         }
-        TypeKind::Named(TypeName::DomString) => "conversions::to_dom_string".to_owned(),
-        TypeKind::Named(TypeName::UsvString) => "conversions::to_usv_string".to_owned(),
-        TypeKind::Named(TypeName::ByteString) => "conversions::to_byte_string".to_owned(),
+        TypeKind::Named(TypeName::DomString) => format!("conversions::to_dom_string(vm, {value})"),
+        TypeKind::Named(TypeName::UsvString) => format!("conversions::to_usv_string(vm, {value})"),
+        TypeKind::Named(TypeName::ByteString) => format!("conversions::to_byte_string(vm, {value})"),
         TypeKind::Named(TypeName::Any) => {
-            args.remove(0);
-            "libjs_rust::api::ThrowCompletionOr::<libjs_rust::api::Value>::Ok".to_owned()
+            format!("libjs_rust::api::ThrowCompletionOr::<libjs_rust::api::Value>::Ok({value})")
         }
-        TypeKind::Named(TypeName::Object) => "conversions::to_object".to_owned(),
+        TypeKind::Named(TypeName::Object) => format!("conversions::to_object(vm, {value})"),
         TypeKind::Named(TypeName::BigInt) => {
-            "<libjs_rust::api::Gc<libjs_rust::api::BigInt> as conversions::FromJs>::from_js".to_owned()
+            format!("<libjs_rust::api::Gc<libjs_rust::api::BigInt> as conversions::FromJs>::from_js(vm, {value})")
         }
-        TypeKind::Promise(_) => "conversions::to_promise".to_owned(),
+        TypeKind::Promise(_) => format!("conversions::to_promise(vm, {value})"),
         TypeKind::AsyncSequence(element) => {
-            args.push(async_sequence_converter(mapper, element, identifier)?);
-            "crate::bindings::async_sequence::AsyncSequence::from_js".to_owned()
+            let convert = async_sequence_converter(mapper, element, identifier)?;
+            format!("crate::bindings::async_sequence::AsyncSequence::from_js(vm, {value}, {convert})")
         }
-        TypeKind::Sequence(_) | TypeKind::FrozenArray(_) | TypeKind::Record(_) => {
-            let parameters = ty.kind.children();
-            args.push(Expr::new(if parameters.iter().any(|ty| mapper.holds_cells(ty)) {
-                "libjs_rust::api::MarkedVec::new(vm)"
+        TypeKind::Sequence(element) | TypeKind::FrozenArray(element) => {
+            let method = if ty.is_frozen_array() {
+                "frozen_array_from_js"
             } else {
-                "Vec::new()"
-            }));
-            for (index, parameter) in parameters.iter().enumerate() {
-                let local = if matches!(ty.kind, TypeKind::Record(_)) && index == 0 {
-                    "key"
-                } else {
-                    "value"
-                };
-                args.push(converter(
-                    mapper,
-                    parameter,
-                    identifier,
-                    local,
-                    mapper.brands(ty),
-                    false,
-                )?);
-            }
-            match &ty.kind {
-                TypeKind::Record(_) => "conversions::record_from_js",
-                TypeKind::FrozenArray(_) => "conversions::frozen_array_from_js",
-                _ => "conversions::sequence_from_js",
-            }
-            .to_owned()
+                "sequence_from_js"
+            };
+            let item = convert(element, "value")?;
+            format!("conversions::{method}(vm, {value}, {}, {item})", storage())
+        }
+        TypeKind::Record(pair) => {
+            let key = convert(&pair[0], "key")?;
+            let item = convert(&pair[1], "value")?;
+            format!("conversions::record_from_js(vm, {value}, {}, {key}, {item})", storage())
         }
         TypeKind::Named(TypeName::ArrayBuffer) if has("AllowShared") => {
             return Err(format!("unsupported [AllowShared] ArrayBuffer for {identifier}"));
         }
-        TypeKind::Named(TypeName::ArrayBuffer) => return buffer("to_array_buffer", args),
-        TypeKind::Named(TypeName::SharedArrayBuffer) => return buffer("to_shared_array_buffer", args),
-        TypeKind::Named(TypeName::DataView) => return buffer("to_data_view", args),
+        TypeKind::Named(TypeName::ArrayBuffer) => buffer("to_array_buffer"),
+        TypeKind::Named(TypeName::SharedArrayBuffer) => buffer("to_shared_array_buffer"),
+        TypeKind::Named(TypeName::DataView) => buffer("to_data_view"),
         TypeKind::Named(TypeName::TypedArray(_)) => {
-            args.push(Expr::new(format!("libjs_rust::api::TypedArrayKind::{name}")));
-            args.push(Expr::new(format!("{name:?}")));
-            return buffer("to_typed_array", args);
+            let rules = buffer_rules(ty, attributes);
+            format!(
+                "conversions::to_typed_array(vm, {value}, libjs_rust::api::TypedArrayKind::{name}, {name:?}, {rules})"
+            )
         }
         _ => match native {
-            RustType::Buffer(BufferUnion::BufferSource) => return buffer("to_buffer_source", args),
-            RustType::Buffer(BufferUnion::ArrayBufferView) => return buffer("to_array_buffer_view", args),
+            RustType::Buffer(BufferUnion::BufferSource) => buffer("to_buffer_source"),
+            RustType::Buffer(BufferUnion::ArrayBufferView) => buffer("to_array_buffer_view"),
             RustType::Definition { path, borrows_vm } => {
                 if matches!(ty.kind, TypeKind::Union(_)) && (has("AllowShared") || has("AllowResizable")) {
                     return Err(format!(
@@ -164,42 +130,38 @@ pub(super) fn conversion(
                     ));
                 }
                 if matches!(ty.kind, TypeKind::Union(_)) && mapper.classify_union(ty)?.requires_identifier() {
-                    args.push(Expr::new(format!("{identifier:?}")));
-                    format!("{path}::from_js_with_identifier")
+                    format!("{path}::from_js_with_identifier(vm, {value}, {identifier})")
                 } else if borrows_vm {
-                    format!("{path}::from_js")
+                    format!("{path}::from_js(vm, {value})")
                 } else {
-                    format!("<{path} as conversions::FromJs>::from_js")
+                    format!("<{path} as conversions::FromJs>::from_js(vm, {value})")
                 }
             }
             RustType::Callback(callback) => {
-                format!("crate::bindings::callback::{callback}::from_js")
+                format!("crate::bindings::callback::{callback}::from_js(vm, {value})")
             }
             RustType::TypedCallback { .. } => {
                 let (operation, return_type) = mapper
                     .typed_callback_signature(name)
                     .ok_or_else(|| format!("{name} has no typed callback signature"))?;
-                let callback = if let Some(operation) = operation {
-                    args.push(Expr::new(format!("{operation:?}")));
-                    "TypedCallbackInterface"
+                let convert = converter(mapper, &return_type, identifier, "value", false, true)?;
+                if let Some(operation) = operation {
+                    format!(
+                        "crate::bindings::callback::TypedCallbackInterface::from_js(vm, {value}, {operation:?}, {convert})"
+                    )
                 } else {
-                    "TypedCallbackFunction"
-                };
-                args.push(converter(mapper, &return_type, identifier, "value", false, true)?);
-                format!("crate::bindings::callback::{callback}::from_js")
+                    format!("crate::bindings::callback::TypedCallbackFunction::from_js(vm, {value}, {convert})")
+                }
             }
-            RustType::Exact(path) => format!("crate::bindings::interface::to_interface::<{path}>"),
+            RustType::Exact(path) => format!("crate::bindings::interface::to_interface::<{path}>(vm, {value})"),
             RustType::Receiver(path) => {
-                format!("<crate::bindings::interface::Receiver<{path}> as conversions::FromJs>::from_js")
+                format!("<crate::bindings::interface::Receiver<{path}> as conversions::FromJs>::from_js(vm, {value})")
             }
-            RustType::Polymorphic { .. } => format!("<{native} as conversions::FromJs>::from_js"),
+            RustType::Polymorphic { .. } => format!("<{native} as conversions::FromJs>::from_js(vm, {value})"),
             _ => return Err(format!("unsupported conversion for {identifier} of type {name}")),
         },
     };
-    Ok(Conversion {
-        function: Expr::new(method),
-        arguments: Arguments::new(args),
-    })
+    Ok(Expr::new(expression))
 }
 
 fn uses_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type) -> bool {
@@ -225,7 +187,7 @@ pub(super) fn converted_value(
     mapper: &TypeMapper<'_, '_>,
     ty: &Type,
     attributes: &ExtendedAttributes,
-    identifier: &str,
+    identifier: &Expr,
     name: &str,
     stored: bool,
 ) -> Result<Expr, String> {
@@ -283,7 +245,7 @@ pub(super) fn converted_value(
     {
         format!("conversions::FromJs::from_js(vm, {name}).map(|conversions::Record(entries)| entries)")
     } else {
-        conversion(mapper, ty, attributes, identifier, &Ident::new(name))?.inline()
+        conversion(mapper, ty, attributes, identifier, &Ident::new(name))?.to_string()
     };
     if stored && ty.is(TypeName::Any) {
         expression.push_str(".map(crate::bindings::world::StoredValue::from)");
@@ -304,7 +266,7 @@ pub(super) fn converted_value(
 pub(super) fn async_sequence_converter(
     mapper: &TypeMapper<'_, '_>,
     element: &Type,
-    identifier: &str,
+    identifier: &Expr,
 ) -> Result<Expr, String> {
     let element = mapper.model.resolve_type(element);
     let native = super::Type::new(mapper.rust_type(&element, UseSite::DictionaryMember)?.local_type());
@@ -346,7 +308,7 @@ pub(super) fn async_sequence_converter(
 pub(super) fn converter(
     mapper: &TypeMapper<'_, '_>,
     ty: &Type,
-    identifier: &str,
+    identifier: &Expr,
     name: &str,
     stored: bool,
     callback: bool,
@@ -539,14 +501,14 @@ pub(crate) fn property_setter_value(
     attributes: &ExtendedAttributes,
     identifier: &str,
 ) -> Result<Source, String> {
-    let conversion = converted_value(mapper, ty, attributes, identifier, "v", false)?;
+    let conversion = converted_value(mapper, ty, attributes, &Expr::string_literal(identifier), "v", false)?;
     Ok(rust!("let idl_value = $conversion?;"))
 }
 
 pub(super) fn has_script_arguments(model: &Model<'_>, parameters: &[&[Argument]]) -> bool {
     parameters.iter().copied().flatten().any(|argument| {
         let ty = model.resolve_type(&argument.ty);
-        !argument.variadic && (ty.is_any_or_object())
+        !argument.is_variadic() && ty.is_any_or_object()
     })
 }
 
@@ -556,14 +518,19 @@ pub fn branded_arguments(model: &Model<'_>, parameters: &[Argument]) -> Result<S
         let ty = model.resolve_type(&parameter.ty);
         let local = Ident::new(local_name(&parameter.name));
         if matches!(&ty.kind, TypeKind::Promise(_)) {
-            if (parameter.optional && parameter.default_value.is_none()) || ty.nullable || parameter.variadic {
+            if ty.nullable
+                || matches!(
+                    parameter.kind,
+                    ArgumentKind::Optional { default: None } | ArgumentKind::Variadic
+                )
+            {
                 return Err(format!("unsupported optional or variadic promise {}", parameter.name));
             }
             rust!(
                 bindings,
                 "let $local = crate::bindings::world::StoredPromise::from($local);"
             );
-        } else if parameter.variadic && ty.is(TypeName::Object) {
+        } else if parameter.is_variadic() && ty.is(TypeName::Object) {
             return Err(format!("variadic script value {}", parameter.name));
         }
     }
@@ -596,7 +563,7 @@ pub(super) fn argument(
     }
     let ty = model.resolve_type(&argument.ty);
     let local = Ident::new(local_name(&argument.name));
-    let script_value = !argument.variadic && (ty.is_any_or_object());
+    let script_value = !argument.is_variadic() && ty.is_any_or_object();
     let value = if script_value {
         if ty.is(TypeName::Any) {
             Expr::new("argument")
@@ -606,7 +573,7 @@ pub(super) fn argument(
             Expr::new("argument.to_object(vm)?")
         }
     } else if let ArgumentValue::Converted(value) = &input
-        && !argument.variadic
+        && !argument.is_variadic()
     {
         value.clone()
     } else if ty.is(TypeName::Any) && ty.extended_attributes.0.is_empty() && argument.extended_attributes.0.is_empty() {
@@ -616,13 +583,13 @@ pub(super) fn argument(
             mapper,
             &ty,
             &argument.extended_attributes,
-            &argument.name,
+            &Expr::string_literal(&argument.name),
             "v",
-            argument.variadic,
+            argument.is_variadic(),
         )?;
         Expr::new(format!("{conversion}?"))
     };
-    if argument.variadic {
+    if argument.is_variadic() {
         let mut storage = if mapper.holds_cells(&ty) {
             rust!("let $local = libjs_rust::api::MarkedVec::new(vm);")
         } else {
@@ -654,12 +621,12 @@ pub(super) fn argument(
             rust!(source, "let v = vm.argument($index);");
         }
     }
-    if !argument.optional {
+    let ArgumentKind::Optional { default } = &argument.kind else {
         rust!(source, "let $local = $value;");
         return Ok(source);
-    }
+    };
 
-    let (missing, present) = if let Some(literal) = &argument.default_value {
+    let (missing, present) = if let Some(literal) = default {
         let default = default_value(mapper, &ty, literal, UseSite::Argument)?;
         (default, value)
     } else {

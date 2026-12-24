@@ -278,7 +278,7 @@ impl<'a> Bindings<'a> {
                     let [_, value] = arguments.as_slice() else {
                         return Err("a setter takes two arguments".into());
                     };
-                    if value.optional || value.variadic {
+                    if value.kind != ArgumentKind::Required {
                         return Err("a setter requires a single non-optional value".into());
                     }
                     let conversion = property_setter_value(
@@ -337,7 +337,7 @@ impl<'a> Bindings<'a> {
                             "AllowResizable",
                         ],
                     )?;
-                    if !parameter.optional || parameter.variadic {
+                    if !parameter.is_optional() {
                         return Err("an asynchronous iterator takes only optional arguments".into());
                     }
                     if !locals.insert(local_name(&parameter.name)) {

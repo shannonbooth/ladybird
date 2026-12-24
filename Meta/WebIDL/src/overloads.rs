@@ -5,7 +5,9 @@
  */
 
 use crate::resolve::Model;
-use crate::syntax::{Argument, DeclarationKind, ExtendedAttributes, InterfaceKind, Type, TypeKind, TypeName};
+use crate::syntax::{
+    Argument, ArgumentKind, DeclarationKind, ExtendedAttributes, InterfaceKind, Type, TypeKind, TypeName,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Optionality {
@@ -63,12 +65,10 @@ pub fn compute_the_effective_overload_set<'a>(f: &[&'a [Argument]], n: usize) ->
 
             //         2. Append "variadic" to optionalityValues if argument is a final, variadic argument, "optional" if
             //            argument is optional, and "required" otherwise.
-            optionality_values.push(if argument.variadic {
-                Optionality::Variadic
-            } else if argument.optional {
-                Optionality::Optional
-            } else {
-                Optionality::Required
+            optionality_values.push(match argument.kind {
+                ArgumentKind::Variadic => Optionality::Variadic,
+                ArgumentKind::Optional { .. } => Optionality::Optional,
+                ArgumentKind::Required => Optionality::Required,
             });
         }
 
@@ -80,7 +80,7 @@ pub fn compute_the_effective_overload_set<'a>(f: &[&'a [Argument]], n: usize) ->
         });
 
         //     7. If X is declared to be variadic, then:
-        if arguments.last().is_some_and(|argument| argument.variadic) {
+        if arguments.last().is_some_and(Argument::is_variadic) {
             //         1. For each i in the range n to max, exclusive:
             for i in n..max {
                 //             1. Let t be a type list.
@@ -123,7 +123,7 @@ pub fn compute_the_effective_overload_set<'a>(f: &[&'a [Argument]], n: usize) ->
         while let Some(index) = i {
             //         1. If arguments[i] is not optional (i.e., it is not marked as "optional" and is not a final, variadic
             //            argument), then break.
-            if !arguments[index].optional && !arguments[index].variadic {
+            if arguments[index].kind == ArgumentKind::Required {
                 break;
             }
 

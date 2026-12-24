@@ -146,6 +146,12 @@ fragment!(Path, |text: &str| text.split("::").all(is_ident));
 fragment!(Type, |text: &str| !text.is_empty() && !text.contains(['\n', '\r']));
 fragment!(Expr, |text: &str| !text.is_empty() && !text.contains(['\n', '\r']));
 
+impl Expr {
+    pub fn string_literal(value: &str) -> Self {
+        Self::new(Literal(value).inline())
+    }
+}
+
 pub struct Literal<'a>(pub &'a str);
 
 impl Inline for Literal<'_> {
@@ -166,15 +172,6 @@ pub struct Arguments(Vec<Expr>);
 impl Arguments {
     pub fn new(arguments: impl IntoIterator<Item = Expr>) -> Self {
         Self(arguments.into_iter().collect())
-    }
-
-    pub fn push_struct(&mut self, head: Expr, fields: impl IntoIterator<Item = (Ident, Expr)>) {
-        let fields = fields
-            .into_iter()
-            .map(|(name, value)| format!("{name}: {value}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        self.0.push(Expr::new(format!("{head} {{ {fields} }}")));
     }
 }
 

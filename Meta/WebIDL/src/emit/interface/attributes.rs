@@ -232,7 +232,14 @@ impl<'a> Bindings<'a> {
         let ty = self.model.resolve_type(element);
         let id = Literal(name);
         let native = crate::emit::Type::new(self.mapper.rust_type(&ty, UseSite::Conversion)?.declaration_type());
-        let from_js = argument::converted_value(&self.mapper, &ty, &ty.extended_attributes, name, "value", false)?;
+        let from_js = argument::converted_value(
+            &self.mapper,
+            &ty,
+            &ty.extended_attributes,
+            &Expr::string_literal(name),
+            "value",
+            false,
+        )?;
         let to_js = crate::emit::declarations::to_js(&self.mapper, &ty, &Expr::new("idl_value"))?;
         Ok(rust! {r#"
             struct $array;

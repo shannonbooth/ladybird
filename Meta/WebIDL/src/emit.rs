@@ -153,8 +153,7 @@ mod tests {
     #[test]
     fn rustfmt_handles_long_argument_lists() {
         let value = "x".repeat(120);
-        let mut arguments = Arguments::new([Expr::new(&value)]);
-        arguments.push_struct(Expr::new("&Options"), [(Ident::new("allow_shared"), Expr::new("true"))]);
+        let arguments = Arguments::new([Expr::new(&value), Expr::new("&Options { allow_shared: true }")]);
         let call = rust!("f$arguments?;");
         assert_eq!(
             call.as_str(),

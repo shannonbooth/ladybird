@@ -6,7 +6,7 @@
 
 use super::{IteratorPrototype, iterator_prototype};
 use crate::emit::collections::legacy::entry_point;
-use crate::emit::{Arguments, Expr, Ident, Literal, Path, Source, rust};
+use crate::emit::{Expr, Ident, Literal, Path, Source, rust};
 use crate::names::{implementation_path, module_name, wrapper_host_class};
 use crate::resolve::PropertyKey;
 use crate::resolve::{Interface, Model};
@@ -217,8 +217,7 @@ fn hook(owner: &Interface<'_>, name: &str) -> Source {
     let module = Ident::new(module_name(owner.name));
     let entry = entry_point(&module, name);
     let field = Ident::new(name);
-    let callback = Arguments::new([Expr::new(format!("super::{module}::{entry}"))]);
-    rust!("$field: Some$callback,")
+    rust!("$field: Some(super::$module::$entry),")
 }
 
 fn legacy_platform_object_info(

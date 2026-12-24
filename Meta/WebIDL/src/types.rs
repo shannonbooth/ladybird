@@ -15,7 +15,7 @@ mod unions;
 
 use crate::names::definition_path;
 use crate::resolve::Model;
-use crate::syntax::{Argument, DeclarationKind, InterfaceKind, MemberKind, Type, TypeKind, TypeName};
+use crate::syntax::{Argument, ArgumentKind, DeclarationKind, InterfaceKind, MemberKind, Type, TypeKind, TypeName};
 use native::plain_data;
 pub use native::{BufferUnion, RustType, UseSite};
 use storage::{is_promise, is_script_value, stored_collection};
@@ -113,7 +113,7 @@ impl Type {
 impl TypeMapper<'_, '_> {
     pub fn parameter(&self, argument: &Argument) -> Result<RustType, String> {
         let ty = self.model.resolve_type(&argument.ty);
-        let mut native = if argument.variadic {
+        let mut native = if argument.is_variadic() {
             let site = if is_script_value(&ty) {
                 UseSite::DictionaryMember
             } else {
@@ -126,7 +126,7 @@ impl TypeMapper<'_, '_> {
         } else {
             self.map(&ty, UseSite::Argument)?
         };
-        if argument.optional && argument.default_value.is_none() {
+        if matches!(argument.kind, ArgumentKind::Optional { default: None }) {
             native = native.optional();
         }
         Ok(native)

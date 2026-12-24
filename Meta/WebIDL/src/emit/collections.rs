@@ -9,7 +9,7 @@ pub mod iterable;
 pub mod legacy;
 
 use super::argument::conversion;
-use super::{Arguments, Expr, Ident, Source, rust};
+use super::{Expr, Ident, Literal, Path, Source, rust};
 use crate::syntax::{ExtendedAttributes, InterfaceKind, Type, TypeKind, TypeName};
 use crate::types::TypeMapper;
 
@@ -56,7 +56,7 @@ fn collection_value(mapper: &TypeMapper<'_, '_>, value: &Type) -> Result<Source,
         mapper,
         value,
         &ExtendedAttributes::default(),
-        "value",
+        &Expr::string_literal("value"),
         &Ident::new("value"),
     )?;
     Ok(if value.is(TypeName::DomString) {
@@ -156,13 +156,9 @@ pub fn setlike(
 }
 
 fn writable_operation(target: &Expr, name: &str, function: &str, length: usize) -> Source {
-    let arguments = Arguments::new([
-        Expr::new("vm"),
-        Expr::new("realm"),
-        target.clone(),
-        Expr::new(format!("{name:?}")),
-        Expr::new(format!("web_native!(crate::bindings::{function}::<Implementation>)")),
-        Expr::new(length.to_string()),
-    ]);
-    rust!("interface::define_operation$arguments;")
+    let id = Literal(name);
+    let function = Path::new(function);
+    rust!(
+        "interface::define_operation(vm, realm, $target, $id, web_native!(crate::bindings::$function::<Implementation>), $length);"
+    )
 }

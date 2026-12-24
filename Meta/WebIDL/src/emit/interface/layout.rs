@@ -5,7 +5,7 @@
  */
 
 use super::{Exposure, Interface, MemberUse};
-use crate::emit::{Arguments, Expr, HostReceiver, Ident, Path, Source, rust};
+use crate::emit::{Expr, HostReceiver, Ident, Literal, Path, Source, rust};
 use crate::names::{implementation_path, module_name};
 use crate::resolve::{self, Model};
 use crate::syntax::{InterfaceKind, MemberKind, Type, TypeKind, TypeName};
@@ -247,17 +247,15 @@ pub(super) fn direct_getters(interface: &Interface<'_>) -> Source {
         let descriptor = &getter.descriptor;
         let field = &getter.field;
         let message = format!("Invalid [DirectGetter] field for {}.{name}", interface.idl.name);
-        let assertion = Arguments::new([
-            Expr::new(format!("matches!(field.kind, {})", getter.kinds)),
-            Expr::new(format!("{message:?}")),
-        ]);
+        let kinds = Expr::new(getter.kinds);
+        let message = Literal(&message);
         rust! {result, r#"
             static $descriptor: std::sync::LazyLock<libjs_rust::api::DirectGetter> =
                 std::sync::LazyLock::new(|| {
                     let field = const {
                         use libweb_rust::dom::direct_getters::FieldKind::*;
                         let field = Implementation::$field;
-                        assert!$assertion;
+                        assert!(matches!(field.kind, $kinds), $message);
                         field
                     };
                     interface::rust_direct_getter::<Implementation>(field, $subclasses)

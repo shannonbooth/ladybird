@@ -511,13 +511,7 @@ fn create_an_interface_prototype_object(
     } else if interface.inheritance.error_prototype {
         rust!("prototype.set_prototype(vm, Some(realm.intrinsics().error_prototype(vm)));")
     } else {
-        let arguments = Arguments::new([
-            Expr::new("vm"),
-            Expr::new("realm"),
-            Expr::new("prototype"),
-            parent.clone(),
-        ]);
-        rust!("interface::set_interface_prototype_object_prototype$arguments;")
+        rust!("interface::set_interface_prototype_object_prototype(vm, realm, prototype, $parent);")
     };
     let mut unscopables = Source::default();
     let mut names = Source::default();
@@ -731,15 +725,7 @@ fn create_an_interface_object(
         length = s.iter().map(|entry| entry.types.len()).min().unwrap();
     }
 
-    let arguments = Arguments::new([
-        Expr::new("vm"),
-        Expr::new("realm"),
-        Expr::new("constructor"),
-        Expr::new(format!("{:?}", interface.idl.name)),
-        Expr::new(length.to_string()),
-        Expr::new("INTERFACE_NAME"),
-        constructor_proto,
-    ]);
+    let id = Literal(interface.idl.name);
     let attributes = define_the_attributes(interface, Site::Constructor);
     let operations = define_the_operations(interface, Site::Constructor);
     let constants = if constant_count > 0 {
@@ -767,7 +753,7 @@ fn create_an_interface_object(
             // 11. Let proto be the result of creating an interface prototype object of interface I in realm.
             // 12. Perform ! DefinePropertyOrThrow(F, "prototype", PropertyDescriptor{[[Value]]: proto,
             //     [[Writable]]: false, [[Enumerable]]: false, [[Configurable]]: false}).
-            interface::define_interface_object_properties$arguments;
+            interface::define_interface_object_properties(vm, realm, constructor, $id, $length, INTERFACE_NAME, $constructor_proto);
 
             // 13. Define the constants of interface I on F given realm.
             $constants

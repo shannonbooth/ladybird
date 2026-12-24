@@ -6,7 +6,7 @@
 
 use indexmap::IndexMap;
 
-use super::argument::{ArgumentValue, argument, async_sequence_converter, buffer_arguments, converter, default_value};
+use super::argument::{ArgumentValue, argument, async_sequence_converter, buffer_rules, converter, default_value};
 use super::source::Inline;
 use super::{Arguments, Expr, Ident, Literal, Source, rust};
 use crate::names::{definition_path, local_name};
@@ -26,7 +26,7 @@ fn member_types(ty: &Type) -> Vec<&Type> {
 
 fn object_conversion(mapper: &TypeMapper<'_, '_>, parameter: &Argument) -> Result<Option<Expr>, String> {
     let ty = mapper.model.resolve_type(&parameter.ty);
-    if parameter.optional
+    if parameter.is_optional()
         || ty.nullable
         || ty
             .extended_attributes
@@ -37,16 +37,13 @@ fn object_conversion(mapper: &TypeMapper<'_, '_>, parameter: &Argument) -> Resul
     {
         return Ok(None);
     }
-    let mut args = vec![Expr::new("vm"), Expr::new("v.as_object()")];
-    let function = match mapper.rust_type(&ty, UseSite::Conversion)? {
+    let conversion = match mapper.rust_type(&ty, UseSite::Conversion)? {
         RustType::Exact(path) => {
-            return Ok(Some(Expr::new(format!(
-                "crate::bindings::interface::implementation_if_wrapper::<{path}>(v.as_object())"
-            ))));
+            format!("crate::bindings::interface::implementation_if_wrapper::<{path}>(v.as_object())")
         }
         RustType::TypedArray(name) => {
-            args.push(Expr::new(format!("libjs_rust::api::TypedArrayKind::{name}")));
-            "typed_array_if"
+            let rules = buffer_rules(&ty, &parameter.extended_attributes);
+            format!("conversions::typed_array_if(vm, v.as_object(), libjs_rust::api::TypedArrayKind::{name}, {rules})?")
         }
         RustType::Buffer(BufferUnion::BufferSource) => {
             let members = member_types(&ty);
@@ -65,15 +62,12 @@ fn object_conversion(mapper: &TypeMapper<'_, '_>, parameter: &Argument) -> Resul
             {
                 return Ok(None);
             }
-            "buffer_source_for_overload"
+            let rules = buffer_rules(&ty, &parameter.extended_attributes);
+            format!("conversions::buffer_source_for_overload(vm, v.as_object(), {rules})?")
         }
         _ => return Ok(None),
     };
-    let arguments = buffer_arguments(args, &ty, &parameter.extended_attributes);
-    Ok(Some(Expr::new(format!(
-        "conversions::{function}{}?",
-        arguments.inline()
-    ))))
+    Ok(Some(Expr::new(conversion)))
 }
 
 // https://webidl.spec.whatwg.org/#dfn-overload-resolution-algorithm
@@ -92,7 +86,7 @@ pub fn overload_resolution_algorithm(
     // NB: One argument beyond the longest fixed signature leaves only variadic candidates.
     let first_variadic_only_arity = f
         .iter()
-        .filter(|arguments| !arguments.last().is_some_and(|argument| argument.variadic))
+        .filter(|arguments| !arguments.last().is_some_and(Argument::is_variadic))
         .map(|arguments| arguments.len() + 1)
         .max()
         .unwrap_or(0);
@@ -339,7 +333,7 @@ pub fn overload_resolution_algorithm(
                 method = Some(callable);
                 let parameter = &f[callable][i];
                 let ty = model.resolve_type(&parameter.ty);
-                let test = if parameter.optional || ty.nullable || matches!(ty.kind, TypeKind::Union(_)) {
+                let test = if parameter.is_optional() || ty.nullable || matches!(ty.kind, TypeKind::Union(_)) {
                     // NB: Another category can select this same argument even if GetMethod found nothing.
                     rust!(values, "let mut method = None;");
                     format!("{eligible} && {{ method = {lookup}?; method.is_some() }}")
@@ -520,13 +514,14 @@ pub fn overload_resolution_algorithm(
                         format!("{path}::from_js_with_method{}?", Arguments::new(args).inline())
                     }
                     TypeKind::Sequence(element) | TypeKind::AsyncSequence(element) | TypeKind::FrozenArray(element) => {
-                        let method = if parameter.optional || ty.nullable {
+                        let method = if parameter.is_optional() || ty.nullable {
                             Expr::new(r#"method.expect("sequence overload selected by GetMethod")"#)
                         } else {
                             Expr::new("method")
                         };
                         if matches!(ty.kind, TypeKind::AsyncSequence(_)) {
-                            let convert = async_sequence_converter(mapper, element, &parameter.name)?;
+                            let convert =
+                                async_sequence_converter(mapper, element, &Expr::string_literal(&parameter.name))?;
                             format!(
                                 "crate::bindings::async_sequence::AsyncSequence::from_method(v, {method}, {convert})"
                             )
@@ -541,8 +536,14 @@ pub fn overload_resolution_algorithm(
                             } else {
                                 "Vec::new()"
                             };
-                            let convert =
-                                converter(mapper, element, &parameter.name, "value", mapper.brands(&ty), false)?;
+                            let convert = converter(
+                                mapper,
+                                element,
+                                &Expr::string_literal(&parameter.name),
+                                "value",
+                                mapper.brands(&ty),
+                                false,
+                            )?;
                             format!("conversions::{function}(vm, v, {method}, {storage}, {convert})?")
                         }
                     }
@@ -565,7 +566,7 @@ pub fn overload_resolution_algorithm(
 
                 //     5. Set i to i + 1.
                 i += 1;
-                if parameter.variadic {
+                if parameter.is_variadic() {
                     i = argcount;
                 }
             }
@@ -595,7 +596,7 @@ pub fn overload_resolution_algorithm(
 
                 //     6. Set i to i + 1.
                 i += 1;
-                if parameter.variadic {
+                if parameter.is_variadic() {
                     break;
                 }
             }
@@ -606,12 +607,12 @@ pub fn overload_resolution_algorithm(
                 let local = Ident::new(local_name(&parameter.name));
                 //     1. If callable’s argument at index i is declared with a default value, then append to values that
                 //        default value.
-                if let Some(literal) = &parameter.default_value {
+                if let Some(literal) = parameter.default_value() {
                     let default = default_value(mapper, &parameter.ty, literal, UseSite::Argument)?;
                     rust!(converted, "let $local = $default;");
                 //     2. Otherwise, if callable’s argument at index i is not variadic, then append to values the special
                 //        value “missing”.
-                } else if !parameter.variadic {
+                } else if !parameter.is_variadic() {
                     rust!(converted, "let $local = None;");
                 } else {
                     converted.append(&argument(mapper, parameter, i, ArgumentValue::Read)?);

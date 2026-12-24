@@ -5,7 +5,7 @@
  */
 
 use super::{Interface, Property};
-use crate::emit::{Arguments, Expr, Literal, Source, rust};
+use crate::emit::{Expr, Literal, Source, rust};
 use crate::syntax::ExtendedAttributes;
 
 #[derive(Default)]
@@ -173,38 +173,31 @@ pub(super) fn define_the_attributes(interface: &Interface<'_>, site: Site) -> So
         //        [[Configurable]]: configurable}.
         //     6. Let id be attr’s identifier.
         let direct = layout.direct_getter.as_ref().filter(|_| !is_static);
-        let mut args = vec![Expr::new("vm"), Expr::new("realm"), target.clone()];
-        if site == Site::Unforgeable {
-            args.push(Expr::new("INTERFACE_NAME"));
-        }
-        args.push(Expr::new(format!("{name:?}")));
+        let id = Literal(name);
 
         //     7. Perform ! DefinePropertyOrThrow(target, id, desc).
         let mut definition = if site == Site::Unforgeable {
-            args.extend([getter, setter, Expr::new(layout.cached_attribute.to_string())]);
-            args.push(match direct {
+            let cached = Expr::new(layout.cached_attribute.to_string());
+            let descriptor = match direct {
                 Some(direct) => Expr::new(format!("Some(&*{})", direct.descriptor)),
                 None => Expr::new("None"),
-            });
-            let arguments = Arguments::new(args);
-            rust!("crate::bindings::intrinsics::define_unforgeable_attribute$arguments;")
+            };
+            rust!(
+                "crate::bindings::intrinsics::define_unforgeable_attribute(vm, realm, $target, INTERFACE_NAME, $id, $getter, $setter, $cached, $descriptor);"
+            )
         } else if let Some(direct) = direct {
-            args.extend([Expr::new(format!("|| ({getter}, &*{})", direct.descriptor)), setter]);
-            let arguments = Arguments::new(args);
-            rust!("interface::define_direct_getter_attribute$arguments;")
+            let descriptor = &direct.descriptor;
+            rust!(
+                "interface::define_direct_getter_attribute(vm, realm, $target, $id, || ($getter, &*$descriptor), $setter);"
+            )
         } else if matches!(site, Site::Prototype | Site::Global) && layout.cached_accessor {
-            args.push(getter);
-            let arguments = Arguments::new(args);
-            rust!("interface::define_cached_attribute$arguments;")
+            rust!("interface::define_cached_attribute(vm, realm, $target, $id, $getter);")
+        } else if observable_array.is_some() {
+            rust!("interface::define_attribute(vm, realm, $target, $id, $getter, $setter);")
         } else {
-            if observable_array.is_none() {
-                let property = Expr::new(format!("Property::attribute({name:?}, {getter}, {setter})"));
-                entries.append(&layout.exposure.table_entry(property));
-                continue;
-            }
-            args.extend([getter, setter]);
-            let arguments = Arguments::new(args);
-            rust!("interface::define_attribute$arguments;")
+            let property = Expr::new(format!("Property::attribute({name:?}, {getter}, {setter})"));
+            entries.append(&layout.exposure.table_entry(property));
+            continue;
         };
         //     8. If attr’s type is an observable array type with type argument T, then set target’s backing
         //               observable array exotic object for attr to the result of creating an observable array exotic
@@ -272,26 +265,16 @@ pub(super) fn define_the_operations(interface: &Interface<'_>, site: Site) -> So
         //     4. Let desc be the PropertyDescriptor{[[Value]]: method, [[Writable]]: modifiable, [[Enumerable]]: true,
         //        [[Configurable]]: modifiable}.
         //     5. Let id be op’s identifier.
-        let mut args = vec![
-            Expr::new("vm"),
-            Expr::new("realm"),
-            target.clone(),
-            Expr::new(format!("{name:?}")),
-            method.clone(),
-        ];
+        let id = Literal(name);
 
         //     6. Perform ! DefinePropertyOrThrow(target, id, desc).
         let definition = if site == Site::Unforgeable {
-            args.insert(3, Expr::new("INTERFACE_NAME"));
-            args.push(Expr::new(length.to_string()));
-            let arguments = Arguments::new(args);
-            rust!("interface::define_unforgeable_operation$arguments;")
+            rust!("interface::define_unforgeable_operation(vm, realm, $target, INTERFACE_NAME, $id, $method, $length);")
         } else if site == Site::Prototype
             && let Some(direct) = layout.direct_getter.as_ref()
         {
-            args.push(Expr::new(format!("&*{}", direct.descriptor)));
-            let arguments = Arguments::new(args);
-            rust!("interface::define_direct_getter_operation$arguments;")
+            let descriptor = &direct.descriptor;
+            rust!("interface::define_direct_getter_operation(vm, realm, $target, $id, $method, &*$descriptor);")
         } else {
             let property = Expr::new(format!("Property::operation({name:?}, {method}, {length})"));
             entries.append(&layout.exposure.table_entry(property));

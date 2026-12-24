@@ -17,9 +17,7 @@ struct Overload<'a> {
 
 fn same_parameter(model: &Model<'_>, a: &Argument, b: &Argument) -> bool {
     a.name == b.name
-        && a.optional == b.optional
-        && a.variadic == b.variadic
-        && a.default_value == b.default_value
+        && a.kind == b.kind
         && a.extended_attributes.0.len() == b.extended_attributes.0.len()
         && a.extended_attributes
             .0
@@ -73,8 +71,7 @@ fn native_arguments(
         return Err(invalid());
     }
     let mut omitted = (0..long.len()).filter(|&i| {
-        !long[i].optional
-            && !long[i].variadic
+        long[i].kind == ArgumentKind::Required
             && long[..i]
                 .iter()
                 .chain(&long[i + 1..])

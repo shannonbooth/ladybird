@@ -15,8 +15,8 @@ use std::fmt;
 use indexmap::IndexSet;
 
 use crate::syntax::{
-    Argument, Declaration, DeclarationKind, DictionaryMember, ExtendedAttribute, ExtendedAttributes, InterfaceKind,
-    Member, MemberKind, Span,
+    Argument, ArgumentKind, Declaration, DeclarationKind, DictionaryMember, ExtendedAttribute, ExtendedAttributes,
+    InterfaceKind, Member, MemberKind, Span,
 };
 use lexer::{Kind, Lexer, Token};
 
@@ -412,7 +412,7 @@ impl<'a> Parser<'a> {
         let mut arguments = Vec::new();
         loop {
             let argument = self.argument()?;
-            let variadic = argument.variadic;
+            let variadic = argument.is_variadic();
             arguments.push(argument);
             if variadic || !self.consume(",")? {
                 break;
@@ -438,14 +438,20 @@ impl<'a> Parser<'a> {
         } else {
             self.identifier()?
         };
-        let default_value = if optional { self.default_value()? } else { None };
+        let kind = if optional {
+            ArgumentKind::Optional {
+                default: self.default_value()?,
+            }
+        } else if variadic {
+            ArgumentKind::Variadic
+        } else {
+            ArgumentKind::Required
+        };
         Ok(Argument {
             span: self.span_from(start),
             name,
             ty,
-            optional,
-            variadic,
-            default_value,
+            kind,
             extended_attributes,
         })
     }

@@ -140,9 +140,31 @@ pub struct Argument {
     pub extended_attributes: ExtendedAttributes,
     pub name: String,
     pub ty: Type,
-    pub optional: bool,
-    pub variadic: bool,
-    pub default_value: Option<String>,
+    pub kind: ArgumentKind,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ArgumentKind {
+    Required,
+    Optional { default: Option<String> },
+    Variadic,
+}
+
+impl Argument {
+    pub fn default_value(&self) -> Option<&str> {
+        match &self.kind {
+            ArgumentKind::Optional { default } => default.as_deref(),
+            _ => None,
+        }
+    }
+
+    pub fn is_optional(&self) -> bool {
+        matches!(self.kind, ArgumentKind::Optional { .. })
+    }
+
+    pub fn is_variadic(&self) -> bool {
+        self.kind == ArgumentKind::Variadic
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
