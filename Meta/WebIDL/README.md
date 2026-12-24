@@ -93,7 +93,7 @@ deferral reasons, conversion directions and generated paths in
 
 | Directory | Contents |
 | --- | --- |
-| `modules/` | One file per selected interface or namespace and an index of sources and IDs |
+| `modules/` | One file per selected interface or namespace and an index of sources, IDs and host member records |
 | `shared/` | Conversions, interface objects, serialization dispatch and Rust wrapper classes |
 | `native/` | Declaration previews grouped by the Rust module that owns the handwritten types |
 
@@ -122,9 +122,17 @@ tables. It evaluates exposure against the interface's possible globals at
 generation time and keeps any remaining conditions on the entries.
 Special properties split the tables to preserve installation order.
 
+For eligible operations and accessors, the generator emits a
+[host member](../../Libraries/LibWeb/Bindings/Rust/src/bindings/host_member.rs)
+record. The adapter checks the receiver for ordinary calls. Compiled code
+can check the receiver and call the same entry directly. Both paths run
+the same Rust function with the checked implementation and its call context.
+The checker combines the selected modules’ records with the records for
+the remaining Python-generated bindings before registering them with the VM.
+
 The [property comparison](compare_properties.py) checks installation order,
-names, lengths, exposure guards, receivers, direct getter layouts and native
-dispatch targets. For named special operations and unforgeable members,
+names, lengths, exposure guards, receivers, direct getter layouts, host
+records and native dispatch targets. For named special operations and unforgeable members,
 the checker derives the expected order from the IDL and adjusts the Python
 reference only. For example, `Storage.prototype.getItem` is declared before `clear`.
 The shared pair iterator implementation installs `entries`, `keys`, `values`
