@@ -408,7 +408,6 @@ impl<'a> Bindings<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::input::SourceFile;
     use crate::resolve::Module;
 
     fn emit(members: &str) -> Result<String, String> {
@@ -416,10 +415,10 @@ mod tests {
     }
 
     fn emit_with_attributes(attributes: &str, members: &str) -> Result<String, String> {
-        let modules = [Module::parse(SourceFile {
-            path: "DOM/A.idl".to_owned(),
-            text: format!("[Exposed=*, ImplementedIn=Rust{attributes}] interface A {{ {members} }};"),
-        })?];
+        let modules = [Module::fixture(
+            "DOM/A.idl",
+            format!("[Exposed=*, ImplementedIn=Rust{attributes}] interface A {{ {members} }};"),
+        )?];
         let model = Model::resolve(&modules)?;
         Ok(Bindings::new(&model).interface("A")?.into_string())
     }
@@ -563,15 +562,14 @@ mod tests {
 
     #[test]
     fn property_setters_throw_for_unknown_enumeration_values() {
-        let modules = [Module::parse(SourceFile {
-            path: "DOM/A.idl".to_owned(),
-            text: r#"enum Mode { "idle", "active" };
+        let modules = [Module::fixture(
+            "DOM/A.idl",
+            r#"enum Mode { "idle", "active" };
                 [ImplementedIn=Rust] interface A {
                     getter Mode (DOMString key);
                     setter undefined (DOMString key, Mode value);
-                };"#
-            .to_owned(),
-        })
+                };"#,
+        )
         .unwrap()];
         let model = Model::resolve(&modules).unwrap();
         let module = Bindings::new(&model).interface("A").unwrap().into_string();

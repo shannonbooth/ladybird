@@ -78,13 +78,14 @@ pub(super) fn variant_cases(model: &Model<'_>, name: &str, union: Option<&Path>)
         let variant = Ident::new(candidate);
         if let Some(family) = union {
             let member = Ident::new(name);
-            cases.append(&rust! {r#"
+            rust! {cases, r#"
                 Some(ids::$id) => return Ok(Self::$member($family::$variant(implementation_of(wrapper)))),
-            "#});
+            "#}
         } else {
-            cases.append(&rust!(
+            rust!(
+                cases,
                 "Some(ids::$id) => return Ok(Self::$variant(implementation_of(wrapper))),"
-            ));
+            );
         }
     }
     cases
@@ -93,20 +94,18 @@ pub(super) fn variant_cases(model: &Model<'_>, name: &str, union: Option<&Path>)
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::input::SourceFile;
     use crate::resolve::{Model, Module};
 
     #[test]
     fn selects_the_most_derived_wrapper_with_one_class_lookup() {
-        let modules = [Module::parse(SourceFile {
-            path: "Example/Fixture.idl".to_owned(),
-            text: r#"
+        let modules = [Module::fixture(
+            "Example/Fixture.idl",
+            r#"
                 [ImplementedIn=Rust] interface Base {};
                 [ImplementedIn=Rust] interface Child : Base {};
                 [ImplementedIn=Rust] interface Leaf : Child {};
-            "#
-            .to_owned(),
-        })
+            "#,
+        )
         .unwrap()];
         let model = Model::resolve(&modules).unwrap();
         let mapper = TypeMapper::new(&model);

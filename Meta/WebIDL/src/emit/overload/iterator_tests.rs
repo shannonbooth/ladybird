@@ -5,21 +5,19 @@
  */
 
 use super::*;
-use crate::input::SourceFile;
-use crate::resolve::Module;
+use crate::resolve::{Model, Module};
 use crate::syntax::MemberKind;
 use std::cell::RefCell;
 
 #[test]
 fn fixture_matches_the_generator() {
-    let modules = [Module::parse(SourceFile {
-        path: "DOM/A.idl".to_owned(),
-        text: "interface A {
+    let modules = [Module::fixture(
+        "DOM/A.idl",
+        "interface A {
             undefined f(long prefix, sequence<long> values);
             undefined f(long prefix, DOMString value);
-        };"
-        .to_owned(),
-    })
+        };",
+    )
     .unwrap()];
     let model = Model::resolve(&modules).unwrap();
     let f: Vec<_> = model.interfaces["A"]
@@ -36,7 +34,7 @@ fn fixture_matches_the_generator() {
         rust!("Ok(idl_prefix + idl_values.iter().sum::<i32>())"),
         rust!("Ok(idl_prefix + idl_value.len() as i32)"),
     ];
-    let output = overload_resolution_algorithm(&model, &TypeMapper::new(&model), &f, "f", &calls).unwrap();
+    let output = overload_resolution_algorithm(&TypeMapper::new(&model), &f, "f", &calls).unwrap();
     assert_eq!(
         output.as_str(),
         include_str!("../../../tests/fixtures/overload_iterator.rs.in")

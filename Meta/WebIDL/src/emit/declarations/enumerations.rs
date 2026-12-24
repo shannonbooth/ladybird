@@ -25,16 +25,17 @@ pub fn enumeration_conversions(model: &Model<'_>, name: &str, from_js: bool, to_
     for value in values {
         let variant = Ident::new(enumeration_variant(value)?);
         let literal = Literal(value);
-        literals.append(&rust!("$literal,"));
-        choices.append(&rust!("Self::$variant,"));
-        variants.append(&rust!(
+        rust!(literals, "$literal,");
+        rust!(choices, "Self::$variant,");
+        rust!(
+            variants,
             "Self::$variant => const { &PropertyKey::from_constant_string($literal) },"
-        ));
+        );
     }
 
     let mut output = Source::default();
     if from_js {
-        output.append(&rust! {r#"
+        rust! {output, r#"
             impl conversions::Enumeration for $path {
                 fn from_string(s: &Utf16String) -> Option<Self> {
                     const VALUES: &[&str] = &[
@@ -62,10 +63,10 @@ pub fn enumeration_conversions(model: &Model<'_>, name: &str, from_js: bool, to_
                     Ok(value)
                 }
             }
-        "#});
+        "#}
     }
     if to_js {
-        output.append(&rust! {r#"
+        rust! {output, r#"
             impl conversions::ToJs for $path {
                 // https://webidl.spec.whatwg.org/#enumeration-to-js
                 fn to_js(self, cx: &BrandedCallContext<'_>) -> ThrowCompletionOr<Value> {
@@ -76,7 +77,7 @@ pub fn enumeration_conversions(model: &Model<'_>, name: &str, from_js: bool, to_
                     Ok(Value::from_string(string))
                 }
             }
-        "#});
+        "#}
     }
     Ok(output)
 }
@@ -84,16 +85,11 @@ pub fn enumeration_conversions(model: &Model<'_>, name: &str, from_js: bool, to_
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::input::SourceFile;
     use crate::resolve::Module;
 
     #[test]
     fn both_directions_use_the_declared_value_order() {
-        let modules = [Module::parse(SourceFile {
-            path: "Example/Fixture.idl".to_owned(),
-            text: r#"enum Mode { "fast-mode", "" };"#.to_owned(),
-        })
-        .unwrap()];
+        let modules = [Module::fixture("Example/Fixture.idl", r#"enum Mode { "fast-mode", "" };"#).unwrap()];
         let model = Model::resolve(&modules).unwrap();
         let source = enumeration_conversions(&model, "Mode", true, true)
             .unwrap()

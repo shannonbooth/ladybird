@@ -125,7 +125,8 @@ impl<'a> Bindings<'a> {
             .definition
             .source
             .location(receiver.definition.declaration.span.start);
-        self.model
+        let binding = self
+            .model
             .rust_binding(receiver)
             .map_err(|error| format!("{location}: {name}: {error}"))?;
         if !matches!(receiver.kind, InterfaceKind::Interface | InterfaceKind::Namespace) {
@@ -168,8 +169,12 @@ impl<'a> Bindings<'a> {
             properties: Vec::new(),
             constructors: Vec::new(),
         };
-        for usage in &receiver.members {
-            self.member(usage, &mut output).map_err(|error| {
+        for (index, usage) in receiver.members.iter().enumerate() {
+            let result = match binding.overloads.get(&index) {
+                Some(group) => self.operation(usage, group, &mut output),
+                None => self.member(usage, &mut output),
+            };
+            result.map_err(|error| {
                 let source = usage.origin.source;
                 let span = usage.member.span;
                 let location = source.location(span.start);
@@ -216,15 +221,13 @@ impl<'a> Bindings<'a> {
                 output.properties.push(Property::Constant { name, value });
             }
             MemberKind::Attribute { .. } => self.attribute(usage, output)?,
-            MemberKind::Constructor { .. } | MemberKind::Operation { name: Some(_), .. } => {
-                self.operation(usage, output)?;
-            }
             MemberKind::Stringifier
             | MemberKind::Maplike { .. }
             | MemberKind::Setlike { .. }
             | MemberKind::Iterable { .. }
             | MemberKind::AsyncIterable { .. }
-            | MemberKind::Operation { name: None, .. } => {}
+            | MemberKind::Constructor { .. }
+            | MemberKind::Operation { .. } => {}
         }
         Ok(())
     }
@@ -254,12 +257,11 @@ impl Interface<'_> {
             return target;
         }
 
-        let (receiver, how) = if self.inheritance.descendants.is_empty() {
-            (HostReceiver::Exact, "implementation")
-        } else if self.idl.name == "WritableStream" {
-            (HostReceiver::Indirect, "receiver")
-        } else {
-            (HostReceiver::Inline, "inline")
+        let receiver = self.layout.receiver;
+        let how = match receiver {
+            HostReceiver::Exact => "implementation",
+            HostReceiver::Inline => "inline",
+            HostReceiver::Indirect => "receiver",
         };
         let wrapper = Ident::new(crate::names::wrapper_host_class(self.idl.name));
         let how = Ident::new(how);

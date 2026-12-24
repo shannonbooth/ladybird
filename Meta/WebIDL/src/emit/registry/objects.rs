@@ -28,10 +28,10 @@ pub(super) fn interface_objects(model: &Model<'_>) -> Result<Source, String> {
         let module = Ident::new(module_name(interface.name));
         let constant = Ident::new(module.as_str().to_ascii_uppercase());
         if interface.kind == InterfaceKind::Namespace {
-            definitions.append(&rust!("IntrinsicDefinition::Namespace(&$constant),"));
+            rust!(definitions, "IntrinsicDefinition::Namespace(&$constant),");
             objects.append(&namespace_definition(model, interface, &constant, &module));
         } else {
-            definitions.append(&rust!("IntrinsicDefinition::Interface(&$constant),"));
+            rust!(definitions, "IntrinsicDefinition::Interface(&$constant),");
             if !interface.implemented_in_rust() {
                 // NB: The C++ bindings generator supplies the corresponding InterfaceDefinition.
                 continue;
@@ -44,12 +44,12 @@ pub(super) fn interface_objects(model: &Model<'_>) -> Result<Source, String> {
                 IteratorPrototype::Pair => (Expr::new("false"), Ident::new("initialize_iterator_prototype")),
                 IteratorPrototype::Async => (Expr::new("true"), Ident::new("initialize_async_iterator_prototype")),
             };
-            iterators.append(&rust! {r#"
+            rust! {iterators, r#"
                 $id => &IteratorPrototypeDefinition {
                     is_async: $is_async,
                     initialize: super::$module::$initialize,
                 },
-            "#});
+            "#}
         }
     }
 
@@ -82,7 +82,7 @@ fn namespace_definition(model: &Model<'_>, namespace: &Interface<'_>, constant: 
         };
         if interface.extended_attributes.get("LegacyNamespace") == Some(namespace.name) {
             let name = Literal(interface.name);
-            interfaces.append(&rust!("($id, $name, interface_object_accessor::<$id>),"));
+            rust!(interfaces, "($id, $name, interface_object_accessor::<$id>),");
         }
     }
     let interfaces = if interfaces.is_empty() {
@@ -170,19 +170,17 @@ fn interface_definition(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::input::SourceFile;
     use crate::resolve::Module;
 
     #[test]
     fn immutable_prototypes_follow_the_global_inheritance_chain() {
-        let modules = [Module::parse(SourceFile {
-            path: "Example/Root.idl".to_owned(),
-            text: "[ImplementedIn=Rust] interface Root {};
+        let modules = [Module::fixture(
+            "Example/Root.idl",
+            "[ImplementedIn=Rust] interface Root {};
                    interface Middle : Root {};
                    [Global=Realm] interface Realm : Middle {};
-                   [ImplementedIn=Rust] interface Sibling : Root {};"
-                .to_owned(),
-        })
+                   [ImplementedIn=Rust] interface Sibling : Root {};",
+        )
         .unwrap()];
         let model = Model::resolve(&modules).unwrap();
         for (name, immutable) in [("Root", true), ("Sibling", false)] {

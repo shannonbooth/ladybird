@@ -19,11 +19,11 @@ pub(super) fn layout(mapper: &TypeMapper<'_, '_>, base: &Path, descendants: &[&s
         let path = Path::new(implementation_path(name, &child.definition.source.path));
         let parent = Ident::new(child.parent.expect("a descendant has a parent"));
         let child = Ident::new(name);
-        imports.append(&rust!("use $path;"));
-        checks.append(&rust! {r#"
+        rust!(imports, "use $path;");
+        rust! {checks, r#"
             assert!(<$child as Inherits<$parent>>::PARENT_IS_AT_START);
             assert!(Wrapped::<$child>::IMPLEMENTATION_OFFSET_IN_CELL == Wrapped::<$parent>::IMPLEMENTATION_OFFSET_IN_CELL);
-        "#});
+        "#}
     }
     Ok(rust! {r#"
         const _: () = {
@@ -41,25 +41,23 @@ pub(super) fn layout(mapper: &TypeMapper<'_, '_>, base: &Path, descendants: &[&s
 mod tests {
     use crate::emit::Bindings;
     use crate::emit::declarations::{definitions, polymorphic_from_js};
-    use crate::input::SourceFile;
     use crate::resolve::{Model, Module};
     use crate::types::TypeMapper;
     use crate::usage::DefinitionUsage;
 
     #[test]
     fn borrowing_checks_every_edge_and_does_not_change_return_types() {
-        let modules = [Module::parse(SourceFile {
-            path: "Example/Fixture.idl".to_owned(),
-            text: r#"
+        let modules = [Module::fixture(
+            "Example/Fixture.idl",
+            r#"
                 [ImplementedIn=Rust] interface DOMMatrixReadOnly {};
                 [ImplementedIn=Rust] interface DOMMatrix : DOMMatrixReadOnly {};
                 [ImplementedIn=Rust] interface Child : DOMMatrix {};
                 [ImplementedIn=Rust] interface Sink {
                     DOMMatrixReadOnly copy(DOMMatrixReadOnly input);
                 };
-            "#
-            .to_owned(),
-        })
+            "#,
+        )
         .unwrap()];
         let model = Model::resolve(&modules).unwrap();
         let mapper = TypeMapper::new(&model);
@@ -85,11 +83,10 @@ mod tests {
 
     #[test]
     fn borrowing_requires_every_subclass_to_have_a_rust_layout() {
-        let modules = [Module::parse(SourceFile {
-            path: "Example/Fixture.idl".to_owned(),
-            text: "[ImplementedIn=Rust] interface FileSystemHandle {}; interface Other : FileSystemHandle {};"
-                .to_owned(),
-        })
+        let modules = [Module::fixture(
+            "Example/Fixture.idl",
+            "[ImplementedIn=Rust] interface FileSystemHandle {}; interface Other : FileSystemHandle {};",
+        )
         .unwrap()];
         let model = Model::resolve(&modules).unwrap();
         let mapper = TypeMapper::new(&model);

@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+use super::source::Inline;
 use super::{Arguments, Expr, Ident, Source, rust};
 use crate::names::{enumeration_variant, local_name};
 use crate::overloads::{includes_a_nullable_type, includes_undefined};
@@ -12,8 +13,15 @@ use crate::syntax::{Argument, DeclarationKind, ExtendedAttributes, Type, TypeKin
 use crate::types::{RustType, TypeMapper, UseSite};
 
 pub(super) struct Conversion {
-    pub(super) function: Expr,
+    function: Expr,
     pub(super) arguments: Arguments,
+}
+
+impl super::source::Inline for Conversion {
+    fn write_to(&self, line: &mut String) {
+        self.function.write_to(line);
+        self.arguments.write_to(line);
+    }
 }
 
 pub(super) fn buffer_arguments(args: Vec<Expr>, ty: &Type, attributes: &ExtendedAttributes) -> Arguments {
@@ -292,8 +300,7 @@ pub(super) fn converted_value(
     {
         format!("conversions::FromJs::from_js(vm, {name}).map(|conversions::Record(entries)| entries)")
     } else {
-        let Conversion { function, arguments } = conversion(mapper, ty, attributes, identifier, &Ident::new(name))?;
-        format!("{function}{}", arguments.inline())
+        conversion(mapper, ty, attributes, identifier, &Ident::new(name))?.inline()
     };
     if stored && ty.is_named("any") {
         expression.push_str(".map(crate::bindings::world::StoredValue::from)");
@@ -386,12 +393,8 @@ pub(super) fn converter(
     Ok(Expr::new(format!("|{vm}{name}| {expression}")))
 }
 
-pub(crate) fn default_value(
-    model: &Model<'_>,
-    mapper: &TypeMapper<'_, '_>,
-    ty: &Type,
-    literal: &str,
-) -> Result<Expr, String> {
+pub(crate) fn default_value(mapper: &TypeMapper<'_, '_>, ty: &Type, literal: &str) -> Result<Expr, String> {
+    let model = mapper.model;
     let ty = &model.resolve_type(ty);
     if ty.nullable {
         if literal == "null" {
@@ -399,7 +402,7 @@ pub(crate) fn default_value(
         }
         let mut inner = ty.clone();
         inner.nullable = false;
-        let value = default_value(model, mapper, &inner, literal)?;
+        let value = default_value(mapper, &inner, literal)?;
         return Ok(Expr::new(format!("Some({value})")));
     }
     let native = mapper.rust_type(ty, UseSite::Argument)?;
@@ -445,13 +448,8 @@ pub(crate) fn default_value(
                 };
                 match &model.definitions[name.as_str()].declaration.kind {
                     DeclarationKind::Dictionary { .. } if literal == "{}" => {
-                        let mut current = Some(name.as_str());
-                        while let Some(name) = current {
-                            let dictionary = &model.dictionaries[name];
-                            if dictionary.members.iter().any(|(_, field)| field.required) {
-                                return Err(format!("{name} has required members and cannot default to {{}}"));
-                            }
-                            current = dictionary.parent;
+                        if let Some(name) = model.required_member_owner(name) {
+                            return Err(format!("{name} has required members and cannot default to {{}}"));
                         }
                         if *borrows_vm {
                             format!("{path}::empty(vm)")
@@ -481,7 +479,7 @@ pub(crate) fn default_value(
                 if literal == "undefined" {
                     return Ok(Expr::new("None"));
                 }
-                let value = default_value(model, mapper, other, literal)?;
+                let value = default_value(mapper, other, literal)?;
                 return Ok(Expr::new(format!("Some({value})")));
             }
             let RustType::Definition { path, .. } = &native else {
@@ -495,7 +493,7 @@ pub(crate) fn default_value(
             }
             let mut candidates = Vec::new();
             for member in mapper.union_members(ty) {
-                if let Ok(value) = default_value(model, mapper, &member, literal) {
+                if let Ok(value) = default_value(mapper, &member, literal) {
                     let variant = mapper.union_variant(&member)?;
                     candidates.push(format!("{path}::{variant}({value})"));
                 }
@@ -511,12 +509,12 @@ pub(crate) fn default_value(
 }
 
 pub fn setter_value(
-    model: &Model<'_>,
     mapper: &TypeMapper<'_, '_>,
     ty: &Type,
     attributes: &ExtendedAttributes,
     identifier: &str,
 ) -> Result<Source, String> {
+    let model = mapper.model;
     let mut ty = model.resolve_type(ty);
     // NB: The implementation owns the cached frozen array and accepts its elements.
     if ty.is_frozen_array_of_objects()
@@ -571,9 +569,10 @@ pub fn branded_arguments(model: &Model<'_>, parameters: &[Argument]) -> Result<S
             if (parameter.optional && parameter.default_value.is_none()) || ty.nullable || parameter.variadic {
                 return Err(format!("unsupported optional or variadic promise {}", parameter.name));
             }
-            bindings.append(&rust!(
+            rust!(
+                bindings,
                 "let $local = crate::bindings::world::StoredPromise::from($local);"
-            ));
+            );
         } else if parameter.variadic && ty.is_named("object") {
             return Err(format!("variadic script value {}", parameter.name));
         }
@@ -588,12 +587,12 @@ pub(super) enum ArgumentValue {
 }
 
 pub(super) fn argument(
-    model: &Model<'_>,
     mapper: &TypeMapper<'_, '_>,
     argument: &Argument,
     index: usize,
     input: ArgumentValue,
 ) -> Result<Source, String> {
+    let model = mapper.model;
     for attribute in &argument.extended_attributes.0 {
         if !matches!(
             attribute.name.as_str(),
@@ -645,7 +644,7 @@ pub(super) fn argument(
                 ArgumentValue::Converted(first) => first,
                 _ => &value,
             };
-            storage.append(&rust!("$local.push($first);"));
+            rust!(storage, "$local.push($first);");
             index += 1;
         }
         return Ok(rust! {r#"
@@ -660,13 +659,13 @@ pub(super) fn argument(
     let mut source = Source::default();
     if matches!(input, ArgumentValue::Read) {
         if script_value {
-            source.append(&rust!("let argument = vm.script_argument($index);"));
+            rust!(source, "let argument = vm.script_argument($index);");
         } else {
-            source.append(&rust!("let v = vm.argument($index);"));
+            rust!(source, "let v = vm.argument($index);");
         }
     }
     if !argument.optional {
-        source.append(&rust!("let $local = $value;"));
+        rust!(source, "let $local = $value;");
         return Ok(source);
     }
 
@@ -678,35 +677,34 @@ pub(super) fn argument(
                 _ => return Err(format!("unsupported default for any: {literal}")),
             }
         } else {
-            default_value(model, mapper, &ty, literal)?
+            default_value(mapper, &ty, literal)?
         };
         (default, value)
     } else {
         (Expr::new("None"), Expr::new(format!("Some({value})")))
     };
     let input = Ident::new(if script_value { "argument" } else { "v" });
-    source.append(&rust! {r#"
+    rust! {source, r#"
         let $local = if $input.is_undefined() {
             $missing
         } else {
             $present
         };
-    "#});
+    "#}
     Ok(source)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::input::SourceFile;
     use crate::resolve::Module;
     use crate::syntax::MemberKind;
 
     fn emit(declarations: &str, list: &str) -> Result<String, String> {
-        let modules = [Module::parse(SourceFile {
-            path: "Encoding/Codec.idl".to_owned(),
-            text: format!("{declarations} interface Codec {{ undefined run({list}); }};"),
-        })?];
+        let modules = [Module::fixture(
+            "Encoding/Codec.idl",
+            format!("{declarations} interface Codec {{ undefined run({list}); }};"),
+        )?];
         let model = Model::resolve(&modules)?;
         let mapper = TypeMapper::new(&model);
         let MemberKind::Operation { arguments, .. } = &model.interfaces["Codec"].members[0].member.kind else {
@@ -714,7 +712,7 @@ mod tests {
         };
         let mut source = Source::default();
         for (index, parameter) in arguments.iter().enumerate() {
-            source.append(&argument(&model, &mapper, parameter, index, ArgumentValue::Read)?);
+            source.append(&argument(&mapper, parameter, index, ArgumentValue::Read)?);
         }
         Ok(source.into_string())
     }
@@ -734,10 +732,10 @@ mod tests {
 
     #[test]
     fn script_values_keep_optional_and_nullable_layers() {
-        let modules = [Module::parse(SourceFile {
-            path: "Example/Handler.idl".to_owned(),
-            text: "interface Handler { undefined run(any data, optional object? target); };".to_owned(),
-        })
+        let modules = [Module::fixture(
+            "Example/Handler.idl",
+            "interface Handler { undefined run(any data, optional object? target); };",
+        )
         .unwrap()];
         let model = Model::resolve(&modules).unwrap();
         let MemberKind::Operation { arguments, .. } = &model.interfaces["Handler"].members[0].member.kind else {
@@ -840,17 +838,17 @@ mod tests {
 
     #[test]
     fn setters_use_the_supplied_value() {
-        let modules = [Module::parse(SourceFile {
-            path: "Encoding/Codec.idl".to_owned(),
-            text: "interface Codec { [LegacyNullToEmptyString] attribute DOMString label; };".to_owned(),
-        })
+        let modules = [Module::fixture(
+            "Encoding/Codec.idl",
+            "interface Codec { [LegacyNullToEmptyString] attribute DOMString label; };",
+        )
         .unwrap()];
         let model = Model::resolve(&modules).unwrap();
         let member = model.interfaces["Codec"].members[0].member;
         let MemberKind::Attribute { ty, name, .. } = &member.kind else {
             panic!()
         };
-        let setter = setter_value(&model, &TypeMapper::new(&model), ty, &member.extended_attributes, name).unwrap();
+        let setter = setter_value(&TypeMapper::new(&model), ty, &member.extended_attributes, name).unwrap();
         assert_eq!(
             setter.as_str(),
             "let idl_value = conversions::to_dom_string_treating_null_as_empty(vm, v)?;\n"
@@ -859,14 +857,13 @@ mod tests {
 
     #[test]
     fn legacy_null_to_empty_string_applies_to_the_string_member_only_at_the_annotated_use() {
-        let modules = [Module::parse(SourceFile {
-            path: "DOM/Sink.idl".to_owned(),
-            text: "[ImplementedIn=Rust] interface TrustedHTML {};
+        let modules = [Module::fixture(
+            "DOM/Sink.idl",
+            "[ImplementedIn=Rust] interface TrustedHTML {};
                    [ImplementedIn=Rust] interface Sink {
                        [LegacyNullToEmptyString] attribute (TrustedHTML or DOMString) innerHTML;
-                   };"
-            .to_owned(),
-        })
+                   };",
+        )
         .unwrap()];
         let model = Model::resolve(&modules).unwrap();
         let module = crate::emit::interface::Bindings::new(&model)
@@ -936,10 +933,10 @@ mod tests {
         assert!(output.contains("conversions::to_promise(vm, value).map(crate::bindings::world::StoredPromise::from)"));
         assert!(output.contains("libjs_rust::api::MarkedVec::new(vm)"));
 
-        let modules = [Module::parse(SourceFile {
-            path: "Example/Options.idl".to_owned(),
-            text: "dictionary Options { async_sequence<async_sequence<any>> streams; };".to_owned(),
-        })
+        let modules = [Module::fixture(
+            "Example/Options.idl",
+            "dictionary Options { async_sequence<async_sequence<any>> streams; };",
+        )
         .unwrap()];
         let model = Model::resolve(&modules).unwrap();
         let output = crate::emit::declarations::dictionary_from_js(&TypeMapper::new(&model), "Options")
@@ -963,17 +960,17 @@ mod tests {
 
     #[test]
     fn cached_frozen_array_setters_pass_rooted_elements() {
-        let modules = [Module::parse(SourceFile {
-            path: "Example/Metadata.idl".to_owned(),
-            text: "interface Metadata { attribute FrozenArray<object> artwork; };".to_owned(),
-        })
+        let modules = [Module::fixture(
+            "Example/Metadata.idl",
+            "interface Metadata { attribute FrozenArray<object> artwork; };",
+        )
         .unwrap()];
         let model = Model::resolve(&modules).unwrap();
         let member = model.interfaces["Metadata"].members[0].member;
         let MemberKind::Attribute { ty, name, .. } = &member.kind else {
             panic!()
         };
-        let output = setter_value(&model, &TypeMapper::new(&model), ty, &member.extended_attributes, name).unwrap();
+        let output = setter_value(&TypeMapper::new(&model), ty, &member.extended_attributes, name).unwrap();
         assert!(
             output
                 .as_str()

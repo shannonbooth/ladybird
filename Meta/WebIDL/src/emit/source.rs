@@ -88,6 +88,12 @@ impl<T: Inline> Block for T {
 }
 
 pub(crate) trait Inline {
+    fn inline(&self) -> String {
+        let mut output = String::new();
+        self.write_to(&mut output);
+        output
+    }
+
     fn write_to(&self, line: &mut String);
 }
 
@@ -169,12 +175,6 @@ impl Arguments {
             .collect::<Vec<_>>()
             .join(", ");
         self.0.push(Expr::new(format!("{head} {{ {fields} }}")));
-    }
-
-    pub fn inline(&self) -> String {
-        let mut output = String::new();
-        self.write_to(&mut output);
-        output
     }
 }
 

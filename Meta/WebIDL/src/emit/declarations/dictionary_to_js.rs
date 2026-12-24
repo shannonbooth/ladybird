@@ -99,12 +99,12 @@ pub fn dictionary_to_js(mapper: &TypeMapper<'_, '_>, name: &str, from_js: bool) 
                     format!("{location}: {name}.{}: {error}", member.name)
                 })?
             };
-            body.append(&rust! {r#"
+            rust! {body, r#"
                 //         1. Let key be the identifier of member.
                 let key = const { &PropertyKey::from_constant_string($key) };
                 //         2. If V[key] exists, then:
                 //             1. Let idlValue be V[key].
-            "#});
+            "#}
             let set = rust! {r#"
                 //             2. Let value be the result of converting idlValue to a JavaScript value.
                 let value = {
@@ -115,17 +115,17 @@ pub fn dictionary_to_js(mapper: &TypeMapper<'_, '_>, name: &str, from_js: bool) 
                 o.define_direct_property(cx.vm(), key, value, libjs_rust::api::DEFAULT_ATTRIBUTES);
             "#};
             if always_present {
-                body.append(&rust! {r#"
+                rust! {body, r#"
                     let idl_value = $value;
                     $set
                     //         Note: Recall that if member has a default value, then key will always exist in V.
-                "#});
+                "#}
             } else {
-                body.append(&rust! {r#"
+                rust! {body, r#"
                     if let Some(idl_value) = $value {
                         $set
                     }
-                "#});
+                "#}
             }
         }
     }
@@ -147,15 +147,14 @@ pub fn dictionary_to_js(mapper: &TypeMapper<'_, '_>, name: &str, from_js: bool) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::input::SourceFile;
     use crate::resolve::{Model, Module};
 
     #[test]
     fn frozen_array_inputs_preserve_identity_on_return() {
-        let modules = [Module::parse(SourceFile {
-            path: "Example/Fixture.idl".to_owned(),
-            text: "dictionary Options { FrozenArray<long> values; };".to_owned(),
-        })
+        let modules = [Module::fixture(
+            "Example/Fixture.idl",
+            "dictionary Options { FrozenArray<long> values; };",
+        )
         .unwrap()];
         let model = Model::resolve(&modules).unwrap();
         let mapper = TypeMapper::new(&model);
@@ -168,12 +167,11 @@ mod tests {
 
     #[test]
     fn copying_a_nested_dictionary_cannot_lose_sequence_roots() {
-        let modules = [Module::parse(SourceFile {
-            path: "Example/Fixture.idl".to_owned(),
-            text: "dictionary Inner { sequence<object> list; };
-                   dictionary Outer { required Inner inner; };"
-                .to_owned(),
-        })
+        let modules = [Module::fixture(
+            "Example/Fixture.idl",
+            "dictionary Inner { sequence<object> list; };
+                   dictionary Outer { required Inner inner; };",
+        )
         .unwrap()];
         let model = Model::resolve(&modules).unwrap();
         let mapper = TypeMapper::new(&model);
@@ -187,10 +185,10 @@ mod tests {
 
     #[test]
     fn only_present_fields_are_created_in_dictionary_order() {
-        let modules = [Module::parse(SourceFile {
-            path: "Example/Fixture.idl".to_owned(),
-            text: "dictionary Base { boolean z = false; }; dictionary Options : Base { long? a; };".to_owned(),
-        })
+        let modules = [Module::fixture(
+            "Example/Fixture.idl",
+            "dictionary Base { boolean z = false; }; dictionary Options : Base { long? a; };",
+        )
         .unwrap()];
         let model = Model::resolve(&modules).unwrap();
         let mapper = TypeMapper::new(&model);

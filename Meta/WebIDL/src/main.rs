@@ -92,6 +92,15 @@ fn print_json(value: Value) -> Result<(), String> {
     Ok(())
 }
 
+fn print_sections(sections: webidl::emit::registry::Sections) -> Result<(), String> {
+    print_json(Value::Object(
+        sections
+            .into_iter()
+            .map(|(name, source)| (name.to_owned(), Value::String(source.into_string())))
+            .collect(),
+    ))
+}
+
 fn run(options: Options, positional: &[String]) -> Result<(), String> {
     let (command, args) = positional.split_first().expect("command is required");
     if command != "generate" && (options.format || options.all || options.output_directory.is_some()) {
@@ -139,8 +148,8 @@ fn run(options: Options, positional: &[String]) -> Result<(), String> {
             Ok(())
         }
         ("types", []) => print_json(bindings.mapper.coverage()?),
-        ("registry", []) => print_json(webidl::emit::registry::registry(&model)?),
-        ("shared", []) => print_json(output::shared(&bindings)?),
+        ("registry", []) => print_sections(webidl::emit::registry::registry(&model)?),
+        ("shared", []) => print_sections(output::shared(&bindings)?),
         ("coverage", []) => {
             let mut rows = serde_json::Map::new();
             for entry in model.interfaces.values().filter(|i| i.implemented_in_rust()) {
@@ -165,7 +174,7 @@ fn run(options: Options, positional: &[String]) -> Result<(), String> {
             output.write(&directory)
         }
         ("declaration", [name]) => {
-            print!("{}", declaration(&model, &bindings.mapper, name)?);
+            print!("{}", declaration(&bindings.mapper, name)?);
             Ok(())
         }
         _ => Err(format!(

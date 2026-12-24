@@ -10,7 +10,7 @@ use super::collections::{PropertyKey, has_property_getter};
 use super::layout::{self, Layout, PropertyLayout};
 use super::properties::{Site, define_the_attributes, define_the_operations};
 use crate::emit::overload::overload_resolution_algorithm;
-use crate::emit::{Arguments, Expr, Ident, Literal, Path, Source, Type, rust};
+use crate::emit::{Arguments, Expr, HostReceiver, Ident, Literal, Path, Source, Type, rust};
 use crate::inheritance::Inheritance;
 use crate::names::{implementation_path, wrapper_host_class};
 use crate::overloads::compute_the_effective_overload_set;
@@ -123,7 +123,10 @@ pub(super) fn module(mapper: &TypeMapper<'_, '_>, interface: &Interface<'_>) -> 
             }
         )
     }) {
-        imports.append(&rust!("use crate::webidl::observable_array::ObservableArrayAttribute;"));
+        rust!(
+            imports,
+            "use crate::webidl::observable_array::ObservableArrayAttribute;"
+        );
     }
     let natives = &interface.natives;
 
@@ -143,7 +146,7 @@ pub(super) fn module(mapper: &TypeMapper<'_, '_>, interface: &Interface<'_>) -> 
         if let Property::Constant { name, value } = property {
             let name = Literal(name);
             let value = Expr::new(format!("{value}.0"));
-            constants.append(&rust!("($name, $value),"));
+            rust!(constants, "($name, $value),");
             count += 1;
         }
     }
@@ -191,15 +194,14 @@ pub(super) fn module(mapper: &TypeMapper<'_, '_>, interface: &Interface<'_>) -> 
         methods.newline();
     }
     let direct_getters = layout::direct_getters(interface);
-    let has_descendants = !interface.inheritance.descendants.is_empty();
-    // NB: FileSystemWritableFileStream keeps its WritableStream in a separate cell.
-    let inline_receiver = has_receiver && has_descendants && idl.name != "WritableStream";
-    let subclasses = if has_descendants && idl.name != "WritableStream" {
+    let has_descendants = interface.layout.receiver != HostReceiver::Exact;
+    let inline_receiver = interface.layout.receiver == HostReceiver::Inline;
+    let subclasses = if inline_receiver {
         layout::inline_classes(interface)
     } else {
         Source::default()
     };
-    if inline_receiver || (has_descendants && !direct_getters.is_empty()) {
+    if (has_receiver && inline_receiver) || (has_descendants && !direct_getters.is_empty()) {
         methods.append(&layout::subclass_layout(interface));
         methods.newline();
     }
@@ -208,10 +210,10 @@ pub(super) fn module(mapper: &TypeMapper<'_, '_>, interface: &Interface<'_>) -> 
         methods.newline();
     }
     if has_receiver && !has_descendants && !interface.layout.location {
-        methods.append(&rust!("#[allow(unused_imports)]\nuse interface::ExactReceiver;"));
+        rust!(methods, "#[allow(unused_imports)]\nuse interface::ExactReceiver;");
         methods.newline();
-    } else if inline_receiver {
-        methods.append(&rust! {r#"
+    } else if has_receiver && inline_receiver {
+        rust! {methods, r#"
             const _: () = assert!(SUBCLASSES_SHARE_LAYOUT);
             type Receiver = interface::Receiver<Implementation>;
 
@@ -224,10 +226,10 @@ pub(super) fn module(mapper: &TypeMapper<'_, '_>, interface: &Interface<'_>) -> 
                     Receiver::this_implementation(vm, identifier, check_type)
                 }
             }
-        "#});
+        "#}
         methods.newline();
     } else if has_receiver {
-        let (receiver, ty, get) = if interface.inheritance.descendants.is_empty() {
+        let (receiver, ty, get) = if !has_descendants {
             (
                 Source::default(),
                 Type::new("Ref<Implementation>"),
@@ -249,7 +251,7 @@ pub(super) fn module(mapper: &TypeMapper<'_, '_>, interface: &Interface<'_>) -> 
         } else {
             Source::default()
         };
-        methods.append(&rust! {r#"
+        rust! {methods, r#"
             impl Implementation {
                 fn this_implementation<'vm>(
                     vm: &'vm Vm,
@@ -269,7 +271,7 @@ pub(super) fn module(mapper: &TypeMapper<'_, '_>, interface: &Interface<'_>) -> 
                 }
             }
 
-        "#});
+        "#}
         methods.newline();
     }
     if !natives.is_empty() {
@@ -280,13 +282,13 @@ pub(super) fn module(mapper: &TypeMapper<'_, '_>, interface: &Interface<'_>) -> 
     if interface.property_layouts().any(|(_, layout)| layout.unforgeable) || !unforgeable.is_empty() {
         let operations = define_the_operations(interface, Site::Unforgeable);
         let attributes = define_the_attributes(interface, Site::Unforgeable);
-        methods.append(&rust! {r#"
+        rust! {methods, r#"
             pub(crate) fn define_unforgeable_members(vm: &Vm, realm: Gc<Realm>, prototype: Gc<Object>) {
                 $operations
                 $attributes
                 $unforgeable
             }
-        "#});
+        "#}
         methods.newline();
     }
     let global = idl.extended_attributes.contains("Global");
@@ -339,22 +341,22 @@ fn indirect_receiver(interface: &Interface<'_>) -> Source {
     for descendant in &interface.inheritance.descendants {
         let name = &descendant.name;
         let path = &descendant.implementation;
-        variants.append(&rust!("$name(Ref<$path>),"));
+        rust!(variants, "$name(Ref<$path>),");
         let mut steps = rust!("let object: &$path = object;");
         for parent in &descendant.intermediate_parents {
-            steps.append(&rust!("let object: &$parent = Inherits::parent(object);"));
+            rust!(steps, "let object: &$parent = Inherits::parent(object);");
         }
-        arms.append(&rust! {r#"
+        rust! {arms, r#"
             Self::$name(object) => {
                 $steps
                 Inherits::parent(object)
             }
-        "#});
-        choices.append(&rust! {r#"
+        "#}
+        rust! {choices, r#"
             if let Some(object) = interface::implementation_if::<$path>(object) {
                 return Receiver::$name(object);
             }
-        "#});
+        "#}
     }
 
     rust! {r#"
@@ -674,7 +676,7 @@ fn create_an_interface_object(
                 .or_throw(cx.vm())
             "#});
         }
-        let dispatch = overload_resolution_algorithm(mapper.model, mapper, &parameters, interface.idl.name, &calls)?;
+        let dispatch = overload_resolution_algorithm(mapper, &parameters, interface.idl.name, &calls)?;
         let initialize_event = if interface.layout.event.is_some() {
             rust! {r#"
                 let implementation: interface::Ref<Implementation> =
@@ -827,15 +829,10 @@ fn create_a_namespace_object(interface: &Interface<'_>, constant_count: usize) -
 #[cfg(test)]
 mod tests {
     use crate::emit::Bindings;
-    use crate::input::SourceFile;
     use crate::resolve::{Model, Module};
 
     fn emit(text: &str) -> String {
-        let modules = [Module::parse(SourceFile {
-            path: "DOM/Example.idl".into(),
-            text: text.into(),
-        })
-        .unwrap()];
+        let modules = [Module::fixture("DOM/Example.idl", text).unwrap()];
         let model = Model::resolve(&modules).unwrap();
         Bindings::new(&model).interface("Example").unwrap().into_string()
     }

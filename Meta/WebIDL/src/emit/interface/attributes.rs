@@ -299,7 +299,7 @@ impl<'a> Bindings<'a> {
             None
         } else {
             let value = self.model.resolve_type(ty);
-            let conversion = setter_value(self.model, &self.mapper, ty, attributes, name)?;
+            let conversion = setter_value(&self.mapper, ty, attributes, name)?;
             let path = Path::new(format!("Implementation::set_{}", stem(method)));
             Some(Setter::Method {
                 method: path,

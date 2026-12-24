@@ -29,31 +29,30 @@ fn buffer_variants(members: &UnionMembers) -> Source {
     let mut arms = Source::default();
     if members.array_buffer.is_some() {
         if members.shared_array_buffer.is_some() {
-            arms.append(&rust! {r#"
+            rust! {arms, r#"
                 BufferSource::ArrayBuffer(buffer) if !buffer.is_shared_array_buffer() => Self::ArrayBuffer(buffer),
-            "#});
+            "#}
         } else {
-            arms.append(&rust!(
-                "BufferSource::ArrayBuffer(buffer) => Self::ArrayBuffer(buffer),"
-            ));
+            rust!(arms, "BufferSource::ArrayBuffer(buffer) => Self::ArrayBuffer(buffer),");
         }
     }
     if members.shared_array_buffer.is_some() {
-        arms.append(&rust!(
+        rust!(
+            arms,
             "BufferSource::ArrayBuffer(buffer) => Self::SharedArrayBuffer(buffer),"
-        ));
+        );
     }
     if members.array_buffer_view.is_some() {
-        arms.append(&rust! {r#"
+        rust! {arms, r#"
             BufferSource::DataView(view) => Self::ArrayBufferView(ArrayBufferView::DataView(view)),
             BufferSource::TypedArray(view) => Self::ArrayBufferView(ArrayBufferView::TypedArray(view)),
-        "#});
+        "#}
     }
     if members.array_buffer_view.is_none() || (members.array_buffer.is_none() && members.shared_array_buffer.is_none())
     {
-        arms.append(&rust! {r#"
+        rust! {arms, r#"
             _ => unreachable!("buffer_source_if only returns included buffer types"),
-        "#});
+        "#}
     }
     rust! {r#"
         match buffer_source {
@@ -77,45 +76,45 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type, distinguishes_overl
     let types = mapper.classify_union(ty)?;
     let mut steps = Source::default();
     if types.undefined {
-        steps.append(&rust! {r#"
+        rust! {steps, r#"
             // 1. If the union type includes undefined and V is undefined, then return the unique undefined value.
             if v.is_undefined() {
                 return Ok(Self::Undefined);
             }
-        "#});
+        "#}
     }
     if types.nullable {
-        steps.append(&rust! {r#"
+        rust! {steps, r#"
             // 2. If the union type includes a nullable type and V is null or undefined, then return the IDL value null.
             if v.is_nullish() {
                 return Ok(Self::Null);
             }
-        "#});
+        "#}
     }
 
     // 3. Let types be the flattened member types of the union type.
     let mut objects = Source::default();
     let dictionary = if let Some(ty) = &types.dictionary {
         let variant = Ident::new(mapper.union_variant(ty)?);
-        let Conversion { function, arguments } = member_conversion(mapper, ty)?;
-        let result = rust!("return Ok(Self::$variant($function$arguments?));");
-        steps.append(&rust! {r#"
+        let convert = member_conversion(mapper, ty)?;
+        let result = rust!("return Ok(Self::$variant($convert?));");
+        rust! {steps, r#"
             // 4. If V is null or undefined, then:
             if v.is_nullish() {
                 //     1. If types includes a dictionary type, then return the result of converting V to that dictionary type.
                 $result
             }
-        "#});
+        "#}
         Some(result)
     } else {
         None
     };
 
     if !types.interfaces.is_empty() {
-        objects.append(&rust! {r#"
+        rust! {objects, r#"
             // 5. If V is a platform object, then:
             //     1. If types includes an interface type that V implements, then return the IDL value that is a reference to the object V.
-        "#});
+        "#}
     }
     let mut cases = Source::default();
     for name in &types.interfaces {
@@ -123,36 +122,37 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type, distinguishes_overl
         let interface = &model.interfaces[name.as_str()];
         let file = &interface.definition.source.path;
         if types.interfaces.len() == 1 && !model.descendants.contains_key(name.as_str()) {
-            objects.append(&rust! {r#"
+            rust! {objects, r#"
                 if let Some(object) = interface::implementation_if_wrapper(v.as_object()) {
                     return Ok(Self::$variant(object));
                 }
-            "#});
+            "#}
         } else if !model.descendants.contains_key(name.as_str()) {
             let id = Ident::new(module_name(name).to_ascii_uppercase());
-            cases.append(&rust!(
+            rust!(
+                cases,
                 "Some(ids::$id) => return Ok(Self::$variant(implementation_of(wrapper))),"
-            ));
+            );
         } else if crate::types::borrows_base(name) || has_wrapper_conversion(model, name) {
             let base = Path::new(implementation_path(name, file));
-            objects.append(&rust! {r#"
+            rust! {objects, r#"
                 if interface::is_wrapper_of::<$base>(&v.as_object()) {
                     return Ok(Self::$variant(FromJs::from_js(vm, v)?));
                 }
-            "#});
+            "#}
         } else {
             let family = Path::new(definition_path(&format!("Any{name}"), file));
             cases.append(&variant_cases(model, name, Some(&family)));
         }
     }
     if !cases.is_empty() {
-        objects.append(&rust! {r#"
+        rust! {objects, r#"
             let wrapper = v.as_object();
             match wrapper_id(&wrapper) {
                 $cases
                 _ => {}
             }
-        "#});
+        "#}
     }
 
     //     2. If types includes object, then return the IDL value that is a reference to the object V.
@@ -168,39 +168,39 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type, distinguishes_overl
         return Err(format!("{path}: unsupported [AllowShared] ArrayBuffer"));
     }
     if array_buffer.is_some() {
-        objects.append(&rust! {r#"
+        rust! {objects, r#"
             // 6. If V is an Object, V has an [[ArrayBufferData]] internal slot, and IsSharedArrayBuffer(V) is false, then:
             //     1. If types includes ArrayBuffer, then return the result of converting V to ArrayBuffer.
-        "#});
+        "#}
     }
     //     2. If types includes object, then return the IDL value that is a reference to the object V.
     if shared_buffer.is_some() {
-        objects.append(&rust! {r#"
+        rust! {objects, r#"
             // 7. If V is an Object, V, has an [[ArrayBufferData]] internal slot, and IsSharedArrayBuffer(V) is true, then:
             //     1. If types includes SharedArrayBuffer, then return the result of converting V to SharedArrayBuffer.
-        "#});
+        "#}
     }
     //     2. If types includes object, then return the IDL value that is a reference to the object V.
     if view.is_some() || types.data_view.is_some() {
-        objects.append(&rust! {r#"
+        rust! {objects, r#"
             // 8. If V is an Object and V has a [[DataView]] internal slot, then:
             //     1. If types includes DataView, then return the result of converting V to DataView.
-        "#});
+        "#}
     }
     //     2. If types includes object, then return the IDL value that is a reference to the object V.
     if let Some(ty) = &types.data_view {
-        let Conversion { function, arguments } = member_conversion(mapper, ty)?;
-        objects.append(&rust! {r#"
+        let convert = member_conversion(mapper, ty)?;
+        rust! {objects, r#"
             if v.as_object().is::<libjs_rust::api::DataView>() {
-                return Ok(Self::DataView($function$arguments?));
+                return Ok(Self::DataView($convert?));
             }
-        "#});
+        "#}
     }
     if view.is_some() || !types.typed_arrays.is_empty() {
-        objects.append(&rust! {r#"
+        rust! {objects, r#"
             // 9. If V is an Object and V has a [[TypedArrayName]] internal slot, then:
             //     1. If types includes a typed array type whose name is the value of V’s [[TypedArrayName]] internal slot, then return the result of converting V to that type.
-        "#});
+        "#}
     }
     //     2. If types includes object, then return the IDL value that is a reference to the object V.
     if array_buffer.is_some() || shared_buffer.is_some() || view.is_some() {
@@ -208,7 +208,7 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type, distinguishes_overl
         let shared_buffer = buffer_rules(shared_buffer);
         let view = buffer_rules(view);
         let result = buffer_variants(&types);
-        objects.append(&rust! {r#"
+        rust! {objects, r#"
             let buffer_types = BufferSourceTypes {
                 array_buffer_type: $array_buffer,
                 shared_array_buffer_type: $shared_buffer,
@@ -219,28 +219,28 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type, distinguishes_overl
                     $result
                 );
             }
-        "#});
+        "#}
     }
     for ty in &types.typed_arrays {
         let name = Ident::new(mapper.union_variant(ty)?);
-        let Conversion { function, arguments } = member_conversion(mapper, ty)?;
-        objects.append(&rust! {r#"
+        let convert = member_conversion(mapper, ty)?;
+        rust! {objects, r#"
             let typed_array = v.as_object().downcast::<TypedArrayBase>();
             if typed_array.is_some_and(|array| array.kind() == TypedArrayKind::$name) {
-                return Ok(Self::$name($function$arguments?));
+                return Ok(Self::$name($convert?));
             }
-        "#});
+        "#}
     }
     if let Some(ty) = &types.callback_function {
         let variant = Ident::new(mapper.union_variant(ty)?);
-        let Conversion { function, arguments } = member_conversion(mapper, ty)?;
-        objects.append(&rust! {r#"
+        let convert = member_conversion(mapper, ty)?;
+        rust! {objects, r#"
             // 10. If IsCallable(V) is true, then:
             if v.as_object().is_function() {
                 //     1. If types includes a callback function type, then return the result of converting V to that callback function type.
-                return Ok(Self::$variant($function$arguments?));
+                return Ok(Self::$variant($convert?));
             }
-        "#});
+        "#}
     }
     //     2. If types includes object, then return the IDL value that is a reference to the object V.
     let iterable = types.async_sequence_element.is_some()
@@ -248,9 +248,9 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type, distinguishes_overl
         || types.frozen_array_element.is_some();
     if iterable || dictionary.is_some() || types.record.is_some() || types.callback_interface.is_some() || types.object
     {
-        objects.append(&rust! {r#"
+        rust! {objects, r#"
             // 11. If V is an Object, then:
-        "#});
+        "#}
     }
     let get_method = if types.async_sequence_element.is_some() {
         Expr::new("crate::bindings::async_sequence::Method::lookup(vm, v)?")
@@ -269,10 +269,10 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type, distinguishes_overl
     };
     if let Some(element) = &types.async_sequence_element {
         let convert = async_sequence_converter(mapper, element, "value")?;
-        objects.append(&rust! {r#"
+        rust! {objects, r#"
             //     1. If types includes an async sequence type, then
             //         1. If types does not include a string type or V does not have a [[StringData]] internal slot, then
-        "#});
+        "#}
         let lookup = rust! {r#"
             //             1. Let asyncMethod be ? GetMethod(V, %Symbol.asyncIterator%).
             //             2. If asyncMethod is not undefined, return an IDL async sequence value with object set to V, method set to asyncMethod, and type set to "async".
@@ -284,24 +284,33 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type, distinguishes_overl
             }
         "#};
         if types.string.is_some() {
-            objects.append(&rust! {r#"
+            rust! {objects, r#"
                 if !v.as_object().is::<libjs_rust::api::StringObject>() {
                     $lookup
                 }
-            "#});
+            "#}
         } else {
             objects.append(&lookup);
         }
     }
-    if let Some(element) = &types.sequence_element {
+    let iterable_arguments = |element: &Type| -> Result<Arguments, String> {
         let storage = if mapper.holds_cells(element) {
             Expr::new("MarkedVec::new(vm)")
         } else {
             Expr::new("Vec::new()")
         };
         let convert = converter(mapper, element, "value", "value", true, false)?;
-        let arguments = Arguments::new([Expr::new("vm"), Expr::new("v"), Expr::new("method"), storage, convert]);
-        objects.append(&rust! {r#"
+        Ok(Arguments::new([
+            Expr::new("vm"),
+            Expr::new("v"),
+            Expr::new("method"),
+            storage,
+            convert,
+        ]))
+    };
+    if let Some(element) = &types.sequence_element {
+        let arguments = iterable_arguments(element)?;
+        rust! {objects, r#"
             //     2. If types includes a sequence type, then
             //         1. Let method be ? GetMethod(V, %Symbol.iterator%).
             $get_method
@@ -310,17 +319,11 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type, distinguishes_overl
                 let sequence = conversions::sequence_from_iterable$arguments?;
                 return Ok(Self::Sequence(sequence));
             }
-        "#});
+        "#}
     }
     if let Some(element) = &types.frozen_array_element {
-        let storage = if mapper.holds_cells(element) {
-            Expr::new("MarkedVec::new(vm)")
-        } else {
-            Expr::new("Vec::new()")
-        };
-        let convert = converter(mapper, element, "value", "value", true, false)?;
-        let arguments = Arguments::new([Expr::new("vm"), Expr::new("v"), Expr::new("method"), storage, convert]);
-        objects.append(&rust! {r#"
+        let arguments = iterable_arguments(element)?;
+        rust! {objects, r#"
             //     3. If types includes a frozen array type, then
             //         1. Let method be ? GetMethod(V, %Symbol.iterator%).
             $get_method
@@ -329,116 +332,113 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type, distinguishes_overl
                 let array = conversions::frozen_array_from_iterable$arguments?;
                 return Ok(Self::FrozenArray(array));
             }
-        "#});
+        "#}
     }
     if let Some(result) = dictionary {
-        objects.append(&rust! {r#"
+        rust! {objects, r#"
             //     4. If types includes a dictionary type, then return the result of converting V to that dictionary type.
             $result
-        "#});
+        "#}
     } else if let Some(ty) = &types.record {
         let record = converted_value(mapper, ty, &ty.extended_attributes, "value", "v", false)?;
-        objects.append(&rust! {r#"
+        rust! {objects, r#"
             //     5. If types includes a record type, then return the result of converting V to that record type.
             return Ok(Self::Record($record?));
-        "#});
+        "#}
     } else if let Some(ty) = &types.callback_interface {
         let variant = Ident::new(mapper.union_variant(ty)?);
-        let Conversion { function, arguments } = member_conversion(mapper, ty)?;
-        objects.append(&rust! {r#"
+        let convert = member_conversion(mapper, ty)?;
+        rust! {objects, r#"
             //     6. If types includes a callback interface type, then return the result of converting V to that callback interface type.
-            return Ok(Self::$variant($function$arguments?));
-        "#});
+            return Ok(Self::$variant($convert?));
+        "#}
     } else if types.object {
-        objects.append(&rust! {r#"
+        rust! {objects, r#"
             //     7. If types includes object, then return the IDL value that is a reference to the object V.
             return Ok(Self::Object(crate::bindings::world::StoredValue::from(v)));
-        "#});
+        "#}
     }
     if !objects.is_empty() {
-        steps.append(&rust! {r#"
+        rust! {steps, r#"
             if v.is_object() {
                 $objects
             }
-        "#});
+        "#}
     }
 
     if types.boolean {
-        steps.append(&rust! {r#"
+        rust! {steps, r#"
             // 12. If V is a Boolean, then:
             if v.is_boolean() {
                 //     1. If types includes boolean, then return the result of converting V to boolean.
                 return Ok(Self::Boolean(v.as_bool()));
             }
-        "#});
+        "#}
     }
     let numeric = if let Some(ty) = &types.numeric {
         let variant = Ident::new(mapper.union_variant(ty)?);
-        let Conversion {
-            function,
-            mut arguments,
-        } = member_conversion(mapper, ty)?;
+        let mut convert = member_conversion(mapper, ty)?;
         if types.requires_identifier() {
-            arguments = Arguments::new([Expr::new("vm"), Expr::new("v"), Expr::new("identifier")]);
+            convert.arguments = Arguments::new([Expr::new("vm"), Expr::new("v"), Expr::new("identifier")]);
         }
         // NB: With no intervening alternative, step 17 performs the same conversion.
         if types.string.is_some() || types.enumeration.is_some() || types.bigint {
-            steps.append(&rust! {r#"
+            rust! {steps, r#"
                 // 13. If V is a Number, then:
                 if v.is_number() {
                     //     1. If types includes a numeric type, then return the result of converting V to that numeric type.
-                    return Ok(Self::$variant($function$arguments?));
+                    return Ok(Self::$variant($convert?));
                 }
-            "#});
+            "#}
         }
-        Some(rust!("Ok(Self::$variant($function$arguments?))"))
+        Some(rust!("Ok(Self::$variant($convert?))"))
     } else {
         None
     };
     if types.bigint {
-        steps.append(&rust! {r#"
+        rust! {steps, r#"
             // 14. If V is a BigInt, then:
             if v.is_bigint() {
                 //     1. If types includes bigint, then return the result of converting V to bigint
                 return Ok(Self::BigInt(v.as_bigint()));
             }
-        "#});
+        "#}
     }
     if let Some(ty) = types.string.as_ref().or(types.enumeration.as_ref()) {
         let variant = Ident::new(mapper.union_variant(ty)?);
-        let Conversion { function, arguments } = member_conversion(mapper, ty)?;
-        steps.append(&rust! {r#"
+        let convert = member_conversion(mapper, ty)?;
+        rust! {steps, r#"
             // 15. If types includes a string type, then return the result of converting V to that type.
-            Ok(Self::$variant($function$arguments?))
-        "#});
+            Ok(Self::$variant($convert?))
+        "#}
     } else if let Some(result) = &numeric
         && types.bigint
     {
         let conversion = bigint_or_numeric(result);
-        steps.append(&rust! {r#"
+        rust! {steps, r#"
             // 16. If types includes a numeric type and bigint, then return the result of converting V to either that numeric type or bigint.
             $conversion
-        "#});
+        "#}
     } else if let Some(result) = numeric {
-        steps.append(&rust! {r#"
+        rust! {steps, r#"
             // 17. If types includes a numeric type, then return the result of converting V to that numeric type.
             $result
-        "#});
+        "#}
     } else if types.boolean {
-        steps.append(&rust! {r#"
+        rust! {steps, r#"
             // 18. If types includes boolean, then return the result of converting V to boolean.
             Ok(Self::Boolean(v.to_boolean()))
-        "#});
+        "#}
     } else if types.bigint {
-        steps.append(&rust! {r#"
+        rust! {steps, r#"
             // 19. If types includes bigint, then return the result of converting V to bigint.
             Ok(Self::BigInt(conversions::FromJs::from_js(vm, v)?))
-        "#});
+        "#}
     } else {
-        steps.append(&rust! {r#"
+        rust! {steps, r#"
             // 20. Throw a TypeError.
             conversions::throw_no_union_types_matched(vm)
-        "#});
+        "#}
     }
 
     let implementation = if borrows_vm {
@@ -466,43 +466,43 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type, distinguishes_overl
             arguments.push(Expr::new("identifier"));
         }
         let parameters = Arguments::new(parameters);
-        output.append(&rust! {r#"
+        rust! {output, r#"
             $implementation {
                 $link
                 pub(crate) fn from_js_with_method$parameters -> ThrowCompletionOr<Self> {
                     $steps
                 }
             }
-        "#});
+        "#}
         let arguments = Arguments::new(arguments);
         steps = rust!("Self::from_js_with_method$arguments");
         link = Source::default();
     }
     if types.requires_identifier() {
-        output.append(&rust! {r#"
+        rust! {output, r#"
             $implementation {
                 $link
                 pub(crate) fn from_js_with_identifier($vm, v: Value, identifier: &str) -> ThrowCompletionOr<Self> {
                     $steps
                 }
             }
-        "#});
+        "#}
     } else if borrows_vm {
-        output.append(&rust! {r#"
+        rust! {output, r#"
             $implementation {
                 $link
                 pub(crate) fn from_js($vm, v: Value) -> ThrowCompletionOr<Self> {
                     $steps
                 }
             }
-        "#});
+        "#}
     } else {
         let includes_undefined = if types.undefined {
             rust!("const INCLUDES_UNDEFINED: bool = true;")
         } else {
             Source::default()
         };
-        output.append(&rust! {r#"
+        rust! {output, r#"
             impl conversions::FromJs for $path {
                 $includes_undefined
                 $link
@@ -510,7 +510,7 @@ pub fn union_from_js(mapper: &TypeMapper<'_, '_>, ty: &Type, distinguishes_overl
                     $steps
                 }
             }
-        "#});
+        "#}
     }
     Ok(output)
 }
@@ -540,16 +540,11 @@ fn bigint_or_numeric(numeric: &Source) -> Source {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::input::SourceFile;
     use crate::resolve::{Model, Module};
     use crate::syntax::DeclarationKind;
 
     fn emit(text: &str) -> String {
-        let modules = [Module::parse(SourceFile {
-            path: "Example/Fixture.idl".to_owned(),
-            text: text.to_owned(),
-        })
-        .unwrap()];
+        let modules = [Module::fixture("Example/Fixture.idl", text).unwrap()];
         let model = Model::resolve(&modules).unwrap();
         let DeclarationKind::Typedef(ty) = &model.definitions["Choice"].declaration.kind else {
             panic!()

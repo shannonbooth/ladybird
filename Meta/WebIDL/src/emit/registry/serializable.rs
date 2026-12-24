@@ -63,31 +63,31 @@ pub(super) fn serializable_dispatch(model: &Model<'_>) -> Result<Source, String>
                 .ok_or_else(|| format!("Missing ID for {}", interface.name))?,
         );
         let wrapper = Ident::new(module_name(interface.name).to_ascii_uppercase());
-        wrappers.append(&rust!("ids::$wrapper => Some($id),"));
-        serialize.append(&rust! {r#"
+        rust!(wrappers, "ids::$wrapper => Some($id),");
+        rust! {serialize, r#"
             $id => {
                 structured_data::serialization_steps::<$path>(
                     cx, object, serialized, for_storage,
                 )
             }
-        "#});
-        deserialize.append(&rust! {r#"
+        "#}
+        rust! {deserialize, r#"
             $id => {
                 structured_data::deserialization_steps::<$path>(cx, serialized)
             }
-        "#});
+        "#}
     }
 
     let mut storage = Source::default();
     for name in STORAGE_IDENTIFIERS {
         let id = interface_id(model, name)?;
         let identifier = Literal(name);
-        storage.append(&rust! {r#"
+        rust! {storage, r#"
             SerializableRegistryEntry {
                 interface_name: $id,
                 identifier: b$identifier,
             },
-        "#});
+        "#}
     }
     let mut ipc_only = Vec::new();
     for name in IPC_ONLY_INTERFACES {

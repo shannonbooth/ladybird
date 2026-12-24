@@ -8,7 +8,7 @@ pub mod async_iterable;
 pub mod iterable;
 pub mod legacy;
 
-use super::argument::{Conversion, conversion};
+use super::argument::conversion;
 use super::{Arguments, Expr, Ident, Source, rust};
 use crate::syntax::{ExtendedAttributes, InterfaceKind, Type, TypeKind};
 use crate::types::TypeMapper;
@@ -52,7 +52,7 @@ fn collection_value(mapper: &TypeMapper<'_, '_>, value: &Type) -> Result<Source,
     if value.nullable || !(value.is_named("DOMString") || interface) {
         return Err("collection values must be non-nullable DOMString or interface types".into());
     }
-    let Conversion { function, arguments } = conversion(
+    let convert = conversion(
         mapper,
         value,
         &ExtendedAttributes::default(),
@@ -61,12 +61,12 @@ fn collection_value(mapper: &TypeMapper<'_, '_>, value: &Type) -> Result<Source,
     )?;
     Ok(if value.is_named("DOMString") {
         rust! {r#"
-            let converted = $function$arguments?;
+            let converted = $convert?;
             Ok(Value::from_string(libjs_rust::api::PrimitiveString::create(vm, converted)))
         "#}
     } else {
         rust! {r#"
-            $function$arguments?;
+            $convert?;
             Ok(value)
         "#}
     })

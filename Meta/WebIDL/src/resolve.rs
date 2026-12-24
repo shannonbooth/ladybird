@@ -25,6 +25,14 @@ pub struct Module {
 }
 
 impl Module {
+    #[cfg(test)]
+    pub(crate) fn fixture(path: impl Into<String>, text: impl Into<String>) -> Result<Self, String> {
+        Self::parse(SourceFile {
+            path: path.into(),
+            text: text.into(),
+        })
+    }
+
     pub fn parse(source: SourceFile) -> Result<Self, String> {
         let declarations = parser::parse(&source.text)
             .map_err(|error| format!("{}: {}", source.location(error.offset), error.message))?;
@@ -60,6 +68,7 @@ pub struct Interface<'a> {
     pub extended_attributes: ExtendedAttributes,
     pub members: Vec<MemberUse<'a>>,
     pub id: Option<u16>,
+    binding: std::cell::OnceCell<Result<RustBinding, String>>,
 }
 
 impl Interface<'_> {
@@ -228,6 +237,7 @@ impl<'a> Model<'a> {
                             })
                             .collect(),
                         id: None,
+                        binding: std::cell::OnceCell::new(),
                     };
                     for part in parts(name) {
                         interface.add_members(part, None)?;
@@ -637,6 +647,14 @@ impl<'a> Model<'a> {
         visiting.pop();
         self.typedefs.insert(name, self.resolve_type(ty));
         Ok(())
+    }
+
+    pub(crate) fn required_member_owner(&self, name: &str) -> Option<&'a str> {
+        std::iter::successors(self.dictionaries.get_key_value(name), |(_, dictionary)| {
+            self.dictionaries.get_key_value(dictionary.parent?)
+        })
+        .find(|(_, dictionary)| dictionary.members.iter().any(|(_, field)| field.required))
+        .map(|(&name, _)| name)
     }
 
     pub fn resolve_type(&self, ty: &Type) -> Type {

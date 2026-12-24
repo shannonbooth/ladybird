@@ -5,19 +5,12 @@
  */
 
 use super::*;
-use crate::input::SourceFile;
 use crate::resolve::{Model, Module};
 
 fn collect(inputs: &[(&str, &str)]) -> DefinitionUsage {
     let modules = inputs
         .iter()
-        .map(|(path, text)| {
-            Module::parse(SourceFile {
-                path: path.to_string(),
-                text: text.to_string(),
-            })
-            .unwrap()
-        })
+        .map(|&(path, text)| Module::fixture(path, text).unwrap())
         .collect::<Vec<_>>();
     let model = Model::resolve(&modules).unwrap();
     DefinitionUsage::collect(&TypeMapper::new(&model)).unwrap()
@@ -64,9 +57,9 @@ fn directions_merge_across_inheritance_and_recursive_fields() {
 
 #[test]
 fn only_distinguishing_arguments_share_iterator_lookups() {
-    let modules = [Module::parse(SourceFile {
-        path: "API/Example.idl".to_owned(),
-        text: r#"
+    let modules = [Module::fixture(
+        "API/Example.idl",
+        r#"
             typedef (sequence<long> or DOMString) Direct;
             typedef (async_sequence<long> or DOMString) Input;
             [ImplementedIn=Rust] interface Example {
@@ -75,9 +68,8 @@ fn only_distinguishing_arguments_share_iterator_lookups() {
                 [ImplementedAs=write_input] undefined write(Input? input);
                 [ImplementedAs=write_flag] undefined write(boolean flag);
             };
-        "#
-        .to_owned(),
-    })
+        "#,
+    )
     .unwrap()];
     let model = Model::resolve(&modules).unwrap();
     let mapper = TypeMapper::new(&model);
@@ -196,15 +188,15 @@ fn shared_union_converters_cannot_silently_drop_member_annotations() {
         ("ArrayBuffer", "[AllowShared] ArrayBuffer"),
         ("sequence<ArrayBuffer>", "sequence<[AllowResizable] ArrayBuffer>"),
     ] {
-        let modules = [Module::parse(SourceFile {
-            path: "API/Example.idl".to_owned(),
-            text: format!(
+        let modules = [Module::fixture(
+            "API/Example.idl",
+            format!(
                 "[ImplementedIn=Rust] interface Example {{
                 undefined read((boolean or {plain}) value);
                 undefined write((boolean or {annotated}) value);
             }};"
             ),
-        })
+        )
         .unwrap()];
         let model = Model::resolve(&modules).unwrap();
         let error = DefinitionUsage::collect(&TypeMapper::new(&model)).unwrap_err();

@@ -15,10 +15,20 @@ use crate::syntax::{Argument, DeclarationKind, InterfaceKind, MemberKind, Type, 
 #[derive(Debug, Default)]
 pub struct RustBinding {
     pub distinguishing_unions: Vec<Type>,
+    // The first declaration fixes property order, even when only a later overload is implemented.
+    pub(crate) overloads: IndexMap<usize, Vec<usize>>,
 }
 
 impl Model<'_> {
-    pub fn rust_binding(&self, interface: &Interface<'_>) -> Result<RustBinding, String> {
+    pub fn rust_binding<'m>(&self, interface: &'m Interface<'_>) -> Result<&'m RustBinding, &'m str> {
+        interface
+            .binding
+            .get_or_init(|| self.check_binding(interface))
+            .as_ref()
+            .map_err(String::as_str)
+    }
+
+    fn check_binding(&self, interface: &Interface<'_>) -> Result<RustBinding, String> {
         self.rust_family(interface)?;
         // Bindings reference the direct parent and any ancestor that installs unforgeable members.
         for ancestor in self.inheritance_stack(interface).into_iter().skip(1) {
@@ -30,8 +40,19 @@ impl Model<'_> {
         }
         let mut visited = HashSet::new();
         let mut groups = IndexMap::new();
-        for usage in &interface.members {
+        let mut binding = RustBinding::default();
+        for (index, usage) in interface.members.iter().enumerate() {
             let member = usage.member;
+            if let Some((key, arguments)) = member.kind.overload() {
+                let (first, parameters) = groups.entry(key).or_insert_with(|| (index, Vec::new()));
+                let overloads = binding.overloads.entry(*first).or_default();
+                if !usage.extended_attributes.contains("FIXME") {
+                    overloads.push(index);
+                    parameters.push(arguments);
+                }
+            } else if matches!(member.kind, MemberKind::Operation { name: Some(_), .. }) {
+                binding.overloads.insert(index, vec![index]);
+            }
             let location = || usage.origin.source.location(member.span.start);
             if usage.extended_attributes.contains("FIXME") {
                 if interface.kind == InterfaceKind::Interface
@@ -64,12 +85,8 @@ impl Model<'_> {
                 _ => member.kind.check_types(check),
             }
             .map_err(|error| format!("{}: {error}", location()))?;
-            if let Some((key, arguments)) = member.kind.overload() {
-                groups.entry(key).or_insert_with(Vec::new).push(arguments);
-            }
         }
-        let mut binding = RustBinding::default();
-        for (key, group) in groups {
+        for (key, (_, group)) in groups {
             if group.len() <= 1 {
                 continue;
             }

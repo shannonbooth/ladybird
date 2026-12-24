@@ -430,16 +430,11 @@ pub fn validate_overloads(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::input::SourceFile;
     use crate::resolve::Module;
     use crate::syntax::MemberKind;
 
     fn parse(source: &str) -> [Module; 1] {
-        [Module::parse(SourceFile {
-            path: "A.idl".to_owned(),
-            text: source.to_owned(),
-        })
-        .unwrap()]
+        [Module::fixture("A.idl", source).unwrap()]
     }
 
     fn arguments<'a>(model: &Model<'a>) -> Vec<&'a [Argument]> {

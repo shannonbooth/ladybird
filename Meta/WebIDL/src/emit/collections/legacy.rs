@@ -73,7 +73,7 @@ pub fn legacy_platform_object_get_own_property(
         } else {
             Expr::new("value")
         };
-        hooks.append(&rust! {r#"
+        rust! {hooks, r#"
             // https://webidl.spec.whatwg.org/#LegacyPlatformObjectGetOwnProperty
             pub(crate) fn $hook(vm: &Vm, wrapper: Gc<Object>, index: u32) -> Option<Value> {
                 let implementation = $receiver;
@@ -95,7 +95,7 @@ pub fn legacy_platform_object_get_own_property(
                 //         6. Set desc.[[Value]] to the result of converting value to a JavaScript value.
                 Some(cx.with_brand(|cx| value.to_js(cx)).expect("an indexed property converts to a JS value"))
             }
-        "#});
+        "#}
 
         //         7. If O implements an interface with an indexed property setter, then set desc.[[Writable]] to true,
         //            otherwise set it to false.
@@ -119,7 +119,7 @@ pub fn legacy_platform_object_get_own_property(
         if !hooks.is_empty() {
             hooks.newline();
         }
-        hooks.append(&rust! {r#"
+        rust! {hooks, r#"
             use ak::{Utf16FlyString, Utf16String};
 
             // https://webidl.spec.whatwg.org/#LegacyPlatformObjectGetOwnProperty
@@ -150,7 +150,7 @@ pub fn legacy_platform_object_get_own_property(
                     .expect("a named property converts to a JS value");
                 Some(value)
             }
-        "#});
+        "#}
 
         //         7. If O implements an interface with a named property setter, then set desc.[[Writable]] to true,
         //            otherwise set it to false.
@@ -228,7 +228,7 @@ pub fn invoke_indexed_setter(module: &Ident, operation: &Setter, receiver: &Expr
         if !hooks.is_empty() {
             hooks.newline();
         }
-        hooks.append(&rust! {r#"
+        rust! {hooks, r#"
             pub(crate) fn $hook(
                 vm: &Vm,
                 wrapper: Gc<Object>,
@@ -242,7 +242,7 @@ pub fn invoke_indexed_setter(module: &Ident, operation: &Setter, receiver: &Expr
                 result.or_throw(cx.vm())?;
                 Ok(())
             }
-        "#});
+        "#}
     }
     hooks
 }
@@ -280,7 +280,7 @@ pub fn invoke_named_setter(module: &Ident, operation: &Setter, receiver: &Expr) 
         if !hooks.is_empty() {
             hooks.newline();
         }
-        hooks.append(&rust! {r#"
+        rust! {hooks, r#"
             pub(crate) fn $hook(
                 vm: &Vm,
                 wrapper: Gc<Object>,
@@ -295,7 +295,7 @@ pub fn invoke_named_setter(module: &Ident, operation: &Setter, receiver: &Expr) 
                 result.or_throw(cx.vm())?;
                 Ok(())
             }
-        "#});
+        "#}
     }
     hooks
 }

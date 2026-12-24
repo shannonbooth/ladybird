@@ -81,7 +81,7 @@ impl DefinitionUsage {
                 let location = origin.source.location(origin.declaration.span.start);
                 format!("{location}: {}: {error}", interface.name)
             })?;
-            for mut ty in binding.distinguishing_unions {
+            for mut ty in binding.distinguishing_unions.iter().cloned() {
                 ty.nullable = false;
                 if let Some(union) = usage.unions.get_mut(&spelling(&ty)) {
                     union.distinguishes_overloads = true;

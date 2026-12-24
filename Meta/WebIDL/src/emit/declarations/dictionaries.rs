@@ -27,7 +27,7 @@ pub fn dictionary_from_js(mapper: &TypeMapper<'_, '_>, name: &str) -> Result<Sou
         } else {
             rust!("let parent = <$path as conversions::FromJs>::from_js(vm, js_dict)?;")
         };
-        fields.append(&rust!("parent,"));
+        rust!(fields, "parent,");
     }
     let object = Ident::new(if dictionary.members.is_empty() {
         "_object"
@@ -68,14 +68,14 @@ pub fn dictionary_from_js(mapper: &TypeMapper<'_, '_>, name: &str) -> Result<Sou
         } else {
             rust!("Some(idl_member_value)")
         };
-        body.append(&rust! {r#"
+        rust! {body, r#"
             //         1. Let key be the identifier of member.
             let key = const { &PropertyKey::from_constant_string($key) };
             //         2. If jsDict is either undefined or null, then:
             //             1. Let jsMemberValue be undefined.
             //         3. Otherwise,
             //             1. Let jsMemberValue be ? Get(jsDict, key).
-        "#});
+        "#}
         let present = rust! {r#"
             //         4. If jsMemberValue is not undefined, then:
             Some(js_member_value) => {
@@ -86,7 +86,7 @@ pub fn dictionary_from_js(mapper: &TypeMapper<'_, '_>, name: &str) -> Result<Sou
             }
         "#};
         let absent = if member.default_value.is_some() {
-            let default = member_default(model, mapper, member).map_err(diagnostic)?;
+            let default = member_default(mapper, member).map_err(diagnostic)?;
             rust! {r#"
                 //         5. Otherwise, if jsMemberValue is undefined but member has a default value, then:
                 None => {
@@ -110,21 +110,21 @@ pub fn dictionary_from_js(mapper: &TypeMapper<'_, '_>, name: &str) -> Result<Sou
         } else {
             rust!("None => None,")
         };
-        body.append(&rust! {r#"
+        rust! {body, r#"
             let $local = match conversions::dictionary_member(vm, object, key)? {
                 $present
                 $absent
             };
-        "#});
-        fields.append(&rust!("$field: $local,"));
+        "#}
+        rust!(fields, "$field: $local,");
     }
     body.newline();
-    body.append(&rust! {r#"
+    rust! {body, r#"
         // 5. Return idlDict.
         Ok(Self {
             $fields
         })
-    "#});
+    "#}
     if mapper.dictionary_borrows_vm(name) {
         Ok(rust! {r#"
             impl<'vm> $path<'vm> {
@@ -149,19 +149,17 @@ pub fn dictionary_from_js(mapper: &TypeMapper<'_, '_>, name: &str) -> Result<Sou
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::input::SourceFile;
     use crate::resolve::{Model, Module};
 
     #[test]
     fn inherited_members_are_read_first_and_missing_values_are_distinct() {
-        let modules = [Module::parse(SourceFile {
-            path: "Example/Fixture.idl".to_owned(),
-            text: "
+        let modules = [Module::fixture(
+            "Example/Fixture.idl",
+            "
                 dictionary Base { boolean z; };
                 dictionary Options : Base { required long c; boolean b = false; boolean? a; };
-            "
-            .to_owned(),
-        })
+            ",
+        )
         .unwrap()];
         let model = Model::resolve(&modules).unwrap();
         let mapper = TypeMapper::new(&model);

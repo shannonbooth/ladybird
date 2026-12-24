@@ -15,13 +15,13 @@ use crate::emit::{Bindings, Source, declarations, registry};
 use crate::resolve::Module;
 use crate::usage::DefinitionUsage;
 
-pub fn shared(bindings: &Bindings<'_>) -> Result<Value, String> {
+pub fn shared(bindings: &Bindings<'_>) -> Result<registry::Sections, String> {
     shared_sections(bindings, &DefinitionUsage::collect(&bindings.mapper)?)
 }
 
-fn shared_sections(bindings: &Bindings<'_>, usage: &DefinitionUsage) -> Result<Value, String> {
+fn shared_sections(bindings: &Bindings<'_>, usage: &DefinitionUsage) -> Result<registry::Sections, String> {
     let mut shared = registry::registry(bindings.model)?;
-    shared["definitions"] = declarations::definitions(&bindings.mapper, usage)?.into_string().into();
+    shared.insert("definitions", declarations::definitions(&bindings.mapper, usage)?);
     Ok(shared)
 }
 
@@ -80,20 +80,14 @@ impl Output {
         }
 
         let usage = DefinitionUsage::collect(&bindings.mapper)?;
-        let Value::Object(sections) = shared_sections(bindings, &usage)? else {
-            return Err("expected named shared sections".into());
-        };
         let mut shared = serde_json::Map::new();
-        for (name, section) in sections {
-            let Value::String(contents) = section else {
-                return Err(format!("no source for {name}"));
-            };
+        for (name, section) in shared_sections(bindings, &usage)? {
             let file = format!("shared/{name}.rs");
-            shared.insert(name, json!(file));
-            output.files.insert(file, contents);
+            shared.insert(name.to_owned(), json!(file));
+            output.files.insert(file, section.into_string());
         }
 
-        let native = output.add_native(&declarations::native_modules(&bindings.mapper)?);
+        let native = output.add_native(&declarations::native_modules(&bindings.mapper, &usage)?);
 
         let mut inputs = vec!["idl_files.cmake"];
         for module in modules {
@@ -127,7 +121,7 @@ impl Output {
         let contents = fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
         let manifest: Value =
             serde_json::from_slice(&contents).map_err(|error| format!("{}: {error}", path.display()))?;
-        let modules = declarations::native_modules(&bindings.mapper)?;
+        let modules = declarations::native_modules(&bindings.mapper, &DefinitionUsage::collect(&bindings.mapper)?)?;
         let mut output = Self::default();
         if manifest["native"] != output.add_native(&modules) {
             return Err(format!(

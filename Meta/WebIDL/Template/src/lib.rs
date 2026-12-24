@@ -11,18 +11,27 @@
 use proc_macro::TokenStream;
 use proc_macro2::{Ident, Span, TokenStream as Tokens};
 use quote::quote;
-use syn::{LitStr, parse_macro_input};
+use syn::LitStr;
+use syn::parse::{ParseStream, Parser};
 
+/// Use `rust!(out, "...")` to append directly to an existing source buffer.
 /// Interpolate `$name` inside a line, indent a block on a line of its own, and spell a literal dollar sign as `$$`.
 #[proc_macro]
 pub fn rust(input: TokenStream) -> TokenStream {
-    let literal = parse_macro_input!(input as LitStr);
-    expand(&literal)
-        .unwrap_or_else(|error| error.into_compile_error())
-        .into()
+    let parse = |input: ParseStream| {
+        let target = if input.peek(syn::Ident) {
+            let name = input.parse::<Ident>()?;
+            input.parse::<syn::Token![,]>()?;
+            Some(name)
+        } else {
+            None
+        };
+        expand(&input.parse::<LitStr>()?, target)
+    };
+    parse.parse(input).unwrap_or_else(syn::Error::into_compile_error).into()
 }
 
-fn expand(literal: &LitStr) -> syn::Result<Tokens> {
+fn expand(literal: &LitStr, target: Option<Ident>) -> syn::Result<Tokens> {
     let template = literal.value();
     let lines = template
         .trim_end()
@@ -35,7 +44,8 @@ fn expand(literal: &LitStr) -> syn::Result<Tokens> {
         .map(|line| line.len() - line.trim_start_matches(' ').len())
         .min()
         .unwrap_or(0);
-    let source = Ident::new("source", Span::mixed_site());
+    let standalone = target.is_none();
+    let source = target.unwrap_or_else(|| Ident::new("source", Span::mixed_site()));
     let mut output = Tokens::new();
     for text in lines {
         let body = text.trim_start_matches(' ');
@@ -80,6 +90,9 @@ fn expand(literal: &LitStr) -> syn::Result<Tokens> {
             });
         }
     }
+    if !standalone {
+        return Ok(quote! {{ #output }});
+    }
     Ok(quote! {{
         let mut #source = crate::emit::Source::default();
         #output
@@ -94,12 +107,12 @@ mod tests {
     #[test]
     fn rejects_invalid_placeholders() {
         for template in ["$", "$123", "$let", "let $ = foo();"] {
-            assert!(expand(&LitStr::new(template, Span::call_site())).is_err());
+            assert!(expand(&LitStr::new(template, Span::call_site()), None).is_err());
         }
     }
 
     #[test]
     fn rejects_tab_indent() {
-        assert!(expand(&LitStr::new("\tlet a = 1;", Span::call_site())).is_err());
+        assert!(expand(&LitStr::new("\tlet a = 1;", Span::call_site()), None).is_err());
     }
 }

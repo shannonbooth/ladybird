@@ -114,22 +114,20 @@ impl TypeMapper<'_, '_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::input::SourceFile;
     use crate::resolve::{Model, Module};
 
     #[test]
     fn report_keeps_each_overload_and_skips_placeholder_members() {
-        let modules = [Module::parse(SourceFile {
-            path: "Example/Fixture.idl".to_owned(),
-            text: "[ImplementedIn=Rust] interface Test {
+        let modules = [Module::fixture(
+            "Example/Fixture.idl",
+            "[ImplementedIn=Rust] interface Test {
                 undefined run(long arg);
                 undefined run(DOMString arg);
             };
             [ImplementedIn=Rust] interface Incomplete {
                 [FIXME] Unknown later();
-            };"
-            .to_owned(),
-        })
+            };",
+        )
         .unwrap()];
         let model = Model::resolve(&modules).unwrap();
         let coverage = TypeMapper::new(&model).coverage().unwrap();

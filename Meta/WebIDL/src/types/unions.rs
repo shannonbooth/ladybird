@@ -158,17 +158,12 @@ impl<'a> Unions<'a> {
 
 #[cfg(test)]
 mod tests {
-    use crate::input::SourceFile;
     use crate::resolve::{Model, Module};
     use crate::syntax::MemberKind;
     use crate::types::TypeMapper;
 
     fn module(path: &str, text: &str) -> Module {
-        Module::parse(SourceFile {
-            path: path.into(),
-            text: text.into(),
-        })
-        .unwrap()
+        Module::fixture(path, text).unwrap()
     }
 
     #[test]

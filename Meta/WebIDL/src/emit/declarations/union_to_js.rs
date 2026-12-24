@@ -16,11 +16,11 @@ pub fn union_to_js(mapper: &TypeMapper<'_, '_>, ty: &IdlType) -> Result<Source, 
     let path = Type::new(if borrows_vm { format!("{path}<'_>") } else { path });
     let mut arms = Source::default();
     if mapper.classify_union(ty)?.nullable {
-        arms.append(&rust!("Self::Null => Ok(Value::NULL),"));
+        rust!(arms, "Self::Null => Ok(Value::NULL),");
     }
     for member in mapper.union_members(ty) {
         if member.is_named("undefined") {
-            arms.append(&rust!("Self::Undefined => Ok(Value::UNDEFINED),"));
+            rust!(arms, "Self::Undefined => Ok(Value::UNDEFINED),");
             continue;
         }
         let variant = Ident::new(mapper.union_variant(&member)?);
@@ -29,11 +29,11 @@ pub fn union_to_js(mapper: &TypeMapper<'_, '_>, ty: &IdlType) -> Result<Source, 
         } else {
             to_js(mapper, &member, &Expr::new("value"))?
         };
-        arms.append(&rust! {r#"
+        rust! {arms, r#"
             Self::$variant(value) => {
                 $conversion
             }
-        "#});
+        "#}
     }
 
     Ok(rust! {r#"
@@ -51,16 +51,15 @@ pub fn union_to_js(mapper: &TypeMapper<'_, '_>, ty: &IdlType) -> Result<Source, 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::input::SourceFile;
     use crate::resolve::{Model, Module};
     use crate::syntax::DeclarationKind;
 
     #[test]
     fn restores_null_undefined_and_the_original_frozen_array() {
-        let modules = [Module::parse(SourceFile {
-            path: "Example/Fixture.idl".to_owned(),
-            text: "typedef (boolean? or FrozenArray<long> or undefined) Choice;".to_owned(),
-        })
+        let modules = [Module::fixture(
+            "Example/Fixture.idl",
+            "typedef (boolean? or FrozenArray<long> or undefined) Choice;",
+        )
         .unwrap()];
         let model = Model::resolve(&modules).unwrap();
         let DeclarationKind::Typedef(ty) = &model.definitions["Choice"].declaration.kind else {
@@ -75,11 +74,8 @@ mod tests {
 
     #[test]
     fn sequences_in_rooted_unions_keep_their_lifetime_through_conversion() {
-        let modules = [Module::parse(SourceFile {
-            path: "Example/Fixture.idl".to_owned(),
-            text: "typedef (DOMString or sequence<bigint>) Choice;".to_owned(),
-        })
-        .unwrap()];
+        let modules =
+            [Module::fixture("Example/Fixture.idl", "typedef (DOMString or sequence<bigint>) Choice;").unwrap()];
         let model = Model::resolve(&modules).unwrap();
         let DeclarationKind::Typedef(ty) = &model.definitions["Choice"].declaration.kind else {
             panic!()
@@ -91,10 +87,10 @@ mod tests {
 
     #[test]
     fn records_keep_their_cells_rooted_during_conversion() {
-        let modules = [Module::parse(SourceFile {
-            path: "Example/Fixture.idl".to_owned(),
-            text: "typedef (record<DOMString, object> or DOMString) Choice;".to_owned(),
-        })
+        let modules = [Module::fixture(
+            "Example/Fixture.idl",
+            "typedef (record<DOMString, object> or DOMString) Choice;",
+        )
         .unwrap()];
         let model = Model::resolve(&modules).unwrap();
         let DeclarationKind::Typedef(ty) = &model.definitions["Choice"].declaration.kind else {
@@ -106,10 +102,10 @@ mod tests {
 
     #[test]
     fn converts_each_specific_type_including_nested_unions() {
-        let modules = [Module::parse(SourceFile {
-            path: "Example/Fixture.idl".to_owned(),
-            text: "typedef (boolean or (long or sequence<DOMString>)) Choice;".to_owned(),
-        })
+        let modules = [Module::fixture(
+            "Example/Fixture.idl",
+            "typedef (boolean or (long or sequence<DOMString>)) Choice;",
+        )
         .unwrap()];
         let model = Model::resolve(&modules).unwrap();
         let DeclarationKind::Typedef(ty) = &model.definitions["Choice"].declaration.kind else {

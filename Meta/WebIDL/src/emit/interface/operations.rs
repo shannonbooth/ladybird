@@ -30,17 +30,19 @@ fn same_parameter(model: &Model<'_>, a: &Argument, b: &Argument) -> bool {
 fn native_arguments(
     model: &Model<'_>,
     overloads: &[Overload<'_>],
-    overload: &Overload<'_>,
+    index: usize,
     instance: bool,
 ) -> Result<Vec<Expr>, String> {
+    let overload = &overloads[index];
     let mut arguments: Vec<_> = overload
         .parameters
         .iter()
         .map(|parameter| Expr::new(local_name(&parameter.name)))
         .collect();
-    let mut shared = overloads
+    let mut shared = overloads[..index]
         .iter()
-        .filter(|other| other.method == overload.method && !std::ptr::eq(*other, overload));
+        .chain(&overloads[index + 1..])
+        .filter(|other| other.method == overload.method);
     let Some(other) = shared.next() else {
         return Ok(arguments);
     };
@@ -91,7 +93,12 @@ fn native_arguments(
 }
 
 impl<'a> Bindings<'a> {
-    pub(super) fn operation(&self, usage: &MemberUse<'a>, output: &mut Interface<'a>) -> Result<(), String> {
+    pub(super) fn operation(
+        &self,
+        usage: &MemberUse<'a>,
+        indices: &[usize],
+        output: &mut Interface<'a>,
+    ) -> Result<(), String> {
         let receiver = output.idl;
         let (name, is_static, constructor) = match &usage.member.kind {
             MemberKind::Constructor { .. } => (receiver.name, false, true),
@@ -102,20 +109,7 @@ impl<'a> Bindings<'a> {
             } => (name.as_str(), *is_static, false),
             _ => unreachable!(),
         };
-        let mut group = if let Some((key, _)) = usage.member.kind.overload() {
-            receiver
-                .members
-                .iter()
-                .filter(|item| item.member.kind.overload().is_some_and(|(other, _)| other == key))
-                .collect::<Vec<_>>()
-        } else {
-            vec![usage]
-        };
-        if !std::ptr::eq(usage, group[0]) {
-            return Ok(());
-        }
-
-        group.retain(|member| !member.extended_attributes.contains("FIXME"));
+        let group: Vec<_> = indices.iter().map(|&index| &receiver.members[index]).collect();
         let Some(&usage) = group.first() else {
             output.properties.push(Property::UnimplementedOperation { name });
             return Ok(());
@@ -230,12 +224,12 @@ impl<'a> Bindings<'a> {
         }
 
         let mut operations = Vec::new();
-        for (member, overload) in group.iter().zip(&overloads) {
+        for (index, (member, overload)) in group.iter().zip(&overloads).enumerate() {
             if member.extended_attributes.contains("Default") {
                 operations.push(Operation::DefaultToJson);
                 continue;
             }
-            let arguments = native_arguments(self.model, &overloads, overload, target.is_instance() && !constructor)?;
+            let arguments = native_arguments(self.model, &overloads, index, target.is_instance() && !constructor)?;
             let method = Path::new(format!("Implementation::{}", overload.method));
             let brands = branded_arguments(self.model, overload.parameters)?;
             if let Some(return_type) = overload.return_type {
@@ -292,14 +286,13 @@ impl<'a> Bindings<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::input::SourceFile;
     use crate::resolve::Module;
 
     fn emit(declarations: &str, members: &str) -> Result<String, String> {
-        let modules = [Module::parse(SourceFile {
-            path: "DOM/A.idl".to_owned(),
-            text: format!("{declarations} [Exposed=Window, ImplementedIn=Rust] interface A {{ {members} }};"),
-        })?];
+        let modules = [Module::fixture(
+            "DOM/A.idl",
+            format!("{declarations} [Exposed=Window, ImplementedIn=Rust] interface A {{ {members} }};"),
+        )?];
         let model = Model::resolve(&modules)?;
         Ok(Bindings::new(&model).interface("A")?.into_string())
     }

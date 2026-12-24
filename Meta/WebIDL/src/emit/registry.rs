@@ -9,9 +9,10 @@ mod objects;
 mod serializable;
 mod wrappers;
 
+use super::Source;
 use crate::resolve::{Interface, Model};
 use crate::syntax::MemberKind;
-use serde_json::{Value, json};
+use indexmap::IndexMap;
 
 fn interface_id(model: &Model<'_>, name: &str) -> Result<usize, String> {
     model
@@ -35,12 +36,14 @@ fn iterator_prototype(interface: &Interface<'_>) -> Option<IteratorPrototype> {
     })
 }
 
-pub fn registry(model: &Model<'_>) -> Result<Value, String> {
-    Ok(json!({
-        "interface_objects": objects::interface_objects(model)?.into_string(),
-        "wrapper_classes": wrappers::wrapper_classes(model).into_string(),
-        "serializable_dispatch": serializable::serializable_dispatch(model)?.into_string(),
-    }))
+pub type Sections = IndexMap<&'static str, Source>;
+
+pub fn registry(model: &Model<'_>) -> Result<Sections, String> {
+    Ok(IndexMap::from([
+        ("interface_objects", objects::interface_objects(model)?),
+        ("wrapper_classes", wrappers::wrapper_classes(model)),
+        ("serializable_dispatch", serializable::serializable_dispatch(model)?),
+    ]))
 }
 
 #[cfg(test)]
@@ -52,10 +55,10 @@ mod tests {
 
     #[test]
     fn serializable_interfaces_require_a_wire_format() {
-        let modules = [Module::parse(crate::input::SourceFile {
-            path: "Example/Example.idl".into(),
-            text: "[ImplementedIn=Rust, Exposed=*, Serializable] interface Example {};".into(),
-        })
+        let modules = [Module::fixture(
+            "Example/Example.idl",
+            "[ImplementedIn=Rust, Exposed=*, Serializable] interface Example {};",
+        )
         .unwrap()];
         let model = Model::resolve(&modules).unwrap();
         let error = serializable::serializable_dispatch(&model).err().unwrap();
@@ -78,7 +81,7 @@ mod tests {
         let registry = registry(&model).unwrap();
         let id = |name: &str| model.interfaces[name].id.unwrap();
 
-        let tables = registry["interface_objects"].as_str().unwrap();
+        let tables = registry["interface_objects"].as_str();
         assert_eq!(
             tables.matches("IntrinsicDefinition::").count(),
             model.interfaces.values().filter(|i| i.id.is_some()).count() + 1
@@ -111,7 +114,7 @@ mod tests {
         assert!(!worklet.contains(r#"name: "SVGMatrix""#));
         assert!(worklet.contains(r#"name: "AudioWorkletProcessor""#));
 
-        let classes = registry["wrapper_classes"].as_str().unwrap();
+        let classes = registry["wrapper_classes"].as_str();
         assert_eq!(
             classes.matches("_WRAPPER_HOST_CLASS: WrapperClass<").count(),
             model
@@ -128,7 +131,7 @@ mod tests {
         assert!(classes.contains("web_bindings_dom_exception_wrapper_hooks"));
         assert!(!classes.contains("static HTML_FORM_CONTROLS_COLLECTION_WRAPPER_HOST_CLASS:"));
 
-        let serializable = registry["serializable_dispatch"].as_str().unwrap();
+        let serializable = registry["serializable_dispatch"].as_str();
         assert!(serializable.contains(&format!("ids::RTC_CERTIFICATE => Some({})", id("RTCCertificate"))));
         assert!(serializable.contains("identifier: b\"Blob\""));
         assert!(!serializable.contains("identifier: b\"RTCCertificate\""));

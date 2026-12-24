@@ -75,11 +75,11 @@ fn variant_enum(path: &str, variants: &IndexMap<String, Option<RustType>>) -> Na
         let variant = Ident::new(variant);
         if let Some(ty) = ty {
             let ty = Type::new(ty.declaration_type());
-            fields.append(&rust!("$variant($ty),"));
-            arms.append(&rust!("$path::$variant(value) => $name::$variant(value),"));
+            rust!(fields, "$variant($ty),");
+            rust!(arms, "$path::$variant(value) => $name::$variant(value),");
         } else {
-            fields.append(&rust!("$variant,"));
-            arms.append(&rust!("$path::$variant => $name::$variant,"));
+            rust!(fields, "$variant,");
+            rust!(arms, "$path::$variant => $name::$variant,");
         }
     }
     let borrowed = variants.values().flatten().any(RustType::borrows_vm);
@@ -101,34 +101,32 @@ fn variant_enum(path: &str, variants: &IndexMap<String, Option<RustType>>) -> Na
 #[cfg(test)]
 mod tests {
     use crate::emit::declarations::declaration;
-    use crate::input::SourceFile;
     use crate::resolve::{Model, Module};
     use crate::types::TypeMapper;
 
     #[test]
     fn union_declarations_keep_null_and_undefined_distinct() {
-        let modules = [Module::parse(SourceFile {
-            path: "Example/Sink.idl".to_owned(),
-            text: "
+        let modules = [Module::fixture(
+            "Example/Sink.idl",
+            "
                 callback interface Handler { undefined notify(); };
                 typedef (DOMString or bigint) Scalar;
                 typedef (Scalar? or FrozenArray<long> or undefined) Input;
                 typedef (Handler or async_sequence<long> or DataView) Output;
                 [ImplementedIn=Rust] interface Sink { Output convert(Input value); };
-            "
-            .to_owned(),
-        })
+            ",
+        )
         .unwrap()];
         let model = Model::resolve(&modules).unwrap();
         let mapper = TypeMapper::new(&model);
-        let input = declaration(&model, &mapper, "Input").unwrap();
+        let input = declaration(&mapper, "Input").unwrap();
         let input = input.as_str();
         assert!(input.contains("Null,"));
         assert!(input.contains("Undefined,"));
         assert!(input.contains("DOMString(ak::Utf16String)"));
         assert!(input.contains("BigInt(libjs_rust::api::Gc<libjs_rust::api::BigInt>)"));
         assert!(input.contains("FrozenArray(crate::bindings::conversions::FrozenArray)"));
-        let output = declaration(&model, &mapper, "Output").unwrap();
+        let output = declaration(&mapper, "Output").unwrap();
         let output = output.as_str();
         assert!(output.contains("Handler(crate::bindings::callback::CallbackInterface)"));
         assert!(output.contains("AsyncSequence(crate::bindings::async_sequence::AsyncSequence)"));
@@ -137,20 +135,19 @@ mod tests {
 
     #[test]
     fn families_include_concrete_variants_and_retain_event_handles() {
-        let modules = [Module::parse(SourceFile {
-            path: "Example/Sink.idl".to_owned(),
-            text: r#"
+        let modules = [Module::fixture(
+            "Example/Sink.idl",
+            r#"
                 [ImplementedIn=Rust] interface Base {};
                 [ImplementedIn=Rust] interface Child : Base {};
                 [ImplementedIn=Rust] interface Event {};
                 [ImplementedIn=Rust] interface Sink { Event convert(Base value); };
-            "#
-            .to_owned(),
-        })
+            "#,
+        )
         .unwrap()];
         let model = Model::resolve(&modules).unwrap();
         let mapper = TypeMapper::new(&model);
-        let base = declaration(&model, &mapper, "AnyBase").unwrap();
+        let base = declaration(&mapper, "AnyBase").unwrap();
         assert!(
             base.as_str()
                 .contains("Base(crate::bindings::interface::Ref<crate::example::sink::Base>)")
@@ -159,7 +156,7 @@ mod tests {
             base.as_str()
                 .contains("Child(crate::bindings::interface::Ref<crate::example::sink::Child>)")
         );
-        let event = declaration(&model, &mapper, "AnyEvent").unwrap();
+        let event = declaration(&mapper, "AnyEvent").unwrap();
         assert!(
             event
                 .as_str()
@@ -169,23 +166,22 @@ mod tests {
 
     #[test]
     fn undefined_does_not_change_a_collection_members_storage() {
-        let modules = [Module::parse(SourceFile {
-            path: "Example/Sink.idl".to_owned(),
-            text: "
+        let modules = [Module::fixture(
+            "Example/Sink.idl",
+            "
                 typedef (sequence<bigint> or undefined) Numbers;
                 typedef (undefined or FrozenArray<long>) Values;
                 [ImplementedIn=Rust] interface Sink { Numbers convert(Values values); };
-            "
-            .to_owned(),
-        })
+            ",
+        )
         .unwrap()];
         let model = Model::resolve(&modules).unwrap();
         let mapper = TypeMapper::new(&model);
-        let numbers = declaration(&model, &mapper, "Numbers").unwrap();
+        let numbers = declaration(&mapper, "Numbers").unwrap();
         assert!(numbers.as_str().contains("enum Numbers<'vm>"));
         assert!(numbers.as_str().contains("Sequence(libjs_rust::api::MarkedVec<'vm,"));
         assert!(numbers.as_str().contains("Undefined,"));
-        let values = declaration(&model, &mapper, "Values").unwrap();
+        let values = declaration(&mapper, "Values").unwrap();
         assert!(
             values
                 .as_str()
@@ -195,23 +191,22 @@ mod tests {
 
     #[test]
     fn union_declarations_keep_sequence_roots_and_output_only_buffers() {
-        let modules = [Module::parse(SourceFile {
-            path: "Example/Sink.idl".to_owned(),
-            text: r#"
+        let modules = [Module::fixture(
+            "Example/Sink.idl",
+            r#"
                 [ImplementedIn=Rust] interface Item {};
                 typedef (DOMString or sequence<Item>) Input;
                 typedef (DOMString or ArrayBuffer) Output;
                 [ImplementedIn=Rust] interface Sink { Output convert(Input value); };
-            "#
-            .to_owned(),
-        })
+            "#,
+        )
         .unwrap()];
         let model = Model::resolve(&modules).unwrap();
         let mapper = TypeMapper::new(&model);
-        let input = declaration(&model, &mapper, "Input").unwrap();
+        let input = declaration(&mapper, "Input").unwrap();
         assert!(input.as_str().contains("enum Input<'vm>"));
         assert!(input.as_str().contains("Sequence(libjs_rust::api::MarkedVec<'vm,"));
-        let output = declaration(&model, &mapper, "Output").unwrap();
+        let output = declaration(&mapper, "Output").unwrap();
         assert!(
             output
                 .as_str()

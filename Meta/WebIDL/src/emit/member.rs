@@ -99,74 +99,74 @@ pub fn attribute_getter(target: Target<'_>, getter: &Ident, implementation: Gett
         //         2. If target is an interface, and attribute is a regular attribute:
     "#};
     if target.is_instance() {
-        receiver.append(&rust! {r#"
+        rust! {receiver, r#"
             //             1. Let jsValue be the this value, if it is not null or undefined, or realm’s global object
             //                otherwise. (This will subsequently cause a TypeError in a few steps, if the global
             //                object does not implement target and [LegacyLenientThis] is not specified.)
-        "#});
+        "#}
         let lenient = matches!(target, Target::LegacyLenientThis { .. });
         if lenient {
-            receiver.append(&rust! {r#"
+            rust! {receiver, r#"
                 let mut js_value = vm.this_value();
                 if js_value.is_nullish() {
                     let realm = vm.current_realm().expect("a native function runs in a realm");
                     js_value = Value::from_object(realm.global_object());
                 }
-            "#});
+            "#}
         }
-        receiver.append(&rust! {r#"
+        rust! {receiver, r#"
             //             2. If jsValue is a platform object, then perform a security check, passing jsValue,
             //                attribute’s identifier, and "getter".
-        "#});
+        "#}
         if lenient {
-            receiver.append(&rust! {r#"
+            rust! {receiver, r#"
                 interface::perform_a_security_check(vm, js_value, $id, SecurityCheckType::Getter)?;
-            "#});
+            "#}
         }
-        receiver.append(&rust! {r#"
+        rust! {receiver, r#"
             //             3. If jsValue does not implement target, then:
-        "#});
+        "#}
         if lenient {
-            receiver.append(&rust! {r#"
+            rust! {receiver, r#"
                 if !js_value.is_object() || !interface::is_wrapper_of::<Implementation>(&js_value.as_object()) {
                     //                 1. If attribute was specified with the [LegacyLenientThis] extended attribute,
                     //                    then return undefined.
                     return Ok(Value::UNDEFINED);
                 }
-            "#});
+            "#}
         } else {
-            receiver.append(&rust! {r#"
+            rust! {receiver, r#"
                 //                 2. Otherwise, throw a TypeError.
-            "#});
+            "#}
         }
         if observable_array {
-            receiver.append(&rust! {r#"
+            rust! {receiver, r#"
                 let (js_value, realm) = this_object(
                     vm, Implementation::wrapper_class(), Implementation::NAME, $id, SecurityCheckType::Getter,
                 )?;
-            "#});
+            "#}
         }
-        receiver.append(&rust! {r#"
+        rust! {receiver, r#"
             //             4. If attribute’s type is an observable array type, then return jsValue’s backing
             //                observable array exotic object for attribute.
-        "#});
+        "#}
         if !observable_array {
-            receiver.append(&rust! {r#"
+            rust! {receiver, r#"
                 //             5. Set idlObject to the IDL interface type value that represents a reference to jsValue.
-            "#});
+            "#}
             if !matches!(target, Target::Host(..)) {
                 let context = Expr::new(if event_handler { "_" } else { "cx" });
                 let (context, caller_realm) = receiver_context(target, context);
-                receiver.append(&rust! {r#"
+                rust! {receiver, r#"
                     let (implementation, $context) = Implementation::this_implementation(vm, $id, SecurityCheckType::Getter)?;
                     $caller_realm
-                "#});
+                "#}
             }
         }
     } else {
-        receiver.append(&rust! {r#"
+        rust! {receiver, r#"
             let cx = CallContext::new(vm, vm.current_realm().expect("a native function runs in a realm"));
-        "#});
+        "#}
     }
     let body = if let Getter::ObservableArray(array) = implementation {
         rust! {r#"
@@ -287,14 +287,14 @@ pub fn create_operation_function(
         // NB: The entry receives the checked implementation from the adapter or JIT.
     } else if target.is_instance() {
         let (context, caller_realm) = receiver_context(target, Expr::new("cx"));
-        receiver.append(&rust! {r#"
+        rust! {receiver, r#"
             let (implementation, $context) = Implementation::this_implementation(vm, $id, SecurityCheckType::Method)?;
             $caller_realm
-        "#});
+        "#}
     } else {
-        receiver.append(&rust! {r#"
+        rust! {receiver, r#"
             let realm = vm.current_realm().expect("a native function runs in a realm");
-        "#});
+        "#}
     }
     let mut steps = rust! {r#"
         $receiver
@@ -373,7 +373,6 @@ pub fn create_operation_function(
         calls.push(body);
     }
     steps.append(&super::overload::overload_resolution_algorithm(
-        mapper.model,
         mapper,
         parameters,
         target.name(),
@@ -462,35 +461,35 @@ pub fn attribute_setter(target: Target<'_>, setter: &Ident, implementation: Sett
     let lenient = matches!(target, Target::LegacyLenientThis { .. });
     let replaceable = matches!(implementation, Setter::Replaceable);
     if lenient {
-        body.append(&rust! {r#"
+        rust! {body, r#"
             let mut js_value = vm.this_value();
             if js_value.is_nullish() {
                 let realm = vm.current_realm().expect("a native function runs in a realm");
                 js_value = Value::from_object(realm.global_object());
             }
-        "#});
+        "#}
     }
-    body.append(&rust! {r#"
+    rust! {body, r#"
         //         2. If jsValue is a platform object, then perform a security check, passing jsValue, id, and
         //            "setter".
-    "#});
+    "#}
     if lenient {
-        body.append(&rust! {r#"
+        rust! {body, r#"
             interface::perform_a_security_check(vm, js_value, $id, SecurityCheckType::Setter)?;
-        "#});
+        "#}
     }
-    body.append(&rust! {r#"
+    rust! {body, r#"
         //         3. Let validThis be true if jsValue implements target, or false otherwise.
-    "#});
+    "#}
     if lenient && !replaceable {
-        body.append(&rust! {r#"
+        rust! {body, r#"
             let valid_this = js_value.is_object() && interface::is_wrapper_of::<Implementation>(&js_value.as_object());
-        "#});
+        "#}
     }
-    body.append(&rust! {r#"
+    rust! {body, r#"
         //         4. If validThis is false and attribute was not specified with the [LegacyLenientThis] extended
         //            attribute, then throw a TypeError.
-    "#});
+    "#}
     if !lenient
         && matches!(
             implementation,
@@ -502,7 +501,7 @@ pub fn attribute_setter(target: Target<'_>, setter: &Ident, implementation: Sett
         } else {
             "js_value"
         });
-        body.append(&rust! {r#"
+        rust! {body, r#"
             let ($js_value, _) = this_object(
                 vm,
                 Implementation::wrapper_class(),
@@ -510,7 +509,7 @@ pub fn attribute_setter(target: Target<'_>, setter: &Ident, implementation: Sett
                 $id,
                 SecurityCheckType::Setter,
             )?;
-        "#});
+        "#}
     }
     if replaceable {
         let object = if lenient {
@@ -518,35 +517,35 @@ pub fn attribute_setter(target: Target<'_>, setter: &Ident, implementation: Sett
         } else {
             Source::default()
         };
-        body.append(&rust! {r#"
+        rust! {body, r#"
             //         5. If attribute is declared with the [Replaceable] extended attribute, then:
             //             1. Perform ? CreateDataPropertyOrThrow(jsValue, id, V).
             $object
             js_value.create_data_property_or_throw(vm, const { &libjs_rust::api::PropertyKey::from_constant_string($id) }, v)?;
             //             2. Return undefined.
             Ok(Value::UNDEFINED)
-        "#});
+        "#}
     } else if lenient {
-        body.append(&rust! {r#"
+        rust! {body, r#"
             //         6. If validThis is false, then return undefined.
             if !valid_this {
                 return Ok(Value::UNDEFINED);
             }
-        "#});
+        "#}
     }
     if matches!(implementation, Setter::LegacyLenientSetter) {
-        body.append(&rust! {r#"
+        rust! {body, r#"
             //         7. If attribute is declared with a [LegacyLenientSetter] extended attribute, then return
             //            undefined.
             Ok(Value::UNDEFINED)
-        "#});
+        "#}
     //         8. If attribute is declared with a [PutForwards] extended attribute, then:
     } else if let Setter::PutForwards(forward_id) = &implementation {
         let forward_id = Literal(forward_id);
         if lenient {
-            body.append(&rust!("let js_value = js_value.as_object();"));
+            rust!(body, "let js_value = js_value.as_object();");
         }
-        body.append(&rust! {r#"
+        rust! {body, r#"
 
             //             1. Let Q be ? Get(jsValue, id).
             let q = js_value.get(vm, const { &libjs_rust::api::PropertyKey::from_constant_string($id) })?;
@@ -564,17 +563,17 @@ pub fn attribute_setter(target: Target<'_>, setter: &Ident, implementation: Sett
 
             //             5. Return undefined.
             Ok(Value::UNDEFINED)
-        "#});
+        "#}
     } else if !replaceable {
-        body.append(&rust! {r#"
+        rust! {body, r#"
             //         9. Set idlObject to the IDL interface type value that represents a reference to jsValue.
-        "#});
+        "#}
         if matches!(implementation, Setter::ObservableArray(_)) {
-            body.append(&rust! {r#"
+            rust! {body, r#"
                 let (idl_object, realm) = this_object(
                     vm, Implementation::wrapper_class(), Implementation::NAME, $id, SecurityCheckType::Setter,
                 )?;
-            "#});
+            "#}
         } else if !matches!(target, Target::Host(..)) {
             let context = Expr::new(if matches!(implementation, Setter::EventHandler(None)) {
                 "_"
@@ -582,16 +581,16 @@ pub fn attribute_setter(target: Target<'_>, setter: &Ident, implementation: Sett
                 "cx"
             });
             let (context, caller_realm) = receiver_context(target, context);
-            body.append(&rust! {r#"
+            rust! {body, r#"
                 let (implementation, $context) = Implementation::this_implementation(vm, $id, SecurityCheckType::Setter)?;
                 $caller_realm
-            "#});
+            "#}
         }
-        body.append(&rust! {r#"
+        rust! {body, r#"
             //         10. If attribute’s type is an observable array type with type argument T:
-        "#});
+        "#}
         if let Setter::ObservableArray(array) = implementation {
-            body.append(&rust! {r#"
+            rust! {body, r#"
                 use crate::webidl::observable_array::{self, ObservableArrayType};
 
                 //             1. Let newValues be the result of converting V to an IDL value of type sequence<T>.
@@ -618,7 +617,7 @@ pub fn attribute_setter(target: Target<'_>, setter: &Ident, implementation: Sett
                 }
                 //             6. Return undefined.
                 Ok(Value::UNDEFINED)
-            "#});
+            "#}
         } else {
             let (conversion, call) = match implementation {
                 Setter::Replaceable
@@ -663,7 +662,7 @@ pub fn attribute_setter(target: Target<'_>, setter: &Ident, implementation: Sett
                     (Source::default(), call)
                 }
             };
-            body.append(&rust! {r#"
+            rust! {body, r#"
                 //     6. Let idlValue be determined as follows:
                 // attribute’s type is an enumeration
                 //         1. Let S be ? ToString(V).
@@ -678,7 +677,7 @@ pub fn attribute_setter(target: Target<'_>, setter: &Ident, implementation: Sett
 
                 //     8. Return undefined
                 Ok(Value::UNDEFINED)
-            "#});
+            "#}
         }
     }
     let steps = rust! {r#"

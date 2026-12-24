@@ -5,15 +5,10 @@
  */
 
 use super::*;
-use crate::input::SourceFile;
 use crate::resolve::Module;
 
 fn module(text: &str) -> Module {
-    Module::parse(SourceFile {
-        path: "Example/Fixture.idl".to_owned(),
-        text: text.to_owned(),
-    })
-    .unwrap()
+    Module::fixture("Example/Fixture.idl", text).unwrap()
 }
 
 #[test]

@@ -76,15 +76,10 @@ pub fn inheritance(model: &Model<'_>, interface: &Interface<'_>) -> Result<Inher
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::input::SourceFile;
     use crate::resolve::Module;
 
     fn module(name: &str, body: &str) -> Module {
-        Module::parse(SourceFile {
-            path: format!("Test/{name}.idl"),
-            text: body.into(),
-        })
-        .unwrap()
+        Module::fixture(format!("Test/{name}.idl"), body).unwrap()
     }
 
     #[test]

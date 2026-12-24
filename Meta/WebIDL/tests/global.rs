@@ -152,11 +152,11 @@ fn global_registry_uses_ordinary_hooks_and_installs_a_separate_named_properties_
     assert!(!storage.contains("initialize_global_object("));
 
     let registry = registry(&model).unwrap();
-    let objects = registry["interface_objects"].as_str().unwrap();
+    let objects = registry["interface_objects"].as_str();
     assert!(objects.contains(r#"interface_prototype_object_host_class("Realm", true)"#));
     assert!(objects.contains("create_named_properties_object: Some(super::realm::create_named_properties_object)"));
     assert!(objects.contains("super::realm::initialize_global_object(vm, realm, global, &REALM_EXPOSED_INTERFACES)"));
-    let classes = registry["wrapper_classes"].as_str().unwrap();
+    let classes = registry["wrapper_classes"].as_str();
     let global = classes
         .split_once("static REALM_WRAPPER_LEGACY_PLATFORM_OBJECT_INFO")
         .unwrap()

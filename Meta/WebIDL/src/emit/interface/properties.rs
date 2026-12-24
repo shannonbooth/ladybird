@@ -113,7 +113,7 @@ impl Exposure {
         }
         let mut others = Source::default();
         for condition in rest {
-            others.append(&rust!("&& $condition"));
+            rust!(others, "&& $condition");
         }
         rust! {r#"
             if $first
@@ -157,11 +157,11 @@ fn flush_properties(output: &mut Source, target: &Expr, properties: &mut Source)
         return;
     }
     let entries = std::mem::take(properties);
-    output.append(&rust! {r#"
+    rust! {output, r#"
         Property::define(vm, realm, $target, const { &[
             $entries
         ] });
-    "#});
+    "#}
 }
 
 // https://webidl.spec.whatwg.org/#define-the-attributes
@@ -176,16 +176,19 @@ pub(super) fn define_the_attributes(interface: &Interface<'_>, site: Site) -> So
             if matches!(site, Site::Prototype | Site::Global) {
                 let name = Literal(name);
                 flush_properties(&mut attributes, &target, &mut entries);
-                attributes.append(&rust!("interface::define_unimplemented_property(vm, $target, $name);"));
+                rust!(
+                    attributes,
+                    "interface::define_unimplemented_property(vm, $target, $name);"
+                );
             }
             continue;
         }
         if let Property::ReflectedAttribute { number, .. } = property {
             if site == Site::Prototype {
                 flush_properties(&mut attributes, &target, &mut entries);
-                attributes.append(&rust! {r#"
+                rust! {attributes, r#"
                     crate::bindings::reflection::define_reflected_attribute(vm, realm, prototype, $number);
-                "#});
+                "#}
             }
             continue;
         }
@@ -258,7 +261,7 @@ pub(super) fn define_the_attributes(interface: &Interface<'_>, site: Site) -> So
         //               object in realm, given T, attr’s set an indexed value algorithm, and attr’s delete an indexed
         //               value algorithm.
         if let Some(array) = observable_array {
-            definition.append(&rust!("$array::backing_array(vm, realm, $target);"));
+            rust!(definition, "$array::backing_array(vm, realm, $target);");
         }
         flush_properties(&mut attributes, &target, &mut entries);
         attributes.append(&layout.exposure.guard(interface.idl.name, name, definition));
@@ -266,9 +269,9 @@ pub(super) fn define_the_attributes(interface: &Interface<'_>, site: Site) -> So
 
     flush_properties(&mut attributes, &target, &mut entries);
     if site == Site::Prototype && interface.idl.name == "CSSStyleProperties" {
-        attributes.append(&rust! {r#"
+        rust! {attributes, r#"
             Implementation::define_property_accessors(vm, realm, prototype, property_getter, property_setter);
-        "#});
+        "#}
     }
     attributes
 }
@@ -285,7 +288,10 @@ pub(super) fn define_the_operations(interface: &Interface<'_>, site: Site) -> So
         if let Property::UnimplementedOperation { name } = property {
             if matches!(site, Site::Prototype | Site::Global) {
                 let name = Literal(name);
-                unimplemented.append(&rust!("interface::define_unimplemented_property(vm, $target, $name);"));
+                rust!(
+                    unimplemented,
+                    "interface::define_unimplemented_property(vm, $target, $name);"
+                );
             }
             continue;
         }
@@ -352,15 +358,10 @@ pub(super) fn define_the_operations(interface: &Interface<'_>, site: Site) -> So
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::input::SourceFile;
     use crate::resolve::Module;
 
     fn attributes(list: &str) -> ExtendedAttributes {
-        let module = Module::parse(SourceFile {
-            path: "Test/Example.idl".into(),
-            text: format!("[{list}] interface Example {{}};"),
-        })
-        .unwrap();
+        let module = Module::fixture("Test/Example.idl", format!("[{list}] interface Example {{}};")).unwrap();
         module.declarations.into_iter().next().unwrap().extended_attributes
     }
 

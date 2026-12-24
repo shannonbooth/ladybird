@@ -51,7 +51,7 @@ fn declarations(
             DeclarationKind::Enumeration(_) | DeclarationKind::Dictionary { .. }
         ) {
             let path = definition_path(name, &definition.source.path);
-            let mut definition = named_definition(model, mapper, usage, name)?;
+            let mut definition = named_definition(mapper, usage, name)?;
             if !usage.dictionaries.contains_key(name) && !usage.enumerations.contains_key(name) {
                 definition.check = Source::default();
             }
@@ -66,7 +66,8 @@ fn declarations(
     Ok(output)
 }
 
-pub fn declaration(model: &Model<'_>, mapper: &TypeMapper<'_, '_>, name: &str) -> Result<Source, String> {
+pub fn declaration(mapper: &TypeMapper<'_, '_>, name: &str) -> Result<Source, String> {
+    let model = mapper.model;
     let usage = DefinitionUsage::collect(mapper)?;
     if model.definitions.get(name).is_some_and(|definition| {
         matches!(
@@ -74,7 +75,7 @@ pub fn declaration(model: &Model<'_>, mapper: &TypeMapper<'_, '_>, name: &str) -
             DeclarationKind::Enumeration(_) | DeclarationKind::Dictionary { .. }
         )
     }) {
-        return Ok(named_definition(model, mapper, &usage, name)?.source);
+        return Ok(named_definition(mapper, &usage, name)?.source);
     }
     let mut matches = additional_definitions(mapper, &usage)?
         .into_iter()
@@ -124,11 +125,11 @@ struct NativeDefinition {
 }
 
 fn named_definition(
-    model: &Model<'_>,
     mapper: &TypeMapper<'_, '_>,
     usage: &DefinitionUsage,
     name: &str,
 ) -> Result<NativeDefinition, String> {
+    let model = mapper.model;
     let definition = model
         .definitions
         .get(name)
@@ -159,8 +160,8 @@ fn enumeration(path: &Path, name: &str, values: &[String]) -> Result<NativeDefin
             return Err(format!("duplicate Rust variant {variant} for {value:?}"));
         }
         let variant = Ident::new(variant);
-        variants.append(&rust!("$variant,"));
-        arms.append(&rust!("$path::$variant => $name::$variant,"));
+        rust!(variants, "$variant,");
+        rust!(arms, "$path::$variant => $name::$variant,");
     }
     let spelling = if seen.iter().any(|name| name.trim_start_matches('_').contains('_')) {
         rust!(r#"#[allow(non_camel_case_types, reason = "IDL enumeration spelling")]"#)
@@ -240,8 +241,8 @@ fn dictionary(
             path: definition_path(parent, &model.definitions[parent].source.path),
             borrows_vm: input(parent) && mapper.dictionary_borrows_vm(parent),
         });
-        fields.append(&rust!("pub(crate) parent: $ty,"));
-        bindings.append(&rust!("parent,"));
+        rust!(fields, "pub(crate) parent: $ty,");
+        rust!(bindings, "parent,");
         seen.insert("parent".to_owned());
     }
     for (origin, member) in &dictionary.members {
@@ -258,8 +259,8 @@ fn dictionary(
         }
         let name = Ident::new(identifier);
         let ty = field_type(native);
-        fields.append(&rust!("pub(crate) $name: $ty,"));
-        bindings.append(&rust!("$name,"));
+        rust!(fields, "pub(crate) $name: $ty,");
+        rust!(bindings, "$name,");
     }
     let borrowed = input(name) && mapper.dictionary_borrows_vm(name);
     let ty = with_lifetime(name, borrowed);
@@ -312,10 +313,12 @@ pub(crate) struct NativeModule {
     checks: Source,
 }
 
-pub(crate) fn native_modules(mapper: &TypeMapper<'_, '_>) -> Result<IndexMap<String, NativeModule>, String> {
-    let usage = DefinitionUsage::collect(mapper)?;
+pub(crate) fn native_modules(
+    mapper: &TypeMapper<'_, '_>,
+    usage: &DefinitionUsage,
+) -> Result<IndexMap<String, NativeModule>, String> {
     let mut modules = IndexMap::<String, NativeModule>::new();
-    for (path, NativeDefinition { source, check }) in declarations(mapper, &usage)? {
+    for (path, NativeDefinition { source, check }) in declarations(mapper, usage)? {
         let (module, _) = path
             .rsplit_once("::")
             .ok_or_else(|| format!("unqualified type {path}"))?;
@@ -341,7 +344,7 @@ pub(crate) fn native_modules(mapper: &TypeMapper<'_, '_>) -> Result<IndexMap<Str
 }
 
 pub fn assert_native_types(mapper: &TypeMapper<'_, '_>) -> Result<Source, String> {
-    native_assertions(native_modules(mapper)?, None)
+    native_assertions(native_modules(mapper, &DefinitionUsage::collect(mapper)?)?, None)
 }
 
 pub(crate) fn native_assertions(
@@ -361,7 +364,7 @@ pub(crate) fn native_assertions(
             module.source
         };
         let assertions = module.checks;
-        checks.append(&rust! {r#"
+        rust! {checks, r#"
             const _: () = {
                 mod preview {
                     use super::*;
@@ -371,7 +374,7 @@ pub(crate) fn native_assertions(
                     $assertions
                 }
             };
-        "#});
+        "#}
     }
 
     Ok(rust! {r#"
@@ -390,14 +393,10 @@ pub(crate) fn native_assertions(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::input::SourceFile;
     use crate::resolve::Module;
 
     fn emit(text: &str) -> Result<IndexMap<String, Source>, String> {
-        let modules = [Module::parse(SourceFile {
-            path: "Example/Fixture.idl".to_owned(),
-            text: text.to_owned(),
-        })?];
+        let modules = [Module::fixture("Example/Fixture.idl", text)?];
         let model = Model::resolve(&modules)?;
         let mapper = TypeMapper::new(&model);
         let usage = DefinitionUsage::collect(&mapper)?;
@@ -495,13 +494,12 @@ mod tests {
 
     #[test]
     fn preview_groups_include_unused_types_without_requiring_native_implementations() {
-        let modules = [Module::parse(SourceFile {
-            path: "Example/Fixture.idl".to_owned(),
-            text: r#"dictionary Used { boolean active; };
+        let modules = [Module::fixture(
+            "Example/Fixture.idl",
+            r#"dictionary Used { boolean active; };
                      dictionary Unused { Used input; };
-                     [ImplementedIn=Rust] interface Fixture { undefined run(optional Used input = {}); };"#
-                .to_owned(),
-        })
+                     [ImplementedIn=Rust] interface Fixture { undefined run(optional Used input = {}); };"#,
+        )
         .unwrap()];
         let model = Model::resolve(&modules).unwrap();
         let checks = assert_native_types(&TypeMapper::new(&model)).unwrap();

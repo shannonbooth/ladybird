@@ -6,15 +6,11 @@
 
 use crate::emit::{Expr, Ident, Path, Source, argument::default_value, rust};
 use crate::names::{definition_path, rust_identifier};
-use crate::resolve::Model;
 use crate::syntax::DictionaryMember;
 use crate::types::TypeMapper;
 
-pub(super) fn member_default(
-    model: &Model<'_>,
-    mapper: &TypeMapper<'_, '_>,
-    member: &DictionaryMember,
-) -> Result<Expr, String> {
+pub(super) fn member_default(mapper: &TypeMapper<'_, '_>, member: &DictionaryMember) -> Result<Expr, String> {
+    let model = mapper.model;
     let literal = member
         .default_value
         .as_deref()
@@ -24,20 +20,17 @@ pub(super) fn member_default(
         let constant = literal.to_ascii_uppercase();
         return Ok(Expr::new(format!("crate::bindings::world::StoredValue::{constant}")));
     }
-    default_value(model, mapper, &ty, literal)
+    default_value(mapper, &ty, literal)
 }
 
-pub fn empty_dictionary(model: &Model<'_>, mapper: &TypeMapper<'_, '_>, name: &str) -> Result<Source, String> {
+pub fn empty_dictionary(mapper: &TypeMapper<'_, '_>, name: &str) -> Result<Source, String> {
+    let model = mapper.model;
     let dictionary = model
         .dictionaries
         .get(name)
         .ok_or_else(|| format!("unknown dictionary {name}"))?;
-    let mut current = Some(dictionary);
-    while let Some(ancestor) = current {
-        if ancestor.members.iter().any(|(_, field)| field.required) {
-            return Ok(Source::default());
-        }
-        current = ancestor.parent.map(|parent| &model.dictionaries[parent]);
+    if model.required_member_owner(name).is_some() {
+        return Ok(Source::default());
     }
 
     let path = Path::new(definition_path(name, &model.definitions[name].source.path));
@@ -46,12 +39,13 @@ pub fn empty_dictionary(model: &Model<'_>, mapper: &TypeMapper<'_, '_>, name: &s
     if let Some(parent) = dictionary.parent {
         let parent_path = Path::new(definition_path(parent, &model.definitions[parent].source.path));
         if mapper.dictionary_borrows_vm(parent) {
-            fields.append(&rust!("parent: $parent_path::empty(vm),"));
+            rust!(fields, "parent: $parent_path::empty(vm),");
             needs_vm = true;
         } else {
-            fields.append(&rust!(
+            rust!(
+                fields,
                 "parent: <$parent_path as conversions::EmptyDictionary>::empty(),"
-            ));
+            );
         }
     }
     for (origin, member) in &dictionary.members {
@@ -66,13 +60,13 @@ pub fn empty_dictionary(model: &Model<'_>, mapper: &TypeMapper<'_, '_>, name: &s
                 {
                     needs_vm = true;
                 }
-                member_default(model, mapper, member).map_err(|error| {
+                member_default(mapper, member).map_err(|error| {
                     let location = origin.source.location(member.span.start);
                     format!("{location}: {name}.{}: {error}", member.name)
                 })?
             }
         };
-        fields.append(&rust!("$field: $value,"));
+        rust!(fields, "$field: $value,");
     }
     if mapper.dictionary_borrows_vm(name) {
         let vm = Ident::new(if needs_vm { "vm" } else { "_vm" });
@@ -100,16 +94,12 @@ pub fn empty_dictionary(model: &Model<'_>, mapper: &TypeMapper<'_, '_>, name: &s
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::input::SourceFile;
-    use crate::resolve::Module;
+    use crate::resolve::{Model, Module};
 
     fn emit(text: &str) -> Result<Source, String> {
-        let modules = [Module::parse(SourceFile {
-            path: "Example/Fixture.idl".to_owned(),
-            text: text.to_owned(),
-        })?];
+        let modules = [Module::fixture("Example/Fixture.idl", text)?];
         let model = Model::resolve(&modules)?;
-        empty_dictionary(&model, &TypeMapper::new(&model), "Options")
+        empty_dictionary(&TypeMapper::new(&model), "Options")
     }
 
     #[test]

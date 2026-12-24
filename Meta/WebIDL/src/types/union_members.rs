@@ -158,20 +158,18 @@ impl TypeMapper<'_, '_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::input::SourceFile;
     use crate::resolve::{Model, Module};
 
     #[test]
     fn nullable_nested_union_members_have_one_separate_null_case() {
-        let modules = [Module::parse(SourceFile {
-            path: "Example/Fixture.idl".to_owned(),
-            text: "
+        let modules = [Module::fixture(
+            "Example/Fixture.idl",
+            "
                 typedef (DOMString or bigint) Scalar;
                 typedef (Scalar? or boolean or undefined) Choice;
                 typedef (DOMString? or undefined) Text;
-            "
-            .to_owned(),
-        })
+            ",
+        )
         .unwrap()];
         let model = Model::resolve(&modules).unwrap();
         let mapper = TypeMapper::new(&model);
@@ -189,15 +187,14 @@ mod tests {
 
     #[test]
     fn enum_and_restricted_float_arguments_need_their_original_name() {
-        let modules = [Module::parse(SourceFile {
-            path: "Example/Fixture.idl".to_owned(),
-            text: r#"
+        let modules = [Module::fixture(
+            "Example/Fixture.idl",
+            r#"
                 enum Auto { "auto" };
                 typedef (Auto or double) Size;
                 typedef (Auto or unrestricted double) Number;
-            "#
-            .to_owned(),
-        })
+            "#,
+        )
         .unwrap()];
         let model = Model::resolve(&modules).unwrap();
         let mapper = TypeMapper::new(&model);

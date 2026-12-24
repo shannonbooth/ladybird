@@ -59,9 +59,10 @@ pub fn define_the_iteration_methods(
     // 1. If definition has an indexed property getter, then:
     if indexed_property_getter {
         //     1. Perform DefineMethodProperty(target, %Symbol.iterator%, %Array.prototype.values%, false).
-        methods.append(&rust!(
+        rust!(
+            methods,
             "interface::define_indexed_properties_iterator(vm, realm, $target);"
-        ));
+        );
 
         //     2. If definition has a value iterator, then:
         if iterator == Some(IteratorKind::Value) {
@@ -69,9 +70,10 @@ pub fn define_the_iteration_methods(
             //         2. Perform ! CreateDataPropertyOrThrow(target, "keys", %Array.prototype.keys%).
             //         3. Perform ! CreateDataPropertyOrThrow(target, "values", %Array.prototype.values%).
             //         4. Perform ! CreateDataPropertyOrThrow(target, "forEach", %Array.prototype.forEach%).
-            methods.append(&rust!(
+            rust!(
+                methods,
                 "interface::define_value_iterator_properties(vm, realm, $target);"
-            ));
+            );
         }
     // 2. Otherwise, if definition has a pair iterator, then:
     } else if iterator == Some(IteratorKind::Pair) {
@@ -133,7 +135,7 @@ pub fn define_the_iteration_methods(
         //         2. Let F be CreateBuiltinFunction(steps, 1, "forEach", « », realm).
         //         3. Perform ! CreateDataPropertyOrThrow(target, "forEach", F).
         // NB: The runtime creates and installs all four functions together.
-        methods.append(&rust! {r#"
+        rust! {methods, r#"
             iterable::define_pair_iterator_properties(
                 vm,
                 realm,
@@ -143,7 +145,7 @@ pub fn define_the_iteration_methods(
                 $values,
                 $for_each,
             );
-        "#});
+        "#}
     }
 
     methods

@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use crate::emit::argument::{Conversion, conversion, default_value};
+use crate::emit::argument::{conversion, default_value};
 use crate::emit::{Arguments, Expr, Ident, Literal, Source, rust};
 use crate::names::{local_name, module_name};
 use crate::syntax::Argument;
@@ -42,7 +42,7 @@ pub fn convert_arguments_for_an_asynchronous_iterator_method(
         //         1. If the argument to the asynchronously iterable declaration at index i is declared with a default
         //            value, then append that default value to idlArgs.
         let missing = if let Some(literal) = &parameter.default_value {
-            default_value(mapper.model, mapper, &ty, literal)?
+            default_value(mapper, &ty, literal)?
         //         2. Otherwise, append to idlArgs the special value "missing".
         } else {
             Expr::new("None")
@@ -50,7 +50,7 @@ pub fn convert_arguments_for_an_asynchronous_iterator_method(
 
         //     2. Otherwise, append to idlArgs the result of converting args[i] to the IDL type given in the
         //        asynchronously iterable declaration’s argument list at index i.
-        let Conversion { function, arguments } = conversion(
+        let convert = conversion(
             mapper,
             &ty,
             &parameter.extended_attributes,
@@ -58,19 +58,19 @@ pub fn convert_arguments_for_an_asynchronous_iterator_method(
             &Ident::new("v"),
         )?;
         let present = match (ty.nullable, parameter.default_value.is_none()) {
-            (false, false) => rust!("$function$arguments?"),
-            (false, true) => rust!("Some($function$arguments?)"),
-            (true, false) => rust!("if v.is_null() { None } else { Some($function$arguments?) }"),
-            (true, true) => rust!("Some(if v.is_null() { None } else { Some($function$arguments?) })"),
+            (false, false) => rust!("$convert?"),
+            (false, true) => rust!("Some($convert?)"),
+            (true, false) => rust!("if v.is_null() { None } else { Some($convert?) }"),
+            (true, true) => rust!("Some(if v.is_null() { None } else { Some($convert?) })"),
         };
-        conversions.append(&rust! {r#"
+        rust! {conversions, r#"
             let v = vm.argument($i);
             let $local = if v.is_undefined() {
                 $missing
             } else {
                 $present
             };
-        "#});
+        "#}
         idl_args.push(Expr::new(local.as_str()));
 
         //     3. Set i to i + 1.
@@ -169,7 +169,7 @@ pub fn define_the_asynchronous_iteration_methods(
     if declaration.pair {
         //     1. Let steps be the following series of steps, given function argument values args:
         natives.newline();
-        natives.append(&rust! {r#"
+        rust! {natives, r#"
             // https://webidl.spec.whatwg.org/#define-the-asynchronous-iteration-methods
             fn async_entries_function(vm: &Vm) -> ThrowCompletionOr<Value> {
                 //         1. Let jsValue be ? ToObject(this value).
@@ -195,7 +195,7 @@ pub fn define_the_asynchronous_iteration_methods(
                     create_default_async_iterator::<Implementation>(cx, state, AsyncIterationKind::KeyValue)
                 }))
             }
-        "#});
+        "#}
         //     2. Let F be CreateBuiltinFunction(steps, 0, "entries", « », realm).
         //     3. Perform DefineMethodProperty(target, %Symbol.asyncIterator%, F, false).
         //     4. Perform ! CreateDataPropertyOrThrow(target, "entries", F).
@@ -205,7 +205,7 @@ pub fn define_the_asynchronous_iteration_methods(
     if declaration.pair {
         //     1. Let steps be the following series of steps, given function argument values args:
         natives.newline();
-        natives.append(&rust! {r#"
+        rust! {natives, r#"
             // https://webidl.spec.whatwg.org/#define-the-asynchronous-iteration-methods
             fn async_keys_function(vm: &Vm) -> ThrowCompletionOr<Value> {
                 //         1. Let jsValue be ? ToObject(this value).
@@ -231,7 +231,7 @@ pub fn define_the_asynchronous_iteration_methods(
                     create_default_async_iterator::<Implementation>(cx, state, AsyncIterationKind::Key)
                 }))
             }
-        "#});
+        "#}
         //     2. Let F be CreateBuiltinFunction(steps, 0, "keys, « », realm).
         //     3. Perform ! CreateDataPropertyOrThrow(target, "keys", F).
     }
@@ -239,7 +239,7 @@ pub fn define_the_asynchronous_iteration_methods(
     // 5. Define the values, and possibly %Symbol.asyncIterator%, methods:
     //     1. Let steps be the following series of steps, given function argument values args:
     natives.newline();
-    natives.append(&rust! {r#"
+    rust! {natives, r#"
         // https://webidl.spec.whatwg.org/#define-the-asynchronous-iteration-methods
         fn async_values_function(vm: &Vm) -> ThrowCompletionOr<Value> {
             //         1. Let jsValue be ? ToObject(this value).
@@ -265,7 +265,7 @@ pub fn define_the_asynchronous_iteration_methods(
                 create_default_async_iterator::<Implementation>(cx, state, AsyncIterationKind::Value)
             }))
         }
-    "#});
+    "#}
     //     2. Let F be CreateBuiltinFunction(steps, 0, "values", « », realm).
     //     3. Perform ! CreateDataPropertyOrThrow(target, "values", F).
     //     4. If definition has a value asynchronously iterable declaration, then perform ! DefineMethodProperty(target,

@@ -32,20 +32,20 @@ pub fn dictionary_json_conversions(mapper: &TypeMapper<'_, '_>, name: &str) -> R
     let path = Path::new(definition_path(name, &definition.source.path));
     let mut methods = Source::default();
     if from_json {
-        methods.append(&rust! {r#"
+        rust! {methods, r#"
             pub(crate) fn from_json(vm: &Vm, json: Utf16View<'_>) -> ThrowCompletionOr<Self> {
                 run_in_a_new_global_object(vm, |_| Self::from_js(vm, JSONObject::parse_json(vm, json, None)?))
             }
-        "#});
+        "#}
     }
     if to_json {
-        methods.append(&rust! {r#"
+        rust! {methods, r#"
             pub(crate) fn to_json(self, vm: &Vm) -> ThrowCompletionOr<Utf16String> {
                 serialize_to_json_in_a_new_global_object(vm, |realm| {
                     CallContext::new(vm, realm).with_brand(|cx| self.to_js(cx))
                 })
             }
-        "#});
+        "#}
     }
     Ok(rust! {r#"
         impl $path {
@@ -57,20 +57,18 @@ pub fn dictionary_json_conversions(mapper: &TypeMapper<'_, '_>, name: &str) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::input::SourceFile;
     use crate::resolve::{Model, Module};
 
     #[test]
     fn json_requests_are_independent_and_serialization_requires_to_js() {
-        let modules = [Module::parse(SourceFile {
-            path: "Example/Fixture.idl".to_owned(),
-            text: r#"
+        let modules = [Module::fixture(
+            "Example/Fixture.idl",
+            r#"
                 [GenerateFromJSON] dictionary Input {};
                 [GenerateToValue, GenerateToJSON] dictionary Output {};
                 [GenerateToJSON] dictionary Invalid {};
-            "#
-            .to_owned(),
-        })
+            "#,
+        )
         .unwrap()];
         let model = Model::resolve(&modules).unwrap();
         let mapper = TypeMapper::new(&model);

@@ -5,13 +5,13 @@
  */
 
 use super::{Exposure, Interface, MemberUse};
-use crate::emit::{Arguments, Expr, Ident, Path, Source, rust};
+use crate::emit::{Arguments, Expr, HostReceiver, Ident, Path, Source, rust};
 use crate::names::{implementation_path, module_name};
 use crate::resolve::{self, Model};
 use crate::syntax::{InterfaceKind, MemberKind, Type, TypeKind};
 
-#[derive(Default)]
 pub struct Layout {
+    pub receiver: HostReceiver,
     pub event: Option<Event>,
     pub location: bool,
 }
@@ -73,7 +73,16 @@ pub fn layout(model: &Model<'_>, interface: &resolve::Interface<'_>) -> Layout {
         .inheritance_stack(interface)
         .iter()
         .any(|ancestor| ancestor.name == "Event");
+    let receiver = if !model.descendants.contains_key(interface.name) {
+        HostReceiver::Exact
+    } else if interface.name == "WritableStream" {
+        // NB: FileSystemWritableFileStream keeps its WritableStream in a separate cell.
+        HostReceiver::Indirect
+    } else {
+        HostReceiver::Inline
+    };
     Layout {
+        receiver,
         event: event.then(|| Event {
             parent: interface.parent.map(|name| {
                 Path::new(implementation_path(
@@ -180,7 +189,7 @@ pub(super) fn inline_classes(interface: &Interface<'_>) -> Source {
             projection.push_str(&format!(".parent::<{}>()", parent.as_str()));
         }
         let projection = Expr::new(projection);
-        entries.append(&rust!("$projection.parent::<Self>(),"));
+        rust!(entries, "$projection.parent::<Self>(),");
     }
     rust! {r#"
         const SUBCLASSES: &'static [interface::InlineClass<Self>] = &[
@@ -195,14 +204,14 @@ pub(super) fn subclass_layout(interface: &Interface<'_>) -> Source {
     for (index, descendant) in interface.inheritance.descendants.iter().enumerate() {
         let path = &descendant.implementation;
         let name = &descendant.name;
-        imports.append(&rust!("use $path;"));
+        rust!(imports, "use $path;");
         let parent = match descendant.intermediate_parents.first() {
             Some(path) => path.as_str().rsplit("::").next().unwrap(),
             None => "Implementation",
         };
         let check = Expr::new(format!("<{name} as Inherits<{parent}>>::PARENT_IS_AT_START"));
         if index == 0 {
-            checks.append(&rust!("$check"));
+            rust!(checks, "$check");
         } else {
             checks.block(4, &rust!("&& $check"));
         }
@@ -242,7 +251,7 @@ pub(super) fn direct_getters(interface: &Interface<'_>) -> Source {
             Expr::new(format!("matches!(field.kind, {})", getter.kinds)),
             Expr::new(format!("{message:?}")),
         ]);
-        result.append(&rust! {r#"
+        rust! {result, r#"
             static $descriptor: std::sync::LazyLock<libjs_rust::api::DirectGetter> =
                 std::sync::LazyLock::new(|| {
                     let field = const {
@@ -253,7 +262,7 @@ pub(super) fn direct_getters(interface: &Interface<'_>) -> Source {
                     };
                     interface::rust_direct_getter::<Implementation>(field, $subclasses)
                 });
-        "#});
+        "#}
     }
     result
 }
@@ -261,14 +270,13 @@ pub(super) fn direct_getters(interface: &Interface<'_>) -> Source {
 #[cfg(test)]
 mod tests {
     use crate::emit::Bindings;
-    use crate::input::SourceFile;
     use crate::resolve::{Model, Module};
 
     #[test]
     fn event_layout_and_getter_descriptors_match_the_wrapper_hooks() {
-        let modules = [Module::parse(SourceFile {
-            path: "DOM/Event.idl".into(),
-            text: "
+        let modules = [Module::fixture(
+            "DOM/Event.idl",
+            "
                 [ImplementedIn=Rust] interface EventTarget {};
                 [ImplementedIn=Rust] interface Event {
                     [DirectGetter=event_target] readonly attribute EventTarget? target;
@@ -281,9 +289,8 @@ mod tests {
                     [CachedAccessor] readonly attribute EventTarget readable;
                     [CachedAccessor] readonly attribute EventTarget writable;
                 };
-            "
-            .into(),
-        })
+            ",
+        )
         .unwrap()];
         let model = Model::resolve(&modules).unwrap();
         let bindings = Bindings::new(&model);
@@ -316,10 +323,10 @@ mod tests {
 
     #[test]
     fn unrestricted_doubles_use_the_float64_descriptor() {
-        let modules = [Module::parse(SourceFile {
-            path: "Test/Example.idl".into(),
-            text: "[ImplementedIn=Rust] interface Example { [DirectGetter] attribute unrestricted double x; };".into(),
-        })
+        let modules = [Module::fixture(
+            "Test/Example.idl",
+            "[ImplementedIn=Rust] interface Example { [DirectGetter] attribute unrestricted double x; };",
+        )
         .unwrap()];
         let model = Model::resolve(&modules).unwrap();
         let module = Bindings::new(&model).interface("Example").unwrap().into_string();
@@ -329,10 +336,10 @@ mod tests {
 
     #[test]
     fn direct_operations_use_their_own_descriptor() {
-        let modules = [Module::parse(SourceFile {
-            path: "Test/Example.idl".into(),
-            text: "[ImplementedIn=Rust] interface Example { [DirectGetter] boolean hasChildNodes(); };".into(),
-        })
+        let modules = [Module::fixture(
+            "Test/Example.idl",
+            "[ImplementedIn=Rust] interface Example { [DirectGetter] boolean hasChildNodes(); };",
+        )
         .unwrap()];
         let model = Model::resolve(&modules).unwrap();
         let module = Bindings::new(&model).interface("Example").unwrap().into_string();
@@ -352,10 +359,10 @@ mod tests {
             "[CachedAccessor] attribute boolean flag;",
             "[CachedAttribute] readonly attribute boolean flag;",
         ] {
-            let modules = [Module::parse(SourceFile {
-                path: "Test/Example.idl".into(),
-                text: format!("[ImplementedIn=Rust] interface Example {{ {member} }};"),
-            })
+            let modules = [Module::fixture(
+                "Test/Example.idl",
+                format!("[ImplementedIn=Rust] interface Example {{ {member} }};"),
+            )
             .unwrap()];
             let model = Model::resolve(&modules).unwrap();
             assert!(Bindings::new(&model).interface("Example").is_err());

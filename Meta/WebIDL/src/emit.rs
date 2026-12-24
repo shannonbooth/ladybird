@@ -17,7 +17,7 @@ pub use interface::Bindings;
 pub use source::{Arguments, Expr, Ident, Literal, Path, Source, Type};
 pub use webidl_template::rust;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum HostReceiver {
     Exact,
     Inline,
@@ -78,9 +78,10 @@ pub fn native_call(
     );
     let mut call = Source::default();
     if matches!(result, Return::CreatesPromise) {
-        call.append(&rust!(
+        rust!(
+            call,
             "let promise = crate::bindings::promise::create_promise(cx.vm(), cx.realm());"
-        ));
+        );
     }
     let (binding, completion) = match result {
         Return::Promise => (
@@ -145,7 +146,7 @@ mod tests {
         let line = 12_usize;
         let mut code = rust!("let $source = vm.argument($line);");
         assert_eq!(code.as_str(), "let input = vm.argument(12);\n");
-        code.append(&rust!("$$source"));
+        rust!(code, "$$source");
         assert_eq!(code.into_string(), "let input = vm.argument(12);\n$source\n");
     }
 

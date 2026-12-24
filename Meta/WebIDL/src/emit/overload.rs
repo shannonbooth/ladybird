@@ -7,13 +7,13 @@
 use indexmap::IndexMap;
 
 use super::argument::{ArgumentValue, argument, async_sequence_converter, buffer_arguments, converter, default_value};
+use super::source::Inline;
 use super::{Arguments, Expr, Ident, Literal, Source, rust};
 use crate::names::{definition_path, local_name};
 use crate::overloads::{
     Category, Optionality, category, compute_the_effective_overload_set, distinguishing_argument_index,
     includes_a_dictionary_type, includes_a_nullable_type, includes_undefined,
 };
-use crate::resolve::Model;
 use crate::syntax::{Argument, Type, TypeKind};
 use crate::types::{RustType, TypeMapper, UseSite};
 
@@ -75,12 +75,12 @@ fn object_conversion(mapper: &TypeMapper<'_, '_>, parameter: &Argument) -> Resul
 
 // https://webidl.spec.whatwg.org/#dfn-overload-resolution-algorithm
 pub fn overload_resolution_algorithm(
-    model: &Model<'_>,
     mapper: &TypeMapper<'_, '_>,
     f: &[&[Argument]],
     name: &str,
     calls: &[Source],
 ) -> Result<Source, String> {
+    let model = mapper.model;
     use Category::*;
 
     if f.is_empty() || f.len() != calls.len() {
@@ -117,17 +117,17 @@ pub fn overload_resolution_algorithm(
             let name = Literal(name);
             let required = s.iter().map(|entry| entry.types.len()).min().unwrap();
             if required == 1 {
-                dispatch.append(&rust! {r#"
+                rust! {dispatch, r#"
                     if vm.argument_count() < 1 {
                         return vm.throw_completion(ErrorKind::TypeError, ErrorType::BadArgCountOne, &[&$name]);
                     }
-                "#});
+                "#}
             } else if required > 1 {
-                dispatch.append(&rust! {r#"
+                rust! {dispatch, r#"
                     if vm.argument_count() < $required {
                         return vm.throw_completion(ErrorKind::TypeError, ErrorType::BadArgCountMany, &[&$name, &$required]);
                     }
-                "#});
+                "#}
             }
         } else if entries.is_empty() {
             unmatched = rust! {r#"
@@ -170,7 +170,7 @@ pub fn overload_resolution_algorithm(
             //            default value.
             //         2. Otherwise, append to values the special value “missing”.
             //     5. Otherwise, append to values the result of converting V to IDL type type.
-            values.append(&argument(model, mapper, parameter, i, ArgumentValue::Read)?);
+            values.append(&argument(mapper, parameter, i, ArgumentValue::Read)?);
 
             //     6. Set i to i + 1.
             i += 1;
@@ -186,10 +186,10 @@ pub fn overload_resolution_algorithm(
             //     Note: This is the argument that will be used to resolve which overload is selected.
             let types: Vec<_> = entries.iter().map(|entry| model.resolve_type(entry.types[i])).collect();
             if types.iter().any(|ty| ty.is_named("object") || ty.is_named("any")) {
-                values.append(&rust!("let argument = vm.script_argument($i);"));
-                values.append(&rust!("let v = argument.raw();"));
+                rust!(values, "let argument = vm.script_argument($i);");
+                rust!(values, "let v = argument.raw();");
             } else {
-                values.append(&rust!("let v = vm.argument($i);"));
+                rust!(values, "let v = vm.argument($i);");
             }
             let candidates: Vec<_> = entries
                 .iter()
@@ -338,7 +338,7 @@ pub fn overload_resolution_algorithm(
                 let ty = model.resolve_type(&parameter.ty);
                 let test = if parameter.optional || ty.nullable || matches!(ty.kind, TypeKind::Union(_)) {
                     // NB: Another category can select this same argument even if GetMethod found nothing.
-                    values.append(&rust!("let mut method = None;"));
+                    rust!(values, "let mut method = None;");
                     format!("{eligible} && {{ method = {lookup}?; method.is_some() }}")
                 } else {
                     format!("{eligible} && let Some(method) = {lookup}?")
@@ -487,12 +487,12 @@ pub fn overload_resolution_algorithm(
                 }
             }
             if let [(local, common)] = renames.as_slice() {
-                converted.append(&rust!("let $local = $common;"));
+                rust!(converted, "let $local = $common;");
             } else if !renames.is_empty() {
                 let (locals, common): (Vec<_>, Vec<_>) = renames.into_iter().unzip();
                 let locals = Arguments::new(locals);
                 let common = Arguments::new(common);
-                converted.append(&rust!("let $locals = $common;"));
+                rust!(converted, "let $locals = $common;");
             }
             let mut i = i;
             // 14. If i = d and method is not undefined, then
@@ -555,7 +555,6 @@ pub fn overload_resolution_algorithm(
                     value = format!("if v.{test}() {{ None }} else {{ Some({value}) }}");
                 }
                 converted.append(&argument(
-                    model,
                     mapper,
                     parameter,
                     i,
@@ -590,7 +589,7 @@ pub fn overload_resolution_algorithm(
                 } else {
                     ArgumentValue::Read
                 };
-                converted.append(&argument(model, mapper, parameter, i, input)?);
+                converted.append(&argument(mapper, parameter, i, input)?);
 
                 //     6. Set i to i + 1.
                 i += 1;
@@ -606,14 +605,14 @@ pub fn overload_resolution_algorithm(
                 //     1. If callable’s argument at index i is declared with a default value, then append to values that
                 //        default value.
                 if let Some(literal) = &parameter.default_value {
-                    let default = default_value(model, mapper, &parameter.ty, literal)?;
-                    converted.append(&rust!("let $local = $default;"));
+                    let default = default_value(mapper, &parameter.ty, literal)?;
+                    rust!(converted, "let $local = $default;");
                 //     2. Otherwise, if callable’s argument at index i is not variadic, then append to values the special
                 //        value “missing”.
                 } else if !parameter.variadic {
-                    converted.append(&rust!("let $local = None;"));
+                    rust!(converted, "let $local = None;");
                 } else {
-                    converted.append(&argument(model, mapper, parameter, i, ArgumentValue::Read)?);
+                    converted.append(&argument(mapper, parameter, i, ArgumentValue::Read)?);
                 }
                 //     3. Set i to i + 1.
                 i += 1;
@@ -632,27 +631,27 @@ pub fn overload_resolution_algorithm(
         } else {
             for (index, (callable, test)) in tests.into_iter().enumerate() {
                 if index == 0 {
-                    values.append(&rust!("if $test {"));
+                    rust!(values, "if $test {");
                 } else {
-                    values.append(&rust!("} else if $test {"));
+                    rust!(values, "} else if $test {");
                 }
                 values.block(4, &bodies[callable]);
             }
-            values.append(&rust! {r#"
+            rust! {values, r#"
                 } else {
                     $otherwise
                 }
-            "#});
+            "#}
         }
         if f.len() == 1 {
             dispatch.append(&values);
             return Ok(dispatch);
         }
-        dispatch.append(&rust! {r#"
+        rust! {dispatch, r#"
             $argcount => {
                 $values
             }
-        "#});
+        "#}
     }
     Ok(rust! {r#"
         match $count {
@@ -665,15 +664,11 @@ pub fn overload_resolution_algorithm(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::input::SourceFile;
-    use crate::resolve::Module;
+    use crate::resolve::{Model, Module};
     use crate::syntax::MemberKind;
 
     fn emit(source: &str) -> Result<String, String> {
-        let modules = [Module::parse(SourceFile {
-            path: "DOM/A.idl".to_owned(),
-            text: source.to_owned(),
-        })?];
+        let modules = [Module::fixture("DOM/A.idl", source)?];
         let model = Model::resolve(&modules)?;
         let f: Vec<_> = model.interfaces["A"]
             .members
@@ -686,7 +681,7 @@ mod tests {
             })
             .collect();
         let calls: Vec<_> = (0..f.len()).map(|index| rust!("invoke($index)")).collect();
-        Ok(overload_resolution_algorithm(&model, &TypeMapper::new(&model), &f, "f", &calls)?.into_string())
+        Ok(overload_resolution_algorithm(&TypeMapper::new(&model), &f, "f", &calls)?.into_string())
     }
 
     #[test]

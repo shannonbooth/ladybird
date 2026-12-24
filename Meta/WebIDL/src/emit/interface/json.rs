@@ -76,7 +76,7 @@ impl<'a> Bindings<'a> {
         for base in stack.iter().skip(1) {
             let parent = Ident::new(module_name(base.name));
             let path = Path::new(implementation_path(base.name, &base.definition.source.path));
-            bases.append(&rust!("let $parent: &$path = interface::Inherits::parent($derived);"));
+            rust!(bases, "let $parent: &$path = interface::Inherits::parent($derived);");
             derived = parent;
         }
 
@@ -199,7 +199,7 @@ impl<'a> Bindings<'a> {
                 let (call, conversion) = native_call(Some(receiver), &method, &[], result, false);
                 let mut getter = Source::default();
                 if attr.extended_attributes.contains("NeedsCallerRealm") {
-                    getter.append(&rust!("let cx = caller;"));
+                    rust!(getter, "let cx = caller;");
                 }
                 getter.append(&call);
                 getter.append(&conversion);
@@ -220,14 +220,13 @@ impl<'a> Bindings<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::input::SourceFile;
     use crate::resolve::Module;
 
     #[test]
     fn default_to_json_uses_exposed_json_attributes_in_inheritance_order() {
-        let modules = [Module::parse(SourceFile {
-            path: "Example/Point.idl".to_owned(),
-            text: "
+        let modules = [Module::fixture(
+            "Example/Point.idl",
+            "
                 [ImplementedIn=Rust] interface Base {
                     readonly attribute long x;
                     readonly attribute any ignored;
@@ -238,9 +237,8 @@ mod tests {
                     [SecureContext, ImplementedAs=pointLabel, NeedsCallerRealm] readonly attribute DOMString? label;
                     [Default] object toJSON();
                 };
-            "
-            .to_owned(),
-        })
+            ",
+        )
         .unwrap()];
         let model = Model::resolve(&modules).unwrap();
         let source = Bindings::new(&model).interface("Point").unwrap().into_string();

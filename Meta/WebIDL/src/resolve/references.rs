@@ -54,18 +54,7 @@ impl Model<'_> {
     fn includes_dictionary_without_required_members(&self, ty: &Type) -> bool {
         match &ty.kind {
             TypeKind::Named(name) => {
-                let Some(mut dictionary) = self.dictionaries.get(name.as_str()) else {
-                    return false;
-                };
-                loop {
-                    if dictionary.members.iter().any(|(_, member)| member.required) {
-                        return false;
-                    }
-                    let Some(parent) = dictionary.parent else {
-                        return true;
-                    };
-                    dictionary = &self.dictionaries[parent];
-                }
+                self.dictionaries.contains_key(name.as_str()) && self.required_member_owner(name).is_none()
             }
             TypeKind::Union(members) => members
                 .iter()

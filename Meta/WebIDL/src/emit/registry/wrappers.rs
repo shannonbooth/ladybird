@@ -44,8 +44,8 @@ fn wrapper_ids(model: &Model<'_>) -> Source {
         let class = Ident::new(wrapper_host_class(name));
         let first = index + 1;
         let end = last[name];
-        ids.append(&rust!("pub(crate) const $id: u16 = $first;"));
-        entries.append(&rust!("($class.host_class(), $end),"));
+        rust!(ids, "pub(crate) const $id: u16 = $first;");
+        rust!(entries, "($class.host_class(), $end),");
     }
     rust! {r#"
         pub(crate) mod ids {
@@ -236,11 +236,11 @@ fn legacy_platform_object_info(
     let mut flags = Source::default();
     let mut hooks = Source::default();
     if interface.extended_attributes.contains("Global") {
-        flags.append(&rust!("has_global_interface_extended_attribute: true,"));
+        rust!(flags, "has_global_interface_extended_attribute: true,");
     }
 
     if let Some(indexed) = indexed {
-        flags.append(&rust!("supports_indexed_properties: true,"));
+        rust!(flags, "supports_indexed_properties: true,");
         hooks.append(&hook(indexed, "item_value"));
         for usage in &indexed.members {
             let MemberKind::Operation {
@@ -254,9 +254,9 @@ fn legacy_platform_object_info(
             if property_key(model, usage) != Some(PropertyKey::Indexed) {
                 continue;
             }
-            flags.append(&rust!("has_indexed_property_setter: true,"));
+            rust!(flags, "has_indexed_property_setter: true,");
             if name.is_some() {
-                flags.append(&rust!("indexed_property_setter_has_identifier: true,"));
+                rust!(flags, "indexed_property_setter_has_identifier: true,");
                 hooks.append(&hook(indexed, "set_value_of_indexed_property"));
             } else {
                 hooks.append(&hook(indexed, "set_value_of_new_indexed_property"));
@@ -266,23 +266,25 @@ fn legacy_platform_object_info(
     }
 
     if let Some(named) = named {
-        flags.append(&rust!("supports_named_properties: true,"));
+        rust!(flags, "supports_named_properties: true,");
         hooks.append(&hook(named, "named_item_value"));
         if chain
             .iter()
             .any(|owner| owner.extended_attributes.contains("LegacyUnenumerableNamedProperties"))
         {
-            flags.append(&rust!(
+            rust!(
+                flags,
                 "has_legacy_unenumerable_named_properties_interface_extended_attribute: true,"
-            ));
+            );
         }
         if chain
             .iter()
             .any(|owner| owner.extended_attributes.contains("LegacyOverrideBuiltIns"))
         {
-            flags.append(&rust!(
+            rust!(
+                flags,
                 "has_legacy_override_built_ins_interface_extended_attribute: true,"
-            ));
+            );
         }
         for usage in &named.members {
             let MemberKind::Operation {
@@ -297,18 +299,18 @@ fn legacy_platform_object_info(
                 continue;
             }
             if *special == SpecialOperation::Setter {
-                flags.append(&rust!("has_named_property_setter: true,"));
+                rust!(flags, "has_named_property_setter: true,");
                 if name.is_some() {
-                    flags.append(&rust!("named_property_setter_has_identifier: true,"));
+                    rust!(flags, "named_property_setter_has_identifier: true,");
                     hooks.append(&hook(named, "set_value_of_named_property"));
                 } else {
                     hooks.append(&hook(named, "set_value_of_new_named_property"));
                     hooks.append(&hook(named, "set_value_of_existing_named_property"));
                 }
             } else {
-                flags.append(&rust!("has_named_property_deleter: true,"));
+                rust!(flags, "has_named_property_deleter: true,");
                 if name.is_some() {
-                    flags.append(&rust!("named_property_deleter_has_identifier: true,"));
+                    rust!(flags, "named_property_deleter_has_identifier: true,");
                 }
                 hooks.append(&hook(named, "delete_value"));
             }
@@ -326,23 +328,21 @@ fn legacy_platform_object_info(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::input::SourceFile;
     use crate::resolve::Module;
 
     #[test]
     fn only_eligible_interfaces_contribute_wrapper_classes() {
-        let modules = [Module::parse(SourceFile {
-            path: "Example/Control.idl".to_owned(),
-            text: "interface External {};
+        let modules = [Module::fixture(
+            "Example/Control.idl",
+            "interface External {};
                    [ImplementedIn=Rust] interface Deferred : External {};
                    [ImplementedIn=Rust] interface Base {
                        getter DOMString (unsigned long index);
                    };
                    [ImplementedIn=Rust] interface Derived : Base {
                        getter DOMString (DOMString name);
-                   };"
-            .to_owned(),
-        })
+                   };",
+        )
         .unwrap()];
         let model = Model::resolve(&modules).unwrap();
         let output = wrapper_classes(&model).into_string();
@@ -365,15 +365,14 @@ mod tests {
 
     #[test]
     fn named_property_visibility_honors_inherited_legacy_override_built_ins() {
-        let modules = [Module::parse(SourceFile {
-            path: "Example/Collection.idl".to_owned(),
-            text: "[ImplementedIn=Rust] interface Collection {};
+        let modules = [Module::fixture(
+            "Example/Collection.idl",
+            "[ImplementedIn=Rust] interface Collection {};
                    [LegacyOverrideBuiltIns] partial interface Collection { getter DOMString (DOMString name); };
                    [ImplementedIn=Rust] interface Derived : Collection {};
                    [ImplementedIn=Rust] interface Leaf : Derived {};
-                   [ImplementedIn=Rust] interface Other { getter DOMString (DOMString name); };"
-                .to_owned(),
-        })
+                   [ImplementedIn=Rust] interface Other { getter DOMString (DOMString name); };",
+        )
         .unwrap()];
         let model = Model::resolve(&modules).unwrap();
         let output = wrapper_classes(&model).into_string();
@@ -383,15 +382,14 @@ mod tests {
 
     #[test]
     fn identified_indexed_setter_registers_one_hook() {
-        let modules = [Module::parse(SourceFile {
-            path: "DOM/A.idl".to_owned(),
-            text: "[ImplementedIn=Rust] interface A {
+        let modules = [Module::fixture(
+            "DOM/A.idl",
+            "[ImplementedIn=Rust] interface A {
                 readonly attribute unsigned long length;
                 getter DOMString (unsigned long index);
                 setter undefined setItem(unsigned long index, DOMString value);
-            };"
-            .to_owned(),
-        })
+            };",
+        )
         .unwrap()];
         let model = Model::resolve(&modules).unwrap();
         let output = wrapper_classes(&model).into_string();
@@ -441,14 +439,14 @@ mod tests {
                 ][..],
             ),
         ] {
-            let modules = [Module::parse(SourceFile {
-                path: "Example/Collection.idl".to_owned(),
-                text: format!(
+            let modules = [Module::fixture(
+                "Example/Collection.idl",
+                format!(
                     "[ImplementedIn=Rust] interface Collection {{ {members} }};
                     [ImplementedIn=Rust] interface Derived : Collection {{}};
                     [ImplementedIn=Rust] interface Leaf : Derived {{}};"
                 ),
-            })
+            )
             .unwrap()];
             let model = Model::resolve(&modules).unwrap();
             let module = Bindings::new(&model).interface("Collection").unwrap().into_string();

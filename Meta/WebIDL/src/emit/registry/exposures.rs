@@ -168,7 +168,7 @@ pub(super) fn exposure_tables(model: &Model<'_>) -> Result<Source, String> {
             }
             None => Expr::new("None"),
         };
-        exposures.append(&rust! {r#"
+        rust! {exposures, r#"
             InterfaceExposure {
                 globals: $ids,
                 conditions: ExposureConditions {
@@ -177,7 +177,7 @@ pub(super) fn exposure_tables(model: &Model<'_>) -> Result<Source, String> {
                     navigator_compatibility_mode: $mode,
                 },
             },
-        "#});
+        "#}
         count += 1;
     }
 
@@ -189,23 +189,24 @@ pub(super) fn exposure_tables(model: &Model<'_>) -> Result<Source, String> {
         let table = Ident::new(format!("{}_EXPOSED_INTERFACES", module_name(stem).to_ascii_uppercase()));
         let length = global.count;
         let entries = global.entries;
-        tables.append(&rust! {r#"
+        rust! {tables, r#"
             pub(crate) static $table: [ExposedInterface; $length] = [
                 $entries
             ];
-        "#});
+        "#}
         tables.newline();
         if global.interface == "Window" {
             continue;
         }
         let module = Ident::new(module_name(global.interface));
         if model.interfaces[global.interface].implemented_in_rust() {
-            initialize.append(&rust!(
+            rust!(
+                initialize,
                 "$id => super::$module::initialize_global_object(vm, realm, global, &$table),"
-            ));
+            );
         } else {
             let initializer = Ident::new(format!("initialize_{module}_global_object"));
-            initialize.append(&rust!("$id => $initializer(vm, realm, global),"));
+            rust!(initialize, "$id => $initializer(vm, realm, global),");
         }
     }
     let css_style_sheet = interface_id(model, "CSSStyleSheet")?;

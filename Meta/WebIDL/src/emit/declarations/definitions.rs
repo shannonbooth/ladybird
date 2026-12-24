@@ -24,7 +24,7 @@ pub fn definitions(mapper: &TypeMapper<'_, '_>, usage: &DefinitionUsage) -> Resu
     for (name, directions) in &usage.dictionaries {
         if directions.from_js {
             emit(dictionary_from_js(mapper, name)?);
-            emit(empty_dictionary(model, mapper, name)?);
+            emit(empty_dictionary(mapper, name)?);
         }
         if directions.to_js {
             emit(dictionary_to_js(mapper, name, directions.from_js)?);
@@ -83,14 +83,13 @@ pub fn definitions(mapper: &TypeMapper<'_, '_>, usage: &DefinitionUsage) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::input::SourceFile;
     use crate::resolve::{Model, Module};
 
     #[test]
     fn emits_only_requested_conversions_once() {
-        let modules = [Module::parse(SourceFile {
-            path: "Example/Fixture.idl".to_owned(),
-            text: r#"
+        let modules = [Module::fixture(
+            "Example/Fixture.idl",
+            r#"
                 enum Mode { "first", "last" };
                 dictionary Options { required Mode mode; };
                 typedef (Options or DOMString) Input;
@@ -99,9 +98,8 @@ mod tests {
                     undefined convert(Input value);
                     readonly attribute Mode mode;
                 };
-            "#
-            .to_owned(),
-        })
+            "#,
+        )
         .unwrap()];
         let model = Model::resolve(&modules).unwrap();
         let mapper = TypeMapper::new(&model);
