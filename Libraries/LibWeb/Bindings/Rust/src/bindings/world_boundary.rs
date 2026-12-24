@@ -34,7 +34,7 @@ macro_rules! web_native {
     ($function:expr) => {
         libjs_rust::api::raw_native!(
             |vm: &libjs_rust::api::Vm| -> libjs_rust::api::ThrowCompletionOr<libjs_rust::api::Value> {
-                let completion = $crate::bindings::world::with_native_call(vm, |call| $function(call));
+                let completion = $function(vm);
                 $crate::bindings::world_boundary::verify_completion_of_native_function(
                     vm,
                     &completion,
@@ -60,7 +60,7 @@ macro_rules! web_constructor {
         ) -> libjs_rust::api::RawNativeFunctionResult {
             // SAFETY: The caller passes the live new target of the construction.
             let (vm, new_target) = unsafe { $crate::bindings::interface::construct_arguments(new_target) };
-            let result = $crate::bindings::world::with_native_call(vm, |call| $construct(call, new_target));
+            let result = $construct(vm, new_target);
             libjs_rust::api::RawNativeFunctionResult::from_completion(result)
         }
     };

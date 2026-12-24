@@ -413,7 +413,7 @@ def write_constructor_overload_resolution(
         context,
         interface,
         interface.constructors,
-        "fn construct(vm: &crate::bindings::world::NativeCall<'_>, new_target: Gc<Object>) -> ThrowCompletionOr<Value>",
+        "fn construct(vm: &Vm, new_target: Gc<Object>) -> ThrowCompletionOr<Value>",
         """    /// Chooses the constructor for the arguments of a construction, with the steps of the overload resolution
     /// algorithm that can select one of the constructors of the interface,
     /// https://webidl.spec.whatwg.org/#dfn-overload-resolution-algorithm
@@ -440,7 +440,7 @@ def write_operation_overload_resolution(
         context,
         interface,
         operations,
-        f"fn {function}(vm: &crate::bindings::world::NativeCall<'_>) -> ThrowCompletionOr<Value>",
+        f"fn {function}(vm: &Vm) -> ThrowCompletionOr<Value>",
         f"""    /// Chooses the overload of {name}() for the arguments of a call, with the steps of the overload resolution
     /// algorithm that can select one of them, https://webidl.spec.whatwg.org/#dfn-overload-resolution-algorithm
 """,

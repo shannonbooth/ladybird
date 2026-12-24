@@ -9,12 +9,12 @@
 //!
 //! A `Value<'w>` or a `Promise<'w>` is a value of the wrapper world of one call: the call whose
 //! `BrandedCallContext<'w>` has the same lifetime `'w`. That lifetime is the brand. It is invariant and it names no
-//! data, so it costs nothing at run time. Both `CallContext::with_brand()` and `with_native_call()` take a closure
-//! that must accept any lifetime. Each invocation gets a fresh brand. The native call shares its brand with the
-//! arguments it reads from its frame and the context it passes to the implementation.
+//! data, so it costs nothing at run time. Only `CallContext::with_brand()` creates a branded context, and it hands it
+//! to a closure that must accept a context of any lifetime, so every call of the closure gets a brand of its own that
+//! the compiler cannot equate with any other.
 //!
 //! Why this keeps the worlds apart:
-//! - A branded value cannot outlive the closure of its call: the result of the closure names no brand, and a field
+//! - A branded value cannot outlive the closure of its call: the result of `with_brand()` names no brand, and a field
 //!   of a struct that outlives the call cannot name a lifetime that only the closure knows. So nothing can keep a
 //!   value of one call and return it from another, except through `StoredValue` and `StoredPromise`.
 //! - The brands of two calls never unify, as each is a fresh lifetime that the closure knows nothing about, and the
@@ -30,7 +30,7 @@
 //! - The meaning of the brand: the generated bindings pick the realm of a call by the realm rule of REALM_POLICY.md,
 //!   which is of the world of the script that called. Code that brands a context of a realm it picks itself gets
 //!   values of that realm's world, which it cannot hand anywhere but back into that world.
-//! - `NativeCall::script_argument()`, through which the generated bindings brand the arguments of a call.
+//! - `BrandedCallContext::script_argument()`, through which the generated bindings brand the arguments of a call.
 //!   That holds as long as script only ever holds values of its own world, which is the invariant this upholds.
 //! - `raw()` leaves the brand, for code that does not know it yet. It cannot bring a value back: nothing outside of
 //!   this module and the generated bindings turns a raw value into a branded one without a check.
@@ -63,70 +63,6 @@ use crate::bindings::{CallContext, Exception, WebIdlResult};
 /// The brand of the values of one call: a lifetime that is invariant, so that the compiler never shortens or extends
 /// it to match another, and that names no data.
 type Brand<'w> = PhantomData<fn(&'w ()) -> &'w ()>;
-
-pub(crate) struct NativeCall<'call> {
-    vm: &'call Vm,
-    frame: Option<core::ptr::NonNull<raw::ExecutionContext>>,
-    caller_realm: Option<Gc<raw::Realm>>,
-    brand: Brand<'call>,
-}
-
-impl core::ops::Deref for NativeCall<'_> {
-    type Target = Vm;
-
-    fn deref(&self) -> &Vm {
-        self.vm
-    }
-}
-
-#[inline]
-pub(crate) fn with_native_call<R>(vm: &Vm, steps: impl for<'call> FnOnce(&NativeCall<'call>) -> R) -> R {
-    let frame = vm.running_execution_context();
-    steps(&NativeCall {
-        vm,
-        frame,
-        caller_realm: vm.current_realm(),
-        brand: PhantomData,
-    })
-}
-
-impl<'call> NativeCall<'call> {
-    pub(in crate::bindings) fn script_argument(&self, index: usize) -> Value<'call> {
-        assert_eq!(self.vm.running_execution_context(), self.frame);
-        Value::new(self.vm.argument(index))
-    }
-
-    pub(in crate::bindings) fn object_argument(&self, value: Value<'call>) -> ThrowCompletionOr<Object<'call>> {
-        crate::bindings::conversions::to_object(self.vm, value.raw()).map(Object::new)
-    }
-
-    pub(in crate::bindings) fn caller_context(&self) -> BrandedCallContext<'call> {
-        let realm = self.caller_realm.expect("a native call runs in a realm");
-        BrandedCallContext {
-            call_context: CallContext::new(self.vm, realm),
-            brand: self.brand,
-        }
-    }
-
-    #[inline]
-    pub(in crate::bindings) fn receiver_context(&self, context: &CallContext<'_>) -> BrandedCallContext<'call> {
-        let realm = context.realm();
-        if self.caller_realm != Some(realm) {
-            let current = self.caller_realm.expect("a native call runs in a realm");
-            super::world_boundary::verify_realms_are_of_same_world(
-                self.vm,
-                current,
-                realm,
-                "the context of a native call",
-                &|| "Web IDL".into(),
-            );
-        }
-        BrandedCallContext {
-            call_context: CallContext::new(self.vm, realm),
-            brand: self.brand,
-        }
-    }
-}
 
 /// A script value of the wrapper world of the call whose context has the brand `'w`.
 #[derive(Clone, Copy)]
@@ -197,11 +133,12 @@ impl<T> Object<'_, T> {
 pub(crate) type Promise<'w> = Object<'w, raw::Promise>;
 
 /// The context of a call whose values are branded with `'w`: a `CallContext`, which only the bindings see, and the
-/// brand. The native call or `CallContext::with_brand()` supplies the brand.
+/// brand. There is only ever one context of a brand, which `CallContext::with_brand()` creates.
 // NB: The context gives no mutable access to its CallContext, as replacing it would change the realm, and with it the
 //     world, that the values of the brand are of.
 pub(crate) struct BrandedCallContext<'w> {
     call_context: CallContext<'w>,
+    frame: Option<core::ptr::NonNull<raw::ExecutionContext>>,
     brand: Brand<'w>,
 }
 
@@ -240,9 +177,11 @@ unsafe impl libweb_rust::dom::bindings::OnMainThread for &BrandedCallContext<'_>
 
 impl CallContext<'_> {
     /// Runs the steps with a context of the same realm whose values carry a brand that no other call has.
+    #[inline(always)]
     pub(crate) fn with_brand<R>(&self, steps: impl for<'w> FnOnce(&mut BrandedCallContext<'w>) -> R) -> R {
         steps(&mut BrandedCallContext {
             call_context: CallContext::new(self.vm(), self.realm()),
+            frame: self.vm().running_execution_context(),
             brand: PhantomData,
         })
     }
@@ -259,6 +198,27 @@ pub(crate) fn with_call_context<R>(
 }
 
 impl<'w> BrandedCallContext<'w> {
+    #[inline]
+    pub(in crate::bindings) fn script_argument(&self, index: usize) -> Value<'w> {
+        let vm = self.vm();
+        assert_eq!(vm.running_execution_context(), self.frame);
+        let realm = vm.current_realm().expect("a native call runs in a realm");
+        if realm != self.realm() {
+            super::world_boundary::verify_realms_are_of_same_world(
+                vm,
+                realm,
+                self.realm(),
+                "the context of a native call",
+                &|| "Web IDL".into(),
+            );
+        }
+        Value::new(vm.argument(index))
+    }
+
+    pub(in crate::bindings) fn object_argument(&self, value: Value<'w>) -> ThrowCompletionOr<Object<'w>> {
+        crate::bindings::conversions::to_object(self.vm(), value.raw()).map(Object::new)
+    }
+
     /// The promise that the steps of an operation return, which is for the call alone, as script of the world of
     /// the call sees it: the promise itself if it is of that world, and else the promise of the realm of the call that
     /// mirrors it, which reports its rejection in place of the promise.

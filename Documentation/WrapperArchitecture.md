@@ -249,17 +249,18 @@ sequence of `any` or `object`, as a transfer list or variadic arguments, is a
 implementation keeps it, as are the values of a record of promises, and the
 object of a union such as `(object or DOMString)` is a `StoredValue`.
 
-The generated bindings read `any` and `object` arguments from the active frame
-through `NativeCall::script_argument()`. Each argument carries the lifetime
-of that invocation. `NativeCall::object_argument()` checks that the value is
-an object and preserves the lifetime.
+The generated bindings select the realm of the call and use
+`CallContext::with_brand()` to give the argument conversions and the
+implementation a single branded context. Constructors, static operations
+and members marked `[NeedsCallerRealm]` use the current realm. Other
+members use the realm of the receiver.
 
-For constructors, static operations and members marked `[NeedsCallerRealm]`,
-`NativeCall::caller_context()` uses the caller realm captured at entry.
-For members that take script arguments in the receiver realm,
-`NativeCall::receiver_context()` checks that the two realms share a wrapper
-world. Both contexts carry the lifetime of the invocation. `raw()` leaves
-the brand for code that still takes raw values.
+`BrandedCallContext::script_argument()` reads an argument by index from
+the active frame. It checks that the frame is still the one that was
+running when the context was branded and that the current realm and the
+realm of the call share a wrapper world. `object_argument()` checks that
+a branded value is an object and preserves its brand. `raw()` leaves the
+brand for code that still takes raw values.
 
 A `StoredPromise` also settles and reacts without leaving the brand.
 `StoredPromise::create()` makes one in a realm, and `resolve()` and `reject()`

@@ -648,10 +648,9 @@ def write_parameter_conversions(
     context: GenerationContext,
     branded: bool = False,
     iterator_index: Optional[int] = None,
-) -> bool:
+) -> None:
     """The conversions of the arguments to the IDL values of the parameters. Those of a member whose bindings brand its
-    script values convert a sequence or a variadic list of script values to StoredValues, see passes_stored_values().
-    Return whether a parameter needs the brand of the native call."""
+    script values convert a sequence or a variadic list of script values to StoredValues, see passes_stored_values()."""
     # Read the script arguments together while the native frame is current. Conversions can re-enter script.
     script_arguments = [
         index
@@ -659,7 +658,7 @@ def write_parameter_conversions(
         if branded and not parameter.variadic and parameter.type.name in ("any", "object")
     ]
     for index in script_arguments:
-        out.write(f"        let argument{index} = vm.script_argument({index});\n")
+        out.write(f"        let argument{index} = cx.script_argument({index});\n")
 
     for index, parameter in enumerate(parameters):
         stores_values = branded and passes_stored_values(parameter)
@@ -735,7 +734,6 @@ def write_parameter_conversions(
             )
         else:
             out.write(f"        let {name} = {conversion};\n")
-    return bool(script_arguments)
 
 
 def branded_rust_type(idl_type: IDLType, context: GenerationContext, what: str, is_result: bool = False) -> str:
@@ -1253,23 +1251,15 @@ def operation_value_types(operation: Operation) -> List[IDLType]:
     return types
 
 
-def native_vm_type(needs_call: bool) -> str:
-    return "crate::bindings::world::NativeCall<'_>" if needs_call else "Vm"
-
-
 def script_argument(idl_type: IDLType, value: str) -> str:
     if idl_type.name == "any":
         return value
     if idl_type.nullable:
-        return f"if {value}.raw().is_nullish() {{ None }} else {{ Some(vm.object_argument({value})?) }}"
-    return f"vm.object_argument({value})?"
+        return f"if {value}.raw().is_nullish() {{ None }} else {{ Some(cx.object_argument({value})?) }}"
+    return f"cx.object_argument({value})?"
 
 
-def with_branded_call_context(steps: str, script_arguments: bool = False, *, caller_realm: bool = False) -> str:
-    if caller_realm:
-        return "        let cx = &mut vm.caller_context();\n" + steps
-    if script_arguments:
-        return "        let cx = &mut vm.receiver_context(&cx);\n" + steps
+def with_branded_call_context(steps: str) -> str:
     return f"""        cx.with_brand(|cx| {{
 {textwrap.indent(steps, "    ")}        }})
 """
@@ -1390,7 +1380,7 @@ def write_rust_operation_set(
     if returns_promise:
         out.write(
             f"""
-    fn {operation_set.function}(vm: &crate::bindings::world::NativeCall<'_>) -> ThrowCompletionOr<Value> {{
+    fn {operation_set.function}(vm: &Vm) -> ThrowCompletionOr<Value> {{
         // An exception that the overload resolution of an operation with a promise type throws rejects a new promise,
         // https://webidl.spec.whatwg.org/#dfn-create-operation-function
         {resolution}(vm).or_else(|throw| {{
@@ -2523,11 +2513,12 @@ def write_rust_static_operation(
     operation = overload.operation
     what = f"{interface.name}.{name}()"
     branded = brands_member(interface, operation_value_types(operation), what, context)
+    outside = StringIO()
+    outside.write(CALLER_REALM_CONTEXT)
     steps = StringIO()
-    write_argument_count_check(steps, name, overload.length)
+    write_argument_count_check(outside, name, overload.length)
     write_parameter_conversions(steps, what, operation.parameters, context, branded, iterator_index)
     arguments = "".join(f", {rust_local_name(parameter.name)}" for parameter in operation.parameters)
-    steps.write("        let cx = &mut vm.caller_context();\n")
     creates_promise = "CreatesPromise" in operation.extended_attributes
     promise_argument = f", {STORED_PROMISE_ARGUMENT}" if creates_promise else ""
     call = f"Implementation::{overload.method}(cx{promise_argument}{arguments})"
@@ -2561,10 +2552,10 @@ def write_rust_static_operation(
         {conversion}
 """
         )
+    outside.write(with_branded_call_context(steps.getvalue()))
+    steps = outside
     method = ", method: Gc<FunctionObject>" if iterator_index is not None else ""
-    out.write(
-        f"\n    fn {function}(vm: &crate::bindings::world::NativeCall<'_>{method}) -> ThrowCompletionOr<Value> {{\n"
-    )
+    out.write(f"\n    fn {function}(vm: &Vm{method}) -> ThrowCompletionOr<Value> {{\n")
     if is_promise_type(operation.return_type) and not operation.return_type.nullable:
         out.write(
             f"""        // An exception that the steps of an operation with a promise type throw rejects a new promise,
@@ -2743,17 +2734,15 @@ def write_rust_event_handler_attribute(out: TextIO, attribute: RustAttribute) ->
 """
     )
     if attribute.setter_method is not None:
-        steps = with_branded_call_context(
-            f"""        Implementation::{attribute.setter_method}(&implementation, cx, value);
-""",
-            script_arguments=True,
-        )
         out.write(
             f"""
-    fn {attribute.setter_function}(vm: &crate::bindings::world::NativeCall<'_>) -> ThrowCompletionOr<Value> {{
-        let value = vm.script_argument(0);
+    fn {attribute.setter_function}(vm: &Vm) -> ThrowCompletionOr<Value> {{
         let (implementation, cx) = this_implementation(vm, "{attribute.attribute.name}", SecurityCheckType::Setter)?;
-{steps}        Ok(Value::UNDEFINED)
+        cx.with_brand(|cx| {{
+            let value = cx.script_argument(0);
+            Implementation::{attribute.setter_method}(&implementation, cx, value);
+        }});
+        Ok(Value::UNDEFINED)
     }}
 """
         )
@@ -2860,37 +2849,23 @@ def write_rust_attribute_setter(
     caller_realm = "NeedsCallerRealm" in attribute.attribute.extended_attributes
     receiver = "(implementation, _)" if caller_realm else "(implementation, cx)"
     call = f"Implementation::{attribute.setter_method}(&implementation, cx, idl_value)"
-    needs_call = caller_realm or script_value
-    if not needs_call:
-        call = f"cx.with_brand(|cx| {call})"
     if "CEReactions" in attribute.attribute.extended_attributes:
         call = with_ce_reactions(call)
-    steps = f"""        {call}
+    read_value = "cx.script_argument(0)" if script_value else "vm.argument(0)"
+    steps = with_branded_call_context(f"""        let value = {read_value};
+        {conversion}
+        {call}
             .map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;
         Ok(Value::UNDEFINED)
-"""
-    if needs_call:
-        steps = with_branded_call_context(steps, script_value, caller_realm=caller_realm)
+""")
     if setter_has_host_entry(interface, attribute, context):
-        write_host_entry(
-            out,
-            context,
-            interface,
-            "Setter",
-            name,
-            attribute.setter_function,
-            f"""        let value = vm.{"script_argument" if script_value else "argument"}(0);
-        {conversion}
-{steps}""",
-        )
+        write_host_entry(out, context, interface, "Setter", name, attribute.setter_function, steps)
         return
     out.write(
         f"""
-    fn {attribute.setter_function}(vm: &{native_vm_type(needs_call)}) -> ThrowCompletionOr<Value> {{
-        let value = vm.{"script_argument" if script_value else "argument"}(0);
+    fn {attribute.setter_function}(vm: &Vm) -> ThrowCompletionOr<Value> {{
         let {receiver} = {this_function(interface, attribute.attribute.name, "setter")}(vm, "{attribute.attribute.name}", SecurityCheckType::Setter)?;
-        {conversion}
-{steps}    }}
+{CALLER_REALM_CONTEXT if caller_realm else ""}{steps}    }}
 """
     )
 
@@ -2999,21 +2974,18 @@ def write_rust_operation(
     what = f"{interface.name}.{name}()"
     branded = brands_member(interface, operation_value_types(operation), what, context)
     steps = StringIO()
-    # NB: Every implementation takes a branded context, see with_branded_call_context().
-    caller_realm = "NeedsCallerRealm" in operation.extended_attributes
-    if caller_realm:
-        steps.write(
-            f'        let (implementation, _) = {this_function(interface, operation.name, "method")}(vm, "{operation.name}", SecurityCheckType::Method)?;\n'
-        )
-    elif not has_host_entry:
-        receiver = "(implementation, cx)"
+    if not has_host_entry:
+        caller_realm = "NeedsCallerRealm" in operation.extended_attributes
+        receiver = "(implementation, _)" if caller_realm else "(implementation, cx)"
         steps.write(
             f'        let {receiver} = {this_function(interface, operation.name, "method")}(vm, "{operation.name}", SecurityCheckType::Method)?;\n'
         )
+        if caller_realm:
+            steps.write(CALLER_REALM_CONTEXT)
     write_argument_count_check(steps, name, overload.length)
-    script_arguments = write_parameter_conversions(steps, what, operation.parameters, context, branded, iterator_index)
     call_steps = steps
     steps = StringIO()
+    write_parameter_conversions(steps, what, operation.parameters, context, branded, iterator_index)
     arguments = "".join(f", {rust_local_name(parameter.name)}" for parameter in operation.parameters)
     returns_promise = is_promise_type(operation.return_type) and not operation.return_type.nullable
     if overload.implementation_parameters is not None:
@@ -3063,16 +3035,14 @@ def write_rust_operation(
         {conversion}
 """
         )
-    call_steps.write(with_branded_call_context(steps.getvalue(), script_arguments, caller_realm=caller_realm))
+    call_steps.write(with_branded_call_context(steps.getvalue()))
     steps = call_steps
     if has_host_entry:
         write_host_entry(out, context, interface, "Operation", operation.name, function, steps.getvalue())
         return
 
     method = ", method: Gc<FunctionObject>" if iterator_index is not None else ""
-    out.write(
-        f"\n    fn {function}(vm: &{native_vm_type(script_arguments or caller_realm)}{method}) -> ThrowCompletionOr<Value> {{\n"
-    )
+    out.write(f"\n    fn {function}(vm: &Vm{method}) -> ThrowCompletionOr<Value> {{\n")
     if returns_promise:
         # NB: The C++ bindings run everything, the check of the this value included, inside these steps.
         out.write(
@@ -3103,9 +3073,9 @@ def write_rust_constructor(
     out.write(
         f"""
     // https://webidl.spec.whatwg.org/#create-an-interface-object
-    fn {constructor.steps_function}(vm: &crate::bindings::world::NativeCall<'_>, new_target: Gc<Object>{method}) -> ThrowCompletionOr<Value> {{
-        let cx = &mut vm.caller_context();
-        let realm = cx.realm();
+    fn {constructor.steps_function}(vm: &Vm, new_target: Gc<Object>{method}) -> ThrowCompletionOr<Value> {{
+        let realm = vm.current_realm().expect("a constructor runs in a realm");
+        let cx = CallContext::new(vm, realm);
 
         // 7. Let <constructor, values> be the result of passing S and args to the overload resolution algorithm.
 """
@@ -3113,8 +3083,9 @@ def write_rust_constructor(
     what = constructor_description(interface)
     write_argument_count_check(out, interface.name, constructor.length)
     branded = brands_member(interface, [parameter.type for parameter in parameters], what, context)
-    write_parameter_conversions(out, what, parameters, context, branded, iterator_index)
-    out.write(
+    steps = StringIO()
+    write_parameter_conversions(steps, what, parameters, context, branded, iterator_index)
+    steps.write(
         """        // 8. Let object be the result of internally creating a new object implementing I, with realm and NewTarget.
         let prototype = prototype_from_new_target(vm, new_target, INTERFACE_NAME)?;
 
@@ -3123,13 +3094,13 @@ def write_rust_constructor(
     )
     arguments = "".join(f", {rust_local_name(parameter.name)}" for parameter in parameters)
     call = f"Implementation::{constructor.method}(cx{arguments})"
-    out.write(
+    steps.write(
         f"""        let implementation =
             {call}.map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;
 """
     )
     if is_event_interface(interface, context):
-        out.write(
+        steps.write(
             """        let implementation: crate::bindings::interface::Ref<Implementation> =
             crate::bindings::interface::ConstructedObject::into_object(implementation, vm);
         // https://dom.spec.whatwg.org/#dom-event-istrusted
@@ -3137,10 +3108,11 @@ def write_rust_constructor(
         <Implementation as crate::dom::event::EventInterface>::event(&implementation).core().set_is_trusted(false);
 """
         )
-    out.write(
+    steps.write(
         """        Ok(Value::from_object(construct_wrapper::<Implementation>(vm, realm, prototype, implementation)))
 """
     )
+    out.write(with_branded_call_context(steps.getvalue()))
     out.write("    }\n")
 
 
@@ -3161,9 +3133,9 @@ def write_rust_cpp_constructors(out: TextIO, context: GenerationContext, interfa
         f"""
     /// The constructor steps of the interface, which internally create a new object implementing the interface,
     /// https://webidl.spec.whatwg.org/#internally-create-a-new-object-implementing-the-interface
-    fn construct(vm: &crate::bindings::world::NativeCall<'_>, new_target: Gc<Object>) -> ThrowCompletionOr<Value> {{
-        let cx = &mut vm.caller_context();
-        let realm = cx.realm();
+    fn construct(vm: &Vm, new_target: Gc<Object>) -> ThrowCompletionOr<Value> {{
+        let realm = vm.current_realm().expect("a constructor runs in a realm");
+        let cx = CallContext::new(vm, realm);
         let prototype = prototype_from_new_target(vm, new_target, {interface_name})?;
 """
     )
@@ -3171,14 +3143,15 @@ def write_rust_cpp_constructors(out: TextIO, context: GenerationContext, interfa
     #     bindings of a constructor do.
     write_argument_count_check(out, interface.name, parameter_list_length(constructor.parameters))
     branded = brands_member(interface, [parameter.type for parameter in constructor.parameters], what, context)
-    write_parameter_conversions(out, what, constructor.parameters, context, branded)
+    conversions = StringIO()
+    write_parameter_conversions(conversions, what, constructor.parameters, context, branded)
     arguments = "".join(f", {rust_local_name(parameter.name)}" for parameter in constructor.parameters)
     call = f"{rust_module_path(interface.path)}::construct(cx{arguments})"
     steps = f"""        let object = {call}
             .map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;
         Ok(Value::from_object(construct_cpp_wrapper(realm, prototype, object, {interface_name})))
 """
-    out.write(steps)
+    out.write(with_branded_call_context(conversions.getvalue() + steps))
     out.write("    }\n")
     out.write(
         f"""
@@ -3193,7 +3166,7 @@ def write_rust_cpp_constructors(out: TextIO, context: GenerationContext, interfa
     ) -> RawNativeFunctionResult {{
         // SAFETY: The caller passes the new target.
         let (vm, new_target) = unsafe {{ construct_arguments(new_target) }};
-        RawNativeFunctionResult::from_completion(crate::bindings::world::with_native_call(vm, |call| construct(call, new_target)))
+        RawNativeFunctionResult::from_completion(construct(vm, new_target))
     }}
 """
     )
