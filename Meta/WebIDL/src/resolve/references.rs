@@ -141,7 +141,7 @@ impl Model<'_> {
         }
         let parameters = match &idl_type.kind {
             TypeKind::Named(name) => {
-                if !matches!(name, TypeName::Identifier(_)) || name.as_str() == "WindowProxy" {
+                if !matches!(name, TypeName::Identifier(_)) || name.is_external_interface() {
                     return Ok(());
                 }
                 let Some(definition) = self.definitions.get(name.as_str()) else {

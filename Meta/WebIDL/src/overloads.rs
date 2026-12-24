@@ -193,10 +193,7 @@ pub(crate) fn category<'a>(model: &'a Model<'_>, idl_type: &'a Type) -> Option<C
         Named(TypeName::BigInt) => BigInt,
         Named(TypeName::Object) => Object,
         Named(TypeName::Symbol) => Symbol,
-        Named(
-            name @ (TypeName::ArrayBuffer | TypeName::SharedArrayBuffer | TypeName::DataView | TypeName::TypedArray(_)),
-        ) => InterfaceLike(name.as_str()),
-        Named(TypeName::Identifier(name)) if name == "WindowProxy" => InterfaceLike(name),
+        Named(name) if name.is_external_interface() => InterfaceLike(name.as_str()),
         Named(TypeName::Identifier(name)) => {
             let declaration = model.definitions.get(name.as_str())?.declaration;
             match declaration.kind {

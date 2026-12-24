@@ -257,6 +257,14 @@ impl TypeName {
             )
     }
 
+    pub(crate) fn is_external_interface(&self) -> bool {
+        match self {
+            Self::ArrayBuffer | Self::SharedArrayBuffer | Self::DataView | Self::TypedArray(_) => true,
+            Self::Identifier(name) => name == "WindowProxy",
+            _ => false,
+        }
+    }
+
     pub fn is_string(&self) -> bool {
         matches!(self, Self::DomString | Self::ByteString | Self::UsvString)
     }
