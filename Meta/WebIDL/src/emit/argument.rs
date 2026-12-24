@@ -373,7 +373,12 @@ pub(super) fn converter(
     Ok(Expr::new(format!("|{vm}{name}| {expression}")))
 }
 
-pub(crate) fn default_value(mapper: &TypeMapper<'_, '_>, ty: &Type, literal: &str) -> Result<Expr, String> {
+pub(crate) fn default_value(
+    mapper: &TypeMapper<'_, '_>,
+    ty: &Type,
+    literal: &str,
+    site: UseSite,
+) -> Result<Expr, String> {
     let model = mapper.model;
     let ty = &model.resolve_type(ty);
     if ty.nullable {
@@ -382,10 +387,10 @@ pub(crate) fn default_value(mapper: &TypeMapper<'_, '_>, ty: &Type, literal: &st
         }
         let mut inner = ty.clone();
         inner.nullable = false;
-        let value = default_value(mapper, &inner, literal)?;
+        let value = default_value(mapper, &inner, literal, site)?;
         return Ok(Expr::new(format!("Some({value})")));
     }
-    let native = mapper.rust_type(ty, UseSite::Argument)?;
+    let native = mapper.rust_type(ty, site)?;
     let string = literal.strip_prefix('"').and_then(|s| s.strip_suffix('"'));
     let invalid = || format!("unsupported default {literal} for {native}");
     let expression = match &ty.kind {
@@ -400,7 +405,13 @@ pub(crate) fn default_value(mapper: &TypeMapper<'_, '_>, ty: &Type, literal: &st
             }
             TypeName::Boolean if matches!(literal, "true" | "false") => literal.to_owned(),
             TypeName::Any if matches!(literal, "null" | "undefined") => {
-                format!("libjs_rust::api::Value::{}", literal.to_ascii_uppercase())
+                let value = match native {
+                    RustType::WorldValue => "crate::bindings::world::Value",
+                    RustType::StoredValue => "crate::bindings::world::StoredValue",
+                    RustType::Value => "libjs_rust::api::Value",
+                    _ => return Err(invalid()),
+                };
+                format!("{value}::{}", literal.to_ascii_uppercase())
             }
             _ if name.is_integer() => {
                 let value = crate::integer::integer_value(name, literal)?;
@@ -458,7 +469,7 @@ pub(crate) fn default_value(mapper: &TypeMapper<'_, '_>, ty: &Type, literal: &st
                 if literal == "undefined" {
                     return Ok(Expr::new("None"));
                 }
-                let value = default_value(mapper, other, literal)?;
+                let value = default_value(mapper, other, literal, UseSite::Conversion)?;
                 return Ok(Expr::new(format!("Some({value})")));
             }
             let RustType::Definition { path, .. } = &native else {
@@ -472,7 +483,7 @@ pub(crate) fn default_value(mapper: &TypeMapper<'_, '_>, ty: &Type, literal: &st
             }
             let mut candidates = Vec::new();
             for member in mapper.union_members(ty) {
-                if let Ok(value) = default_value(mapper, &member, literal) {
+                if let Ok(value) = default_value(mapper, &member, literal, UseSite::Conversion) {
                     let variant = mapper.union_variant(&member)?;
                     candidates.push(format!("{path}::{variant}({value})"));
                 }
@@ -649,15 +660,7 @@ pub(super) fn argument(
     }
 
     let (missing, present) = if let Some(literal) = &argument.default_value {
-        let default = if ty.is(TypeName::Any) {
-            match literal.as_str() {
-                "null" => Expr::new("crate::bindings::world::Value::NULL"),
-                "undefined" => Expr::new("crate::bindings::world::Value::UNDEFINED"),
-                _ => return Err(format!("unsupported default for any: {literal}")),
-            }
-        } else {
-            default_value(mapper, &ty, literal)?
-        };
+        let default = default_value(mapper, &ty, literal, UseSite::Argument)?;
         (default, value)
     } else {
         (Expr::new("None"), Expr::new(format!("Some({value})")))

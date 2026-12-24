@@ -4,11 +4,10 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use super::defaults::member_default;
-use crate::emit::argument::converted_value;
+use crate::emit::argument::{converted_value, default_value};
 use crate::emit::{Ident, Literal, Path, Source, rust};
 use crate::names::{definition_path, local_name, rust_identifier};
-use crate::types::TypeMapper;
+use crate::types::{TypeMapper, UseSite};
 
 // https://webidl.spec.whatwg.org/#js-to-dictionary
 pub fn dictionary_from_js(mapper: &TypeMapper<'_, '_>, name: &str) -> Result<Source, String> {
@@ -85,8 +84,8 @@ pub fn dictionary_from_js(mapper: &TypeMapper<'_, '_>, name: &str) -> Result<Sou
                 $entry
             }
         "#};
-        let absent = if member.default_value.is_some() {
-            let default = member_default(mapper, member).map_err(diagnostic)?;
+        let absent = if let Some(literal) = &member.default_value {
+            let default = default_value(mapper, &member.ty, literal, UseSite::DictionaryMember).map_err(diagnostic)?;
             rust! {r#"
                 //         5. Otherwise, if jsMemberValue is undefined but member has a default value, then:
                 None => {

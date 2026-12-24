@@ -6,23 +6,7 @@
 
 use crate::emit::{Expr, Ident, Path, Source, argument::default_value, rust};
 use crate::names::{definition_path, rust_identifier};
-use crate::syntax::DictionaryMember;
-use crate::syntax::TypeName;
-use crate::types::TypeMapper;
-
-pub(super) fn member_default(mapper: &TypeMapper<'_, '_>, member: &DictionaryMember) -> Result<Expr, String> {
-    let model = mapper.model;
-    let literal = member
-        .default_value
-        .as_deref()
-        .ok_or_else(|| format!("no default for {}", member.name))?;
-    let ty = model.resolve_type(&member.ty);
-    if ty.is(TypeName::Any) && matches!(literal, "null" | "undefined") {
-        let constant = literal.to_ascii_uppercase();
-        return Ok(Expr::new(format!("crate::bindings::world::StoredValue::{constant}")));
-    }
-    default_value(mapper, &ty, literal)
-}
+use crate::types::{TypeMapper, UseSite};
 
 pub fn empty_dictionary(mapper: &TypeMapper<'_, '_>, name: &str) -> Result<Source, String> {
     let model = mapper.model;
@@ -55,13 +39,11 @@ pub fn empty_dictionary(mapper: &TypeMapper<'_, '_>, name: &str) -> Result<Sourc
             None => Expr::new("None"),
             Some(literal) => {
                 if matches!(literal, "[]" | "{}")
-                    && mapper
-                        .rust_type(&member.ty, crate::types::UseSite::DictionaryMember)?
-                        .borrows_vm()
+                    && mapper.rust_type(&member.ty, UseSite::DictionaryMember)?.borrows_vm()
                 {
                     needs_vm = true;
                 }
-                member_default(mapper, member).map_err(|error| {
+                default_value(mapper, &member.ty, literal, UseSite::DictionaryMember).map_err(|error| {
                     let location = origin.source.location(member.span.start);
                     format!("{location}: {name}.{}: {error}", member.name)
                 })?

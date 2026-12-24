@@ -8,7 +8,7 @@ use crate::emit::argument::{conversion, default_value};
 use crate::emit::{Arguments, Expr, Ident, Literal, Source, rust};
 use crate::names::{local_name, module_name};
 use crate::syntax::Argument;
-use crate::types::TypeMapper;
+use crate::types::{TypeMapper, UseSite};
 
 pub struct AsyncIterator {
     pub pair: bool,
@@ -42,7 +42,7 @@ pub fn convert_arguments_for_an_asynchronous_iterator_method(
         //         1. If the argument to the asynchronously iterable declaration at index i is declared with a default
         //            value, then append that default value to idlArgs.
         let missing = if let Some(literal) = &parameter.default_value {
-            default_value(mapper, &ty, literal)?
+            default_value(mapper, &ty, literal, UseSite::Conversion)?
         //         2. Otherwise, append to idlArgs the special value "missing".
         } else {
             Expr::new("None")

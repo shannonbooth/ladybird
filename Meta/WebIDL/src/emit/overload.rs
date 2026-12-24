@@ -607,7 +607,7 @@ pub fn overload_resolution_algorithm(
                 //     1. If callable’s argument at index i is declared with a default value, then append to values that
                 //        default value.
                 if let Some(literal) = &parameter.default_value {
-                    let default = default_value(mapper, &parameter.ty, literal)?;
+                    let default = default_value(mapper, &parameter.ty, literal, UseSite::Argument)?;
                     rust!(converted, "let $local = $default;");
                 //     2. Otherwise, if callable’s argument at index i is not variadic, then append to values the special
                 //        value “missing”.
@@ -684,6 +684,16 @@ mod tests {
             .collect();
         let calls: Vec<_> = (0..f.len()).map(|index| rust!("invoke($index)")).collect();
         Ok(overload_resolution_algorithm(&TypeMapper::new(&model), &f, "f", &calls)?.into_string())
+    }
+
+    #[test]
+    fn omitted_and_undefined_any_arguments_use_the_same_world_value() {
+        let output =
+            emit("interface A { undefined f(optional any value = null); undefined f(long a, long b); };").unwrap();
+        let (omitted, supplied) = output.split_once("1 => {").unwrap();
+        assert!(omitted.contains("let idl_value = crate::bindings::world::Value::NULL;"));
+        assert!(supplied.contains("if argument.is_undefined()"));
+        assert!(supplied.contains("crate::bindings::world::Value::NULL"));
     }
 
     #[test]
