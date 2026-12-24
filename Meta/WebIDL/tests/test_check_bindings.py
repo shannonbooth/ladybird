@@ -66,7 +66,13 @@ class CheckBindingsTests(unittest.TestCase):
             entry = {"file": "TextEncoder.rs", "source": "Encoding/TextEncoder.idl", "id": ids["TextEncoder"]}
             selection = {"TextEncoder": ""}
             path.write_text(json.dumps({"TextEncoder": entry}), encoding="utf-8")
-            check_bindings.check_manifest(path, self.context, self.interface_sets, selection)
+            self.assertEqual(check_bindings.check_manifest(path, self.context, self.interface_sets, selection), "")
+            entry["host_members"] = ["ENCODE_MEMBER", "ENCODING_GETTER_MEMBER"]
+            path.write_text(json.dumps({"TextEncoder": entry}), encoding="utf-8")
+            self.assertEqual(
+                check_bindings.check_manifest(path, self.context, self.interface_sets, selection),
+                "        &super::text_encoder::ENCODE_MEMBER,\n        &super::text_encoder::ENCODING_GETTER_MEMBER,\n",
+            )
             with self.assertRaisesRegex(ValueError, "missing generated modules for TextEncoder"):
                 check_bindings.check_manifest(path, self.context, self.interface_sets, {"TextDecoder": ""})
             with self.assertRaisesRegex(ValueError, "unexpected generated modules for TextDecoder"):

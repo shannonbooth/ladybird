@@ -9,6 +9,7 @@
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -49,7 +50,7 @@ def module_overrides(context: GenerationContext, directory: Path) -> dict[str, s
 
 def check_manifest(
     path: Path, context: GenerationContext, interface_sets: InterfaceSets, overrides: dict[str, str]
-) -> None:
+) -> str:
     manifest = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(manifest, dict):
         raise ValueError(f"{path}: expected an object keyed by interface name")
@@ -59,7 +60,15 @@ def check_manifest(
         raise ValueError(f"{path}: unexpected generated modules for {', '.join(sorted(extra))}")
 
     ids = rust_bindings.interface_name_values(interface_sets.intrinsics)
+    members = []
     for name in overrides:
+        records = manifest[name].pop("host_members", [])
+        if not isinstance(records, list) or not all(
+            isinstance(record, str) and re.fullmatch(r"[A-Z0-9_]+_MEMBER", record) for record in records
+        ):
+            raise ValueError(f"{path}: invalid host members for {name}")
+        module = rust_bindings.rust_module_name(context.interfaces[name])
+        members.extend(f"        &super::{module}::{record},\n" for record in records)
         expected = {
             "file": f"{name}.rs",
             "source": context.interfaces[name].path.relative_to("LibWeb").as_posix(),
@@ -67,6 +76,7 @@ def check_manifest(
         }
         if manifest[name] != expected:
             raise ValueError(f"{path}: {name} has {manifest[name]!r}, expected {expected!r}")
+    return "".join(members)
 
 
 SHARED_SECTIONS = {
@@ -195,7 +205,7 @@ def check_bindings(
     if directory is not None:
         manifest = directory / "manifest.json"
         if manifest.exists():
-            check_manifest(manifest, context, interface_sets, overrides)
+            registry["host_members"] = check_manifest(manifest, context, interface_sets, overrides)
     usage = DefinitionUsage(context)
     rust_bindings.check_rust_bindings(context, usage, interface_sets.intrinsics, overrides, generated_usage, registry)
 
