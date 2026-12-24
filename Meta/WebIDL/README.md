@@ -70,11 +70,13 @@ for a named getter. The first checks one name, the second enumerates names
 in property order. Both must agree even when a supported name is hidden by
 an ordinary property.
 
-For an embedded parent, use `#[repr(C)]` and prove the parent's offset in
-`Inherits::PARENT_IS_AT_START`. The generator checks every descendant and
-the implementation offset in its GC cell before using a shared receiver.
-The receiver only dereferences to the parent so code cannot wrap a child
-as a new parent object. `FileSystemWritableFileStream` stores its
+Use `#[repr(C)]` and `inherits!(DOMPoint, DOMPointReadOnly, point);` for an
+embedded parent, or `inherits_event!` for a derived event. The macro checks
+the type of the named field, its offset and both GC cell layouts. The
+binding registers each concrete wrapper with its native type. A borrowed
+receiver checks the actual class against a list of projections through
+those fields. It keeps the original cell alive and exposes only the base
+implementation. `FileSystemWritableFileStream` stores its
 `WritableStream` separately, so that family still dispatches by class.
 
 ## Generate and check the full selection
@@ -108,8 +110,9 @@ Use `target/debug/webidl declaration TextEncoderEncodeIntoResult` to inspect
 a native declaration and `target/debug/webidl assert-native-types` to inspect
 the compile-time checks. `--check-native-types` verifies the generated files,
 compiles the previews and checks the fields, variant payloads and conversion
-signatures used by the selected bindings. Storage, tracing and API
-implementations remain handwritten. The
+signatures used by the selected bindings. With `--full` it also checks that
+rustc rejects [invalid registrations, layouts and call brands](tests/fixtures/invalid_bindings.rs).
+Storage, tracing and API implementations remain handwritten. The
 [anonymous union module](../../Libraries/LibWeb/Bindings/Rust/src/bindings/anonymous_unions.rs)
 re-exports native enums so that a union has the same Rust path wherever it
 appears. The original paths still work for Python and handwritten code.
