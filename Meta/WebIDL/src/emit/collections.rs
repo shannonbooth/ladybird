@@ -13,7 +13,19 @@ use super::{Expr, Ident, Literal, Path, Source, rust};
 use crate::syntax::{ExtendedAttributes, InterfaceKind, Type, TypeKind, TypeName};
 use crate::types::TypeMapper;
 
-pub fn stringifier(method: &Ident, unforgeable: bool, target: &Expr) -> (Source, Source) {
+pub struct CollectionMethods {
+    pub insert: bool,
+    pub delete: bool,
+    pub clear: bool,
+}
+
+#[derive(Default)]
+pub struct CollectionBinding {
+    pub native: Source,
+    pub registration: Source,
+}
+
+pub fn stringifier(method: &Ident, unforgeable: bool, target: &Expr) -> CollectionBinding {
     let native = rust! {r#"
         // https://webidl.spec.whatwg.org/#js-stringifier
         fn to_string_function(vm: &Vm) -> ThrowCompletionOr<Value> {
@@ -43,7 +55,7 @@ pub fn stringifier(method: &Ident, unforgeable: bool, target: &Expr) -> (Source,
             interface::define_operation(vm, realm, $target, "toString", web_native!(to_string_function), 0);
         "#}
     };
-    (native, registration)
+    CollectionBinding { native, registration }
 }
 
 fn collection_value(mapper: &TypeMapper<'_, '_>, value: &Type) -> Result<Source, String> {
@@ -75,11 +87,9 @@ fn collection_value(mapper: &TypeMapper<'_, '_>, value: &Type) -> Result<Source,
 pub fn maplike(
     mapper: &TypeMapper<'_, '_>,
     value: &Type,
-    set: bool,
-    delete: bool,
-    clear: bool,
+    methods: CollectionMethods,
     target: &Expr,
-) -> Result<(Source, Source), String> {
+) -> Result<CollectionBinding, String> {
     let mut registration = rust! {r#"
         crate::bindings::maplike::define_maplike_properties(
             vm,
@@ -95,7 +105,7 @@ pub fn maplike(
         );
     "#};
     let mut native = Source::default();
-    if set {
+    if methods.insert {
         let convert = collection_value(mapper, value)?;
         native = rust! {r#"
             impl crate::bindings::maplike::MaplikeDeclaration for Implementation {
@@ -106,23 +116,21 @@ pub fn maplike(
         "#};
         registration.append(&writable_operation(target, "set", "maplike::map_set", 2));
     }
-    if delete {
+    if methods.delete {
         registration.append(&writable_operation(target, "delete", "maplike::map_delete", 1));
     }
-    if clear {
+    if methods.clear {
         registration.append(&writable_operation(target, "clear", "maplike::map_clear", 0));
     }
-    Ok((native, registration))
+    Ok(CollectionBinding { native, registration })
 }
 
 pub fn setlike(
     mapper: &TypeMapper<'_, '_>,
     value: &Type,
-    add: bool,
-    delete: bool,
-    clear: bool,
+    methods: CollectionMethods,
     target: &Expr,
-) -> Result<(Source, Source), String> {
+) -> Result<CollectionBinding, String> {
     let convert = collection_value(mapper, value)?;
     let native = rust! {r#"
         impl crate::bindings::setlike::SetlikeDeclaration for Implementation {
@@ -143,16 +151,16 @@ pub fn setlike(
             web_native!(crate::bindings::setlike::set_iterator_values::<Implementation>),
         );
     "#};
-    if add {
+    if methods.insert {
         registration.append(&writable_operation(target, "add", "setlike::set_add", 1));
     }
-    if delete {
+    if methods.delete {
         registration.append(&writable_operation(target, "delete", "setlike::set_delete", 1));
     }
-    if clear {
+    if methods.clear {
         registration.append(&writable_operation(target, "clear", "setlike::set_clear", 0));
     }
-    Ok((native, registration))
+    Ok(CollectionBinding { native, registration })
 }
 
 fn writable_operation(target: &Expr, name: &str, function: &str, length: usize) -> Source {

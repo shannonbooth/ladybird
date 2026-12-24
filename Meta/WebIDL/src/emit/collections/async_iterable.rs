@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+use super::CollectionBinding;
 use crate::emit::argument::{conversion, default_value};
 use crate::emit::{Arguments, Expr, Ident, Literal, Source, rust};
 use crate::names::{local_name, module_name};
@@ -12,6 +13,7 @@ use crate::types::{TypeMapper, UseSite};
 
 pub struct AsyncIterator {
     pub pair: bool,
+    pub defines_return: bool,
     pub conversions: Source,
     pub idl_args: Vec<Expr>,
 }
@@ -81,13 +83,14 @@ pub fn convert_arguments_for_an_asynchronous_iterator_method(
     Ok((conversions, idl_args))
 }
 
-fn async_iterator_prototype(name: &str, pair: bool, defines_return: bool) -> Source {
+fn async_iterator_prototype(name: &str, declaration: &AsyncIterator) -> Source {
+    let pair = declaration.pair;
     let class = Ident::new(format!(
         "{}_ASYNC_ITERATOR_HOST_CLASS",
         module_name(name).to_ascii_uppercase()
     ));
     let tag = Literal(&format!("{name} AsyncIterator"));
-    let return_method = if defines_return {
+    let return_method = if declaration.defines_return {
         rust! {r#"
             interface::define_operation(
                 vm,
@@ -140,12 +143,11 @@ pub fn define_the_asynchronous_iteration_methods(
     name: &str,
     declaration: Option<&AsyncIterator>,
     has_iteration_methods: bool,
-    defines_return: bool,
     target: &Expr,
-) -> Result<(Source, Source), String> {
+) -> Result<CollectionBinding, String> {
     // 1. If definition does not have an asynchronously iterable declaration (of either sort), then return.
     let Some(declaration) = declaration else {
-        return Ok((Source::default(), Source::default()));
+        return Ok(CollectionBinding::default());
     };
 
     // 2. Assert: definition does not have an indexed property getter or an iterable declaration.
@@ -155,7 +157,7 @@ pub fn define_the_asynchronous_iteration_methods(
         ));
     }
 
-    let mut natives = async_iterator_prototype(name, declaration.pair, defines_return);
+    let mut natives = async_iterator_prototype(name, declaration);
     let conversions = &declaration.conversions;
     let arguments = Arguments::new(
         [Expr::new("&idl_object"), Expr::new("cx")]
@@ -293,5 +295,8 @@ pub fn define_the_asynchronous_iteration_methods(
             );
         "#}
     };
-    Ok((natives, methods))
+    Ok(CollectionBinding {
+        native: natives,
+        registration: methods,
+    })
 }

@@ -10,12 +10,12 @@ use super::objects::Interface;
 use super::properties::Exposure;
 use super::{Bindings, check_attributes, method_name};
 use crate::emit::argument::property_setter_value;
-use crate::emit::collections;
 use crate::emit::collections::async_iterable::{
     AsyncIterator, convert_arguments_for_an_asynchronous_iterator_method, define_the_asynchronous_iteration_methods,
 };
 use crate::emit::collections::iterable::{IteratorKind, define_the_iteration_methods, iterator_prototype};
 use crate::emit::collections::legacy::{self, IndexedGetter, LegacyProperties, NamedGetter};
+use crate::emit::collections::{self, CollectionMethods};
 use crate::emit::{Expr, Ident};
 use crate::names::local_name;
 use crate::resolve::{self, MemberUse, PropertyKey};
@@ -90,17 +90,17 @@ impl<'a> Bindings<'a> {
         }
         let methods = define_the_iteration_methods(indexed_property_getter, iterator, &target);
         output.collections.iterable.append(&methods);
-        let (natives, methods) = define_the_asynchronous_iteration_methods(
+        let has_iteration_methods = !output.collections.iterable.is_empty();
+        let asynchronous = define_the_asynchronous_iteration_methods(
             receiver.name,
             async_iterator.as_ref(),
-            !output.collections.iterable.is_empty(),
-            receiver.extended_attributes.contains("DefinesAsyncIteratorReturn"),
+            has_iteration_methods,
             &target,
         )?;
-        if !natives.is_empty() {
-            output.append_native(&natives);
+        if !asynchronous.native.is_empty() {
+            output.append_native(&asynchronous.native);
             output.collections.has_receiver = true;
-            output.collections.async_iterable = methods;
+            output.collections.async_iterable = asynchronous.registration;
         }
         Ok(())
     }
@@ -233,10 +233,10 @@ impl<'a> Bindings<'a> {
                 };
                 output.collections.has_receiver = true;
                 let unforgeable = attributes.contains("LegacyUnforgeable");
-                let (native, registration) = collections::stringifier(&Ident::new(method), unforgeable, target);
-                output.add_native(&Ident::new("to_string_function"), native)?;
+                let binding = collections::stringifier(&Ident::new(method), unforgeable, target);
+                output.add_native(&Ident::new("to_string_function"), binding.native)?;
                 let exposure = Exposure::new(receiver.name, "toString", usage)?;
-                let registration = exposure.guard(registration);
+                let registration = exposure.guard(binding.registration);
                 if unforgeable {
                     output.collections.unforgeable.append(&registration);
                 } else {
@@ -259,34 +259,25 @@ impl<'a> Bindings<'a> {
                                 if operation == name)
                         })
                 };
+                let methods = |insert| CollectionMethods {
+                    insert: writable(insert),
+                    delete: writable("delete"),
+                    clear: writable("clear"),
+                };
                 let value = self.model.resolve_type(value_type);
-                let (native, registration) = if let MemberKind::Maplike { key_type, .. } = &usage.member.kind {
+                let binding = if let MemberKind::Maplike { key_type, .. } = &usage.member.kind {
                     let key = self.model.resolve_type(key_type);
                     if key.nullable || !key.is(TypeName::DomString) {
                         return Err("maplike keys must be DOMString".into());
                     }
-                    collections::maplike(
-                        &self.mapper,
-                        &value,
-                        writable("set"),
-                        writable("delete"),
-                        writable("clear"),
-                        target,
-                    )?
+                    collections::maplike(&self.mapper, &value, methods("set"), target)?
                 } else {
-                    collections::setlike(
-                        &self.mapper,
-                        &value,
-                        writable("add"),
-                        writable("delete"),
-                        writable("clear"),
-                        target,
-                    )?
+                    collections::setlike(&self.mapper, &value, methods("add"), target)?
                 };
-                if !native.is_empty() {
-                    output.append_native(&native);
+                if !binding.native.is_empty() {
+                    output.append_native(&binding.native);
                 }
-                output.collections.iterable = registration;
+                output.collections.iterable = binding.registration;
             }
             MemberKind::Iterable { key_type, .. } => {
                 check_attributes(usage, &[])?;
@@ -322,6 +313,7 @@ impl<'a> Bindings<'a> {
                     convert_arguments_for_an_asynchronous_iterator_method(&self.mapper, arguments)?;
                 declarations.async_iterator = Some(AsyncIterator {
                     pair: key_type.is_some(),
+                    defines_return: receiver.extended_attributes.contains("DefinesAsyncIteratorReturn"),
                     conversions,
                     idl_args,
                 });
