@@ -958,6 +958,20 @@ TEST_CASE(serializable_payload_version_bumps_require_migration_support)
         EXPECT(!entry.identifier.is_empty());
 }
 
+TEST_CASE(ipc_cannot_deserialize_an_empty_rtc_certificate)
+{
+    Vector<u8> bytes;
+    bytes.append(to_underlying(ValueTag::SerializableObject));
+    append_little_endian_u16(bytes, to_underlying(Web::Bindings::InterfaceName::RTCCertificate));
+    Web::HTML::IPCSerializationRecord record;
+    record.data.append(bytes.data(), bytes.size());
+
+    auto result = structured_deserialize(record, test_settings());
+    EXPECT(result.is_error());
+    if (result.is_error())
+        EXPECT_EQ(unwrap_wrappable<Web::WebIDL::DOMException>(result.error()).name(), "DataCloneError"_utf16);
+}
+
 // The wrapper of a frame as it enters a script transform, with the payload and the fields of an RTP packet.
 static TestValue rtc_encoded_audio_frame_of_packet(Web::HTML::EnvironmentSettingsObject& settings, ReadonlyBytes payload)
 {

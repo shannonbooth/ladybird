@@ -48,7 +48,12 @@ impl Serializable for RTCCertificate {
         // FIXME: 2. Set value.[[Certificate]] to a copy of serialized.[[Certificate]]
         // FIXME: 3. Set value.[[Origin]] to a copy of serialized.[[Origin]]
         // FIXME: 4. Set value.[[KeyingMaterialHandle]] to the private keying material handle resulting from
-        //           deserializing serialized.[[KeyingMaterialHandle]].
-        Ok(Self)
+        //           deserializing serialized.[[KeyingMaterialHandle]]
+
+        // AD-HOC: No valid certificate record can be produced yet.
+        Err(Exception::Dom(
+            "DataCloneError",
+            Utf16String::from_ascii(b"Cannot deserialize RTCCertificate"),
+        ))
     }
 }
