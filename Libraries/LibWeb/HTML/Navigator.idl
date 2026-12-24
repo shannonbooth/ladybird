@@ -36,7 +36,8 @@ interface Navigator {
     [SecureContext, SameObject] readonly attribute CredentialsContainer credentials;
 
     // https://w3c.github.io/battery/
-    [SecureContext, Experimental] Promise<BatteryManager> getBattery();
+    // FIXME: Use Promise<BatteryManager> once BatteryManager is implemented.
+    [SecureContext, Experimental] Promise<any> getBattery();
 
     // https://w3c.github.io/permissions/#navigator-and-workernavigator-extension
     [SameObject] readonly attribute Permissions permissions;

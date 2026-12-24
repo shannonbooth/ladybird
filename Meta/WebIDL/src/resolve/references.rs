@@ -204,20 +204,6 @@ impl Model<'_> {
                             if member.extended_attributes.contains("FIXME") {
                                 continue;
                             }
-                            // Navigator.getBattery() returns an opaque promise for an undeclared interface.
-                            if let MemberKind::Operation {
-                                name: Some(name),
-                                return_type,
-                                arguments,
-                                ..
-                            } = &member.kind
-                                && declaration.name == "Navigator"
-                                && name == "getBattery"
-                                && matches!(&return_type.kind, TypeKind::Promise(result) if result.is_identifier("BatteryManager"))
-                            {
-                                check_arguments(arguments)?;
-                                continue;
-                            }
                             let position = match (kind, &member.kind) {
                                 (
                                     InterfaceKind::Interface | InterfaceKind::Mixin,
