@@ -55,7 +55,7 @@ const ARGS_PARSER: ArgsParser<'static, OptionTarget> = ArgsParser {
     positional_arguments: &[
         PositionalArgument {
             name: "command",
-            help_string: "check, inventory, usage, types, coverage, shared, registry or generate",
+            help_string: "check, inventory, usage, coverage, shared or generate",
             required: true,
             variadic: false,
         },
@@ -80,15 +80,6 @@ fn print_json(value: Value) -> Result<(), String> {
     serde_json::to_writer_pretty(std::io::stdout().lock(), &value).map_err(|error| error.to_string())?;
     println!();
     Ok(())
-}
-
-fn print_sections(sections: webidl::emit::registry::Sections) -> Result<(), String> {
-    print_json(Value::Object(
-        sections
-            .into_iter()
-            .map(|(name, source)| (name.to_owned(), Value::String(source.into_string())))
-            .collect(),
-    ))
 }
 
 fn run(options: Options, positional: &[String]) -> Result<(), String> {
@@ -126,9 +117,12 @@ fn run(options: Options, positional: &[String]) -> Result<(), String> {
         }
         ("inventory", []) => print_json(inventory(&modules, &model)),
         ("usage", []) => print_json(DefinitionUsage::collect(&bindings.mapper)?.inventory()),
-        ("types", []) => print_json(bindings.mapper.coverage()?),
-        ("registry", []) => print_sections(webidl::emit::registry::registry(&model)?),
-        ("shared", []) => print_sections(output::shared(&bindings)?),
+        ("shared", []) => print_json(Value::Object(
+            output::shared(&bindings)?
+                .into_iter()
+                .map(|(name, source)| (name.to_owned(), Value::String(source.into_string())))
+                .collect(),
+        )),
         ("coverage", []) => {
             let mut rows = serde_json::Map::new();
             for entry in model.interfaces.values().filter(|i| i.implemented_in_rust()) {

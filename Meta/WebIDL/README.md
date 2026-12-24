@@ -48,7 +48,6 @@ only those methods participate in overload resolution.
 
 ```sh
 target/debug/webidl coverage > Build/webidl-coverage.json
-target/debug/webidl types > Build/webidl-types.json
 target/debug/webidl usage > Build/webidl-usage.json
 ```
 

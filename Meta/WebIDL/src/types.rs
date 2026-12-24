@@ -4,7 +4,6 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-mod coverage;
 mod native;
 mod results;
 mod storage;
