@@ -12,7 +12,6 @@ use crate::resolve::{Interface, Model};
 pub struct Inheritance {
     pub parent_id: Option<Path>,
     pub unforgeable_members: Option<Path>,
-    pub error_prototype: bool,
     pub descendants: Vec<Descendant>,
 }
 
@@ -78,7 +77,6 @@ pub fn inheritance(model: &Model<'_>, interface: &Interface<'_>) -> Result<Inher
     Ok(Inheritance {
         parent_id: interface.parent.map(|name| interface_id(&model.interfaces[name])),
         unforgeable_members,
-        error_prototype: interface.name == "DOMException",
         descendants,
     })
 }

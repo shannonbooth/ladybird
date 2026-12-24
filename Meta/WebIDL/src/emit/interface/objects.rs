@@ -268,7 +268,7 @@ pub(super) fn module(mapper: &TypeMapper<'_, '_>, interface: &Interface<'_>) -> 
         pub(crate) mod $module {
             $imports
             #[allow(unused_imports)]
-            use crate::bindings::interface::{self, Interface, Ref, SecurityCheckType, this_object};
+            use crate::bindings::interface::{self, Interface, Ref, SecurityCheckType, Wrappable, this_object};
             use $implementation as Implementation;
 
             pub(crate) const INTERFACE_NAME: u16 = $id;
@@ -415,11 +415,11 @@ fn create_an_interface_prototype_object(
             let proto = crate::bindings::intrinsics::named_properties_object(vm, realm, INTERFACE_NAME);
             prototype.set_prototype(vm, Some(proto));
         "#}
-    } else if interface.inheritance.error_prototype {
-        rust!("prototype.set_prototype(vm, Some(realm.intrinsics().error_prototype(vm)));")
     } else {
         let parent = &interface.inheritance.parent_id;
-        rust!("interface::set_interface_prototype_object_prototype(vm, realm, prototype, $parent);")
+        rust!(
+            "interface::set_interface_prototype_object_prototype(vm, realm, prototype, $parent, Implementation::USES_ERROR_PROTOTYPE);"
+        )
     };
     let mut unscopables = Source::default();
     let mut names = Source::default();
@@ -723,7 +723,7 @@ mod tests {
         assert!(module.contains("use crate::dom::example::Example as Implementation;"));
         assert!(module.contains("pub(crate) const INTERFACE_NAME: u16 = 1;"));
         assert!(module.contains("&super::wrapper_classes::EXAMPLE"));
-        assert!(module.contains("interface::set_interface_prototype_object_prototype(vm, realm, prototype, None);"));
+        assert!(module.contains("interface::set_interface_prototype_object_prototype(vm, realm, prototype, None, Implementation::USES_ERROR_PROTOTYPE);"));
         assert!(!module.contains("web_constructor!"));
         assert!(!module.contains("this_implementation"));
         assert!(!module.contains("web_native!("));

@@ -63,6 +63,7 @@ use crate::html::{cross_origin, exception_reporting};
 pub(crate) trait Wrappable {
     const WRAPPER_HOOKS: Option<&'static JSHostObjectHooks> = None;
     const EXTRA_WRAPPER_FLAGS: u32 = 0;
+    const USES_ERROR_PROTOTYPE: bool = false;
 
     fn set_an_indexed_value(
         _vm: &Vm,
@@ -399,7 +400,7 @@ impl<T: Wrappable + Trace + 'static> WrapperClass<T> {
     pub(crate) const fn new(name: &'static str, host: JSHostClass) -> Self {
         assert!(host.kind == libjs_rust::api::JS_HOST_CLASS_OBJECT);
         Self {
-            host,
+            host: wrapper_host_class::<T>(host),
             cell: cell_class(name),
         }
     }
@@ -1304,16 +1305,17 @@ pub(crate) unsafe fn construct_arguments<'vm>(new_target: *mut c_void) -> (&'vm 
     }
 }
 
-/// Gives the interface prototype object its [[Prototype]]: the interface prototype object of the interface that the
-/// interface inherits from, or %Object.prototype%, https://webidl.spec.whatwg.org/#interface-prototype-object
+// https://webidl.spec.whatwg.org/#interface-prototype-object
 pub(crate) fn set_interface_prototype_object_prototype(
     vm: &Vm,
     realm: Gc<Realm>,
     prototype: Gc<Object>,
     inherited_interface_name: Option<u16>,
+    uses_error_prototype: bool,
 ) {
     let parent = match inherited_interface_name {
         Some(inherited_interface_name) => interface_prototype_object(realm, inherited_interface_name),
+        None if uses_error_prototype => realm.intrinsics().error_prototype(vm),
         None => realm.intrinsics().object_prototype(vm),
     };
     prototype.set_prototype(vm, Some(parent));

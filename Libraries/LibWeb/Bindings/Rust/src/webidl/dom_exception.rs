@@ -13,7 +13,8 @@ use core::ops::Deref;
 
 use ak::Utf16String;
 use libjs_rust::api::{
-    ErrorDataCell, Gc, Object, Realm, ThrowCompletionOr, Trace, Value, Vm, host_data_of, is_host_instance_of,
+    ErrorDataCell, Gc, JSHostObjectHooks, Object, Realm, ThrowCompletionOr, Trace, Value, Vm, host_data_of,
+    is_host_instance_of,
 };
 use libweb_rust::dom::strings::units_equal_ascii;
 
@@ -37,7 +38,12 @@ pub(crate) struct DOMException {
     error_data: Gc<ErrorDataCell>,
 }
 
-impl Wrappable for DOMException {}
+impl Wrappable for DOMException {
+    // https://webidl.spec.whatwg.org/#js-DOMException-specialness
+    const WRAPPER_HOOKS: Option<&'static JSHostObjectHooks> =
+        Some(&crate::bindings::platform_object::web_bindings_dom_exception_wrapper_hooks);
+    const USES_ERROR_PROTOTYPE: bool = true;
+}
 
 impl DOMException {
     pub(crate) fn new(name: Utf16String, message: Utf16String) -> Self {

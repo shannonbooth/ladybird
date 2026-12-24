@@ -8,7 +8,7 @@
 //! QuotaExceededError, https://webidl.spec.whatwg.org/#quotaexceedederror
 
 use ak::Utf16String;
-use libjs_rust::api::{Gc, Object, Realm, Trace, Vm};
+use libjs_rust::api::{Gc, JSHostObjectHooks, Object, Realm, Trace, Vm};
 
 use super::dom_exception::DOMException;
 use crate::bindings::interface::{Wrappable, allocate, inherits, wrap};
@@ -35,7 +35,9 @@ pub(crate) struct QuotaExceededError {
     requested: Option<f64>,
 }
 
-impl Wrappable for QuotaExceededError {}
+impl Wrappable for QuotaExceededError {
+    const WRAPPER_HOOKS: Option<&'static JSHostObjectHooks> = DOMException::WRAPPER_HOOKS;
+}
 
 inherits!(QuotaExceededError, DOMException, dom_exception);
 

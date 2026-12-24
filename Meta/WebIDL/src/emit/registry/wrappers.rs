@@ -103,23 +103,17 @@ fn wrapper_class(model: &Model<'_>, interface: &Interface<'_>, binding: &RustBin
     let named = binding.named_getter.map(|index| chain[index]);
 
     let global = interface.extended_attributes.contains("Global");
-    let location = interface.name == "Location";
     let hooks = if global {
         "web_bindings_global_platform_object_hooks"
     } else if indexed.is_some() {
         "web_bindings_indexed_legacy_platform_object_hooks"
     } else if named.is_some() {
         "web_bindings_legacy_platform_object_hooks"
-    } else if location {
-        "web_html_location_wrapper_hooks"
-    } else if chain.iter().any(|ancestor| ancestor.name == "DOMException") {
-        // https://webidl.spec.whatwg.org/#js-DOMException-specialness
-        "web_bindings_dom_exception_wrapper_hooks"
     } else {
         "web_bindings_platform_object_hooks"
     };
 
-    let ordinary = !global && indexed.is_none() && named.is_none() && !location;
+    let ordinary = !global && indexed.is_none() && named.is_none();
     let mut flags = if ordinary && chain.iter().all(|ancestor| ancestor.implemented_in_rust()) {
         vec![
             "JS_HOST_CLASS_IS_PLATFORM_OBJECT",
@@ -133,17 +127,8 @@ fn wrapper_class(model: &Model<'_>, interface: &Interface<'_>, binding: &RustBin
     }
     if named.is_some() || (global && indexed.is_some()) {
         flags.push("JS_HOST_CLASS_NOT_CACHEABLE_FOR_PROPERTY_ABSENCE");
-        if !global && interface.name == "HTMLAllCollection" {
-            flags.push("JS_HOST_CLASS_IS_HTMLDDA");
-        }
     } else if indexed.is_some() {
         flags.push("JS_HOST_CLASS_NOT_CACHEABLE_FOR_INDEXED_PROPERTY_ABSENCE");
-    } else if location && !global {
-        flags.extend([
-            "JS_HOST_CLASS_MAY_INTERFERE_WITH_INDEXED_PROPERTY_ACCESS",
-            "JS_HOST_CLASS_NOT_CACHEABLE_ACROSS_REALMS",
-            "JS_HOST_CLASS_NOT_CACHEABLE_FOR_PROPERTY_ABSENCE",
-        ]);
     }
     let flags = Expr::new(flags.join(" | "));
     let hooks = Ident::new(hooks);

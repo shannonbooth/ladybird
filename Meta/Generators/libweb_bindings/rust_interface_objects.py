@@ -267,7 +267,7 @@ class Writer:
         if interface.is_callback_interface:
             out.write(
                 f"""fn initialize_{name}_prototype(vm: &Vm, realm: Gc<Realm>, object: Gc<Object>) {{
-    set_interface_prototype_object_prototype(vm, realm, object, None);
+    set_interface_prototype_object_prototype(vm, realm, object, None, false);
 }}
 
 fn initialize_{name}_constructor(vm: &Vm, _realm: Gc<Realm>, object: Gc<Object>) {{
@@ -280,7 +280,7 @@ fn initialize_{name}_constructor(vm: &Vm, _realm: Gc<Realm>, object: Gc<Object>)
 
         out.write(f"fn initialize_{name}_prototype(vm: &Vm, realm: Gc<Realm>, object: Gc<Object>) {{\n")
         out.write(
-            f"    set_interface_prototype_object_prototype(vm, realm, object, {self.interface_name_of(interface.parent_name)});\n"
+            f"    set_interface_prototype_object_prototype(vm, realm, object, {self.interface_name_of(interface.parent_name)}, false);\n"
         )
         if interface_supports_named_properties(interface):
             out.write(f"    object.set_prototype(vm, Some(named_properties_object(vm, realm, {id})));\n")
@@ -760,9 +760,8 @@ WRAPPER_CLASSES_IMPORTS = """    use core::ffi::c_void;
     };
     use libweb_rust::dom::node_class::{NODE_CLASS_ID_COUNT, NodeClassId};
 
-    use crate::bindings::interface::wrapper_host_class;
     use crate::bindings::platform_object::{
-        LegacyPlatformObjectInfo, PLATFORM_OBJECT_HOST_CLASS_FLAGS, web_bindings_dom_exception_wrapper_hooks,
+        LegacyPlatformObjectInfo, PLATFORM_OBJECT_HOST_CLASS_FLAGS,
         web_bindings_global_platform_object_hooks, web_bindings_indexed_legacy_platform_object_hooks,
         web_bindings_legacy_platform_object_hooks, web_bindings_platform_object_hooks,
     };

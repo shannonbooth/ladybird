@@ -7,7 +7,7 @@
 //! RTCError, https://w3c.github.io/webrtc-pc/#rtcerror-interface
 
 use ak::Utf16String;
-use libjs_rust::api::Trace;
+use libjs_rust::api::{JSHostObjectHooks, Trace};
 
 use crate::bindings::WebIdlResult;
 use crate::bindings::interface::{Wrappable, inherits};
@@ -44,7 +44,9 @@ pub(crate) struct RTCError {
     dom_exception: DOMException,
 }
 
-impl Wrappable for RTCError {}
+impl Wrappable for RTCError {
+    const WRAPPER_HOOKS: Option<&'static JSHostObjectHooks> = DOMException::WRAPPER_HOOKS;
+}
 
 inherits!(RTCError, DOMException, dom_exception);
 
