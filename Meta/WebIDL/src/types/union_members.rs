@@ -46,9 +46,8 @@ impl UnionMembers {
 }
 
 impl TypeMapper<'_, '_> {
-    pub fn classify_union(&self, ty: &Type) -> Result<UnionMembers, String> {
-        let ty = self.model.resolve_type(ty);
-        let TypeKind::Union(types) = &ty.kind else {
+    pub(crate) fn classify_union(&self, union: &Type) -> Result<UnionMembers, String> {
+        let TypeKind::Union(types) = &union.kind else {
             return Err("expected a union with members".to_owned());
         };
         let mut members = UnionMembers {
@@ -56,7 +55,7 @@ impl TypeMapper<'_, '_> {
             ..UnionMembers::default()
         };
         let mut variants = IndexSet::new();
-        for ty in self.unions.members(&ty) {
+        for ty in self.unions.members(union) {
             use TypeKind::Named;
             let variant = self.unions.variant(&ty)?;
             if (members.nullable && variant == "Null") || !variants.insert(variant.clone()) {
@@ -155,14 +154,12 @@ mod tests {
         let model = Model::resolve(&modules).unwrap();
         let mapper = TypeMapper::new(&model);
         for name in ["Choice", "Text"] {
-            let DeclarationKind::Typedef(ty) = &model.definitions[name].declaration.kind else {
-                panic!()
-            };
-            let members = mapper.classify_union(ty).unwrap();
+            let union = &model.typedefs[name];
+            let members = mapper.classify_union(union).unwrap();
             assert!(members.undefined && members.nullable);
             assert_eq!(members.bigint, name == "Choice");
-            assert!(mapper.union_members(ty).iter().all(|member| !member.nullable));
-            assert!(model.resolve_type(ty).member_or_undefined().is_none());
+            assert!(mapper.union_members(union).iter().all(|member| !member.nullable));
+            assert!(union.member_or_undefined().is_none());
         }
     }
 
@@ -179,12 +176,7 @@ mod tests {
         .unwrap()];
         let model = Model::resolve(&modules).unwrap();
         let mapper = TypeMapper::new(&model);
-        let classify = |name: &str| {
-            let DeclarationKind::Typedef(ty) = &model.definitions[name].declaration.kind else {
-                panic!()
-            };
-            mapper.classify_union(ty)
-        };
+        let classify = |name: &str| mapper.classify_union(&model.typedefs[name]);
         assert!(classify("Size").unwrap().requires_identifier());
         assert!(!classify("Number").unwrap().requires_identifier());
     }

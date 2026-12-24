@@ -49,27 +49,37 @@ impl<'m, 'a> TypeMapper<'m, 'a> {
         }
     }
 
-    pub fn union_path(&self, ty: &Type) -> Result<String, String> {
-        let ty = self.model.resolve_type(ty);
-        if !matches!(ty.kind, TypeKind::Union(_)) {
+    pub(crate) fn union_path(&self, idl_type: &Type) -> Result<String, String> {
+        if !matches!(idl_type.kind, TypeKind::Union(_)) {
             return Err("expected a union type".to_owned());
         }
-        if let Some(name) = self.unions.runtime_type(&ty) {
+        if let Some(name) = self.unions.runtime_type(idl_type) {
             return Ok(name.name().to_owned());
         }
-        self.unions.path(self.model, &ty)
+        self.unions.path(self.model, idl_type)
     }
 
-    pub fn union_variant(&self, ty: &Type) -> Result<String, String> {
-        self.unions.variant(ty)
+    pub(crate) fn union_variant(&self, idl_type: &Type) -> Result<String, String> {
+        self.unions.variant(idl_type)
     }
 
-    pub fn union_members(&self, ty: &Type) -> Vec<Type> {
-        self.unions.members(&self.model.resolve_type(ty))
+    pub(crate) fn union_members(&self, idl_type: &Type) -> Vec<Type> {
+        self.unions.members(idl_type)
     }
 }
 
 impl Type {
+    pub(crate) fn check_type_attributes(&self) -> Result<(), String> {
+        for attribute in &self.extended_attributes.0 {
+            match attribute.name.as_str() {
+                "AllowShared" | "AllowResizable" | "Clamp" | "EnforceRange" | "LegacyNullToEmptyString" => {}
+                "FlyString" if self.is(TypeName::DomString) => {}
+                name => return Err(format!("unsupported type attribute [{name}]")),
+            }
+        }
+        Ok(())
+    }
+
     pub fn is_frozen_array(&self) -> bool {
         matches!(&self.kind, TypeKind::FrozenArray(_))
     }
@@ -112,18 +122,11 @@ impl TypeMapper<'_, '_> {
         self.map(&self.model.resolve_type(ty), site)
     }
 
-    pub(crate) fn map(&self, ty: &Type, site: UseSite) -> Result<RustType, String> {
-        for attribute in &ty.extended_attributes.0 {
-            match attribute.name.as_str() {
-                "AllowShared" | "AllowResizable" | "Clamp" | "EnforceRange" | "LegacyNullToEmptyString" => {}
-                "FlyString" if ty.is(TypeName::DomString) => {}
-                name => return Err(format!("unsupported type attribute [{name}]")),
-            }
-        }
-
-        let native = match &ty.kind {
-            TypeKind::Named(name) => self.named(ty, name, site)?,
-            TypeKind::Union(_) => self.union(ty)?,
+    pub(crate) fn map(&self, idl_type: &Type, site: UseSite) -> Result<RustType, String> {
+        idl_type.check_type_attributes()?;
+        let native = match &idl_type.kind {
+            TypeKind::Named(name) => self.named(idl_type, name, site)?,
+            TypeKind::Union(_) => self.union(idl_type)?,
             TypeKind::Promise(_) => match site {
                 UseSite::Argument | UseSite::Stored => RustType::Literal("crate::bindings::world::StoredPromise"),
                 UseSite::Result => RustType::WorldPromise,
@@ -134,7 +137,7 @@ impl TypeMapper<'_, '_> {
                 RustType::Literal("crate::bindings::conversions::FrozenArray")
             }
             TypeKind::Sequence(element) | TypeKind::FrozenArray(element) => {
-                let inner = self.element_site(ty, site);
+                let inner = self.element_site(idl_type, site);
                 RustType::Sequence {
                     element: Box::new(self.map(element, inner)?),
                     rooted: site != UseSite::Conversion && self.holds_cells(element),
@@ -145,7 +148,7 @@ impl TypeMapper<'_, '_> {
                 if key.nullable || !matches!(&key.kind, TypeKind::Named(name) if name.is_string()) {
                     return Err("unsupported record key type".to_owned());
                 }
-                let inner = self.element_site(ty, site);
+                let inner = self.element_site(idl_type, site);
                 RustType::Sequence {
                     element: Box::new(RustType::Pair(
                         Box::new(self.map(key, inner)?),
@@ -156,7 +159,7 @@ impl TypeMapper<'_, '_> {
             }
             TypeKind::ObservableArray(_) => return Err("unsupported ObservableArray".into()),
         };
-        Ok(if ty.nullable { native.optional() } else { native })
+        Ok(if idl_type.nullable { native.optional() } else { native })
     }
 
     pub(crate) fn element_site(&self, ty: &Type, site: UseSite) -> UseSite {

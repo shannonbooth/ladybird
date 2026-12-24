@@ -73,7 +73,7 @@ pub fn union_from_js(
     union: &Type,
     distinguishes_overloads: bool,
 ) -> Result<Source, String> {
-    let RustType::Definition { path, borrows_vm } = mapper.rust_type(union, UseSite::Conversion)? else {
+    let RustType::Definition { path, borrows_vm } = mapper.map(union, UseSite::Conversion)? else {
         return Err("expected a union with its own enum".to_owned());
     };
     let path = Path::new(path);
@@ -568,15 +568,14 @@ fn bigint_or_numeric(numeric: &Source) -> Source {
 mod tests {
     use super::*;
     use crate::resolve::{Model, Module};
-    use crate::syntax::DeclarationKind;
 
     fn emit(text: &str) -> String {
         let modules = [Module::fixture("Example/Fixture.idl", text).unwrap()];
         let model = Model::resolve(&modules).unwrap();
-        let DeclarationKind::Typedef(ty) = &model.definitions["Choice"].declaration.kind else {
-            panic!()
-        };
-        union_from_js(&TypeMapper::new(&model), ty, true).unwrap().into_string()
+        let union = &model.typedefs["Choice"];
+        union_from_js(&TypeMapper::new(&model), union, true)
+            .unwrap()
+            .into_string()
     }
 
     #[test]

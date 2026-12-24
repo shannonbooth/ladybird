@@ -54,8 +54,8 @@ impl TypeMapper<'_, '_> {
         is_script_value(&ty) || stored_collection(&ty)
     }
 
-    pub fn holds_cells(&self, ty: &Type) -> bool {
-        self.storage(&self.model.resolve_type(ty), &mut Vec::new()).holds_cells
+    pub(crate) fn holds_cells(&self, idl_type: &Type) -> bool {
+        self.storage(idl_type, &mut Vec::new()).holds_cells
     }
 
     pub fn dictionary_borrows_vm(&self, name: &str) -> bool {

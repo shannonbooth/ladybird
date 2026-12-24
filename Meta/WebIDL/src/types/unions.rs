@@ -9,7 +9,7 @@ use indexmap::IndexMap;
 
 use crate::names::definition_path;
 use crate::resolve::Model;
-use crate::syntax::{DeclarationKind, Type, TypeKind, TypeName};
+use crate::syntax::{Type, TypeKind, TypeName};
 
 #[derive(Default)]
 pub(super) struct Unions<'a> {
@@ -19,12 +19,11 @@ pub(super) struct Unions<'a> {
 impl<'a> Unions<'a> {
     pub fn new(model: &Model<'a>) -> Self {
         let mut unions = Self::default();
-        for (&name, definition) in &model.definitions {
-            if let DeclarationKind::Typedef(_) = &definition.declaration.kind {
-                let resolved = &model.typedefs[name];
-                if matches!(resolved.kind, TypeKind::Union(_)) {
-                    unions.aliases.entry(resolved.kind.spelling()).or_default().push(name);
-                }
+        for &name in model.definitions.keys() {
+            if let Some(idl_type) = model.typedefs.get(name)
+                && matches!(idl_type.kind, TypeKind::Union(_))
+            {
+                unions.aliases.entry(idl_type.kind.spelling()).or_default().push(name);
             }
         }
         unions
@@ -144,8 +143,9 @@ mod tests {
         let MemberKind::Attribute { ty, .. } = &model.interfaces["Sink"].members[0].member.kind else {
             panic!()
         };
-        assert_eq!(mapper.union_path(ty).unwrap(), "crate::test::sink::Input");
-        let members = mapper.union_members(ty);
+        let resolved = model.resolve_type(ty);
+        assert_eq!(mapper.union_path(&resolved).unwrap(), "crate::test::sink::Input");
+        let members = mapper.union_members(&resolved);
         assert_eq!(members.len(), 2);
         assert_eq!(mapper.union_variant(&members[0]).unwrap(), "BufferSource");
     }
