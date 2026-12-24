@@ -461,14 +461,8 @@ pub(in crate::bindings) trait ExactReceiver: Interface {
         identifier: &str,
         check_type: SecurityCheckType,
     ) -> ThrowCompletionOr<(Ref<Self>, CallContext<'vm>)> {
-        // AD-HOC: Bindings use the receiver’s realm unless [NeedsCallerRealm] requests the current realm.
-        let (object, realm) = this_host_object(vm, Self::NAME, identifier, check_type, |object| {
-            core::ptr::eq(object.host_class, Self::wrapper_class()).then_some(object)
-        })?;
-        let cell = object.host_data.get().expect("a wrapper holds the cell of its object");
-        // SAFETY: Only the exact WrapperClass<Self> matched, and its host data is a live cell of Self.
-        let implementation = unsafe { Gc::from_non_null(cell.cast()) };
-        Ok((implementation, CallContext::new(vm, realm)))
+        let (_, implementation, cx) = this_implementation::<Self>(vm, identifier, check_type)?;
+        Ok((implementation, cx))
     }
 }
 
@@ -756,14 +750,31 @@ pub(crate) fn to_interface<T: Interface>(vm: &Vm, value: Value) -> ThrowCompleti
     vm.throw_completion(ErrorKind::TypeError, ErrorType::NotAnObjectOfType, &[&T::NAME])
 }
 
-/// The `this` value of an operation of a setlike or maplike, its implementation, and the context of its realm.
+// Keep the receiver check independent of the Rust type so every exact receiver shares one copy.
+fn exact_host_object(
+    vm: &Vm,
+    expected: &'static JSHostClass,
+    interface_name: &str,
+    identifier: &str,
+    check_type: SecurityCheckType,
+) -> ThrowCompletionOr<(Gc<HostObject>, Gc<Realm>)> {
+    this_host_object(vm, interface_name, identifier, check_type, |object| {
+        core::ptr::eq(object.host_class, expected).then_some(object)
+    })
+}
+
+#[inline]
 pub(in crate::bindings) fn this_implementation<'vm, T: Interface>(
     vm: &'vm Vm,
     identifier: &str,
     check_type: SecurityCheckType,
 ) -> ThrowCompletionOr<(Gc<Object>, Ref<T>, CallContext<'vm>)> {
-    let (wrapper, realm) = this_object(vm, T::wrapper_class(), T::NAME, identifier, check_type)?;
-    Ok((wrapper, implementation_of(wrapper), CallContext::new(vm, realm)))
+    // AD-HOC: Bindings use the receiver’s realm unless [NeedsCallerRealm] requests the current realm.
+    let (object, realm) = exact_host_object(vm, T::wrapper_class(), T::NAME, identifier, check_type)?;
+    let cell = object.host_data.get().expect("a wrapper holds the cell of its object");
+    // SAFETY: Only the exact WrapperClass<T> matched, and its host data is a live cell of T.
+    let implementation = unsafe { Gc::from_non_null(cell.cast()) };
+    Ok((object.upcast(), implementation, CallContext::new(vm, realm)))
 }
 
 #[derive(Clone, Copy)]
