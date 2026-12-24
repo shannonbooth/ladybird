@@ -456,6 +456,8 @@ impl AsyncIterable for FileSystemDirectoryHandle {
 // FileSystemDirectoryHandle objects are serializable objects. Their serialization steps and deserialization steps are
 // the same as those for FileSystemHandle.
 impl Serializable for FileSystemDirectoryHandle {
+    const STORAGE_IDENTIFIER: Option<&'static [u8]> = Some(b"FileSystemDirectoryHandle");
+
     fn serialization_steps(
         &self,
         _: &BrandedCallContext<'_>,

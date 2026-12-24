@@ -6,10 +6,40 @@
 
 //! Dispatch to the steps of serializable interfaces, whose wrappers the generated Rust bindings classify exactly.
 
-/// The identifier stored for the primary interface of a serializable object.
+use crate::bindings::structured_data::Serializable;
+
 pub(crate) struct SerializableRegistryEntry {
     pub(crate) interface_name: u16,
-    pub(crate) identifier: &'static [u8],
+    pub(crate) storage_identifier: Option<&'static [u8]>,
+}
+
+impl SerializableRegistryEntry {
+    pub(crate) const fn new<T: Serializable>() -> Self {
+        Self {
+            interface_name: T::INTERFACE_NAME,
+            storage_identifier: T::STORAGE_IDENTIFIER,
+        }
+    }
+}
+
+pub(crate) fn serializable_interface_storage_identifier(interface_name: u16) -> Option<&'static [u8]> {
+    SERIALIZABLE_INTERFACES
+        .iter()
+        .find(|entry| entry.interface_name == interface_name)
+        .and_then(|entry| entry.storage_identifier)
+}
+
+pub(crate) fn serializable_interface_name_from_storage_identifier(identifier: &[u8]) -> Option<u16> {
+    SERIALIZABLE_INTERFACES
+        .iter()
+        .find(|entry| entry.storage_identifier == Some(identifier))
+        .map(|entry| entry.interface_name)
+}
+
+pub(crate) fn is_ipc_interface(interface_name: u16) -> bool {
+    SERIALIZABLE_INTERFACES
+        .iter()
+        .any(|entry| entry.interface_name == interface_name)
 }
 
 // The version after every serializable object's interface identifier in a storage record. Changing it requires
@@ -29,19 +59,7 @@ mod generated {
     use crate::bindings::structured_data::{SerializationReader, SerializationWriter};
     use crate::bindings::world::BrandedCallContext;
 
-    pub(crate) const STORAGE_INTERFACES: &[SerializableRegistryEntry] = &[];
-
-    pub(crate) fn serializable_interface_storage_identifier(_: u16) -> Option<&'static [u8]> {
-        unreachable!("serialization requires the generated bindings")
-    }
-
-    pub(crate) fn serializable_interface_name_from_storage_identifier(_: &[u8]) -> Option<u16> {
-        unreachable!("serialization requires the generated bindings")
-    }
-
-    pub(crate) fn is_ipc_interface(_: u16) -> bool {
-        unreachable!("serialization requires the generated bindings")
-    }
+    pub(crate) const SERIALIZABLE_INTERFACES: &[SerializableRegistryEntry] = &[];
 
     pub(crate) fn serializable_interface_name(_: Gc<Object>) -> Option<u16> {
         unreachable!("serialization requires the generated bindings")
@@ -67,7 +85,5 @@ mod generated {
 }
 
 pub(crate) use generated::{
-    STORAGE_INTERFACES, deserialization_steps, is_ipc_interface, serializable_interface_name,
-    serializable_interface_name_from_storage_identifier, serializable_interface_storage_identifier,
-    serialization_steps,
+    SERIALIZABLE_INTERFACES, deserialization_steps, serializable_interface_name, serialization_steps,
 };

@@ -341,6 +341,8 @@ fn deserialize_color_space(serialized: &mut SerializationReader) -> WebIdlResult
 }
 
 impl Serializable for ImageData {
+    const STORAGE_IDENTIFIER: Option<&'static [u8]> = Some(b"ImageData");
+
     /// https://html.spec.whatwg.org/multipage/imagebitmap-and-animations.html#the-imagedata-interface:serialization-steps
     fn serialization_steps(
         &self,

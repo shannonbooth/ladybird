@@ -58,6 +58,8 @@ impl FileList {
 }
 
 impl Serializable for FileList {
+    const STORAGE_IDENTIFIER: Option<&'static [u8]> = Some(b"FileList");
+
     fn serialization_steps(
         &self,
         cx: &BrandedCallContext<'_>,

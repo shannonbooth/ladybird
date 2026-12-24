@@ -75,8 +75,10 @@ pub unsafe extern "C" fn web_rust_serializable_storage_registry(
     context: *mut c_void,
     append: unsafe extern "C" fn(*mut c_void, u16, ak::Span<'static, u8>),
 ) {
-    for entry in super::serializable::STORAGE_INTERFACES {
-        // SAFETY: The caller lends its context to its callback.
-        unsafe { append(context, entry.interface_name, ak::Span::new(entry.identifier)) };
+    for entry in super::serializable::SERIALIZABLE_INTERFACES {
+        if let Some(identifier) = entry.storage_identifier {
+            // SAFETY: The caller lends its context to its callback.
+            unsafe { append(context, entry.interface_name, ak::Span::new(identifier)) };
+        }
     }
 }

@@ -107,6 +107,8 @@ impl QuotaExceededError {
 }
 
 impl Serializable for QuotaExceededError {
+    const STORAGE_IDENTIFIER: Option<&'static [u8]> = Some(b"QuotaExceededError");
+
     /// https://webidl.spec.whatwg.org/#ref-for-quotaexceedederror⑦
     fn serialization_steps(
         &self,

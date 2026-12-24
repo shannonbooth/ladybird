@@ -362,6 +362,8 @@ impl FileSystemHandle {
 }
 
 impl Serializable for FileSystemHandle {
+    const STORAGE_IDENTIFIER: Option<&'static [u8]> = Some(b"FileSystemHandle");
+
     fn serialization_steps(
         &self,
         _: &BrandedCallContext<'_>,

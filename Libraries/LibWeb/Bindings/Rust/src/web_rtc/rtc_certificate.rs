@@ -22,6 +22,8 @@ pub(crate) struct RTCCertificate;
 impl Wrappable for RTCCertificate {}
 
 impl Serializable for RTCCertificate {
+    const STORAGE_IDENTIFIER: Option<&'static [u8]> = None;
+
     // https://w3c.github.io/webrtc-pc/#rtccertificate-interface
     fn serialization_steps(
         &self,

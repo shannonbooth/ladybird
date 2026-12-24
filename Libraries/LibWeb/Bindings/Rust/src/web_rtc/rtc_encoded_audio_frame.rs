@@ -114,6 +114,8 @@ fn read_optional<'a, 'vm, 'memory, T>(
 }
 
 impl Serializable for RTCEncodedAudioFrame {
+    const STORAGE_IDENTIFIER: Option<&'static [u8]> = None;
+
     // https://w3c.github.io/webrtc-encoded-transform/#RTCEncodedAudioFrame-serialization
     fn serialization_steps(
         &self,

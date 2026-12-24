@@ -795,6 +795,8 @@ impl Blob {
 }
 
 impl Serializable for Blob {
+    const STORAGE_IDENTIFIER: Option<&'static [u8]> = Some(b"Blob");
+
     fn serialization_steps(
         &self,
         _: &BrandedCallContext<'_>,

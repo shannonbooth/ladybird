@@ -302,6 +302,8 @@ impl FileSystemFileHandle {
 // FileSystemFileHandle objects are serializable objects. Their serialization steps and deserialization steps are the
 // same as those for FileSystemHandle.
 impl Serializable for FileSystemFileHandle {
+    const STORAGE_IDENTIFIER: Option<&'static [u8]> = Some(b"FileSystemFileHandle");
+
     fn serialization_steps(
         &self,
         _: &BrandedCallContext<'_>,

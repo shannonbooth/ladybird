@@ -241,21 +241,20 @@ class RegistryParityTests(unittest.TestCase):
 
         self.assertCountEqual(implementations(reference.getvalue()), implementations(assembled.getvalue()))
 
-    def test_serialization_wire_identifiers_and_dispatch(self) -> None:
+    def test_serialization_registry_and_dispatch(self) -> None:
         dispatch = compact(self.registry["serializable_dispatch"])
         self.assertEqual(dispatch.count("wrapper_id(&object)"), 1)
-        storage = re.findall(r'SerializableRegistryEntry\{interface_name:(\d+),identifier:b"(\w+)"\}', dispatch)
-        self.assertEqual(
-            storage, [(str(self.ids[name]), name) for name in rust_structured_serialize.STORAGE_IDENTIFIERS]
-        )
-        ipc = "|".join(str(self.ids[name]) for name in rust_structured_serialize.IPC_ONLY_INTERFACES)
-        self.assertIn(f"matches!(interface_name,{ipc})", dispatch)
+        reference = StringIO()
+        rust_structured_serialize.write_rust_serializable_dispatch(reference, self.interfaces.intrinsics, self.ids)
+        entries = re.compile(r"SerializableRegistryEntry::new::<([\w:]+)>\(\)")
+        self.assertEqual(entries.findall(dispatch), entries.findall(compact(reference.getvalue())))
         for interface in self.interfaces.intrinsics:
             if "Serializable" not in interface.extended_attributes:
                 continue
             path = rust_interface_path(interface)
             value = self.ids[interface.name]
             wrapper = rust_bindings.rust_module_name(interface).upper()
+            self.assertIn(f"SerializableRegistryEntry::new::<{path}>()", dispatch)
             self.assertIn(f"ids::{wrapper}=>Some({value}),", dispatch)
             self.assertIn(f"{value}=>{{structured_data::serialization_steps::<{path}>", dispatch)
             self.assertIn(f"{value}=>{{structured_data::deserialization_steps::<{path}>", dispatch)

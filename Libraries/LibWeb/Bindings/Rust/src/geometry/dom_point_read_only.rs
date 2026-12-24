@@ -133,6 +133,8 @@ impl DOMPointReadOnly {
 }
 
 impl Serializable for DOMPointReadOnly {
+    const STORAGE_IDENTIFIER: Option<&'static [u8]> = Some(b"DOMPointReadOnly");
+
     /// https://drafts.fxtf.org/geometry/#structured-serialization
     fn serialization_steps(
         &self,

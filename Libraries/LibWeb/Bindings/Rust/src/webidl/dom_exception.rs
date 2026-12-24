@@ -94,6 +94,8 @@ impl DOMException {
 }
 
 impl Serializable for DOMException {
+    const STORAGE_IDENTIFIER: Option<&'static [u8]> = Some(b"DOMException");
+
     /// https://webidl.spec.whatwg.org/#idl-DOMException
     fn serialization_steps(
         &self,

@@ -4,35 +4,9 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use super::interface_id;
-use crate::emit::{Expr, Ident, Literal, Path, Source, rust};
+use crate::emit::{Ident, Path, Source, rust};
 use crate::names::{definition_path, module_name};
 use crate::resolve::Model;
-
-// These identifiers are persisted in storage records independently of [Serializable].
-const STORAGE_IDENTIFIERS: &[&str] = &[
-    "Blob",
-    "CryptoKey",
-    "DOMException",
-    "DOMMatrix",
-    "DOMMatrixReadOnly",
-    "DOMPoint",
-    "DOMPointReadOnly",
-    "DOMQuad",
-    "DOMRect",
-    "DOMRectReadOnly",
-    "File",
-    "FileList",
-    "FileSystemDirectoryHandle",
-    "FileSystemFileHandle",
-    "FileSystemHandle",
-    "ImageBitmap",
-    "ImageData",
-    "Module",
-    "QuotaExceededError",
-];
-
-const IPC_ONLY_INTERFACES: &[&str] = &["Memory", "RTCEncodedAudioFrame"];
 
 pub(super) fn serializable_dispatch(model: &Model<'_>) -> Result<Source, String> {
     let mut serializable: Vec<_> = model
@@ -45,17 +19,8 @@ pub(super) fn serializable_dispatch(model: &Model<'_>) -> Result<Source, String>
     let mut wrappers = Source::default();
     let mut serialize = Source::default();
     let mut deserialize = Source::default();
+    let mut entries = Source::default();
     for interface in serializable {
-        // RTCCertificate always throws DataCloneError before it can produce a record.
-        if !STORAGE_IDENTIFIERS.contains(&interface.name)
-            && !IPC_ONLY_INTERFACES.contains(&interface.name)
-            && interface.name != "RTCCertificate"
-        {
-            return Err(format!(
-                "{}: [Serializable] {} needs a storage identifier or an IPC-only registration",
-                interface.definition.source.path, interface.name
-            ));
-        }
         let path = Path::new(definition_path(interface.name, &interface.definition.source.path));
         let id = usize::from(
             interface
@@ -76,24 +41,8 @@ pub(super) fn serializable_dispatch(model: &Model<'_>) -> Result<Source, String>
                 structured_data::deserialization_steps::<$path>(cx, serialized)
             }
         "#}
+        rust!(entries, "SerializableRegistryEntry::new::<$path>(),");
     }
-
-    let mut storage = Source::default();
-    for name in STORAGE_IDENTIFIERS {
-        let id = interface_id(model, name)?;
-        let identifier = Literal(name);
-        rust! {storage, r#"
-            SerializableRegistryEntry {
-                interface_name: $id,
-                identifier: b$identifier,
-            },
-        "#}
-    }
-    let mut ipc_only = Vec::new();
-    for name in IPC_ONLY_INTERFACES {
-        ipc_only.push(interface_id(model, name)?.to_string());
-    }
-    let ipc_only = Expr::new(ipc_only.join(" | "));
 
     Ok(rust! {r#"
         pub(crate) mod serializable_objects {
@@ -136,28 +85,9 @@ pub(super) fn serializable_dispatch(model: &Model<'_>) -> Result<Source, String>
                 }
             }
 
-            pub(crate) const STORAGE_INTERFACES: &[SerializableRegistryEntry] = &[
-                $storage
+            pub(crate) const SERIALIZABLE_INTERFACES: &[SerializableRegistryEntry] = &[
+                $entries
             ];
-
-            pub(crate) fn serializable_interface_storage_identifier(interface_name: u16) -> Option<&'static [u8]> {
-                STORAGE_INTERFACES
-                    .iter()
-                    .find(|entry| entry.interface_name == interface_name)
-                    .map(|entry| entry.identifier)
-            }
-
-            pub(crate) fn serializable_interface_name_from_storage_identifier(identifier: &[u8]) -> Option<u16> {
-                STORAGE_INTERFACES
-                    .iter()
-                    .find(|entry| entry.identifier == identifier)
-                    .map(|entry| entry.interface_name)
-            }
-
-            pub(crate) fn is_ipc_interface(interface_name: u16) -> bool {
-                matches!(interface_name, $ipc_only)
-                    || serializable_interface_storage_identifier(interface_name).is_some()
-            }
         }
     "#})
 }

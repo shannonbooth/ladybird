@@ -267,6 +267,9 @@ impl<'a, 'vm, 'memory> SerializationReader<'a, 'vm, 'memory> {
 
 /// An interface that is serializable, [Serializable] in its IDL.
 pub(crate) trait Serializable: Interface {
+    /// Persisted in storage records. Changing an identifier requires migration.
+    const STORAGE_IDENTIFIER: Option<&'static [u8]>;
+
     /// https://html.spec.whatwg.org/multipage/structured-data.html#serialization-steps
     fn serialization_steps(
         &self,

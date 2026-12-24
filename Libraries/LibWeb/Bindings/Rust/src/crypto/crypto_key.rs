@@ -411,6 +411,8 @@ fn decode_identifier(
 }
 
 impl Serializable for CryptoKey {
+    const STORAGE_IDENTIFIER: Option<&'static [u8]> = Some(b"CryptoKey");
+
     fn serialization_steps(
         &self,
         _: &BrandedCallContext<'_>,

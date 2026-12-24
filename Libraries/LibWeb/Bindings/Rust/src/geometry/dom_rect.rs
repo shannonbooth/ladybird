@@ -91,6 +91,8 @@ impl DOMRect {
 }
 
 impl Serializable for DOMRect {
+    const STORAGE_IDENTIFIER: Option<&'static [u8]> = Some(b"DOMRect");
+
     /// https://drafts.fxtf.org/geometry/#structured-serialization
     fn serialization_steps(
         &self,

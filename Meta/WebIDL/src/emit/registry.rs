@@ -54,17 +54,18 @@ mod tests {
     use std::path::Path;
 
     #[test]
-    fn serializable_interfaces_require_a_wire_format() {
+    fn serializable_interfaces_register_their_implementation() {
         let modules = [Module::fixture(
             "Example/Example.idl",
             "[ImplementedIn=Rust, Exposed=*, Serializable] interface Example {};",
         )
         .unwrap()];
         let model = Model::resolve(&modules).unwrap();
-        let error = serializable::serializable_dispatch(&model).err().unwrap();
+        let dispatch = serializable::serializable_dispatch(&model).unwrap();
         assert!(
-            error.contains("[Serializable] Example needs a storage identifier"),
-            "{error}"
+            dispatch
+                .as_str()
+                .contains("SerializableRegistryEntry::new::<crate::example::example::Example>()")
         );
     }
 
@@ -133,13 +134,13 @@ mod tests {
 
         let serializable = registry["serializable_dispatch"].as_str();
         assert!(serializable.contains(&format!("ids::RTC_CERTIFICATE => Some({})", id("RTCCertificate"))));
-        assert!(serializable.contains("identifier: b\"Blob\""));
-        assert!(!serializable.contains("identifier: b\"RTCCertificate\""));
-        assert!(!serializable.contains("identifier: b\"Memory\""));
-        assert!(serializable.contains(&format!(
-            "matches!(interface_name, {} | {})",
-            id("Memory"),
-            id("RTCEncodedAudioFrame"),
-        )));
+        assert_eq!(
+            serializable.matches("SerializableRegistryEntry::new::<").count(),
+            model
+                .interfaces
+                .values()
+                .filter(|interface| interface.extended_attributes.contains("Serializable"))
+                .count()
+        );
     }
 }

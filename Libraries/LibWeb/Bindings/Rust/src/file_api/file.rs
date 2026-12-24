@@ -120,6 +120,8 @@ impl File {
 }
 
 impl Serializable for File {
+    const STORAGE_IDENTIFIER: Option<&'static [u8]> = Some(b"File");
+
     fn serialization_steps(
         &self,
         _: &BrandedCallContext<'_>,

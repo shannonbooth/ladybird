@@ -9,32 +9,6 @@ from typing import TextIO
 from Generators.libweb_bindings.rust_types import rust_interface_path
 from Utils.webidl_parser import Interface
 
-# These strings are persisted in storage records. IDL decoration alone does not mean the wire format supports an interface.
-STORAGE_IDENTIFIERS = (
-    "Blob",
-    "CryptoKey",
-    "DOMException",
-    "DOMMatrix",
-    "DOMMatrixReadOnly",
-    "DOMPoint",
-    "DOMPointReadOnly",
-    "DOMQuad",
-    "DOMRect",
-    "DOMRectReadOnly",
-    "File",
-    "FileList",
-    "FileSystemDirectoryHandle",
-    "FileSystemFileHandle",
-    "FileSystemHandle",
-    "ImageBitmap",
-    "ImageData",
-    "Module",
-    "QuotaExceededError",
-)
-
-# The serializable interfaces whose objects no storage record holds, so they have no storage identifier.
-IPC_ONLY_INTERFACES = ("Memory", "RTCEncodedAudioFrame")
-
 
 def write_rust_serializable_dispatch(out: TextIO, interfaces: List[Interface], values: Dict[str, int]) -> None:
     serializable = sorted(
@@ -102,26 +76,13 @@ pub(crate) mod serializable_objects {
         }
     }
 
-    pub(crate) const STORAGE_INTERFACES: &[SerializableRegistryEntry] = &[
+    pub(crate) const SERIALIZABLE_INTERFACES: &[SerializableRegistryEntry] = &[
 """
     )
-    for name in STORAGE_IDENTIFIERS:
-        out.write(f'        SerializableRegistryEntry {{ interface_name: {values[name]}, identifier: b"{name}" }},\n')
+    for interface in serializable:
+        out.write(f"        SerializableRegistryEntry::new::<{rust_interface_path(interface)}>(),\n")
     out.write(
-        f"""    ];
-
-    pub(crate) fn serializable_interface_storage_identifier(interface_name: u16) -> Option<&'static [u8]> {{
-        STORAGE_INTERFACES.iter().find(|entry| entry.interface_name == interface_name).map(|entry| entry.identifier)
-    }}
-
-    pub(crate) fn serializable_interface_name_from_storage_identifier(identifier: &[u8]) -> Option<u16> {{
-        STORAGE_INTERFACES.iter().find(|entry| entry.identifier == identifier).map(|entry| entry.interface_name)
-    }}
-
-    pub(crate) fn is_ipc_interface(interface_name: u16) -> bool {{
-        matches!(interface_name, {" | ".join(str(values[name]) for name in IPC_ONLY_INTERFACES)})
-            || serializable_interface_storage_identifier(interface_name).is_some()
-    }}
-}}
+        """    ];
+}
 """
     )

@@ -344,6 +344,8 @@ impl Module {
 }
 
 impl Serializable for Module {
+    const STORAGE_IDENTIFIER: Option<&'static [u8]> = Some(b"Module");
+
     // https://webassembly.github.io/spec/web-api/#ref-for-serialization-steps
     fn serialization_steps(
         &self,

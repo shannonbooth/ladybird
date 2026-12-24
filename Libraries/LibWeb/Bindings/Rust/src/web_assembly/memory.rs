@@ -658,6 +658,8 @@ pub(crate) fn buffer_of_shared_memory(
 }
 
 impl Serializable for Memory {
+    const STORAGE_IDENTIFIER: Option<&'static [u8]> = None;
+
     // INTEROP: No specification has steps to serialize a Memory object yet, but all engines serialize a shared one, and
     //          web-platform-tests cover it. A shared memory serializes as a record that names it, which keeps the
     //          memory within its agent cluster and requires the cross-origin isolated capability, as the record of a

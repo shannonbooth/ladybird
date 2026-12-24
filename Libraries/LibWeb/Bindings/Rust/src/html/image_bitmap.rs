@@ -777,6 +777,8 @@ impl ImageBitmap {
 }
 
 impl Serializable for ImageBitmap {
+    const STORAGE_IDENTIFIER: Option<&'static [u8]> = Some(b"ImageBitmap");
+
     /// https://html.spec.whatwg.org/multipage/imagebitmap-and-animations.html#the-imagebitmap-interface:serialization-steps
     fn serialization_steps(
         &self,
