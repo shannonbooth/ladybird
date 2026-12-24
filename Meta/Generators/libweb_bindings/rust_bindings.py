@@ -648,9 +648,19 @@ def write_parameter_conversions(
     context: GenerationContext,
     branded: bool = False,
     iterator_index: Optional[int] = None,
-) -> None:
+) -> bool:
     """The conversions of the arguments to the IDL values of the parameters. Those of a member whose bindings brand its
-    script values convert a sequence or a variadic list of script values to StoredValues, see passes_stored_values()."""
+    script values convert a sequence or a variadic list of script values to StoredValues, see passes_stored_values().
+    Return whether a parameter needs the brand of the native call."""
+    # Read the script arguments together while the native frame is current. Conversions can re-enter script.
+    script_arguments = [
+        index
+        for index, parameter in enumerate(parameters)
+        if branded and not parameter.variadic and parameter.type.name in ("any", "object")
+    ]
+    for index in script_arguments:
+        out.write(f"        let argument{index} = vm.script_argument({index});\n")
+
     for index, parameter in enumerate(parameters):
         stores_values = branded and passes_stored_values(parameter)
         parameter_what = f"the parameter {parameter.name} of {what}"
@@ -688,9 +698,8 @@ def write_parameter_conversions(
 """
             )
             continue
-        script_value = branded and parameter.type.name in ("any", "object")
+        script_value = index in script_arguments
         if script_value:
-            out.write(f"        let argument{index} = vm.script_argument({index});\n")
             conversion = script_argument(parameter.type, f"argument{index}")
         else:
             with stored_script_values(stores_values):
@@ -726,6 +735,7 @@ def write_parameter_conversions(
             )
         else:
             out.write(f"        let {name} = {conversion};\n")
+    return bool(script_arguments)
 
 
 def branded_rust_type(idl_type: IDLType, context: GenerationContext, what: str, is_result: bool = False) -> str:
@@ -1241,10 +1251,6 @@ def operation_value_types(operation: Operation) -> List[IDLType]:
     if "CreatesPromise" not in operation.extended_attributes:
         types.append(operation.return_type)
     return types
-
-
-def has_script_arguments(parameters: List[OperationParameter]) -> bool:
-    return any(not parameter.variadic and parameter.type.name in ("any", "object") for parameter in parameters)
 
 
 def native_vm_type(needs_call: bool) -> str:
@@ -3005,7 +3011,7 @@ def write_rust_operation(
             f'        let {receiver} = {this_function(interface, operation.name, "method")}(vm, "{operation.name}", SecurityCheckType::Method)?;\n'
         )
     write_argument_count_check(steps, name, overload.length)
-    write_parameter_conversions(steps, what, operation.parameters, context, branded, iterator_index)
+    script_arguments = write_parameter_conversions(steps, what, operation.parameters, context, branded, iterator_index)
     call_steps = steps
     steps = StringIO()
     arguments = "".join(f", {rust_local_name(parameter.name)}" for parameter in operation.parameters)
@@ -3057,7 +3063,6 @@ def write_rust_operation(
         {conversion}
 """
         )
-    script_arguments = branded and has_script_arguments(operation.parameters)
     call_steps.write(with_branded_call_context(steps.getvalue(), script_arguments, caller_realm=caller_realm))
     steps = call_steps
     if has_host_entry:
