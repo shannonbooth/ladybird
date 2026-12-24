@@ -4,24 +4,15 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use super::interface_id;
 use crate::emit::{Expr, Ident, Literal, Source, rust};
 use crate::names::module_name;
 use crate::resolve::{Interface, Model, identifiers};
 use crate::syntax::InterfaceKind;
 use indexmap::IndexSet;
 
-const GLOBAL_INTERFACE_ORDER: &[&str] = &[
-    "Window",
-    "DedicatedWorkerGlobalScope",
-    "SharedWorkerGlobalScope",
-    "ServiceWorkerGlobalScope",
-    "AudioWorkletGlobalScope",
-];
-
 struct Global<'a> {
     interface: &'a str,
-    id: usize,
+    id: u16,
     entries: Source,
     count: usize,
 }
@@ -43,7 +34,7 @@ impl Global<'_> {
 }
 
 // https://webidl.spec.whatwg.org/#dfn-exposure-set
-fn exposure_set<'a>(c: &'a Interface<'_>) -> Result<&'a IndexSet<&'a str>, String> {
+fn exposure_set<'a>(c: &'a Interface<'_>) -> Result<&'a IndexSet<u16>, String> {
     // 1. Assert: C is an interface, callback interface, namespace, interface member, interface mixin member, or
     //    namespace member.
     // 2. Let H be C’s host interface if C is an interface mixin member, or null otherwise.
@@ -84,18 +75,13 @@ pub(super) fn exposure_tables(model: &Model<'_>) -> Result<Source, String> {
         }
         globals.push(Global {
             interface: interface.name,
-            id: interface_id(model, interface.name)?,
+            id: interface
+                .id
+                .ok_or_else(|| format!("{} is missing an ID", interface.name))?,
             entries: Source::default(),
             count: 0,
         });
     }
-    globals.sort_by_key(|global| {
-        GLOBAL_INTERFACE_ORDER
-            .iter()
-            .position(|name| *name == global.interface)
-            .unwrap_or(usize::MAX)
-    });
-
     // Web::Bindings::InterfaceName::Unknown is zero.
     let mut exposures = rust! {r#"
         InterfaceExposure {
@@ -116,7 +102,7 @@ pub(super) fn exposure_tables(model: &Model<'_>) -> Result<Source, String> {
         let exposure = exposure_set(interface)?;
         let mut ids = Vec::new();
         for global in &mut globals {
-            if !exposure.contains(global.interface) {
+            if !exposure.contains(&global.id) {
                 continue;
             }
             ids.push(global.id.to_string());
@@ -172,7 +158,7 @@ pub(super) fn exposure_tables(model: &Model<'_>) -> Result<Source, String> {
     let mut tables = Source::default();
     let mut initialize = Source::default();
     for global in globals {
-        let id = global.id;
+        let id = usize::from(global.id);
         let stem = global.interface.strip_suffix("GlobalScope").unwrap_or(global.interface);
         let table = Ident::new(format!("{}_EXPOSED_INTERFACES", module_name(stem).to_ascii_uppercase()));
         let length = global.count;
@@ -197,14 +183,12 @@ pub(super) fn exposure_tables(model: &Model<'_>) -> Result<Source, String> {
             rust!(initialize, "$id => $initializer(vm, realm, global),");
         }
     }
-    let css_style_sheet = interface_id(model, "CSSStyleSheet")?;
     Ok(rust! {r#"
         pub(crate) static INTERFACE_EXPOSURES: [InterfaceExposure; $count] = [
             $exposures
         ];
 
         $tables
-        pub(crate) const CSS_STYLE_SHEET_INTERFACE_NAME: u16 = $css_style_sheet;
 
         pub(crate) fn initialize_global_object(vm: &Vm, realm: Gc<Realm>, global: Gc<Object>, interface_name: u16) {
             match interface_name {

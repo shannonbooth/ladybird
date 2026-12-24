@@ -580,7 +580,7 @@ fn exposure_is_intersected_per_host_after_including_mixins() {
     assert!(worker[0].extended_attributes.contains("SecureContext"));
     assert_eq!(
         worker[1].exposure.as_ref().unwrap().iter().copied().collect::<Vec<_>>(),
-        ["Dedicated"]
+        [model.interfaces["Dedicated"].id.unwrap()]
     );
     let window = &model.interfaces["B"].members;
     assert_eq!(window.len(), 2);
@@ -593,7 +593,7 @@ fn exposure_is_intersected_per_host_after_including_mixins() {
 }
 
 #[test]
-fn unknown_exposure_names_fail_before_intersection() {
+fn undeclared_globals_are_reported_before_intersection() {
     for idl in [
         "[Exposed=Widnow] interface A {};",
         "[Exposed=Window, ImplementedIn=Rust] interface A { [Exposed=(Window,Widnow)] undefined f(); };",
@@ -603,7 +603,7 @@ fn unknown_exposure_names_fail_before_intersection() {
             "A.idl",
             &format!("[Global=Window] interface Window {{}}; {idl}"),
         )];
-        let error = Model::resolve(&modules).unwrap_err();
-        assert!(error.contains("unknown [Exposed] name Widnow"), "{error}");
+        let model = Model::resolve(&modules).unwrap();
+        assert!(model.undeclared_globals["Widnow"].starts_with("A.idl:1:"));
     }
 }

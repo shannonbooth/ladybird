@@ -11,9 +11,7 @@ use super::interface::{self, NavigatorCompatibilityMode};
 
 pub(crate) enum Condition {
     SecureContext,
-    Window,
-    WindowOrWorker,
-    DedicatedWorker,
+    Globals(&'static [u16]),
     CompatibilityMode(NavigatorCompatibilityMode),
     Experimental(&'static str),
 }
@@ -23,11 +21,9 @@ impl Condition {
     pub(crate) fn is_satisfied(&self, realm: Gc<Realm>) -> bool {
         match self {
             Self::SecureContext => interface::realm_is_secure_context(realm),
-            Self::Window => interface::realm_is_window(realm),
-            Self::WindowOrWorker => {
-                global_object::window_or_worker_global_scope_from_global_object(realm.global_object()).is_some()
+            Self::Globals(globals) => {
+                globals.contains(&global_object::interface_name_of_global_object(realm.global_object()))
             }
-            Self::DedicatedWorker => global_object::is_dedicated_worker_global_scope(realm.global_object()),
             Self::CompatibilityMode(mode) => interface::navigator_compatibility_mode_is(*mode),
             Self::Experimental(name) => interface::realm_exposes_experimental_member(realm, name),
         }

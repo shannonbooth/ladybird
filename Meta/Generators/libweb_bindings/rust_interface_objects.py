@@ -723,20 +723,18 @@ pub(crate) fn iterator_prototype_definition(interface_name: u16) -> &'static Ite
         "ServiceWorkerGlobalScope": interface_sets.service_worker_exposed,
         "AudioWorkletGlobalScope": interface_sets.audio_worklet_exposed,
     }
+    exposed_by_global = {i.name: exposed_by_global[i.name] for i in intrinsics if i.name in exposed_by_global}
     writer.write_interface_exposures(intrinsics, exposed_by_global)
     for global_name, exposed in exposed_by_global.items():
         writer.write_exposed_interfaces(GLOBAL_EXPOSURE_TABLES[global_name], exposed, global_name == "Window")
 
     arms = "".join(
         f"        {values[name]} => initialize_{title_case_to_snake_case(name)}_global_object(vm, realm, global),\n"
-        for name in GLOBAL_EXPOSURE_TABLES
+        for name in exposed_by_global
         if name != "Window"
     )
     out.write(
         f"""
-/// The value of Web::Bindings::InterfaceName of CSSStyleSheet.
-pub(crate) const CSS_STYLE_SHEET_INTERFACE_NAME: u16 = {values["CSSStyleSheet"]};
-
 /// Sets up the global object of the realm, a wrapper of the global other than a window whose interface the value of
 /// Web::Bindings::InterfaceName names: the interfaces exposed on it, and the members of that interface.
 pub(crate) fn initialize_global_object(vm: &Vm, realm: Gc<Realm>, global: Gc<Object>, interface_name: u16) {{

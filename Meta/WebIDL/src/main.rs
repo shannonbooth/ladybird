@@ -98,6 +98,9 @@ fn run(options: Options, positional: &[String]) -> Result<(), String> {
     let bindings = Bindings::new(&model);
     match (command.as_str(), args) {
         ("check", []) => {
+            for (name, location) in &model.undeclared_globals {
+                eprintln!("{location}: [Exposed] refers to undeclared global {name}");
+            }
             let mut rust = 0;
             let mut deferred = 0;
             for interface in model.interfaces.values().filter(|i| i.implemented_in_rust()) {

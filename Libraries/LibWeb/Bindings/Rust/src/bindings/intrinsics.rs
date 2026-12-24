@@ -459,10 +459,9 @@ pub(crate) fn is_exposed(_: u16, _: Gc<Realm>) -> bool {
 /// Whether the CSSStyleSheet interface is exposed in the realm.
 #[cfg(web_idl_bindings)]
 pub(crate) fn css_style_sheet_is_exposed(realm: Gc<Realm>) -> bool {
-    is_exposed(
-        crate::bindings::generated::interface_objects::CSS_STYLE_SHEET_INTERFACE_NAME,
-        realm,
-    )
+    use crate::bindings::interface::Interface;
+    use crate::css::css_style_sheet::CSSStyleSheet;
+    is_exposed(CSSStyleSheet::INTERFACE_NAME, realm)
 }
 
 #[cfg(not(web_idl_bindings))]

@@ -14,15 +14,6 @@ use crate::resolve::{Interface, Model};
 use crate::syntax::MemberKind;
 use indexmap::IndexMap;
 
-fn interface_id(model: &Model<'_>, name: &str) -> Result<usize, String> {
-    model
-        .interfaces
-        .get(name)
-        .and_then(|interface| interface.id)
-        .map(usize::from)
-        .ok_or_else(|| format!("Missing ID for intrinsic {name}"))
-}
-
 enum IteratorPrototype {
     Pair,
     Async,
@@ -98,7 +89,7 @@ mod tests {
             .split_once("static WINDOW_EXPOSED_INTERFACES:")
             .unwrap()
             .1
-            .split_once("static DEDICATED_WORKER_EXPOSED_INTERFACES:")
+            .split_once("];")
             .unwrap()
             .0;
         assert!(window.contains(r#"name: "SVGMatrix""#));
@@ -110,7 +101,13 @@ mod tests {
             "accessor: legacy_factory_function_accessor::<{}>",
             id("HTMLImageElement")
         )));
-        let worklet = tables.split_once("static AUDIO_WORKLET_EXPOSED_INTERFACES:").unwrap().1;
+        let worklet = tables
+            .split_once("static AUDIO_WORKLET_EXPOSED_INTERFACES:")
+            .unwrap()
+            .1
+            .split_once("];")
+            .unwrap()
+            .0;
         assert!(!worklet.contains(r#"name: "WorkerLocation""#));
         assert!(!worklet.contains(r#"name: "SVGMatrix""#));
         assert!(worklet.contains(r#"name: "AudioWorkletProcessor""#));

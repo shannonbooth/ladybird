@@ -353,7 +353,7 @@ mod tests {
 
         let module = emit("[Exposed=Window] stringifier;").unwrap();
         assert!(module.contains("Implementation::to_string(&implementation, cx)"));
-        assert!(module.contains("Condition::Window.is_satisfied(realm)"));
+        assert!(module.contains("Condition::Globals(&[1]).is_satisfied(realm)"));
         assert!(emit("stringifier; stringifier;").unwrap_err().contains("duplicate"));
     }
 

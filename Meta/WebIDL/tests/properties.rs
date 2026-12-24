@@ -49,7 +49,7 @@ fn unforgeable_members_check_exposure_and_install_operations_before_attributes()
     assert_eq!(branches.len(), 4);
     assert!(branches[1].starts_with("SecureContext.is_satisfied(realm) {"));
     assert!(branches[1].contains(r#"define_unforgeable_operation(vm, realm, prototype, INTERFACE_NAME, "reset""#));
-    assert!(branches[2].starts_with("Window.is_satisfied(realm) {"));
+    assert!(branches[2].starts_with("Globals(&[1]).is_satisfied(realm) {"));
     assert!(branches[2].contains(r#"define_unforgeable_attribute(vm, realm, prototype, INTERFACE_NAME, "id""#));
     assert!(branches[3].starts_with("SecureContext.is_satisfied(realm) {"));
     assert!(branches[3].contains(r#"define_unforgeable_operation(vm, realm, prototype, INTERFACE_NAME, "toString""#));
@@ -167,7 +167,7 @@ fn guarded_entries_stay_in_declaration_order_in_constant_tables() {
     let first = table.find(r#"Property::operation("first""#).unwrap();
     let middle = table.find(r#"Property::operation("middle""#).unwrap();
     let conditions = table
-        .find(r#".when(&[Condition::SecureContext, Condition::Window, Condition::Experimental("Example.middle")])"#)
+        .find(r#".when(&[Condition::SecureContext, Condition::Globals(&[1]), Condition::Experimental("Example.middle")])"#)
         .unwrap();
     let last = table.find(r#"Property::operation("last""#).unwrap();
     assert!(first < middle && middle < conditions && conditions < last);

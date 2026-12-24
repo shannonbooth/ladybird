@@ -19,6 +19,7 @@ from baseline import load_context
 from Generators.generate_libweb_bindings import write_rust_bindings
 from Generators.libweb_bindings.context import GenerationContext
 from Generators.libweb_bindings.intrinsics import collect_interface_sets
+from Generators.libweb_bindings.rust_bindings import interface_name_values
 from Generators.libweb_bindings.rust_usage import DefinitionUsage
 from Utils.utils import title_case_to_snake_case
 from Utils.webidl_parser import Interface
@@ -408,6 +409,7 @@ def compare(directory: Path, baseline: Optional[Path] = None) -> int:
         expected = {name: expected[name] for name in selected}
         directory = directory / "modules"
     actual = modules("\n".join(path.read_text(encoding="utf-8") for path in sorted(directory.glob("*.rs"))))
+    ids = interface_name_values(collect_interface_sets(context.modules).intrinsics)
     failures = 0
     for name in sorted(expected.keys() | actual.keys()):
         if name not in actual or name not in expected:
@@ -418,7 +420,14 @@ def compare(directory: Path, baseline: Optional[Path] = None) -> int:
             reference = fingerprint(expected[name])
             for installer, identifiers in order.get(name, {}).items():
                 reference[installer] = ordered_registrations(reference[installer], identifiers)
-            errors = differences(reference, fingerprint(actual[name]))
+            source = actual[name]
+            for global_name, condition in [("Window", "Window"), ("DedicatedWorkerGlobalScope", "DedicatedWorker")]:
+                source = re.sub(
+                    rf"Condition::Globals\(&\[\s*{ids[global_name]}\s*\]\)",
+                    f"Condition::{condition}",
+                    source,
+                )
+            errors = differences(reference, fingerprint(source))
         except (ValueError, KeyError) as error:
             raise ValueError(f"{name}: {error}") from error
         for difference in errors:

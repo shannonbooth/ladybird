@@ -63,7 +63,7 @@ pub struct MemberUse<'a> {
     pub origin: Definition<'a>,
     pub member: &'a Member,
     pub(crate) special_operation: Option<(PropertyKey, SpecialOperation)>,
-    pub exposure: Option<IndexSet<&'a str>>,
+    pub exposure: Option<IndexSet<u16>>,
     pub extended_attributes: ExtendedAttributes,
 }
 
@@ -99,7 +99,7 @@ pub struct Interface<'a> {
     pub extended_attributes: ExtendedAttributes,
     pub members: Vec<MemberUse<'a>>,
     special_operations: IndexMap<(PropertyKey, SpecialOperation), usize>,
-    pub(crate) exposure: Option<IndexSet<&'a str>>,
+    pub(crate) exposure: Option<IndexSet<u16>>,
     pub id: Option<u16>,
     binding: std::cell::OnceCell<Result<RustBinding, String>>,
 }
@@ -171,6 +171,7 @@ pub struct Model<'a> {
     pub definitions: IndexMap<&'a str, Definition<'a>>,
     pub interfaces: IndexMap<&'a str, Interface<'a>>,
     pub dictionaries: IndexMap<&'a str, Dictionary<'a>>,
+    pub undeclared_globals: IndexMap<String, String>,
     pub(crate) wrapper_paths: Vec<Vec<&'a str>>,
     pub descendants: IndexMap<&'a str, Vec<&'a str>>,
     pub(crate) typedefs: IndexMap<&'a str, Type>,
@@ -283,6 +284,7 @@ impl<'a> Declarations<'a> {
             dictionaries: IndexMap::new(),
             descendants: IndexMap::new(),
             wrapper_paths: Vec::new(),
+            undeclared_globals: IndexMap::new(),
             typedefs: IndexMap::new(),
         };
         model.resolve_typedefs()?;
@@ -455,39 +457,44 @@ impl<'a> Model<'a> {
     }
 
     fn resolve_exposures(&mut self) -> Result<(), String> {
-        let mut globals = IndexMap::<String, IndexSet<&str>>::new();
+        let mut globals = IndexMap::<String, IndexSet<u16>>::new();
         for interface in self.interfaces.values() {
             if let Some(names) = interface.extended_attributes.get("Global") {
+                let id = interface
+                    .id
+                    .ok_or_else(|| format!("{}: global has no interface ID", interface.definition.location()))?;
                 for name in identifiers(names).chain(["*"]) {
-                    globals.entry(name.to_owned()).or_default().insert(interface.name);
+                    globals.entry(name.to_owned()).or_default().insert(id);
                 }
             }
         }
 
-        let own_exposure_set = |value: &str| {
+        let mut own_exposure_set = |value: &str, source: &SourceFile, offset| {
             let mut set = IndexSet::new();
             for name in identifiers(value) {
-                match globals.get(name) {
-                    Some(matches) => set.extend(matches.iter().copied()),
-                    None if matches!(name, "*" | "Nobody" | "LayoutWorklet" | "PaintWorklet") => {}
-                    None => return Err(format!("unknown [Exposed] name {name}")),
+                if let Some(matches) = globals.get(name) {
+                    set.extend(matches.iter().copied());
+                } else if !matches!(name, "*" | "Nobody") {
+                    self.undeclared_globals
+                        .entry(name.to_owned())
+                        .or_insert_with(|| source.location(offset));
                 }
             }
-            Ok(set)
+            set
         };
         for interface in self.interfaces.values_mut() {
-            let owner = interface
-                .extended_attributes
-                .get("Exposed")
-                .map(own_exposure_set)
-                .transpose()
-                .map_err(|error| format!("{}: {} has {error}", interface.definition.location(), interface.name))?;
+            let owner = interface.extended_attributes.get("Exposed").map(|value| {
+                own_exposure_set(
+                    value,
+                    interface.definition.source,
+                    interface.definition.declaration.span.start,
+                )
+            });
             for usage in &mut interface.members {
                 let Some(exposed) = usage.extended_attributes.get("Exposed") else {
                     continue;
                 };
-                let mut set = own_exposure_set(exposed)
-                    .map_err(|error| format!("{}: {} member has {error}", usage.location(), interface.name))?;
+                let mut set = own_exposure_set(exposed, usage.origin.source, usage.member.span.start);
                 if let Some(owner) = &owner {
                     set.retain(|global| owner.contains(global));
                     if set == *owner {

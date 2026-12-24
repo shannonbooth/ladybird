@@ -21,12 +21,8 @@ impl Exposure {
             conditions.push("Condition::SecureContext".to_owned());
         }
         if let Some(globals) = &usage.exposure {
-            let condition = match globals.first().copied() {
-                Some("Window") if globals.len() == 1 => "Condition::Window",
-                Some("DedicatedWorkerGlobalScope") if globals.len() == 1 => "Condition::DedicatedWorker",
-                _ => return Err(format!("unsupported member exposure {globals:?}")),
-            };
-            conditions.push(condition.to_owned());
+            let ids = globals.iter().map(u16::to_string).collect::<Vec<_>>().join(", ");
+            conditions.push(format!("Condition::Globals(&[{ids}])"));
         }
         if let Some(mode) = member.get("NavigatorCompatibilityMode") {
             if !matches!(mode, "Chrome" | "Gecko" | "WebKit") {
@@ -297,7 +293,7 @@ mod tests {
         .unwrap();
         let code = exposure.guard(rust!("install();")).into_string();
         let secure = code.find("Condition::SecureContext.is_satisfied(realm)").unwrap();
-        let window = code.find("Condition::Window.is_satisfied(realm)").unwrap();
+        let window = code.find("Condition::Globals(&[1]).is_satisfied(realm)").unwrap();
         let mode = code.find("NavigatorCompatibilityMode::WebKit").unwrap();
         let experimental = code
             .find(r#"Condition::Experimental("Example.value").is_satisfied(realm)"#)
@@ -307,8 +303,14 @@ mod tests {
     }
 
     #[test]
-    fn exposure_rejects_an_unsupported_subset_but_allows_the_declaring_interfaces_exposure() {
-        assert!(exposure("*", "Exposed=Worker").is_err());
+    fn member_exposure_checks_only_the_intersected_globals() {
+        let workers = exposure("*", "Exposed=Worker").unwrap();
+        assert!(
+            workers
+                .guard(rust!("install();"))
+                .as_str()
+                .contains("Condition::Globals(&[2, 3])")
+        );
         let exposure = exposure("Worker", "Exposed=(Worker,Window)").unwrap();
         assert_eq!(exposure.guard(rust!("install();")).as_str(), "install();\n");
     }
