@@ -30,7 +30,7 @@
 //! - The meaning of the brand: the generated bindings pick the realm of a call by the realm rule of REALM_POLICY.md,
 //!   which is of the world of the script that called. Code that brands a context of a realm it picks itself gets
 //!   values of that realm's world, which it cannot hand anywhere but back into that world.
-//! - `BrandedCallContext::argument_unchecked()`, through which the generated bindings brand the arguments of a call.
+//! - `NativeCall::script_argument()`, through which the generated bindings brand the arguments of a call.
 //!   That holds as long as script only ever holds values of its own world, which is the invariant this upholds.
 //! - `raw()` leaves the brand, for code that does not know it yet. It cannot bring a value back: nothing outside of
 //!   this module and the generated bindings turns a raw value into a branded one without a check.
@@ -251,25 +251,6 @@ pub(crate) fn with_call_context<R>(
 }
 
 impl<'w> BrandedCallContext<'w> {
-    /// The value of an argument of the call, branded as a value of its world.
-    ///
-    /// # Safety
-    ///
-    /// The value must be an argument that script passed to the call, which is of the world of the realm of the call
-    /// as long as script only holds values of its own world. Only the generated bindings call this.
-    pub(in crate::bindings) unsafe fn argument_unchecked(&self, argument: raw::Value) -> Value<'w> {
-        Value::new(argument)
-    }
-
-    /// The object of an argument of the call, branded as an object of its world.
-    ///
-    /// # Safety
-    ///
-    /// As argument_unchecked(): the object must be the value of an argument that script passed to the call.
-    pub(in crate::bindings) unsafe fn object_argument_unchecked(&self, argument: Gc<raw::Object>) -> Object<'w> {
-        Object::new(argument)
-    }
-
     /// The promise that the steps of an operation return, which is for the call alone, as script of the world of
     /// the call sees it: the promise itself if it is of that world, and else the promise of the realm of the call that
     /// mirrors it, which reports its rejection in place of the promise.

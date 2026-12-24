@@ -688,24 +688,30 @@ def write_parameter_conversions(
 """
             )
             continue
-        with stored_script_values(stores_values):
-            conversion = rust_to_idl_value(
-                parameter.type,
-                parameter.extended_attributes,
-                f"argument{index}",
-                parameter.name,
-                context,
-                parameter_what,
-                keeps_cells_alive=True,
-                uses_iterator_method=index == iterator_index,
-            )
-        out.write(f"        let argument{index} = vm.argument({index});\n")
+        script_value = branded and parameter.type.name in ("any", "object")
+        if script_value:
+            out.write(f"        let argument{index} = vm.script_argument({index});\n")
+            conversion = script_argument(parameter.type, f"argument{index}")
+        else:
+            with stored_script_values(stores_values):
+                conversion = rust_to_idl_value(
+                    parameter.type,
+                    parameter.extended_attributes,
+                    f"argument{index}",
+                    parameter.name,
+                    context,
+                    parameter_what,
+                    keeps_cells_alive=True,
+                    uses_iterator_method=index == iterator_index,
+                )
+            out.write(f"        let argument{index} = vm.argument({index});\n")
+            conversion = f"{conversion}?"
         if parameter.optional and parameter.default_value is not None:
             out.write(
                 f"""        let {name} = if argument{index}.is_undefined() {{
-            {rust_default_value(parameter, context, parameter_what)}
+            {rust_default_value(parameter, context, parameter_what, branded=script_value)}
         }} else {{
-            {conversion}?
+            {conversion}
         }};
 """
             )
@@ -714,12 +720,12 @@ def write_parameter_conversions(
                 f"""        let {name} = if argument{index}.is_undefined() {{
             None
         }} else {{
-            Some({conversion}?)
+            Some({conversion})
         }};
 """
             )
         else:
-            out.write(f"        let {name} = {conversion}?;\n")
+            out.write(f"        let {name} = {conversion};\n")
 
 
 def branded_rust_type(idl_type: IDLType, context: GenerationContext, what: str, is_result: bool = False) -> str:
@@ -1237,29 +1243,20 @@ def operation_value_types(operation: Operation) -> List[IDLType]:
     return types
 
 
-def branded_arguments(parameters: List[Tuple[IDLType, str, bool]], what: str) -> List[Tuple[str, str]]:
-    """The locals of the arguments of the types any and object, with the expression that brands each, of the parameters
-    given as their types, their locals, and whether they are optional without a default value."""
-    arguments = []
-    for idl_type, local, optional in parameters:
-        if not is_branded_type(idl_type) or is_promise_type(idl_type):
-            continue
-        if idl_type.name == "any":
-            function = "argument_unchecked"
-        elif idl_type.name == "object":
-            function = "object_argument_unchecked"
-        else:
-            raise UnsupportedByRustBindings(
-                f"{what} takes a value of the type {idl_type}, which the Rust bindings do not brand yet"
-            )
-        # NB: The value of an optional or a nullable parameter is an Option of the value, and that of an optional
-        #     nullable parameter an Option of an Option.
-        layers = int(optional) + int(idl_type.nullable)
-        branding = f"unsafe {{ cx.{function}({'value' if layers else local}) }}"
-        for layer in range(layers):
-            branding = f"{'value' if layer < layers - 1 else local}.map(|value| {branding})"
-        arguments.append((local, branding))
-    return arguments
+def has_script_arguments(parameters: List[OperationParameter]) -> bool:
+    return any(not parameter.variadic and parameter.type.name in ("any", "object") for parameter in parameters)
+
+
+def native_vm_type(script_arguments: bool) -> str:
+    return "crate::bindings::world::NativeCall<'_>" if script_arguments else "Vm"
+
+
+def script_argument(idl_type: IDLType, value: str) -> str:
+    if idl_type.name == "any":
+        return value
+    if idl_type.nullable:
+        return f"if {value}.raw().is_nullish() {{ None }} else {{ Some(vm.object_argument({value})?) }}"
+    return f"vm.object_argument({value})?"
 
 
 def call_with_branded_context(call: str) -> str:
@@ -1268,15 +1265,10 @@ def call_with_branded_context(call: str) -> str:
     return f"cx.with_brand(|cx| {call.replace('&cx', 'cx', 1)})"
 
 
-def with_branded_call_context(steps: str, branded_arguments: List[Tuple[str, str]]) -> str:
-    """The steps, which end in the result of the native function, run with a context whose values are branded with the
-    wrapper world of the call, which they name `cx`. The arguments are the locals of the script values that script
-    passed to the call, with the expressions that brand them."""
-    brandings = "".join(f"            let {local} = {branding};\n" for local, branding in branded_arguments)
-    if brandings:
-        brandings = "            // SAFETY: Script passes values of the world of the realm of the call.\n" + brandings
-    return f"""        cx.with_brand(|cx| {{
-{brandings}{textwrap.indent(steps, "    ")}        }})
+def with_branded_call_context(steps: str, script_arguments: bool = False) -> str:
+    context = "vm.with_context(&cx, " if script_arguments else "cx.with_brand("
+    return f"""        {context}|cx| {{
+{textwrap.indent(steps, "    ")}        }})
 """
 
 
@@ -1395,7 +1387,7 @@ def write_rust_operation_set(
     if returns_promise:
         out.write(
             f"""
-    fn {operation_set.function}(vm: &Vm) -> ThrowCompletionOr<Value> {{
+    fn {operation_set.function}(vm: &crate::bindings::world::NativeCall<'_>) -> ThrowCompletionOr<Value> {{
         // An exception that the overload resolution of an operation with a promise type throws rejects a new promise,
         // https://webidl.spec.whatwg.org/#dfn-create-operation-function
         {resolution}(vm).or_else(|throw| {{
@@ -1597,7 +1589,6 @@ def write_rust_attributes(
             .map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;
         {conversion}
 """,
-            [],
         )
         if getter_has_host_entry(interface, attribute, context):
             write_host_entry(
@@ -2505,7 +2496,6 @@ def write_rust_static_attribute_getter(
             .map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;
         {conversion}
 """,
-        [],
     )
     out.write(
         f"""
@@ -2572,16 +2562,11 @@ def write_rust_static_operation(
         {conversion}
 """
         )
-    parameters = [
-        (parameter.type, rust_local_name(parameter.name), parameter.optional and parameter.default_value is None)
-        for parameter in operation.parameters
-        if not parameter.variadic
-    ]
-    arguments_to_brand = branded_arguments(parameters, what) if branded else []
-    call_steps.write(with_branded_call_context(steps.getvalue(), arguments_to_brand))
+    script_arguments = branded and has_script_arguments(operation.parameters)
+    call_steps.write(with_branded_call_context(steps.getvalue(), script_arguments))
     steps = call_steps
     method = ", method: Gc<FunctionObject>" if iterator_index is not None else ""
-    out.write(f"\n    fn {function}(vm: &Vm{method}) -> ThrowCompletionOr<Value> {{\n")
+    out.write(f"\n    fn {function}(vm: &{native_vm_type(script_arguments)}{method}) -> ThrowCompletionOr<Value> {{\n")
     if is_promise_type(operation.return_type) and not operation.return_type.nullable:
         out.write(
             f"""        // An exception that the steps of an operation with a promise type throw rejects a new promise,
@@ -2763,12 +2748,12 @@ def write_rust_event_handler_attribute(out: TextIO, attribute: RustAttribute) ->
         steps = with_branded_call_context(
             f"""        Implementation::{attribute.setter_method}(&implementation, cx, value);
 """,
-            [("value", "unsafe { cx.argument_unchecked(value) }")],
+            script_arguments=True,
         )
         out.write(
             f"""
-    fn {attribute.setter_function}(vm: &Vm) -> ThrowCompletionOr<Value> {{
-        let value = vm.argument(0);
+    fn {attribute.setter_function}(vm: &crate::bindings::world::NativeCall<'_>) -> ThrowCompletionOr<Value> {{
+        let value = vm.script_argument(0);
         let (implementation, cx) = this_implementation(vm, "{attribute.attribute.name}", SecurityCheckType::Setter)?;
 {steps.rstrip()};
         Ok(Value::UNDEFINED)
@@ -2849,7 +2834,10 @@ def write_rust_attribute_setter(
     name = attribute.attribute.name
     what = f"{interface.name}.{name}"
     branded = brands_member(interface, [attribute.attribute.type], what, context)
-    if enumeration := context.enumeration(attribute.attribute.type):
+    script_value = branded and attribute.attribute.type.name in ("any", "object")
+    if script_value:
+        conversion = f"let idl_value = {script_argument(attribute.attribute.type, 'value')};"
+    elif enumeration := context.enumeration(attribute.attribute.type):
         path = rust_enumeration_path(enumeration, context)
         conversion = f"""// 6. Let idlValue be determined as follows:
         // attribute’s type is an enumeration
@@ -2894,7 +2882,7 @@ def write_rust_attribute_setter(
             .map_err(|exception| exception.throw_in_current_realm(cx.vm()))?;
         Ok(Value::UNDEFINED)
 """,
-            branded_arguments([(attribute.attribute.type, "idl_value", False)], what),
+            script_value,
         )
     if setter_has_host_entry(interface, attribute, context):
         write_host_entry(
@@ -2904,15 +2892,15 @@ def write_rust_attribute_setter(
             "Setter",
             name,
             attribute.setter_function,
-            f"""        let value = vm.argument(0);
+            f"""        let value = vm.{"script_argument" if script_value else "argument"}(0);
         {conversion}
 {steps}""",
         )
         return
     out.write(
         f"""
-    fn {attribute.setter_function}(vm: &Vm) -> ThrowCompletionOr<Value> {{
-        let value = vm.argument(0);
+    fn {attribute.setter_function}(vm: &{native_vm_type(script_value)}) -> ThrowCompletionOr<Value> {{
+        let value = vm.{"script_argument" if script_value else "argument"}(0);
         let {receiver} = {this_function(interface, attribute.attribute.name, "setter")}(vm, "{attribute.attribute.name}", SecurityCheckType::Setter)?;
 {caller_realm_context}        {conversion}
 {steps}    }}
@@ -3088,20 +3076,15 @@ def write_rust_operation(
         {conversion}
 """
         )
-    parameters = [
-        (parameter.type, rust_local_name(parameter.name), parameter.optional and parameter.default_value is None)
-        for parameter in operation.parameters
-        if not parameter.variadic
-    ]
-    arguments_to_brand = branded_arguments(parameters, what) if branded else []
-    call_steps.write(with_branded_call_context(steps.getvalue(), arguments_to_brand))
+    script_arguments = branded and has_script_arguments(operation.parameters)
+    call_steps.write(with_branded_call_context(steps.getvalue(), script_arguments))
     steps = call_steps
     if has_host_entry:
         write_host_entry(out, context, interface, "Operation", operation.name, function, steps.getvalue())
         return
 
     method = ", method: Gc<FunctionObject>" if iterator_index is not None else ""
-    out.write(f"\n    fn {function}(vm: &Vm{method}) -> ThrowCompletionOr<Value> {{\n")
+    out.write(f"\n    fn {function}(vm: &{native_vm_type(script_arguments)}{method}) -> ThrowCompletionOr<Value> {{\n")
     if returns_promise:
         # NB: The C++ bindings run everything, the check of the this value included, inside these steps.
         out.write(
@@ -3132,7 +3115,7 @@ def write_rust_constructor(
     out.write(
         f"""
     // https://webidl.spec.whatwg.org/#create-an-interface-object
-    fn {constructor.steps_function}(vm: &Vm, new_target: Gc<Object>{method}) -> ThrowCompletionOr<Value> {{
+    fn {constructor.steps_function}(vm: &crate::bindings::world::NativeCall<'_>, new_target: Gc<Object>{method}) -> ThrowCompletionOr<Value> {{
         let realm = vm.current_realm().expect("a construction runs in a realm");
 
         // 7. Let <constructor, values> be the result of passing S and args to the overload resolution algorithm.
@@ -3173,12 +3156,8 @@ def write_rust_constructor(
 """
     )
     if branded:
-        branded_parameters = [
-            (parameter.type, rust_local_name(parameter.name), parameter.optional and parameter.default_value is None)
-            for parameter in parameters
-        ]
         out.write("        let cx = CallContext::new(vm, realm);\n")
-        out.write(with_branded_call_context(steps.getvalue(), branded_arguments(branded_parameters, what)))
+        out.write(with_branded_call_context(steps.getvalue(), has_script_arguments(parameters)))
     else:
         out.write("        let cx = CallContext::new(vm, realm);\n")
         out.write(steps.getvalue())
@@ -3202,7 +3181,7 @@ def write_rust_cpp_constructors(out: TextIO, context: GenerationContext, interfa
         f"""
     /// The constructor steps of the interface, which internally create a new object implementing the interface,
     /// https://webidl.spec.whatwg.org/#internally-create-a-new-object-implementing-the-interface
-    fn construct(vm: &Vm, new_target: Gc<Object>) -> ThrowCompletionOr<Value> {{
+    fn construct(vm: &crate::bindings::world::NativeCall<'_>, new_target: Gc<Object>) -> ThrowCompletionOr<Value> {{
         let realm = vm.current_realm().expect("a construction runs in a realm");
         let prototype = prototype_from_new_target(vm, new_target, {interface_name})?;
 """
@@ -3221,16 +3200,8 @@ def write_rust_cpp_constructors(out: TextIO, context: GenerationContext, interfa
         Ok(Value::from_object(construct_cpp_wrapper(realm, prototype, object, {interface_name})))
 """
     if branded:
-        branded_parameters = [
-            (
-                parameter.type,
-                rust_local_name(parameter.name),
-                parameter.optional and parameter.default_value is None,
-            )
-            for parameter in constructor.parameters
-        ]
         out.write("        let cx = CallContext::new(vm, realm);\n")
-        out.write(with_branded_call_context(steps, branded_arguments(branded_parameters, what)))
+        out.write(with_branded_call_context(steps, has_script_arguments(constructor.parameters)))
     else:
         out.write("        let cx = CallContext::new(vm, realm);\n")
         out.write(steps)
@@ -3248,7 +3219,7 @@ def write_rust_cpp_constructors(out: TextIO, context: GenerationContext, interfa
     ) -> RawNativeFunctionResult {{
         // SAFETY: The caller passes the new target.
         let (vm, new_target) = unsafe {{ construct_arguments(new_target) }};
-        RawNativeFunctionResult::from_completion(construct(vm, new_target))
+        RawNativeFunctionResult::from_completion(crate::bindings::world::with_native_call(vm, |call| construct(call, new_target)))
     }}
 """
     )

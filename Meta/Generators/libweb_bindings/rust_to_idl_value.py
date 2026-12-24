@@ -434,7 +434,7 @@ def rust_string_literal(default_value: Optional[str], idl_type_name: str, what: 
 
 
 def rust_default_value(
-    member: Union[OperationParameter, DictionaryMember], context: GenerationContext, what: str
+    member: Union[OperationParameter, DictionaryMember], context: GenerationContext, what: str, *, branded: bool = False
 ) -> str:
     """An expression of the default value of the parameter or of the dictionary member."""
     name = member.type.name
@@ -460,6 +460,8 @@ def rust_default_value(
         constant = "NULL" if default_value == "null" else "UNDEFINED"
         if stores_script_values():
             return f"crate::bindings::world::StoredValue::{constant}"
+        if branded:
+            return f"crate::bindings::world::Value::{constant}"
         return f"Value::{constant}"
     if isinstance(member.type, IDLParameterizedType) and name == "sequence" and default_value == "[]":
         if is_sequence_of_cells(member.type, context):

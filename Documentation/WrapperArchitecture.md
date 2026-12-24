@@ -247,11 +247,15 @@ Dictionaries hold their `any` and `object` members as `StoredValue`, and a
 sequence of `any` or `object`, as a transfer list or variadic arguments, is a
 `MarkedVec` of `StoredValue`. A promise argument is a `StoredPromise`, as the
 implementation keeps it, as are the values of a record of promises, and the
-object of a union such as `(object or DOMString)` is a `StoredValue`. Only the generated bindings brand the arguments of a
-call, through
-`BrandedCallContext::argument_unchecked()`, and those of the type `object` as an
-`Object<'w>`, through `object_argument_unchecked()`. `raw()` leaves the brand,
-for code that does not take branded values yet.
+object of a union such as `(object or DOMString)` is a `StoredValue`.
+
+The generated bindings read `any` and `object` arguments from the active frame
+through `NativeCall::script_argument()`. Each argument carries the lifetime
+of that invocation. `NativeCall::object_argument()` checks that the value is
+an object and preserves the lifetime. Before the implementation runs,
+`NativeCall::with_context()` checks that the receiver realm belongs to the
+same wrapper world and gives the context that lifetime. `raw()` leaves the
+brand for code that still takes raw values.
 
 A `StoredPromise` also settles and reacts without leaving the brand.
 `StoredPromise::create()` makes one in a realm, and `resolve()` and `reject()`
@@ -304,9 +308,10 @@ Two lists track the code that keeps raw values. Both only shrink:
   `Meta/Linters/check_libweb_raw_script_values.py` fails when any other file
   does, when a file on the list no longer keeps a raw value or settles a promise
   raw, and when a file outside `world.rs` uses the conversions of
-  `world_value.rs` or brands a raw value. It also rejects a type alias of a raw value type in a file that is not
-  on the list. It reads text only, so it does not see a raw value that a struct
-  keeps through an alias declared in a file on the list or in another crate.
+  `world_value.rs` or reads branded arguments from a native call. It also
+  rejects a type alias of a raw value type in a file outside the list. It reads
+  text only, so it cannot see a raw value that a struct keeps through an alias
+  declared in a listed file or in another crate.
 
 To convert an interface: remove it and its dictionaries from the first list, and
 its files from the second. Then let the compiler list the members whose

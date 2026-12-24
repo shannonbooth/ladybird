@@ -69,8 +69,8 @@ RAW_SCRIPT_VALUE_TYPE = re.compile(
     r"|\b(?:Gc|GcWeak|Root)<\s*(?:[\w:]*::)?(?:" + "|".join(OBJECT_TYPES) + r")\s*>"
 )
 
-# What only the module of the brand may name: the conversions between worlds, and the brand of a raw value.
-BRAND_INTERNALS = re.compile(r"(?<!\bmod )\bworld_value\b|\bargument_unchecked\b")
+# Only the bindings may convert between worlds or read script arguments from a native call.
+BRAND_INTERNALS = re.compile(r"(?<!\bmod )\bworld_value\b|\bscript_argument\b")
 
 # The value that an operation that is [ReturnsValuesOfOtherWorlds] hands script of any world as it is, which only the
 # module of the brand and the Internals object of tests, whose evaluateInWorld() reaches into another world, may name.
