@@ -611,25 +611,25 @@ fn named_properties_object_get_own_property_steps(
     // 4. If the result of running the named property visibility algorithm with property name P and object object is
     //    true, then:
     if is_named_property_exposed_on_object(vm, info, object, property_key, NameIsSupported::No)? {
-        //     1. Let operation be the operation used to declare the named property getter.
-        //     2. Let value be an uninitialized variable.
-        //     3. If operation was defined without an identifier, then set value to the result of performing the steps
-        //        listed in the interface description to determine the value of a named property with P as the name.
-        //     4. Otherwise, operation was defined with an identifier. Set value to the result of performing the steps
-        //        listed in the description of operation with P as the only argument value.
+        // 1. Let operation be the operation used to declare the named property getter.
+        // 2. Let value be an uninitialized variable.
+        // 3. If operation was defined without an identifier, then set value to the result of performing the steps
+        //    listed in the interface description to determine the value of a named property with P as the name.
+        // 4. Otherwise, operation was defined with an identifier. Set value to the result of performing the steps
+        //    listed in the description of operation with P as the only argument value.
         let name = property_key_to_utf16_fly_string(property_key);
         let value = named_item_value(info, object, &name);
 
-        //     5. Let desc be a newly created Property Descriptor with no fields.
-        //     6. Set desc.[[Value]] to the result of converting value to a JavaScript value.
+        // 5. Let desc be a newly created Property Descriptor with no fields.
+        // 6. Set desc.[[Value]] to the result of converting value to a JavaScript value.
         verify_value_is_of_world_of_realm(vm, realm, value, "the named property of", &|| {
             interface_name_of_wrapper(object)
         });
 
-        //     7. If A implements an interface with the [LegacyUnenumerableNamedProperties] extended attribute, then
-        //        set desc.[[Enumerable]] to false, otherwise set it to true.
-        //     8. Set desc.[[Writable]] to true and desc.[[Configurable]] to true.
-        //     9. Return desc.
+        // 7. If A implements an interface with the [LegacyUnenumerableNamedProperties] extended attribute, then
+        //    set desc.[[Enumerable]] to false, otherwise set it to true.
+        // 8. Set desc.[[Writable]] to true and desc.[[Configurable]] to true.
+        // 9. Return desc.
         return Ok(Some(PropertyDescriptor {
             value: Some(value),
             enumerable: Some(!info.has_legacy_unenumerable_named_properties_interface_extended_attribute),

@@ -958,7 +958,7 @@ pub(crate) fn buffer_source_if(
     types: BufferSourceTypes<'_>,
 ) -> ThrowCompletionOr<Option<BufferSource>> {
     // 6. If V is an Object, V has an [[ArrayBufferData]] internal slot, and IsSharedArrayBuffer(V) is false, then:
-    //     1. If types includes ArrayBuffer, then return the result of converting V to ArrayBuffer.
+    // 1. If types includes ArrayBuffer, then return the result of converting V to ArrayBuffer.
     let array_buffer = object.downcast::<ArrayBuffer>();
     if let Some(buffer) = array_buffer
         && !buffer.is_shared_array_buffer()
@@ -969,7 +969,7 @@ pub(crate) fn buffer_source_if(
     }
 
     // 7. If V is an Object, V, has an [[ArrayBufferData]] internal slot, and IsSharedArrayBuffer(V) is true, then:
-    //     1. If types includes SharedArrayBuffer, then return the result of converting V to SharedArrayBuffer.
+    // 1. If types includes SharedArrayBuffer, then return the result of converting V to SharedArrayBuffer.
     if let Some(buffer) = array_buffer
         && buffer.is_shared_array_buffer()
         && let Some(rules) = types.shared_array_buffer_type
@@ -979,7 +979,7 @@ pub(crate) fn buffer_source_if(
     }
 
     // 8. If V is an Object and V has a [[DataView]] internal slot, then:
-    //     1. If types includes DataView, then return the result of converting V to DataView.
+    // 1. If types includes DataView, then return the result of converting V to DataView.
     if let Some(view) = object.downcast::<DataView>()
         && let Some(rules) = types.array_buffer_view_type
     {
@@ -988,8 +988,8 @@ pub(crate) fn buffer_source_if(
     }
 
     // 9. If V is an Object and V has a [[TypedArrayName]] internal slot, then:
-    //     1. If types includes a typed array type whose name is the value of V’s [[TypedArrayName]] internal slot,
-    //        then return the result of converting V to that type.
+    // 1. If types includes a typed array type whose name is the value of V’s [[TypedArrayName]] internal slot,
+    //    then return the result of converting V to that type.
     if let Some(typed_array) = object.downcast::<TypedArrayBase>()
         && let Some(rules) = types.array_buffer_view_type
     {

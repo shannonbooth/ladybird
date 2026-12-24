@@ -193,9 +193,11 @@ call, including the conditional default method steps on ordinary operations.
 
 `--spec` checks the [listed algorithms](audit_steps.py) and each linked
 specialization. The runtime checks include nullable, bigint, frozen array
-and async sequence conversions, plus async iterator operations. Indent nested
-steps by four spaces per level after `// ` or `// FIXME: `. The checker ignores
-wrapping within a step and verifies its nesting, order and text.
+and async sequence conversions, plus async iterator operations. In handwritten
+Rust, let the enclosing block supply the indentation of each step. In
+templates, indent nested steps by four spaces per level after `// ` or
+`// FIXME: `. The checker ignores wrapping within a step and verifies its
+nesting, order and text.
 
 Check unnumbered prose, tables and runtime behavior separately. No Rust
 receiver currently declares `[Global]` or an `ObservableArray` attribute.

@@ -71,16 +71,16 @@ impl AsyncSequence {
 
         // 3. If method is undefined:
         let Some(method) = method else {
-            //     1. Let syncMethod be ? GetMethod(V, %Symbol.iterator%).
+            // 1. Let syncMethod be ? GetMethod(V, %Symbol.iterator%).
             let sync_method = iterator_method(vm, v)?;
 
-            //     2. If syncMethod is undefined, throw a TypeError.
+            // 2. If syncMethod is undefined, throw a TypeError.
             let Some(sync_method) = sync_method else {
                 return vm.throw_completion(ErrorKind::TypeError, ErrorType::NotIterable, &[&v]);
             };
 
-            //     3. Return an IDL async sequence value with object set to V, method set to syncMethod, and type set
-            //        to "sync".
+            // 3. Return an IDL async sequence value with object set to V, method set to syncMethod, and type set
+            //    to "sync".
             let method = Method::new(sync_method, IteratorHint::Sync);
             return Ok(Self::from_method(v, method, convert));
         };
@@ -143,28 +143,28 @@ impl AsyncIterator {
 
         // 4. Return the result of reacting to nextPromise with the following fulfillment steps, given iterResult:
         next_promise.upon_fulfillment(vm, self, |cx, iterator, iter_result| {
-            //     1. If iterResult is not an Object, throw a TypeError.
+            // 1. If iterResult is not an Object, throw a TypeError.
             let Some(iter_result) = iter_result.as_object() else {
                 return Err(Exception::type_error("iterResult is not an Object"));
             };
 
-            //     2. Let done be ? IteratorComplete(iterResult).
+            // 2. Let done be ? IteratorComplete(iterResult).
             let done = iterator_complete(cx.vm(), iter_result.raw())?;
 
-            //     3. If done is true:
+            // 3. If done is true:
             if done {
-                //         1. Return end of iteration.
+                // 1. Return end of iteration.
                 Ok(END_OF_ITERATION.to_world_value(cx))
             }
-            //     4. Otherwise:
+            // 4. Otherwise:
             else {
-                //         1. Let V be ? IteratorValue(iterResult).
+                // 1. Let V be ? IteratorValue(iterResult).
                 let v = iterator_value(cx.vm(), iter_result.raw())?;
 
-                //         2. Let value be the result of converting V to an IDL value of type iterator’s type parameter.
+                // 2. Let value be the result of converting V to an IDL value of type iterator’s type parameter.
                 let value = (iterator.type_parameter)(cx, v.into())?;
 
-                //         3. Return value.
+                // 3. Return value.
                 Ok(value)
             }
         })
@@ -209,12 +209,12 @@ impl AsyncIterator {
         // 9. Return the result of reacting to returnPromise with the following fulfillment steps, given
         //    returnPromiseResult:
         return_promise.upon_fulfillment(vm, (), |_, (), return_promise_result| {
-            //     1. If returnPromiseResult is not an Object, throw a TypeError.
+            // 1. If returnPromiseResult is not an Object, throw a TypeError.
             if return_promise_result.as_object().is_none() {
                 return Err(Exception::type_error("returnPromiseResult is not an Object"));
             }
 
-            //     2. Return undefined.
+            // 2. Return undefined.
             Ok(world::Value::UNDEFINED)
         })
     }
