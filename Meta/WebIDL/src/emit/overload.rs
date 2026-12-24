@@ -184,8 +184,13 @@ pub fn overload_resolution_algorithm(
         if Some(i) == d {
             //     1. Let V be args[i].
             //     Note: This is the argument that will be used to resolve which overload is selected.
-            values.append(&rust!("let v = vm.argument($i);"));
             let types: Vec<_> = entries.iter().map(|entry| model.resolve_type(entry.types[i])).collect();
+            if types.iter().any(|ty| ty.is_named("object") || ty.is_named("any")) {
+                values.append(&rust!("let argument = vm.script_argument($i);"));
+                values.append(&rust!("let v = argument.raw();"));
+            } else {
+                values.append(&rust!("let v = vm.argument($i);"));
+            }
             let candidates: Vec<_> = entries
                 .iter()
                 .zip(&types)
@@ -682,6 +687,15 @@ mod tests {
             .collect();
         let calls: Vec<_> = (0..f.len()).map(|index| rust!("invoke($index)")).collect();
         Ok(overload_resolution_algorithm(&model, &TypeMapper::new(&model), &f, "f", &calls)?.into_string())
+    }
+
+    #[test]
+    fn object_overloads_reuse_the_branded_slot() {
+        let output = emit("interface A { undefined f(object value); undefined f(DOMString value); };").unwrap();
+        assert_eq!(output.matches("vm.script_argument(0)").count(), 1);
+        assert!(output.contains("let v = argument.raw();"));
+        assert!(output.contains("argument.to_object(vm)?"));
+        assert!(!output.contains("vm.argument(0)"));
     }
 
     #[test]

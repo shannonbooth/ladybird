@@ -625,6 +625,8 @@ fn create_an_interface_object(
     // 1. Let steps be I’s overridden constructor steps if they exist, or the following steps otherwise:
     let constructors = &interface.constructors;
     let parameters: Vec<_> = constructors.iter().map(|constructor| constructor.parameters).collect();
+    let script_arguments = crate::emit::argument::has_script_arguments(mapper.model, &parameters);
+    let vm = Expr::new(crate::emit::member::vm_type(script_arguments));
     let steps = if !constructors.is_empty() {
         let prepare = rust! {r#"
             //     1. If I was not declared with a constructor operation, then throw a TypeError.
@@ -649,16 +651,20 @@ fn create_an_interface_object(
                     .chain(constructor.arguments.iter().cloned()),
             );
             let brands = &constructor.brands;
+            let invoke = crate::emit::member::with_context(
+                script_arguments,
+                rust! {r#"
+                $brands
+                $method$arguments
+            "#},
+            );
             calls.push(rust! {r#"
                 //     8. Let object be the result of internally creating a new object implementing I, with realm and NewTarget.
                 let prototype = interface::prototype_from_new_target(vm, new_target, INTERFACE_NAME)?;
                 let cx = crate::bindings::CallContext::new(vm, realm);
 
                 //     9. Perform the constructor steps of constructor with object as this and values as the argument values.
-                cx.with_brand(|cx| {
-                    $brands
-                    $method$arguments
-                })
+                $invoke
                 .map(|implementation| (prototype, implementation))
                 .or_throw(cx.vm())
             "#});
@@ -679,7 +685,7 @@ fn create_an_interface_object(
         };
         rust! {r#"
             // https://webidl.spec.whatwg.org/#create-an-interface-object
-            fn construct(vm: &Vm, new_target: Gc<Object>) -> ThrowCompletionOr<Value> {
+            fn construct(vm: &$vm, new_target: Gc<Object>) -> ThrowCompletionOr<Value> {
                 $prepare
                 let (prototype, implementation) = {
                     $dispatch
