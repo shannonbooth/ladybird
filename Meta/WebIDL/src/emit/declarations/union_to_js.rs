@@ -11,7 +11,7 @@ use crate::syntax::TypeName;
 use crate::types::{RustType, TypeMapper, UseSite};
 
 pub fn union_to_js(mapper: &TypeMapper<'_, '_>, ty: &IdlType) -> Result<Source, String> {
-    let RustType::Definition { path, borrows_vm } = mapper.map(ty, UseSite::Conversion)? else {
+    let RustType::Definition { path, borrows_vm } = mapper.rust_type(ty, UseSite::Conversion)? else {
         return Err("expected a union with its own enum".to_owned());
     };
     let path = Type::new(if borrows_vm { format!("{path}<'_>") } else { path });

@@ -44,7 +44,9 @@ fn infer_polymorphic_types_from_native_signatures() {
     let MemberKind::Operation { return_type, .. } = &members[1].member.kind else {
         panic!()
     };
-    let tracks = mapper.rust_type(return_type, UseSite::Result).unwrap();
+    let tracks = mapper
+        .rust_type(&model.resolve_type(return_type), UseSite::Result)
+        .unwrap();
     assert_eq!(
         tracks.with_vm_lifetime("'vm"),
         "libjs_rust::api::MarkedVec<'vm, Option<_>>"

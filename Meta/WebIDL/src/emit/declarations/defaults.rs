@@ -39,12 +39,13 @@ pub fn empty_dictionary(mapper: &TypeMapper<'_, '_>, name: &str) -> Result<Sourc
         let value = match member.default_value.as_ref() {
             None => Expr::new("None"),
             Some(literal) => {
+                let member_type = model.resolve_type(&member.ty);
                 if matches!(literal, DefaultValue::EmptySequence | DefaultValue::EmptyDictionary)
-                    && mapper.rust_type(&member.ty, UseSite::Stored)?.borrows_vm()
+                    && mapper.rust_type(&member_type, UseSite::Stored)?.borrows_vm()
                 {
                     needs_vm = true;
                 }
-                default_value(mapper, &member.ty, literal, UseSite::Stored).map_err(|error| {
+                default_value(mapper, &member_type, literal, UseSite::Stored).map_err(|error| {
                     let location = origin.source.location(member.span.start);
                     format!("{location}: {name}.{}: {error}", member.name)
                 })?

@@ -198,18 +198,21 @@ impl<'a> Bindings<'a> {
     }
 
     fn observable_array(&self, array: &Ident, name: &str, element: &Type) -> Result<Source, String> {
-        let ty = self.model.resolve_type(element);
         let id = Literal(name);
-        let native = crate::emit::Type::new(self.mapper.rust_type(&ty, UseSite::Conversion)?.with_vm_lifetime("'vm"));
+        let native = crate::emit::Type::new(
+            self.mapper
+                .rust_type(element, UseSite::Conversion)?
+                .with_vm_lifetime("'vm"),
+        );
         let from_js = argument::converted_value(
             &self.mapper,
-            &ty,
-            &ty.extended_attributes,
+            element,
+            &element.extended_attributes,
             &Expr::string_literal(name),
             "value",
             UseSite::Conversion,
         )?;
-        let to_js = crate::emit::declarations::to_js(&self.mapper, &ty, &Expr::new("idl_value"))?;
+        let to_js = crate::emit::declarations::to_js(&self.mapper, element, &Expr::new("idl_value"))?;
         Ok(rust! {r#"
             struct $array;
 

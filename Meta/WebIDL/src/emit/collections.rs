@@ -76,7 +76,7 @@ fn collection_value(mapper: &TypeMapper<'_, '_>, value: &Type) -> Result<Source,
             let converted = $convert?;
             Ok(Value::from_string(libjs_rust::api::PrimitiveString::create(vm, converted)))
         "#}
-    } else if let RustType::Polymorphic(path) = mapper.map(value, UseSite::Conversion)? {
+    } else if let RustType::Polymorphic(path) = mapper.rust_type(value, UseSite::Conversion)? {
         let base = Path::new(path);
         rust! {r#"
             let _: interface::Receiver<$base> = $convert?;

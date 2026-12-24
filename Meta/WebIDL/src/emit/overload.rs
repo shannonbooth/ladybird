@@ -546,7 +546,8 @@ pub fn overload_resolution_algorithm(
                 //     1. If callable’s argument at index i is declared with a default value, then append to values that
                 //        default value.
                 if let Some(literal) = parameter.default_value() {
-                    let default = default_value(mapper, &parameter.ty, literal, UseSite::Argument)?;
+                    let default =
+                        default_value(mapper, &model.resolve_type(&parameter.ty), literal, UseSite::Argument)?;
                     rust!(converted, "let $local = $default;");
                 //     2. Otherwise, if callable’s argument at index i is not variadic, then append to values the special
                 //        value “missing”.

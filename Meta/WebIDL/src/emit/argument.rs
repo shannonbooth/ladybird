@@ -30,12 +30,7 @@ pub(super) fn conversion(
     value: &Ident,
 ) -> Result<Expr, String> {
     let has = |name| ty.extended_attributes.contains(name) || attributes.contains(name);
-    let mut native = mapper.rust_type(ty, UseSite::Conversion)?;
-    if ty.nullable
-        && let RustType::Optional(inner) = native
-    {
-        native = *inner;
-    }
+    ty.check_type_attributes()?;
     let name = ty.kind.name();
     if has("LegacyNullToEmptyString") && (ty.nullable || !ty.is(TypeName::DomString)) {
         return Err(format!(
@@ -102,7 +97,14 @@ pub(super) fn conversion(
         TypeKind::Promise(_) => format!("conversions::to_promise(vm, {value})"),
         TypeKind::AsyncSequence(element) => {
             let convert = async_sequence_converter(mapper, element, identifier)?;
-            format!("crate::bindings::async_sequence::AsyncSequence::from_js(vm, {value}, {convert})")
+            rust! {r#"
+                crate::bindings::async_sequence::AsyncSequence::from_js(vm, $value,
+                    $convert
+                )
+            "#}
+            .as_str()
+            .trim_end()
+            .to_owned()
         }
         TypeKind::Sequence(element) | TypeKind::FrozenArray(element) => {
             let method = if ty.is_frozen_array() {
@@ -130,7 +132,7 @@ pub(super) fn conversion(
                 "conversions::to_typed_array(vm, {value}, libjs_rust::api::TypedArrayKind::{name}, {name:?}, {rules})"
             )
         }
-        _ => match native {
+        _ => match mapper.non_nullable_type(ty, UseSite::Conversion)? {
             RustType::Buffer(BufferUnion::BufferSource) => buffer("to_buffer_source"),
             RustType::Buffer(BufferUnion::ArrayBufferView) => buffer("to_array_buffer_view"),
             RustType::Definition { path, borrows_vm } => {
@@ -233,12 +235,11 @@ pub(super) fn async_sequence_converter(
     mapper: &TypeMapper<'_, '_>,
     element: &Type,
     identifier: &Expr,
-) -> Result<Expr, String> {
-    let element = mapper.model.resolve_type(element);
-    let native = super::Type::new(mapper.rust_type(&element, UseSite::Stored)?.to_string());
+) -> Result<Source, String> {
+    let native = super::Type::new(mapper.rust_type(element, UseSite::Stored)?.to_string());
     let conversion = converted_value(
         mapper,
-        &element,
+        element,
         &ExtendedAttributes::default(),
         identifier,
         "value",
@@ -247,7 +248,7 @@ pub(super) fn async_sequence_converter(
     let result = if element.is_frozen_array() {
         rust!("element.to_js(cx)")
     } else {
-        super::declarations::to_js(mapper, &element, &Expr::new("element"))?
+        super::declarations::to_js(mapper, element, &Expr::new("element"))?
     };
     let vm = if element.is(TypeName::Boolean) || element.is(TypeName::Any) {
         Source::default()
@@ -255,7 +256,7 @@ pub(super) fn async_sequence_converter(
         rust!("let vm = cx.vm();")
     };
     // NB: The element's roots belong to this iteration.
-    let callback = rust! {r#"
+    Ok(rust! {r#"
         |cx, value| {
             $vm
             let value = value.raw();
@@ -265,10 +266,7 @@ pub(super) fn async_sequence_converter(
             }?;
             Ok(crate::bindings::world::ToWorldValue::to_world_value(result, cx))
         }
-    "#};
-    Ok(Expr::new(
-        callback.as_str().lines().map(str::trim).collect::<Vec<_>>().join(" "),
-    ))
+    "#})
 }
 
 fn element_conversion(
@@ -319,7 +317,6 @@ pub(crate) fn default_value(
     site: UseSite,
 ) -> Result<Expr, String> {
     let model = mapper.model;
-    let ty = &model.resolve_type(ty);
     if ty.nullable {
         if matches!(literal, DefaultValue::Null) {
             return Ok(Expr::new("None"));
@@ -867,7 +864,8 @@ mod tests {
             .unwrap()
             .into_string();
         assert_eq!(output.matches("async_sequence::AsyncSequence::from_js").count(), 2);
-        assert!(output.contains("|cx, value| { let value = value.raw();"));
+        let inner = output.rsplit_once("|cx, value| {\n").unwrap().1;
+        assert!(inner.trim_start().starts_with("let value = value.raw();"));
     }
 
     #[test]

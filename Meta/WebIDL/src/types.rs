@@ -118,13 +118,14 @@ impl Type {
 }
 
 impl TypeMapper<'_, '_> {
-    pub fn rust_type(&self, ty: &Type, site: UseSite) -> Result<RustType, String> {
-        self.map(&self.model.resolve_type(ty), site)
+    pub fn rust_type(&self, idl_type: &Type, site: UseSite) -> Result<RustType, String> {
+        idl_type.check_type_attributes()?;
+        let native = self.non_nullable_type(idl_type, site)?;
+        Ok(if idl_type.nullable { native.optional() } else { native })
     }
 
-    pub(crate) fn map(&self, idl_type: &Type, site: UseSite) -> Result<RustType, String> {
-        idl_type.check_type_attributes()?;
-        let native = match &idl_type.kind {
+    pub(crate) fn non_nullable_type(&self, idl_type: &Type, site: UseSite) -> Result<RustType, String> {
+        Ok(match &idl_type.kind {
             TypeKind::Named(name) => self.named(idl_type, name, site)?,
             TypeKind::Union(_) => self.union(idl_type)?,
             TypeKind::Promise(_) => match site {
@@ -139,7 +140,7 @@ impl TypeMapper<'_, '_> {
             TypeKind::Sequence(element) | TypeKind::FrozenArray(element) => {
                 let inner = self.element_site(idl_type, site);
                 RustType::Sequence {
-                    element: Box::new(self.map(element, inner)?),
+                    element: Box::new(self.rust_type(element, inner)?),
                     rooted: site != UseSite::Conversion && self.holds_cells(element),
                 }
             }
@@ -151,15 +152,14 @@ impl TypeMapper<'_, '_> {
                 let inner = self.element_site(idl_type, site);
                 RustType::Sequence {
                     element: Box::new(RustType::Pair(
-                        Box::new(self.map(key, inner)?),
-                        Box::new(self.map(value, inner)?),
+                        Box::new(self.rust_type(key, inner)?),
+                        Box::new(self.rust_type(value, inner)?),
                     )),
                     rooted: site != UseSite::Conversion && self.holds_cells(value),
                 }
             }
             TypeKind::ObservableArray(_) => return Err("unsupported ObservableArray".into()),
-        };
-        Ok(if idl_type.nullable { native.optional() } else { native })
+        })
     }
 
     pub(crate) fn element_site(&self, ty: &Type, site: UseSite) -> UseSite {
@@ -282,7 +282,7 @@ impl TypeMapper<'_, '_> {
         }
         if let Some((_, ty)) = self.typed_callback_signature(name) {
             return Ok(RustType::TypedCallback {
-                result: Box::new(self.map(&ty, UseSite::Conversion)?),
+                result: Box::new(self.rust_type(&ty, UseSite::Conversion)?),
                 interface,
             });
         }
@@ -306,12 +306,12 @@ impl TypeMapper<'_, '_> {
     fn union(&self, idl_type: &Type) -> Result<RustType, String> {
         match self.union_representation(idl_type) {
             UnionRepresentation::Buffer(buffer) => return Ok(RustType::Buffer(buffer)),
-            UnionRepresentation::Optional(other) => return Ok(self.map(other, UseSite::Conversion)?.optional()),
+            UnionRepresentation::Optional(other) => return Ok(self.rust_type(other, UseSite::Conversion)?.optional()),
             UnionRepresentation::Defined => {}
         }
         let mut borrows_vm = false;
         for member in self.unions.members(idl_type) {
-            borrows_vm |= self.map(&member, UseSite::Stored)?.borrows_vm();
+            borrows_vm |= self.rust_type(&member, UseSite::Stored)?.borrows_vm();
         }
         Ok(RustType::Definition {
             path: self.unions.path(self.model, idl_type)?,

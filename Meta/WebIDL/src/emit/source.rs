@@ -123,13 +123,19 @@ macro_rules! fragment {
 
         impl Inline for $name {
             fn write_to(&self, line: &mut String) {
-                line.push_str(&self.0);
+                if self.0.contains('\n') {
+                    let prefix = line.rsplit('\n').next().unwrap();
+                    let indent = prefix.len() - prefix.trim_start().len();
+                    line.push_str(&self.0.replace('\n', &format!("\n{}", " ".repeat(indent))));
+                } else {
+                    line.push_str(&self.0);
+                }
             }
         }
 
         impl fmt::Display for $name {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str(&self.0)
+                f.write_str(self.as_str())
             }
         }
     };
@@ -138,7 +144,7 @@ macro_rules! fragment {
 fragment!(Ident, is_ident);
 fragment!(Path, |text: &str| text.split("::").all(is_ident));
 fragment!(Type, |text: &str| !text.is_empty() && !text.contains(['\n', '\r']));
-fragment!(Expr, |text: &str| !text.is_empty() && !text.contains(['\n', '\r']));
+fragment!(Expr, |text: &str| !text.is_empty() && !text.contains('\r'));
 
 impl Expr {
     pub fn string_literal(value: &str) -> Self {

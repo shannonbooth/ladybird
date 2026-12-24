@@ -53,9 +53,10 @@ pub fn dictionary_from_js(mapper: &TypeMapper<'_, '_>, name: &str) -> Result<Sou
         let key = Literal(&member.name);
         let field = Ident::new(rust_identifier(&member.name));
         let local = Ident::new(local_name(&member.name));
+        let member_type = model.resolve_type(&member.ty);
         let conversion = converted_value(
             mapper,
-            &model.resolve_type(&member.ty),
+            &member_type,
             &member.extended_attributes,
             &Expr::string_literal(&member.name),
             "js_member_value",
@@ -85,7 +86,7 @@ pub fn dictionary_from_js(mapper: &TypeMapper<'_, '_>, name: &str) -> Result<Sou
             }
         "#};
         let absent = if let Some(literal) = &member.default_value {
-            let default = default_value(mapper, &member.ty, literal, UseSite::Stored).map_err(diagnostic)?;
+            let default = default_value(mapper, &member_type, literal, UseSite::Stored).map_err(diagnostic)?;
             rust! {r#"
                 //         5. Otherwise, if jsMemberValue is undefined but member has a default value, then:
                 None => {

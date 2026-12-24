@@ -73,7 +73,7 @@ pub fn union_from_js(
     union: &Type,
     distinguishes_overloads: bool,
 ) -> Result<Source, String> {
-    let RustType::Definition { path, borrows_vm } = mapper.map(union, UseSite::Conversion)? else {
+    let RustType::Definition { path, borrows_vm } = mapper.rust_type(union, UseSite::Conversion)? else {
         return Err("expected a union with its own enum".to_owned());
     };
     let path = Path::new(path);
@@ -283,7 +283,9 @@ pub fn union_from_js(
             //             4. If syncMethod is not undefined, return an IDL async sequence value with object set to V, method set to syncMethod, and type set to "sync".
             $get_method
             if let Some(method) = method {
-                return Ok(Self::AsyncSequence(crate::bindings::async_sequence::AsyncSequence::from_method(v, method, $convert)));
+                return Ok(Self::AsyncSequence(crate::bindings::async_sequence::AsyncSequence::from_method(v, method,
+                    $convert
+                )));
             }
         "#};
         if types.string.is_some() {

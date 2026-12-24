@@ -13,11 +13,12 @@ mod overload;
 pub mod registry;
 mod source;
 
-pub use crate::types::Return;
+use crate::types::Return;
 use crate::types::{RustType, TypeMapper};
 pub use interface::Bindings;
-pub use source::{Arguments, Expr, Ident, Literal, Path, Source, Type};
-pub use webidl_template::rust;
+pub use source::Source;
+pub(crate) use source::{Arguments, Expr, Ident, Literal, Path, Type};
+pub(crate) use webidl_template::rust;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum HostReceiver {

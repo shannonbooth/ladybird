@@ -56,14 +56,15 @@ impl TypeMapper<'_, '_> {
             return Ok(Return::Value(native, ty));
         }
         if !operation && ty.is_frozen_array() {
-            return Ok(Return::FrozenArray(self.map(&ty, UseSite::Conversion)?));
+            return Ok(Return::FrozenArray(self.rust_type(&ty, UseSite::Conversion)?));
         }
+        ty.check_type_attributes()?;
         Ok(if promise {
             Return::Promise
         } else if ty.is(TypeName::Undefined) {
             Return::Undefined
         } else {
-            Return::Value(self.map(&ty, UseSite::Result)?, ty)
+            Return::Value(self.rust_type(&ty, UseSite::Result)?, ty)
         })
     }
 }
