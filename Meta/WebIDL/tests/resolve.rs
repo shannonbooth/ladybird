@@ -453,6 +453,30 @@ fn opaque_promises_do_not_require_a_native_fulfillment_type() {
 }
 
 #[test]
+fn rust_bindings_require_the_ancestors_used_by_inherited_getters() {
+    for (members, inherited) in [
+        (
+            "readonly attribute unsigned long length; getter DOMString (unsigned long index);",
+            "",
+        ),
+        ("getter DOMString (DOMString name);", ""),
+        ("readonly attribute long x;", "inherit attribute long x;"),
+    ] {
+        let modules = [module(
+            "Example/Test.idl",
+            &format!(
+                "interface External {{ {members} }};
+             [ImplementedIn=Rust] interface Mid : External {{}};
+             [ImplementedIn=Rust] interface Leaf : Mid {{ {inherited} }};"
+            ),
+        )];
+        let model = Model::resolve(&modules).unwrap();
+        let error = model.rust_binding(&model.interfaces["Leaf"]).unwrap_err();
+        assert!(error.contains("External is not implemented in Rust"), "{error}");
+    }
+}
+
+#[test]
 fn rust_bindings_require_a_complete_native_api() {
     let modules = [module(
         "Example/Test.idl",

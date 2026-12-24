@@ -8,7 +8,7 @@ use std::collections::HashSet;
 
 use indexmap::IndexMap;
 
-use super::{Interface, Model};
+use super::{Interface, MemberUse, Model, PropertyKey};
 use crate::overloads::{compute_the_effective_overload_set, validate_overloads};
 use crate::syntax::{
     Argument, AttributeModifier, DeclarationKind, InterfaceKind, MemberKind, Type, TypeKind, TypeName,
@@ -16,12 +16,14 @@ use crate::syntax::{
 
 #[derive(Debug, Default)]
 pub struct RustBinding {
+    pub(crate) indexed_getter: Option<usize>,
+    pub(crate) named_getter: Option<usize>,
     pub distinguishing_unions: Vec<Type>,
     // The first declaration fixes property order, even when only a later overload is implemented.
     pub(crate) overloads: IndexMap<usize, Vec<usize>>,
 }
 
-impl Model<'_> {
+impl<'a> Model<'a> {
     pub fn rust_binding<'m>(&self, interface: &'m Interface<'_>) -> Result<&'m RustBinding, &'m str> {
         interface
             .binding
@@ -30,19 +32,49 @@ impl Model<'_> {
             .map_err(String::as_str)
     }
 
+    pub(crate) fn inherited_attribute<'m>(
+        &'m self,
+        interface: &'m Interface<'a>,
+        name: &str,
+    ) -> Result<(Vec<&'m Interface<'a>>, &'m MemberUse<'a>), String> {
+        let mut path = Vec::new();
+        for base in self.inheritance_stack(interface).into_iter().skip(1) {
+            if !base.implemented_in_rust() {
+                return Err(format!("{} is not implemented in Rust", base.name));
+            }
+            path.push(base);
+            if let Some(getter) = base.members.iter().find(|usage| {
+                matches!(&usage.member.kind, MemberKind::Attribute {
+                    name: id, modifier: AttributeModifier::Regular | AttributeModifier::Stringifier, ..
+                } if id == name)
+            }) {
+                return Ok((path, getter));
+            }
+        }
+        Err(format!("no inherited getter for {name}"))
+    }
+
     fn check_binding(&self, interface: &Interface<'_>) -> Result<RustBinding, String> {
         self.rust_family(interface)?;
-        // Bindings reference the direct parent and any ancestor that installs unforgeable members.
-        for ancestor in self.inheritance_stack(interface).into_iter().skip(1) {
+        let chain = self.inheritance_stack(interface);
+        let owner = |key| chain.iter().position(|base| base.has_property_getter(key));
+        let mut binding = RustBinding {
+            indexed_getter: owner(PropertyKey::Indexed),
+            named_getter: owner(PropertyKey::Named),
+            ..Default::default()
+        };
+        for (index, ancestor) in chain.iter().enumerate().skip(1) {
             if !ancestor.implemented_in_rust()
-                && (interface.parent == Some(ancestor.name) || ancestor.declares_unforgeable_members())
+                && (interface.parent == Some(ancestor.name)
+                    || ancestor.declares_unforgeable_members()
+                    || binding.indexed_getter == Some(index)
+                    || binding.named_getter == Some(index))
             {
                 return Err(format!("{} is not implemented in Rust", ancestor.name));
             }
         }
         let mut visited = HashSet::new();
         let mut groups = IndexMap::new();
-        let mut binding = RustBinding::default();
         for (index, usage) in interface.members.iter().enumerate() {
             let member = usage.member;
             if let Some((key, arguments)) = member.kind.overload() {
@@ -79,6 +111,15 @@ impl Model<'_> {
                     usage.location(),
                     interface.name
                 ));
+            }
+            if let MemberKind::Attribute {
+                modifier: AttributeModifier::Inherit,
+                name,
+                ..
+            } = &member.kind
+            {
+                self.inherited_attribute(interface, name)
+                    .map_err(|error| format!("{}: {error}", usage.location()))?;
             }
             let mut check = |ty: &Type| self.check_rust_type(ty, &mut visited);
             let returns_js_value = usage.extended_attributes.contains("ReturnsJSValue");

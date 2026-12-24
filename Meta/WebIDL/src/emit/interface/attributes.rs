@@ -296,17 +296,13 @@ impl<'a> Bindings<'a> {
     ) -> Result<(Expr, Path), String> {
         let mut path = "Implementation".to_owned();
         let mut object = "&*implementation".to_owned();
-        for base in self.model.inheritance_stack(receiver).into_iter().skip(1) {
+        let (bases, getter) = self.model.inherited_attribute(receiver, name)?;
+        for base in bases {
             let parent = definition_path(base.name, &base.definition.source.path);
             object = format!("<{path} as interface::Inherits<{parent}>>::parent({object})");
-            if let Some(usage) = base.members.iter().find(|usage| {
-                matches!(&usage.member.kind, MemberKind::Attribute {name: id, modifier: AttributeModifier::Regular | AttributeModifier::Stringifier, ..} if id == name)
-            }) {
-                let method = method_name(&usage.extended_attributes, name)?;
-                return Ok((Expr::new(object), Path::new(format!("{parent}::{method}"))));
-            }
             path = parent;
         }
-        Err(format!("no inherited getter for {name}"))
+        let method = method_name(&getter.extended_attributes, name)?;
+        Ok((Expr::new(object), Path::new(format!("{path}::{method}"))))
     }
 }

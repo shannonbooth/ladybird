@@ -8,8 +8,7 @@ use super::{IteratorPrototype, iterator_prototype};
 use crate::emit::collections::legacy::entry_point;
 use crate::emit::{Expr, Ident, Literal, Path, Source, rust};
 use crate::names::{definition_path, module_name, wrapper_host_class};
-use crate::resolve::PropertyKey;
-use crate::resolve::{Interface, Model};
+use crate::resolve::{Interface, Model, PropertyKey, RustBinding};
 use crate::syntax::{InterfaceKind, SpecialOperation};
 
 // Sorting root-to-leaf paths puts each class immediately before its entire subtree.
@@ -65,9 +64,12 @@ pub(super) fn wrapper_classes(model: &Model<'_>) -> Source {
     for interface in model
         .interfaces
         .values()
-        .filter(|interface| interface.kind == InterfaceKind::Interface && model.rust_binding(interface).is_ok())
+        .filter(|interface| interface.kind == InterfaceKind::Interface)
     {
-        classes.block(4, &wrapper_class(model, interface));
+        let Ok(binding) = model.rust_binding(interface) else {
+            continue;
+        };
+        classes.block(4, &wrapper_class(model, interface, binding));
         classes.newline();
         if let Some(iterator) = iterator_prototype(interface) {
             let stem = module_name(interface.name).to_ascii_uppercase();
@@ -96,7 +98,7 @@ pub(super) fn wrapper_classes(model: &Model<'_>) -> Source {
     classes
 }
 
-fn wrapper_class(model: &Model<'_>, interface: &Interface<'_>) -> Source {
+fn wrapper_class(model: &Model<'_>, interface: &Interface<'_>, binding: &RustBinding) -> Source {
     let name = Literal(interface.name);
     let class = Ident::new(wrapper_host_class(interface.name));
     let id = Ident::new(module_name(interface.name).to_ascii_uppercase());
@@ -110,9 +112,8 @@ fn wrapper_class(model: &Model<'_>, interface: &Interface<'_>) -> Source {
     };
 
     let chain = model.inheritance_stack(interface);
-    let owner = |key| chain.iter().copied().find(|ancestor| ancestor.has_property_getter(key));
-    let indexed = owner(PropertyKey::Indexed);
-    let named = owner(PropertyKey::Named);
+    let indexed = binding.indexed_getter.map(|index| chain[index]);
+    let named = binding.named_getter.map(|index| chain[index]);
 
     let global = interface.extended_attributes.contains("Global");
     let location = interface.name == "Location";
