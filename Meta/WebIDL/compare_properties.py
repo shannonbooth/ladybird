@@ -345,10 +345,9 @@ def fingerprint(body: str) -> dict[str, str]:
     receiver = re.search(r"^        fn this_implementation\b[^{]+\{(.*?)^        \}", body, re.MULTILINE | re.DOTALL)
     if receiver:
         functions["this_implementation"] = receiver[1]
-    if "use interface::ExactReceiver;" in body:
+    elif "use interface::ExactReceiver;" in body:
         functions["this_implementation"] = (
-            "let (object, realm) = this_object(vm, Implementation::wrapper_class(), Implementation::NAME, identifier, check_type)?;"
-            "Ok((implementation_of(object), CallContext::new(vm, realm)))"
+            "<Implementation as ExactReceiver>::this_implementation(vm, identifier, check_type)"
         )
     if projections:
         result["projections"] = str([(child, re.findall(r"parent::<([\w:]+)>", chain)) for child, chain in projections])

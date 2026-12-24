@@ -153,6 +153,24 @@ class PropertyTests(unittest.TestCase):
         for change in (table.replace("Window", "DedicatedWorker"), table.replace("), 1)", "), 2)")):
             self.assertNotEqual(fingerprint(SOURCE), fingerprint(change))
 
+    def test_exact_receivers_compare_the_trait_call(self) -> None:
+        start = SOURCE.index("    fn this_implementation")
+        end = SOURCE.index("    fn item_function")
+        rust = SOURCE[:start] + "    use interface::ExactReceiver;\n" + SOURCE[end:].replace(
+            "this_implementation(", "Implementation::this_implementation("
+        )
+        python = (
+            SOURCE[:start]
+            + """
+    fn this_implementation(vm: &Vm, identifier: &str, check_type: SecurityCheckType) {
+        <Implementation as ExactReceiver>::this_implementation(vm, identifier, check_type)
+    }
+"""
+            + SOURCE[end:]
+        )
+        self.assertEqual(fingerprint(python), fingerprint(rust))
+        self.assertNotEqual(fingerprint(python.replace("identifier, check_type", "identifier, None")), fingerprint(rust))
+
     def test_receivers_compare_checked_classes(self) -> None:
         start = SOURCE.index("    fn this_implementation")
         end = SOURCE.index("    fn item_function")
