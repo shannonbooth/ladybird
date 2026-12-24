@@ -22,7 +22,8 @@ fn generate(directory: &Path, names: &[&str]) -> Output {
 
 #[test]
 fn encoding_modules_are_reproducible_and_keep_the_existing_native_api() {
-    let directory = std::env::temp_dir().join(format!("webidl-encoding-{}", std::process::id()));
+    let temp = tempfile::tempdir().unwrap();
+    let directory = temp.path().join("output");
     let output = generate(&directory, &["TextEncoder", "TextDecoder"]);
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let manifest: Value = serde_json::from_slice(&fs::read(directory.join("manifest.json")).unwrap()).unwrap();
@@ -63,28 +64,49 @@ fn encoding_modules_are_reproducible_and_keep_the_existing_native_api() {
     let failure = generate(&directory, &["TextEncoder"]);
     assert!(!failure.status.success());
     assert_eq!(fs::read_to_string(directory.join("TextDecoder.rs")).unwrap(), decoder);
-    fs::remove_dir_all(directory).unwrap();
 }
 
 #[test]
 fn invalid_selection_cannot_publish_a_partial_set() {
-    let directory = std::env::temp_dir().join(format!("webidl-invalid-{}", std::process::id()));
+    let root = tempfile::tempdir().unwrap();
+    let libweb = root.path().join("Libraries/LibWeb");
+    fs::create_dir_all(libweb.join("Test")).unwrap();
+    fs::write(libweb.join("idl_files.cmake"), "libweb_js_bindings(Test/Example)\n").unwrap();
+    fs::write(
+        libweb.join("Test/Example.idl"),
+        "
+        interface External {};
+        [ImplementedIn=Rust] interface Ready {};
+        [ImplementedIn=Rust] interface Child : External {};
+        dictionary Options { External? root; };
+        [ImplementedIn=Rust] interface Consumer { undefined use(optional Options options = {}); };
+    ",
+    )
+    .unwrap();
     for (name, reason) in [
-        ("EventTarget", "not implemented in Rust"),
-        ("AbortSignal", "EventTarget is not implemented in Rust"),
-        (
-            "IntersectionObserver",
-            "IntersectionObserverInit.root: Element is not implemented in Rust",
-        ),
+        ("External", "not implemented in Rust"),
+        ("Child", "External is not implemented in Rust"),
+        ("Consumer", "Options.root: External is not implemented in Rust"),
         ("UnknownInterface", "unknown interface"),
-        ("TextEncoder", "duplicate output"),
+        ("Ready", "duplicate output"),
     ] {
-        let output = generate(&directory, &["TextEncoder", name]);
-        assert!(!output.status.success());
+        let output = Command::new(env!("CARGO_BIN_EXE_webidl"))
+            .current_dir(root.path())
+            .args(["--root=.", "generate", "--output-dir=generated", "Ready", name])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
         let error = String::from_utf8_lossy(&output.stderr);
         assert!(error.contains(reason), "{error}");
-        assert!(!directory.exists());
+        assert!(!root.path().join("generated").exists());
     }
+}
+
+fn block<'a>(source: &'a str, signature: &str) -> &'a str {
+    let (before, body) = source.split_once(signature).unwrap();
+    let line = before.rsplit('\n').next().unwrap();
+    let indent = &line[..line.len() - line.trim_start().len()];
+    body.split_once(&format!("\n{indent}}}")).unwrap().0
 }
 
 #[test]
@@ -102,7 +124,7 @@ fn enumeration_setters_propagate_string_conversion_errors() {
     .unwrap()];
     let model = Model::resolve(&modules).unwrap();
     let module = Bindings::new(&model).interface("Control").unwrap().into_string();
-    let setter = module.split_once("fn mode_setter(").unwrap().1;
+    let setter = block(&module, "fn mode_setter(");
     let conversion = setter.find("let s = v.to_utf16_string(vm)?;").unwrap();
     let lookup = setter
         .find("Mode as conversions::Enumeration>::from_string(&s)")
@@ -114,10 +136,12 @@ fn enumeration_setters_propagate_string_conversion_errors() {
 
 #[test]
 fn caller_realm_members_keep_the_receiver_check() {
-    let directory = std::env::temp_dir().join(format!("webidl-realms-{}", std::process::id()));
+    let temp = tempfile::tempdir().unwrap();
+    let directory = temp.path().join("output");
     let output = generate(&directory, &["IDBRecord", "WebAssembly", "CSS"]);
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let record = fs::read_to_string(directory.join("IDBRecord.rs")).unwrap();
+    let record = block(&record, "fn key_getter(");
     let receiver = record.find(r#"this_implementation(vm, "key""#).unwrap();
     let current = record.find("vm.current_realm()").unwrap();
     let invoke = record.find("Implementation::key(").unwrap();
@@ -129,12 +153,12 @@ fn caller_realm_members_keep_the_receiver_check() {
     let css = fs::read_to_string(directory.join("CSS.rs")).unwrap();
     assert!(css.contains("Implementation::supports_property("));
     assert!(css.contains("Implementation::supports_condition("));
-    fs::remove_dir_all(directory).unwrap();
 }
 
 #[test]
 fn location_members_always_use_the_checked_receiver() {
-    let directory = std::env::temp_dir().join(format!("webidl-location-{}", std::process::id()));
+    let temp = tempfile::tempdir().unwrap();
+    let directory = temp.path().join("output");
     let output = generate(&directory, &["Location"]);
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let source = fs::read_to_string(directory.join("Location.rs")).unwrap();
@@ -148,28 +172,27 @@ fn location_members_always_use_the_checked_receiver() {
         ("pub(crate) fn replace_function(", "replace", "Method"),
         ("fn assign_function(", "assign", "Method"),
     ] {
-        let body = source.split_once(function).unwrap().1.split("fn ").next().unwrap();
+        let body = block(&source, function);
         assert!(body.contains(&format!(
             r#"Implementation::this_implementation(vm, "{identifier}", SecurityCheckType::{kind})"#
         )));
     }
-    fs::remove_dir_all(directory).unwrap();
 }
 
 #[test]
 fn reaction_scope_surrounds_the_setter_after_argument_conversion() {
-    let directory = std::env::temp_dir().join(format!("webidl-reactions-{}", std::process::id()));
+    let temp = tempfile::tempdir().unwrap();
+    let directory = temp.path().join("output");
     let output = generate(&directory, &["CSSStyleProperties"]);
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let source = fs::read_to_string(directory.join("CSSStyleProperties.rs")).unwrap();
     assert!(source.contains("Implementation::initialize(cx, prototype)"));
     assert!(!source.contains("fn property_getter("));
-    let setter = source.split_once("fn css_float_setter(").unwrap().1;
+    let setter = block(&source, "fn css_float_setter(");
     let conversion = setter.find("to_dom_string_treating_null_as_empty(vm, v)?").unwrap();
     let reactions = setter.find("with_custom_element_reactions(||").unwrap();
     let call = setter.find("Implementation::set_css_float(").unwrap();
     assert!(conversion < reactions && reactions < call);
-    fs::remove_dir_all(directory).unwrap();
 }
 
 fn contains_unsafe_code(tokens: TokenStream) -> bool {
@@ -212,7 +235,8 @@ fn unsafe_code_check_includes_macro_arguments_and_ignores_literals() {
 
 #[test]
 fn full_generation_publishes_all_groups_only_after_validation() {
-    let directory = std::env::temp_dir().join(format!("webidl-all-{}", std::process::id()));
+    let temp = tempfile::tempdir().unwrap();
+    let directory = temp.path().join("output");
     let output = generate(&directory, &["--all"]);
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let manifest: Value = serde_json::from_slice(&fs::read(directory.join("manifest.json")).unwrap()).unwrap();
@@ -221,8 +245,8 @@ fn full_generation_publishes_all_groups_only_after_validation() {
     let index: Value = serde_json::from_slice(&fs::read(modules.join("manifest.json")).unwrap()).unwrap();
     assert_eq!(names.len(), index.as_object().unwrap().len());
     let pattern = fs::read_to_string(modules.join("URLPattern.rs")).unwrap();
-    let construct = pattern.split_once("fn construct(").unwrap().1;
-    let two = construct.split_once("2 => {").unwrap().1;
+    let construct = block(&pattern, "fn construct(");
+    let two = block(construct, "2 => {");
     let (input, rest) = two.split_once("let v = vm.argument(1);").unwrap();
     assert!(input.contains("if v.is_undefined()"));
     assert!(input.contains("URLPatternInput::URLPatternInit("));
@@ -253,7 +277,6 @@ fn full_generation_publishes_all_groups_only_after_validation() {
     assert!(!result.status.success());
     assert!(String::from_utf8_lossy(&result.stderr).contains("Extra.rs"));
     assert_eq!(fs::read_to_string(&encoder).unwrap(), "previous output");
-    fs::remove_dir_all(directory).unwrap();
 }
 
 #[test]
@@ -275,6 +298,7 @@ fn unscopables_follow_member_exposure_and_idl_order() {
     .unwrap()];
     let model = Model::resolve(&modules).unwrap();
     let module = Bindings::new(&model).interface("Control").unwrap().into_string();
+    let module = block(&module, "fn initialize_prototype(");
     let label = module.find(r#"unscopable_names.push("label")"#).unwrap();
     let guard = module.find("if Condition::SecureContext.is_satisfied(realm)").unwrap();
     let select = module.find(r#"unscopable_names.push("select")"#).unwrap();
