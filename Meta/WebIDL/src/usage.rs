@@ -200,12 +200,10 @@ impl DefinitionUsage {
             return Ok(());
         }
         let dictionary = &model.dictionaries[name];
-        let mut current = Some(dictionary);
-        while let Some(ancestor) = current {
+        for ancestor in model.dictionary_chain(dictionary) {
             for (_, member) in &ancestor.members {
                 self.name_type(mapper, &model.resolve_type(&member.ty), directions)?;
             }
-            current = ancestor.parent.map(|parent| &model.dictionaries[parent]);
         }
         if let Some(parent) = dictionary.parent {
             self.name_dictionary(mapper, parent, directions)?;

@@ -768,6 +768,15 @@ impl<'a> Model<'a> {
         Ok(())
     }
 
+    pub(crate) fn dictionary_chain<'m>(
+        &'m self,
+        dictionary: &'m Dictionary<'a>,
+    ) -> impl Iterator<Item = &'m Dictionary<'a>> {
+        std::iter::successors(Some(dictionary), |current| {
+            current.parent.map(|name| &self.dictionaries[name])
+        })
+    }
+
     pub(crate) fn required_member_owner(&self, name: &str) -> Option<&'a str> {
         std::iter::successors(self.dictionaries.get_key_value(name), |(_, dictionary)| {
             self.dictionaries.get_key_value(dictionary.parent?)

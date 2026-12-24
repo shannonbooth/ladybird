@@ -23,10 +23,29 @@ pub(super) fn stored_collection(ty: &Type) -> bool {
     }
 }
 
-#[derive(Clone, Copy)]
-enum Storage {
-    ContainsCells,
-    BorrowsVm,
+#[derive(Default)]
+struct Storage {
+    holds_cells: bool,
+    borrows_vm: bool,
+}
+
+impl Storage {
+    const CELL: Self = Self {
+        holds_cells: true,
+        borrows_vm: false,
+    };
+
+    fn combine(members: impl Iterator<Item = Self>) -> Self {
+        let mut storage = Self::default();
+        for member in members {
+            storage.holds_cells |= member.holds_cells;
+            storage.borrows_vm |= member.borrows_vm;
+            if storage.holds_cells && storage.borrows_vm {
+                break;
+            }
+        }
+        storage
+    }
 }
 
 impl TypeMapper<'_, '_> {
@@ -36,61 +55,70 @@ impl TypeMapper<'_, '_> {
     }
 
     pub fn holds_cells(&self, ty: &Type) -> bool {
-        self.storage(&self.model.resolve_type(ty), Storage::ContainsCells, &mut Vec::new())
+        self.storage(&self.model.resolve_type(ty), &mut Vec::new()).holds_cells
     }
 
     pub fn dictionary_borrows_vm(&self, name: &str) -> bool {
-        self.dictionary_storage(name, Storage::BorrowsVm, &mut Vec::new())
+        self.dictionary_storage(name, &mut Vec::new()).borrows_vm
     }
 
-    fn storage(&self, ty: &Type, query: Storage, enclosing: &mut Vec<String>) -> bool {
+    fn storage(&self, ty: &Type, enclosing: &mut Vec<String>) -> Storage {
         match &ty.kind {
             TypeKind::Named(name) if self.model.dictionaries.contains_key(name.as_str()) => {
-                self.dictionary_storage(name.as_str(), query, enclosing)
+                self.dictionary_storage(name.as_str(), enclosing)
             }
             TypeKind::Named(name) => {
-                matches!(query, Storage::ContainsCells)
-                    && plain_data(name).is_none()
-                    && !self.model.definitions.get(name.as_str()).is_some_and(|definition| {
+                if plain_data(name).is_some()
+                    || self.model.definitions.get(name.as_str()).is_some_and(|definition| {
                         matches!(definition.declaration.kind, DeclarationKind::Enumeration(_))
                     })
+                {
+                    Storage::default()
+                } else {
+                    Storage::CELL
+                }
             }
-            kind @ (TypeKind::Sequence(_) | TypeKind::Record(_)) => kind
-                .children()
-                .iter()
-                .any(|ty| self.storage(ty, Storage::ContainsCells, enclosing)),
+            kind @ (TypeKind::Sequence(_) | TypeKind::Record(_)) => {
+                // A collection of cells uses MarkedVec, which borrows the VM.
+                let holds_cells = kind.children().iter().any(|ty| self.storage(ty, enclosing).holds_cells);
+                Storage {
+                    holds_cells,
+                    borrows_vm: holds_cells,
+                }
+            }
             TypeKind::Promise(_)
             | TypeKind::AsyncSequence(_)
             | TypeKind::FrozenArray(_)
-            | TypeKind::ObservableArray(_) => matches!(query, Storage::ContainsCells),
+            | TypeKind::ObservableArray(_) => Storage::CELL,
             TypeKind::Union(members) => {
                 if self.unions.runtime_type(ty).is_some() {
-                    return matches!(query, Storage::ContainsCells);
+                    return Storage::CELL;
                 }
                 if self.unions.aliases(ty).is_empty()
                     && matches!(members.as_slice(), [node, string] if node.is_identifier("Node") && string.is(TypeName::DomString))
                 {
-                    return false;
+                    return Storage::default();
                 }
-                members.iter().any(|ty| self.storage(ty, query, enclosing))
+                Storage::combine(members.iter().map(|member| self.storage(member, enclosing)))
             }
         }
     }
 
-    fn dictionary_storage(&self, name: &str, query: Storage, enclosing: &mut Vec<String>) -> bool {
+    fn dictionary_storage(&self, name: &str, enclosing: &mut Vec<String>) -> Storage {
         if enclosing.iter().any(|definition| definition == name) {
-            return false;
+            return Storage::default();
         }
         enclosing.push(name.to_owned());
         let dictionary = &self.model.dictionaries[name];
-        let found = dictionary
+        let parent = dictionary
             .parent
-            .is_some_and(|parent| self.dictionary_storage(parent, query, enclosing))
-            || dictionary.members.iter().any(|(_, member)| {
-                let ty = self.model.resolve_type(&member.ty);
-                self.storage(&ty, query, enclosing)
-            });
+            .map(|parent| self.dictionary_storage(parent, enclosing));
+        let members = dictionary
+            .members
+            .iter()
+            .map(|(_, member)| self.storage(&self.model.resolve_type(&member.ty), enclosing));
+        let storage = Storage::combine(parent.into_iter().chain(members));
         enclosing.pop();
-        found
+        storage
     }
 }

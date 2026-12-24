@@ -13,7 +13,7 @@ use crate::types::TypeMapper;
 // https://webidl.spec.whatwg.org/#dictionary-to-js
 pub fn dictionary_to_js(mapper: &TypeMapper<'_, '_>, name: &str, from_js: bool) -> Result<Source, String> {
     let model = mapper.model;
-    let mut dictionary = model
+    let dictionary = model
         .dictionaries
         .get(name)
         .ok_or_else(|| format!("unknown dictionary {name}"))?;
@@ -33,11 +33,7 @@ pub fn dictionary_to_js(mapper: &TypeMapper<'_, '_>, name: &str, from_js: bool) 
         // 3. For each dictionary dictionary in dictionaries, in order:
         //     1. For each dictionary member member declared on dictionary, in lexicographical order:
     "#};
-    let mut dictionaries = vec![dictionary];
-    while let Some(parent) = dictionary.parent {
-        dictionary = &model.dictionaries[parent];
-        dictionaries.push(dictionary);
-    }
+    let dictionaries = model.dictionary_chain(dictionary).collect::<Vec<_>>();
 
     let mut preparation = Source::default();
     for (depth, dictionary) in dictionaries.iter().enumerate().rev() {

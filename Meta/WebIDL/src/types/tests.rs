@@ -136,12 +136,19 @@ fn dictionary_roots_survive_nesting_and_inheritance() {
         dictionary Leaf { sequence<object> list; };
         dictionary Middle { Leaf leaf; };
         dictionary Top : Middle {};
+        dictionary Cells { object item; };
+        dictionary Unrooted { Cells cells; };
+        dictionary Rooted : Cells { record<DOMString, Cells> items; };
         dictionary Recursive { sequence<Recursive> children; };
     ",
     )];
     let model = Model::resolve(&modules).unwrap();
     let mapper = TypeMapper::new(&model);
     assert!(mapper.dictionary_borrows_vm("Top"));
+    let cells = &model.dictionaries["Unrooted"].members[0].1.ty;
+    assert!(mapper.holds_cells(cells));
+    assert!(!mapper.dictionary_borrows_vm("Unrooted"));
+    assert!(mapper.dictionary_borrows_vm("Rooted"));
     assert!(!mapper.dictionary_borrows_vm("Recursive"));
     let field = &model.dictionaries["Leaf"].members[0].1.ty;
     assert_eq!(

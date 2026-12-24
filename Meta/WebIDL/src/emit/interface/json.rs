@@ -42,20 +42,14 @@ fn json_type(model: &Model<'_>, ty: &Type, visiting: &mut Vec<String>) -> bool {
                     return true;
                 }
                 visiting.push(name.clone());
-                let mut current = Some(dictionary);
-                while let Some(d) = current {
-                    if !d
+                let is_json = model.dictionary_chain(dictionary).all(|ancestor| {
+                    ancestor
                         .members
                         .iter()
                         .all(|(_, member)| json_type(model, &member.ty, visiting))
-                    {
-                        visiting.pop();
-                        return false;
-                    }
-                    current = d.parent.map(|parent| &model.dictionaries[parent]);
-                }
+                });
                 visiting.pop();
-                return true;
+                return is_json;
             }
             matches!(
                 category(model, &ty),
