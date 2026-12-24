@@ -30,9 +30,7 @@ pub(super) fn reflected_attribute_number(
         check_attributes(&usage.extended_attributes, &["Reflect", "CEReactions"])?;
         let supported = match &ty.kind {
             TypeKind::Named(name) => matches!(name.as_str(), "DOMString" | "Element"),
-            TypeKind::Parameterized { name, parameters } if name == "FrozenArray" => {
-                matches!(parameters.as_slice(), [element] if element.is_named("Element") && !element.nullable)
-            }
+            TypeKind::FrozenArray(element) => element.is_named("Element") && !element.nullable,
             _ => false,
         };
         if !ty.nullable || !ty.extended_attributes.0.is_empty() || !supported {

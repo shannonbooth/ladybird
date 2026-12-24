@@ -7,6 +7,7 @@
 use super::{NativeDefinition, check_function, with_lifetime};
 use crate::emit::{Ident, Path, Source, Type, rust};
 use crate::names::implementation_path;
+use crate::syntax::TypeName;
 use crate::types::{RustType, TypeMapper};
 use crate::usage::UnionUse;
 use indexmap::IndexMap;
@@ -18,7 +19,7 @@ pub(super) fn union(mapper: &TypeMapper<'_, '_>, path: &str, usage: &UnionUse) -
     }
     for member in mapper.union_members(&usage.ty) {
         let name = mapper.union_variant(&member)?;
-        let ty = if member.is_named("undefined") {
+        let ty = if member.is(TypeName::Undefined) {
             None
         } else {
             Some(mapper.union_member(&member, usage.directions.from_js)?)

@@ -5,22 +5,21 @@
  */
 
 use super::DefinitionUsage;
-use crate::names::definition_path;
 use crate::syntax::MemberKind;
 use crate::types::{RustType, TypeMapper};
 use indexmap::IndexSet;
 
-fn collect_paths(native: &RustType, paths: &mut IndexSet<String>) {
+fn collect_names(native: &RustType, names: &mut IndexSet<String>) {
     match native {
-        RustType::Polymorphic(path) => {
-            paths.insert(path.clone());
+        RustType::Polymorphic { interface, .. } => {
+            names.insert(interface.clone());
         }
         RustType::Optional(element) | RustType::Sequence { element, .. } => {
-            collect_paths(element, paths);
+            collect_names(element, names);
         }
         RustType::Pair(key, value) => {
-            collect_paths(key, paths);
-            collect_paths(value, paths);
+            collect_names(key, names);
+            collect_names(value, names);
         }
         _ => {}
     }
@@ -29,7 +28,7 @@ fn collect_paths(native: &RustType, paths: &mut IndexSet<String>) {
 impl DefinitionUsage {
     pub fn polymorphic_families(&self, mapper: &TypeMapper<'_, '_>) -> Result<IndexSet<String>, String> {
         let model = mapper.model;
-        let mut paths = IndexSet::new();
+        let mut names = IndexSet::new();
         for interface in model
             .interfaces
             .values()
@@ -49,36 +48,25 @@ impl DefinitionUsage {
                     MemberKind::Operation { .. } => {}
                     _ => continue,
                 }
-                collect_paths(&mapper.result(interface, usage)?, &mut paths);
+                collect_names(&mapper.result(interface, usage)?, &mut names);
             }
         }
         for (name, directions) in &self.dictionaries {
             for (_, member) in &model.dictionaries[name.as_str()].members {
-                collect_paths(&mapper.definition_member(&member.ty, directions.from_js)?, &mut paths);
+                collect_names(&mapper.definition_member(&member.ty, directions.from_js)?, &mut names);
             }
         }
         for union in self.unions.values() {
             for member in mapper.union_members(&union.ty) {
                 let native = mapper.union_member(&member, union.directions.from_js)?;
-                collect_paths(&native, &mut paths);
+                collect_names(&native, &mut names);
             }
         }
 
         let mut families = self.polymorphic_inputs.clone();
         families.retain(|name| !crate::types::borrows_base(name));
-        for interface in model
-            .interfaces
-            .values()
-            .filter(|interface| interface.implemented_in_rust())
-        {
-            let path = definition_path(&format!("Any{}", interface.name), &interface.definition.source.path);
-            if paths.swap_remove(&path) {
-                families.insert(interface.name.to_owned());
-            }
-        }
-        if let Some(path) = paths.first() {
-            return Err(format!("unknown interface family {path}"));
-        }
+        names.sort_by_key(|name| model.interfaces.get_index_of(name.as_str()));
+        families.extend(names);
         Ok(families)
     }
 }

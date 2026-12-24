@@ -21,11 +21,9 @@ struct Attribute {
 fn json_type(model: &Model<'_>, ty: &Type, visiting: &mut Vec<String>) -> bool {
     let ty = model.resolve_type(ty);
     match &ty.kind {
-        TypeKind::Parameterized { name, parameters } => match name.as_str() {
-            "sequence" | "FrozenArray" => json_type(model, &parameters[0], visiting),
-            "record" => json_type(model, &parameters[1], visiting),
-            _ => false,
-        },
+        TypeKind::Sequence(element) | TypeKind::FrozenArray(element) => json_type(model, element, visiting),
+        TypeKind::Record(pair) => json_type(model, &pair[1], visiting),
+        TypeKind::Promise(_) | TypeKind::AsyncSequence(_) | TypeKind::ObservableArray(_) => false,
         TypeKind::Union(members) => members.iter().all(|member| json_type(model, member, visiting)),
         TypeKind::Named(name) => {
             if let Some(interface) = model.interfaces.get(name.as_str()) {
@@ -35,7 +33,9 @@ fn json_type(model: &Model<'_>, ty: &Type, visiting: &mut Vec<String>) -> bool {
                     })
                 });
             }
-            if let Some(dictionary) = model.dictionaries.get(name.as_str()) {
+            if let crate::syntax::TypeName::Identifier(name) = name
+                && let Some(dictionary) = model.dictionaries.get(name.as_str())
+            {
                 if visiting.contains(name) {
                     return true;
                 }

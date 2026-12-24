@@ -5,7 +5,7 @@
  */
 
 use super::{Kind, ParseError, Parser};
-use crate::syntax::{ExtendedAttributes, Type, TypeKind};
+use crate::syntax::{ExtendedAttributes, Type, TypeKind, TypeName};
 
 impl Parser<'_> {
     fn type_from(&self, start: usize, kind: TypeKind, nullable: bool) -> Type {
@@ -32,13 +32,13 @@ impl Parser<'_> {
     pub(super) fn ty(&mut self) -> Result<Type, ParseError> {
         let start = self.token.start;
         let kind = match self.token.text {
-            "any" => TypeKind::Named(self.advance()?.to_owned()),
+            "any" => TypeKind::Named(TypeName::parse(self.advance()?)),
             "Promise" => {
-                let name = self.advance()?.to_owned();
+                self.advance()?;
                 self.expect("<")?;
-                let parameters = vec![self.ty()?];
+                let result = Box::new(self.ty()?);
                 self.expect(">")?;
-                TypeKind::Parameterized { name, parameters }
+                TypeKind::Promise(result)
             }
             "(" => return self.union_type(),
             _ => return self.distinguishable_type(),
@@ -87,13 +87,19 @@ impl Parser<'_> {
             "any" | "Promise" => return Err(self.error("expected a distinguishable type")),
             "record" => self.record_type()?,
             "sequence" | "async_sequence" | "FrozenArray" | "ObservableArray" => {
-                let name = self.advance()?.to_owned();
+                let name = self.advance()?;
                 self.expect("<")?;
-                let parameters = vec![self.type_with_extended_attributes()?];
+                let element = Box::new(self.type_with_extended_attributes()?);
                 self.expect(">")?;
-                TypeKind::Parameterized { name, parameters }
+                match name {
+                    "sequence" => TypeKind::Sequence(element),
+                    "async_sequence" => TypeKind::AsyncSequence(element),
+                    "FrozenArray" => TypeKind::FrozenArray(element),
+                    "ObservableArray" => TypeKind::ObservableArray(element),
+                    _ => unreachable!(),
+                }
             }
-            _ if self.token.kind == Kind::NamedType => TypeKind::Named(self.advance()?.to_owned()),
+            _ if self.token.kind == Kind::NamedType => TypeKind::Named(TypeName::parse(self.advance()?)),
             _ => TypeKind::Named(self.primitive_type_or_identifier()?),
         };
         let nullable = self.consume("?")?;
@@ -102,18 +108,19 @@ impl Parser<'_> {
 
     // https://webidl.spec.whatwg.org/#prod-RecordType
     fn record_type(&mut self) -> Result<TypeKind, ParseError> {
-        let name = self.advance()?.to_owned();
+        self.advance()?;
         self.expect("<")?;
-        if !matches!(self.token.text, "ByteString" | "DOMString" | "USVString") {
+        let key = TypeName::parse(self.token.text);
+        if !key.is_string() {
             return Err(self.error("expected ByteString, DOMString or USVString for the record key"));
         }
         let start = self.token.start;
-        let key = self.advance()?;
-        let key = self.type_from(start, TypeKind::Named(key.to_owned()), false);
+        self.advance()?;
+        let key = self.type_from(start, TypeKind::Named(key), false);
         self.expect(",")?;
-        let parameters = vec![key, self.type_with_extended_attributes()?];
+        let value = self.type_with_extended_attributes()?;
         self.expect(">")?;
-        Ok(TypeKind::Parameterized { name, parameters })
+        Ok(TypeKind::Record(Box::new([key, value])))
     }
 
     // https://webidl.spec.whatwg.org/#prod-ConstType
@@ -123,30 +130,31 @@ impl Parser<'_> {
         Ok(self.type_from(start, TypeKind::Named(name), false))
     }
 
-    fn primitive_type_or_identifier(&mut self) -> Result<String, ParseError> {
+    fn primitive_type_or_identifier(&mut self) -> Result<TypeName, ParseError> {
+        use TypeName::*;
         if self.consume("unrestricted")? {
             if self.consume("float")? {
-                return Ok("unrestricted float".into());
+                return Ok(UnrestrictedFloat);
             }
             self.expect("double")?;
-            return Ok("unrestricted double".into());
+            return Ok(UnrestrictedDouble);
         }
         let unsigned = self.consume("unsigned")?;
-        let integer = if self.consume("short")? {
-            "short"
+        if self.consume("short")? {
+            Ok(if unsigned { UnsignedShort } else { Short })
         } else if self.consume("long")? {
-            if self.consume("long")? { "long long" } else { "long" }
+            Ok(match (unsigned, self.consume("long")?) {
+                (false, false) => Long,
+                (false, true) => LongLong,
+                (true, false) => UnsignedLong,
+                (true, true) => UnsignedLongLong,
+            })
         } else if unsigned {
-            return Err(self.error("expected short or long after unsigned"));
+            Err(self.error("expected short or long after unsigned"))
         } else if self.token.kind == Kind::PrimitiveType {
-            return Ok(self.advance()?.to_owned());
+            Ok(TypeName::parse(self.advance()?))
         } else {
-            return self.identifier();
-        };
-        if unsigned {
-            Ok(format!("unsigned {integer}"))
-        } else {
-            Ok(integer.into())
+            self.identifier().map(Identifier)
         }
     }
 }

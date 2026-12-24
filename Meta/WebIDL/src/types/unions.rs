@@ -4,18 +4,18 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+use super::BufferUnion;
 use indexmap::IndexMap;
 
 use crate::names::definition_path;
 use crate::resolve::Model;
-use crate::syntax::{DeclarationKind, Type, TypeKind};
+use crate::syntax::{DeclarationKind, Type, TypeKind, TypeName};
 
 // Only for finding the declaration of a union. Conversion still uses the annotated type at the use site.
 #[derive(Debug, Eq, PartialEq, Hash)]
 enum Shape {
-    Named(String),
-    Parameterized(String, Vec<Shape>),
-    Union(Vec<Shape>),
+    Named(TypeName),
+    Compound(std::mem::Discriminant<TypeKind>, Vec<Shape>),
     Nullable(Box<Shape>),
 }
 
@@ -32,10 +32,10 @@ impl Shape {
     fn non_nullable(ty: &Type) -> Self {
         match &ty.kind {
             TypeKind::Named(name) => Self::Named(name.clone()),
-            TypeKind::Union(members) => Self::Union(members.iter().map(Self::of).collect()),
-            TypeKind::Parameterized { name, parameters } => {
-                Self::Parameterized(name.clone(), parameters.iter().map(Self::of).collect())
-            }
+            kind => Self::Compound(
+                std::mem::discriminant(kind),
+                kind.children().iter().map(Self::of).collect(),
+            ),
         }
     }
 }
@@ -67,14 +67,14 @@ impl<'a> Unions<'a> {
         self.aliases.get(&Shape::non_nullable(ty)).map_or(&[], Vec::as_slice)
     }
 
-    pub fn runtime_type(&self, ty: &Type) -> Option<&'static str> {
+    pub fn runtime_type(&self, ty: &Type) -> Option<BufferUnion> {
         if !matches!(ty.kind, TypeKind::Union(_)) {
             return None;
         }
         let aliases = self.aliases(ty);
-        ["ArrayBufferView", "BufferSource"]
+        [BufferUnion::ArrayBufferView, BufferUnion::BufferSource]
             .into_iter()
-            .find(|alias| aliases.contains(alias))
+            .find(|alias| aliases.contains(&alias.name()))
     }
 
     pub fn path(&self, model: &Model<'a>, ty: &Type) -> Result<String, String> {
@@ -90,24 +90,24 @@ impl<'a> Unions<'a> {
 
     fn type_name(&self, ty: &Type, include_nullable: bool) -> Result<String, String> {
         let mut name = match &ty.kind {
-            TypeKind::Named(name) if name == "bigint" => "BigInt".to_owned(),
+            TypeKind::Named(TypeName::BigInt) => "BigInt".to_owned(),
             TypeKind::Named(name) => name
+                .as_str()
                 .split_ascii_whitespace()
                 .map(|word| {
                     let (first, rest) = word.split_at(1);
                     first.to_ascii_uppercase() + rest
                 })
                 .collect(),
-            TypeKind::Parameterized { name, parameters } => match (name.as_str(), parameters.as_slice()) {
-                ("record", [key, value]) => {
-                    format!("{}{}Record", self.type_name(key, true)?, self.type_name(value, true)?)
-                }
-                ("sequence", [element]) => format!("{}Sequence", self.type_name(element, true)?),
-                ("async_sequence", [element]) => format!("{}AsyncSequence", self.type_name(element, true)?),
-                ("FrozenArray", [element]) => format!("{}FrozenArray", self.type_name(element, true)?),
-                ("Promise", [element]) => format!("{}Promise", self.type_name(element, true)?),
-                _ => return Err(format!("cannot name a union containing {name}")),
-            },
+            TypeKind::Record(pair) => {
+                let [key, value] = pair.as_ref();
+                format!("{}{}Record", self.type_name(key, true)?, self.type_name(value, true)?)
+            }
+            TypeKind::Sequence(element) => format!("{}Sequence", self.type_name(element, true)?),
+            TypeKind::AsyncSequence(element) => format!("{}AsyncSequence", self.type_name(element, true)?),
+            TypeKind::FrozenArray(element) => format!("{}FrozenArray", self.type_name(element, true)?),
+            TypeKind::Promise(element) => format!("{}Promise", self.type_name(element, true)?),
+            TypeKind::ObservableArray(_) => return Err("cannot name a union containing ObservableArray".into()),
             TypeKind::Union(members) => match self.aliases(ty) {
                 [alias] => (*alias).to_owned(),
                 _ => members
@@ -125,18 +125,15 @@ impl<'a> Unions<'a> {
 
     pub fn variant(&self, ty: &Type) -> Result<String, String> {
         if let Some(name) = self.runtime_type(ty) {
-            return Ok(name.to_owned());
+            return Ok(name.name().to_owned());
         }
-        if let TypeKind::Parameterized { name, .. } = &ty.kind {
-            match name.as_str() {
-                "sequence" => return Ok("Sequence".to_owned()),
-                "async_sequence" => return Ok("AsyncSequence".to_owned()),
-                "FrozenArray" => return Ok("FrozenArray".to_owned()),
-                "record" => return Ok("Record".to_owned()),
-                _ => {}
-            }
+        match ty.kind {
+            TypeKind::Sequence(_) => Ok("Sequence".into()),
+            TypeKind::AsyncSequence(_) => Ok("AsyncSequence".into()),
+            TypeKind::FrozenArray(_) => Ok("FrozenArray".into()),
+            TypeKind::Record(_) => Ok("Record".into()),
+            _ => self.type_name(ty, true),
         }
-        self.type_name(ty, true)
     }
 
     pub fn members(&self, ty: &Type) -> Vec<Type> {

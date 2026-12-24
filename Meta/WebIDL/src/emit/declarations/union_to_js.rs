@@ -7,6 +7,7 @@
 use super::to_js;
 use crate::emit::{Expr, Ident, Source, Type, rust};
 use crate::syntax::Type as IdlType;
+use crate::syntax::TypeName;
 use crate::types::{RustType, TypeMapper, UseSite};
 
 pub fn union_to_js(mapper: &TypeMapper<'_, '_>, ty: &IdlType) -> Result<Source, String> {
@@ -19,7 +20,7 @@ pub fn union_to_js(mapper: &TypeMapper<'_, '_>, ty: &IdlType) -> Result<Source, 
         rust!(arms, "Self::Null => Ok(Value::NULL),");
     }
     for member in mapper.union_members(ty) {
-        if member.is_named("undefined") {
+        if member.is(TypeName::Undefined) {
             rust!(arms, "Self::Undefined => Ok(Value::UNDEFINED),");
             continue;
         }

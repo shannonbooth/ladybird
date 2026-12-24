@@ -10,7 +10,7 @@ pub mod legacy;
 
 use super::argument::conversion;
 use super::{Arguments, Expr, Ident, Source, rust};
-use crate::syntax::{ExtendedAttributes, InterfaceKind, Type, TypeKind};
+use crate::syntax::{ExtendedAttributes, InterfaceKind, Type, TypeKind, TypeName};
 use crate::types::TypeMapper;
 
 pub fn stringifier(method: &Ident, unforgeable: bool, target: &Expr) -> (Source, Source) {
@@ -49,7 +49,7 @@ pub fn stringifier(method: &Ident, unforgeable: bool, target: &Expr) -> (Source,
 fn collection_value(mapper: &TypeMapper<'_, '_>, value: &Type) -> Result<Source, String> {
     let interface = matches!(&value.kind, TypeKind::Named(name)
         if mapper.model.interfaces.get(name.as_str()).is_some_and(|i| i.kind == InterfaceKind::Interface));
-    if value.nullable || !(value.is_named("DOMString") || interface) {
+    if value.nullable || !(value.is(TypeName::DomString) || interface) {
         return Err("collection values must be non-nullable DOMString or interface types".into());
     }
     let convert = conversion(
@@ -59,7 +59,7 @@ fn collection_value(mapper: &TypeMapper<'_, '_>, value: &Type) -> Result<Source,
         "value",
         &Ident::new("value"),
     )?;
-    Ok(if value.is_named("DOMString") {
+    Ok(if value.is(TypeName::DomString) {
         rust! {r#"
             let converted = $convert?;
             Ok(Value::from_string(libjs_rust::api::PrimitiveString::create(vm, converted)))

@@ -9,6 +9,7 @@ use crate::emit::Literal;
 use crate::emit::argument::{self, setter_value};
 use crate::emit::member::{Getter, Setter, attribute_getter, attribute_setter};
 use crate::names::implementation_path;
+use crate::syntax::TypeName;
 use crate::types::UseSite;
 
 fn first_descriptor_alias<'a>(
@@ -39,7 +40,7 @@ fn first_descriptor_alias<'a>(
         };
         let other = &member.extended_attributes;
         let ty = model.resolve_type(ty);
-        if !ty.is_named("DOMString")
+        if !ty.is(TypeName::DomString)
             || ty.nullable
             || !ty.extended_attributes.0.is_empty()
             || !other.contains("AttributeCallbackName")
@@ -190,7 +191,7 @@ impl<'a> Bindings<'a> {
         let getter_steps = alias.map(|_| Ident::new(format!("shared_{}_getter", stem(&method))));
         let steps = getter_steps.as_ref().unwrap_or(&getter);
         let getter_target = if matches!(get, Getter::Method(..) | Getter::Inherited(..))
-            && !matches!(&resolved.kind, TypeKind::Parameterized { name, .. } if name == "Promise")
+            && !matches!(&resolved.kind, TypeKind::Promise(_))
         {
             output.host_entry(target, attributes, &getter, steps, "Getter")
         } else {
@@ -304,7 +305,7 @@ impl<'a> Bindings<'a> {
             Some(Setter::Method {
                 method: path,
                 conversion,
-                script_value: value.is_named("any"),
+                script_value: value.is(TypeName::Any),
                 ce_reactions: attributes.contains("CEReactions"),
             })
         };

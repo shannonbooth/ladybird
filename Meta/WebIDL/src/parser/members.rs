@@ -223,8 +223,8 @@ impl Parser<'_> {
                 return Err(self.error("special operation must have an identifier argument"));
             };
             let valid = match &identifier.ty.kind {
-                TypeKind::Named(name) if name == "DOMString" || name == "Utf16DOMString" => true,
-                TypeKind::Named(name) if name == "unsigned long" => operation != SpecialOperation::Deleter,
+                TypeKind::Named(name) if matches!(name.as_str(), "DOMString" | "Utf16DOMString") => true,
+                TypeKind::Named(name) if name.as_str() == "unsigned long" => operation != SpecialOperation::Deleter,
                 _ => false,
             };
             if !valid || identifier.ty.nullable {

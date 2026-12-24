@@ -7,6 +7,7 @@
 use crate::emit::{Expr, Ident, Path, Source, argument::default_value, rust};
 use crate::names::{definition_path, rust_identifier};
 use crate::syntax::DictionaryMember;
+use crate::syntax::TypeName;
 use crate::types::TypeMapper;
 
 pub(super) fn member_default(mapper: &TypeMapper<'_, '_>, member: &DictionaryMember) -> Result<Expr, String> {
@@ -16,7 +17,7 @@ pub(super) fn member_default(mapper: &TypeMapper<'_, '_>, member: &DictionaryMem
         .as_deref()
         .ok_or_else(|| format!("no default for {}", member.name))?;
     let ty = model.resolve_type(&member.ty);
-    if ty.is_named("any") && matches!(literal, "null" | "undefined") {
+    if ty.is(TypeName::Any) && matches!(literal, "null" | "undefined") {
         let constant = literal.to_ascii_uppercase();
         return Ok(Expr::new(format!("crate::bindings::world::StoredValue::{constant}")));
     }

@@ -15,9 +15,9 @@ mod unions;
 
 use crate::names::definition_path;
 use crate::resolve::Model;
-use crate::syntax::{Argument, DeclarationKind, InterfaceKind, MemberKind, Type, TypeKind};
+use crate::syntax::{Argument, DeclarationKind, InterfaceKind, MemberKind, Type, TypeKind, TypeName};
 use native::plain_data;
-pub use native::{RustType, UseSite};
+pub use native::{BufferUnion, RustType, UseSite};
 use storage::{is_promise, is_script_value, stored_collection};
 pub use union_members::UnionMembers;
 use unions::Unions;
@@ -49,7 +49,7 @@ impl<'m, 'a> TypeMapper<'m, 'a> {
             return Err("expected a union type".to_owned());
         }
         if let Some(name) = self.unions.runtime_type(&ty) {
-            return Ok(name.to_owned());
+            return Ok(name.name().to_owned());
         }
         self.unions.path(self.model, &ty)
     }
@@ -65,35 +65,31 @@ impl<'m, 'a> TypeMapper<'m, 'a> {
 
 impl Type {
     pub fn is_frozen_array(&self) -> bool {
-        matches!(&self.kind, TypeKind::Parameterized { name, .. } if name == "FrozenArray")
+        matches!(&self.kind, TypeKind::FrozenArray(_))
     }
 
     pub fn is_frozen_array_of_objects(&self) -> bool {
-        matches!(&self.kind, TypeKind::Parameterized { name, parameters } if name == "FrozenArray"
-            && matches!(parameters.as_slice(), [element] if element.is_named("object") && !element.nullable))
+        matches!(&self.kind, TypeKind::FrozenArray(element) if element.is(TypeName::Object) && !element.nullable)
     }
 
     pub fn member_or_undefined(&self) -> Option<&Type> {
         if let TypeKind::Union(members) = &self.kind
             && let [a, b] = members.as_slice()
-            && (a.is_named("undefined") ^ b.is_named("undefined"))
+            && (a.is(TypeName::Undefined) ^ b.is(TypeName::Undefined))
             && members
                 .iter()
                 .all(|member| !member.nullable && matches!(member.kind, TypeKind::Named(_)))
         {
-            return Some(if a.is_named("undefined") { b } else { a });
+            return Some(if a.is(TypeName::Undefined) { b } else { a });
         }
         None
     }
 
     pub fn observable_array_element(&self) -> Option<&Type> {
-        if let TypeKind::Parameterized { name, parameters } = &self.kind
-            && name == "ObservableArray"
-            && let [element] = parameters.as_slice()
-        {
-            return Some(element);
+        match &self.kind {
+            TypeKind::ObservableArray(element) => Some(element),
+            _ => None,
         }
-        None
     }
 
     pub fn is_event_handler(&self) -> bool {
@@ -101,8 +97,16 @@ impl Type {
             "EventHandlerNonNull" | "OnErrorEventHandlerNonNull" | "OnBeforeUnloadEventHandlerNonNull"))
     }
 
+    pub fn is(&self, expected: TypeName) -> bool {
+        matches!(&self.kind, TypeKind::Named(name) if *name == expected)
+    }
+
+    pub fn is_any_or_object(&self) -> bool {
+        matches!(self.kind, TypeKind::Named(TypeName::Any | TypeName::Object))
+    }
+
     pub fn is_named(&self, expected: &str) -> bool {
-        matches!(&self.kind, TypeKind::Named(name) if name == expected)
+        matches!(&self.kind, TypeKind::Named(name) if name.as_str() == expected)
     }
 }
 
@@ -143,8 +147,8 @@ impl TypeMapper<'_, '_> {
 
     pub fn union_member(&self, member: &Type, from_js: bool) -> Result<RustType, String> {
         // Union variants retain their rooted collections in either conversion direction.
-        if !from_js && member.is_named("ArrayBuffer") {
-            return Ok(RustType::Builtin("StoredValue"));
+        if !from_js && member.is(TypeName::ArrayBuffer) {
+            return Ok(RustType::StoredValue);
         }
         self.map(member, UseSite::DictionaryMember)
     }
@@ -163,8 +167,8 @@ impl TypeMapper<'_, '_> {
                 value => value,
             };
             // Output-only definitions retain the script value and mark sequences during ToJs.
-            if ty.is_named("ArrayBuffer") {
-                *storage = RustType::Builtin("StoredValue");
+            if ty.is(TypeName::ArrayBuffer) {
+                *storage = RustType::StoredValue;
             } else if let RustType::Sequence { rooted, .. } = storage {
                 *rooted = false;
             }
@@ -176,7 +180,7 @@ impl TypeMapper<'_, '_> {
         for attribute in &ty.extended_attributes.0 {
             match attribute.name.as_str() {
                 "AllowShared" | "AllowResizable" | "Clamp" | "EnforceRange" | "LegacyNullToEmptyString" => {}
-                "FlyString" if ty.is_named("DOMString") => {}
+                "FlyString" if ty.is(TypeName::DomString) => {}
                 name => return Err(format!("unsupported type attribute [{name}]")),
             }
         }
@@ -184,40 +188,39 @@ impl TypeMapper<'_, '_> {
         let native = match &ty.kind {
             TypeKind::Named(name) => self.named(ty, name, site)?,
             TypeKind::Union(_) => self.union(ty)?,
-            TypeKind::Parameterized { name, parameters } => match (name.as_str(), parameters.as_slice()) {
-                ("Promise", [_]) => RustType::Builtin(match site {
-                    UseSite::Argument | UseSite::DictionaryMember => "crate::bindings::world::StoredPromise",
-                    UseSite::Result => "Promise<'w>",
-                    UseSite::Conversion => "WebIdlPromise",
-                }),
-                ("async_sequence", [_]) => RustType::Builtin("crate::bindings::async_sequence::AsyncSequence"),
-                ("FrozenArray", [_]) if site != UseSite::Result => {
-                    RustType::Builtin("crate::bindings::conversions::FrozenArray")
+            TypeKind::Promise(_) => match site {
+                UseSite::Argument | UseSite::DictionaryMember => {
+                    RustType::Literal("crate::bindings::world::StoredPromise")
                 }
-                ("sequence" | "FrozenArray", [element]) => {
-                    let inner = self.element_site(ty, site);
-                    RustType::Sequence {
-                        element: Box::new(self.map(element, inner)?),
-                        rooted: site != UseSite::Conversion && self.holds_cells(element),
-                    }
-                }
-                ("record", [key, value]) => {
-                    if key.nullable
-                        || !(key.is_named("ByteString") || key.is_named("DOMString") || key.is_named("USVString"))
-                    {
-                        return Err("unsupported record key type".to_owned());
-                    }
-                    let inner = self.element_site(ty, site);
-                    RustType::Sequence {
-                        element: Box::new(RustType::Pair(
-                            Box::new(self.map(key, inner)?),
-                            Box::new(self.map(value, inner)?),
-                        )),
-                        rooted: site != UseSite::Conversion && self.holds_cells(value),
-                    }
-                }
-                _ => return Err(format!("unsupported {name} with {} type parameters", parameters.len())),
+                UseSite::Result => RustType::WorldPromise,
+                UseSite::Conversion => RustType::WebIdlPromise,
             },
+            TypeKind::AsyncSequence(_) => RustType::Literal("crate::bindings::async_sequence::AsyncSequence"),
+            TypeKind::FrozenArray(_) if site != UseSite::Result => {
+                RustType::Literal("crate::bindings::conversions::FrozenArray")
+            }
+            TypeKind::Sequence(element) | TypeKind::FrozenArray(element) => {
+                let inner = self.element_site(ty, site);
+                RustType::Sequence {
+                    element: Box::new(self.map(element, inner)?),
+                    rooted: site != UseSite::Conversion && self.holds_cells(element),
+                }
+            }
+            TypeKind::Record(pair) => {
+                let [key, value] = pair.as_ref();
+                if key.nullable || !matches!(&key.kind, TypeKind::Named(name) if name.is_string()) {
+                    return Err("unsupported record key type".to_owned());
+                }
+                let inner = self.element_site(ty, site);
+                RustType::Sequence {
+                    element: Box::new(RustType::Pair(
+                        Box::new(self.map(key, inner)?),
+                        Box::new(self.map(value, inner)?),
+                    )),
+                    rooted: site != UseSite::Conversion && self.holds_cells(value),
+                }
+            }
+            TypeKind::ObservableArray(_) => return Err("unsupported ObservableArray".into()),
         };
         Ok(if ty.nullable { native.optional() } else { native })
     }
@@ -232,32 +235,30 @@ impl TypeMapper<'_, '_> {
         }
     }
 
-    fn named(&self, ty: &Type, name: &str, site: UseSite) -> Result<RustType, String> {
+    fn named(&self, ty: &Type, name: &TypeName, site: UseSite) -> Result<RustType, String> {
         let result = site == UseSite::Result;
         if result && ty.extended_attributes.contains("FlyString") {
-            return Ok(RustType::Builtin("Utf16FlyString"));
+            return Ok(RustType::AkString("Utf16FlyString"));
         }
         if let Some(native) = plain_data(name) {
-            return Ok(RustType::Builtin(native));
+            return Ok(native);
         }
-        match name {
-            "bigint" => return Ok(RustType::Builtin("libjs_rust::api::Gc<libjs_rust::api::BigInt>")),
-            "DataView" => return Ok(RustType::Builtin("libjs_rust::api::Gc<libjs_rust::api::DataView>")),
-            "any" | "object" => {
-                return Ok(RustType::Builtin(match site {
-                    UseSite::Conversion if name == "object" => "Gc<Object>",
-                    UseSite::Conversion => "Value",
-                    UseSite::Argument if name == "object" => "Object<'w>",
-                    UseSite::Argument | UseSite::Result => "Value<'w>",
-                    UseSite::DictionaryMember => "StoredValue",
-                }));
+        let name = match name {
+            TypeName::BigInt => return Ok(RustType::Literal("libjs_rust::api::Gc<libjs_rust::api::BigInt>")),
+            TypeName::DataView => return Ok(RustType::Literal("libjs_rust::api::Gc<libjs_rust::api::DataView>")),
+            TypeName::Any | TypeName::Object => {
+                return Ok(match site {
+                    UseSite::Conversion if matches!(name, TypeName::Object) => RustType::Gc("Object"),
+                    UseSite::Conversion => RustType::Value,
+                    UseSite::Argument if matches!(name, TypeName::Object) => RustType::Literal("Object<'w>"),
+                    UseSite::Argument | UseSite::Result => RustType::WorldValue,
+                    UseSite::DictionaryMember => RustType::StoredValue,
+                });
             }
-            _ if crate::syntax::TYPED_ARRAY_TYPES.contains(&name) => {
-                return Ok(RustType::Builtin("Gc<TypedArrayBase>"));
-            }
-            "ArrayBuffer" | "SharedArrayBuffer" => return Ok(RustType::Builtin("Gc<ArrayBuffer>")),
-            _ => {}
-        }
+            TypeName::ArrayBuffer | TypeName::SharedArrayBuffer => return Ok(RustType::Gc("ArrayBuffer")),
+            TypeName::TypedArray(_) => return Ok(RustType::TypedArray),
+            _ => name.as_str(),
+        };
 
         let definition = self
             .model
@@ -273,7 +274,7 @@ impl TypeMapper<'_, '_> {
             DeclarationKind::Callback { return_type, .. }
                 if !result && is_promise(&self.model.resolve_type(return_type)) =>
             {
-                Ok(RustType::Builtin("PromiseCallbackFunction"))
+                Ok(RustType::Callback("PromiseCallbackFunction"))
             }
             DeclarationKind::Callback { .. } => self.callback(name, false, result),
             DeclarationKind::Interface {
@@ -306,7 +307,10 @@ impl TypeMapper<'_, '_> {
                 if polymorphic && borrows_base(name) {
                     Ok(RustType::Receiver(definition_path(name, path)))
                 } else if polymorphic {
-                    Ok(RustType::Polymorphic(definition_path(&format!("Any{name}"), path)))
+                    Ok(RustType::Polymorphic {
+                        interface: name.to_owned(),
+                        source: path.to_owned(),
+                    })
                 } else {
                     Ok(RustType::Exact(definition_path(name, path)))
                 }
@@ -339,29 +343,25 @@ impl TypeMapper<'_, '_> {
         let result = self.model.resolve_type(result);
         // The result leaves the callback realm, so it cannot borrow the VM used to convert it.
         let supported = match &result.kind {
-            TypeKind::Named(name) if plain_data(name).is_some() => name != "undefined",
+            TypeKind::Named(name) if plain_data(name).is_some() => !matches!(name, TypeName::Undefined),
             TypeKind::Named(name) => match self.model.definitions.get(name.as_str())?.declaration.kind {
                 DeclarationKind::Enumeration(_) => true,
-                DeclarationKind::Dictionary { .. } => !self.dictionary_borrows_vm(name),
+                DeclarationKind::Dictionary { .. } => !self.dictionary_borrows_vm(name.as_str()),
                 DeclarationKind::Interface {
                     kind: InterfaceKind::Interface,
                     ..
                 } => self.model.interfaces[name.as_str()].implemented_in_rust(),
                 _ => false,
             },
-            TypeKind::Parameterized { name, .. } => name == "sequence" && !self.holds_cells(&result),
-            TypeKind::Union(_) => false,
+            TypeKind::Sequence(_) => !self.holds_cells(&result),
+            _ => false,
         };
         supported.then_some((operation, result))
     }
 
     fn callback(&self, name: &str, interface: bool, result: bool) -> Result<RustType, String> {
         if result {
-            return Ok(RustType::Builtin(if interface {
-                "Gc<Object>"
-            } else {
-                "Gc<FunctionObject>"
-            }));
+            return Ok(RustType::Gc(if interface { "Object" } else { "FunctionObject" }));
         }
         if let Some((_, ty)) = self.typed_callback_signature(name) {
             return Ok(RustType::TypedCallback {
@@ -369,7 +369,7 @@ impl TypeMapper<'_, '_> {
                 interface,
             });
         }
-        Ok(RustType::Builtin(if interface {
+        Ok(RustType::Callback(if interface {
             "CallbackInterface"
         } else {
             "CallbackFunction"
@@ -378,7 +378,7 @@ impl TypeMapper<'_, '_> {
 
     fn union(&self, ty: &Type) -> Result<RustType, String> {
         if let Some(name) = self.unions.runtime_type(ty) {
-            return Ok(RustType::Builtin(name));
+            return Ok(RustType::Buffer(name));
         }
         if let Some(other) = ty.member_or_undefined() {
             return Ok(self.map(other, UseSite::Conversion)?.optional());

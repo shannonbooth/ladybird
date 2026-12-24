@@ -121,7 +121,7 @@ impl DefinitionUsage {
     ) -> Result<(), String> {
         let model = mapper.model;
         match &ty.kind {
-            TypeKind::Named(name) => {
+            TypeKind::Named(crate::syntax::TypeName::Identifier(name)) => {
                 if directions.from_js
                     && model.definitions.get(name.as_str()).is_some_and(|definition| {
                         matches!(
@@ -154,16 +154,18 @@ impl DefinitionUsage {
                     self.enumerations.entry(name.clone()).or_default().merge(directions);
                 }
             }
-            TypeKind::Parameterized { name, parameters } => {
-                // A promise crosses the native boundary as a promise, without converting its fulfillment value.
-                if name == "Promise" {
-                    return Ok(());
-                }
+            // A promise crosses the native boundary without converting its fulfillment value.
+            TypeKind::Named(_) | TypeKind::Promise(_) => {}
+            kind @ (TypeKind::Sequence(_)
+            | TypeKind::FrozenArray(_)
+            | TypeKind::AsyncSequence(_)
+            | TypeKind::ObservableArray(_)
+            | TypeKind::Record(_)) => {
                 let mut directions = directions;
-                if directions.from_js && matches!(name.as_str(), "FrozenArray" | "async_sequence") {
+                if directions.from_js && matches!(kind, TypeKind::FrozenArray(_) | TypeKind::AsyncSequence(_)) {
                     directions.to_js = true;
                 }
-                for parameter in parameters {
+                for parameter in kind.children() {
                     self.name_type(mapper, parameter, directions)?;
                 }
             }
@@ -171,7 +173,7 @@ impl DefinitionUsage {
                 let mut union = ty.clone();
                 union.nullable = false;
                 match mapper.rust_type(&union, UseSite::Conversion)? {
-                    RustType::Builtin(_) => return Ok(()),
+                    RustType::Buffer(_) => return Ok(()),
                     RustType::Definition { .. } => {
                         // Outer attributes are applied by the caller. Member attributes belong to the shared converter.
                         union.extended_attributes = Default::default();
@@ -233,14 +235,15 @@ impl DefinitionUsage {
 
 fn spelling(ty: &Type) -> String {
     let mut result = match &ty.kind {
-        TypeKind::Named(name) => name.clone(),
-        TypeKind::Parameterized { name, parameters } => {
-            let parameters = parameters.iter().map(spelling).collect::<Vec<_>>().join(", ");
-            format!("{name}<{parameters}>")
-        }
+        TypeKind::Named(name) => name.to_string(),
         TypeKind::Union(members) => {
             let members = members.iter().map(spelling).collect::<Vec<_>>().join(" or ");
             format!("({members})")
+        }
+        kind => {
+            let name = kind.name();
+            let parameters = kind.children().iter().map(spelling).collect::<Vec<_>>().join(", ");
+            format!("{name}<{parameters}>")
         }
     };
     if ty.nullable {

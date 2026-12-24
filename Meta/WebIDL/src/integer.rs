@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+use crate::syntax::TypeName;
+
 // https://webidl.spec.whatwg.org/#prod-integer
 pub fn integer_token_value(literal: &str) -> Result<i128, String> {
     // 1. Let S be the sequence of scalar values matched by the integer token.
@@ -33,17 +35,17 @@ pub fn integer_token_value(literal: &str) -> Result<i128, String> {
     Ok(sign * i128::from(number))
 }
 
-pub fn integer_value(type_name: &str, literal: &str) -> Result<i128, String> {
+pub fn integer_value(type_name: &TypeName, literal: &str) -> Result<i128, String> {
     let value = integer_token_value(literal)?;
     let fits = match type_name {
-        "byte" => i8::try_from(value).is_ok(),
-        "octet" => u8::try_from(value).is_ok(),
-        "short" => i16::try_from(value).is_ok(),
-        "unsigned short" => u16::try_from(value).is_ok(),
-        "long" => i32::try_from(value).is_ok(),
-        "unsigned long" => u32::try_from(value).is_ok(),
-        "long long" => i64::try_from(value).is_ok(),
-        "unsigned long long" => u64::try_from(value).is_ok(),
+        TypeName::Byte => i8::try_from(value).is_ok(),
+        TypeName::Octet => u8::try_from(value).is_ok(),
+        TypeName::Short => i16::try_from(value).is_ok(),
+        TypeName::UnsignedShort => u16::try_from(value).is_ok(),
+        TypeName::Long => i32::try_from(value).is_ok(),
+        TypeName::UnsignedLong => u32::try_from(value).is_ok(),
+        TypeName::LongLong => i64::try_from(value).is_ok(),
+        TypeName::UnsignedLongLong => u64::try_from(value).is_ok(),
         _ => return Err(format!("{type_name} is not an IDL integer type")),
     };
     if !fits {
@@ -58,18 +60,21 @@ mod tests {
 
     #[test]
     fn parses_integer_tokens_in_each_base() {
-        assert_eq!(integer_value("unsigned long", "0").unwrap(), 0);
-        assert_eq!(integer_value("octet", "-0").unwrap(), 0);
-        assert_eq!(integer_value("byte", "-0200").unwrap(), -128);
-        assert_eq!(integer_value("unsigned short", "010").unwrap(), 8);
-        assert_eq!(integer_value("short", "-0XFF").unwrap(), -255);
-        assert_eq!(integer_value("unsigned long", "0xffffffff").unwrap(), 4_294_967_295);
+        assert_eq!(integer_value(&TypeName::UnsignedLong, "0").unwrap(), 0);
+        assert_eq!(integer_value(&TypeName::Octet, "-0").unwrap(), 0);
+        assert_eq!(integer_value(&TypeName::Byte, "-0200").unwrap(), -128);
+        assert_eq!(integer_value(&TypeName::UnsignedShort, "010").unwrap(), 8);
+        assert_eq!(integer_value(&TypeName::Short, "-0XFF").unwrap(), -255);
         assert_eq!(
-            integer_value("long long", "-9223372036854775808").unwrap(),
+            integer_value(&TypeName::UnsignedLong, "0xffffffff").unwrap(),
+            4_294_967_295
+        );
+        assert_eq!(
+            integer_value(&TypeName::LongLong, "-9223372036854775808").unwrap(),
             i128::from(i64::MIN)
         );
         assert_eq!(
-            integer_value("unsigned long long", "18446744073709551615").unwrap(),
+            integer_value(&TypeName::UnsignedLongLong, "18446744073709551615").unwrap(),
             i128::from(u64::MAX)
         );
     }
@@ -77,18 +82,18 @@ mod tests {
     #[test]
     fn rejects_invalid_and_out_of_range_integers() {
         for literal in ["", "+1", "--1", "08", "0X", "0x+1", "0xGG", "1.5", "1_000", "1e2"] {
-            assert!(integer_value("long", literal).is_err(), "{literal:?}");
+            assert!(integer_value(&TypeName::Long, literal).is_err(), "{literal:?}");
         }
         for (ty, literal) in [
-            ("byte", "-129"),
-            ("octet", "256"),
-            ("unsigned short", "-1"),
-            ("long", "0x80000000"),
-            ("long long", "9223372036854775808"),
-            ("unsigned long long", "18446744073709551616"),
-            ("boolean", "1"),
+            (TypeName::Byte, "-129"),
+            (TypeName::Octet, "256"),
+            (TypeName::UnsignedShort, "-1"),
+            (TypeName::Long, "0x80000000"),
+            (TypeName::LongLong, "9223372036854775808"),
+            (TypeName::UnsignedLongLong, "18446744073709551616"),
+            (TypeName::Boolean, "1"),
         ] {
-            assert!(integer_value(ty, literal).is_err(), "{ty} {literal}");
+            assert!(integer_value(&ty, literal).is_err(), "{ty} {literal}");
         }
     }
 }

@@ -5,25 +5,20 @@
  */
 
 use super::{TypeMapper, native::plain_data};
-use crate::syntax::{DeclarationKind, Type, TypeKind};
+use crate::syntax::{DeclarationKind, Type, TypeKind, TypeName};
 
 pub(super) fn is_promise(ty: &Type) -> bool {
-    matches!(&ty.kind, TypeKind::Parameterized { name, .. } if name == "Promise")
+    matches!(&ty.kind, TypeKind::Promise(_))
 }
 
 pub(super) fn is_script_value(ty: &Type) -> bool {
-    is_promise(ty) || matches!(&ty.kind, TypeKind::Named(name) if matches!(name.as_str(), "any" | "object"))
+    is_promise(ty) || ty.is_any_or_object()
 }
 
 pub(super) fn stored_collection(ty: &Type) -> bool {
-    let TypeKind::Parameterized { name, parameters } = &ty.kind else {
-        return false;
-    };
-    match (name.as_str(), parameters.as_slice()) {
-        ("sequence" | "FrozenArray", [element]) => {
-            matches!(&element.kind, TypeKind::Named(name) if matches!(name.as_str(), "any" | "object"))
-        }
-        ("record", [_, value]) => is_script_value(value),
+    match &ty.kind {
+        TypeKind::Sequence(element) | TypeKind::FrozenArray(element) => element.is_any_or_object(),
+        TypeKind::Record(pair) => is_script_value(&pair[1]),
         _ => false,
     }
 }
@@ -51,7 +46,7 @@ impl TypeMapper<'_, '_> {
     fn storage(&self, ty: &Type, query: Storage, enclosing: &mut Vec<String>) -> bool {
         match &ty.kind {
             TypeKind::Named(name) if self.model.dictionaries.contains_key(name.as_str()) => {
-                self.dictionary_storage(name, query, enclosing)
+                self.dictionary_storage(name.as_str(), query, enclosing)
             }
             TypeKind::Named(name) => {
                 matches!(query, Storage::ContainsCells)
@@ -60,18 +55,20 @@ impl TypeMapper<'_, '_> {
                         matches!(definition.declaration.kind, DeclarationKind::Enumeration(_))
                     })
             }
-            TypeKind::Parameterized { name, parameters } if matches!(name.as_str(), "sequence" | "record") => {
-                parameters
-                    .iter()
-                    .any(|ty| self.storage(ty, Storage::ContainsCells, enclosing))
-            }
-            TypeKind::Parameterized { .. } => matches!(query, Storage::ContainsCells),
+            kind @ (TypeKind::Sequence(_) | TypeKind::Record(_)) => kind
+                .children()
+                .iter()
+                .any(|ty| self.storage(ty, Storage::ContainsCells, enclosing)),
+            TypeKind::Promise(_)
+            | TypeKind::AsyncSequence(_)
+            | TypeKind::FrozenArray(_)
+            | TypeKind::ObservableArray(_) => matches!(query, Storage::ContainsCells),
             TypeKind::Union(members) => {
                 if self.unions.runtime_type(ty).is_some() {
                     return matches!(query, Storage::ContainsCells);
                 }
                 if self.unions.aliases(ty).is_empty()
-                    && matches!(members.as_slice(), [node, string] if node.is_named("Node") && string.is_named("DOMString"))
+                    && matches!(members.as_slice(), [node, string] if node.is_named("Node") && string.is(TypeName::DomString))
                 {
                     return false;
                 }

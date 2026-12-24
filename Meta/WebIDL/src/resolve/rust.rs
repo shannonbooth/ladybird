@@ -10,7 +10,7 @@ use indexmap::IndexMap;
 
 use super::{Interface, Model};
 use crate::overloads::{compute_the_effective_overload_set, validate_overloads};
-use crate::syntax::{Argument, DeclarationKind, InterfaceKind, MemberKind, Type, TypeKind};
+use crate::syntax::{Argument, DeclarationKind, InterfaceKind, MemberKind, Type, TypeKind, TypeName};
 
 #[derive(Debug, Default)]
 pub struct RustBinding {
@@ -142,24 +142,25 @@ impl Model<'_> {
     }
 
     fn check_rust_type(&self, ty: &Type, visited: &mut HashSet<String>) -> Result<(), String> {
-        let name = match &ty.kind {
-            TypeKind::Named(name) => name,
-            TypeKind::Union(types) | TypeKind::Parameterized { parameters: types, .. } => {
-                return types.iter().try_for_each(|ty| self.check_rust_type(ty, visited));
-            }
+        let TypeKind::Named(name) = &ty.kind else {
+            return ty
+                .kind
+                .children()
+                .iter()
+                .try_for_each(|ty| self.check_rust_type(ty, visited));
         };
-        if !visited.insert(name.clone()) {
+        if !visited.insert(name.to_string()) {
             return Ok(());
         }
         let Some(definition) = self.definitions.get(name.as_str()) else {
-            if super::references::is_builtin(name) && name != "WindowProxy" {
+            if !matches!(name, TypeName::Identifier(_)) {
                 return Ok(());
             }
             return Err(format!("{name} has no Rust implementation"));
         };
         match &definition.declaration.kind {
             DeclarationKind::Typedef(ty) => self.check_rust_type(ty, visited),
-            DeclarationKind::Dictionary { .. } => self.check_rust_dictionary(name, visited),
+            DeclarationKind::Dictionary { .. } => self.check_rust_dictionary(name.as_str(), visited),
             DeclarationKind::Callback { return_type, arguments } => {
                 if definition
                     .declaration

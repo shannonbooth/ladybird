@@ -20,7 +20,7 @@ use crate::emit::member::{Operation, create_operation_function};
 use crate::emit::{Expr, Ident, Path, Return, Source, Target, rust};
 use crate::names::{local_name, module_name, rust_identifier};
 use crate::resolve::{self, MemberUse, Model};
-use crate::syntax::{Argument, ExtendedAttributes, InterfaceKind, MemberKind, Type, TypeKind};
+use crate::syntax::{Argument, ExtendedAttributes, InterfaceKind, MemberKind, Type, TypeKind, TypeName};
 use crate::types::TypeMapper;
 use objects::{Constructor, Interface, Property};
 use properties::Exposure;
@@ -81,7 +81,7 @@ impl<'a> Bindings<'a> {
     fn result(&self, receiver: &resolve::Interface<'_>, usage: &MemberUse<'_>, ty: &Type) -> Result<Return, String> {
         let native = self.mapper.result(receiver, usage)?;
         let ty = self.model.resolve_type(ty);
-        if matches!(&ty.kind, TypeKind::Parameterized { name, .. } if name == "Promise") {
+        if matches!(&ty.kind, TypeKind::Promise(_)) {
             if ty.nullable {
                 return Err("nullable promise".into());
             }
@@ -90,18 +90,18 @@ impl<'a> Bindings<'a> {
             }
             return Ok(Return::Promise);
         }
-        if ty.is_named("undefined") {
+        if ty.is(TypeName::Undefined) {
             return Ok(Return::Undefined);
         }
         let conversion = if usage.extended_attributes.contains("ReturnsValuesOfOtherWorlds") {
             rust!("Ok(result.into_value_for_script())")
         } else if usage.extended_attributes.contains("ReturnsJSValue") {
-            if matches!(native, crate::types::RustType::Builtin("Value<'w>")) {
+            if matches!(native, crate::types::RustType::WorldValue) {
                 rust!("Ok(cx.return_value(result))")
             } else {
                 rust!("Ok(result)")
             }
-        } else if ty.is_named("any") || ty.is_named("object") {
+        } else if ty.is_any_or_object() {
             rust!("Ok(cx.return_value(result))")
         } else if ty.is_frozen_array() && matches!(usage.member.kind, MemberKind::Attribute { .. }) {
             rust!("result.to_js(cx)")

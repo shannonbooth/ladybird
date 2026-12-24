@@ -51,7 +51,7 @@ pub fn dictionary_to_js(mapper: &TypeMapper<'_, '_>, name: &str, from_js: bool) 
             let value = if borrowed {
                 if let TypeKind::Named(nested) = &ty.kind
                     && model.dictionaries.contains_key(nested.as_str())
-                    && mapper.dictionary_borrows_vm(nested)
+                    && mapper.dictionary_borrows_vm(nested.as_str())
                 {
                     return Err(format!(
                         "{name}.{}: cannot copy nested dictionary {nested} containing rooted collections",
@@ -59,14 +59,9 @@ pub fn dictionary_to_js(mapper: &TypeMapper<'_, '_>, name: &str, from_js: bool) 
                     ));
                 }
                 let sequence = match &ty.kind {
-                    TypeKind::Parameterized { name, parameters } if name == "record" => {
-                        mapper.holds_cells(&parameters[1])
-                    }
-                    TypeKind::Parameterized { name, parameters }
-                        if name == "sequence" || (name == "FrozenArray" && !from_js) =>
-                    {
-                        mapper.holds_cells(&parameters[0])
-                    }
+                    TypeKind::Record(pair) => mapper.holds_cells(&pair[1]),
+                    TypeKind::Sequence(element) => mapper.holds_cells(element),
+                    TypeKind::FrozenArray(element) if !from_js => mapper.holds_cells(element),
                     _ => false,
                 };
                 if sequence && ty.nullable {

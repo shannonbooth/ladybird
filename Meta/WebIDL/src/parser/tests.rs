@@ -64,14 +64,13 @@ fn preserves_nested_type_attributes_and_defaults() {
     let DeclarationKind::Typedef(ty) = &declarations[0].kind else {
         panic!()
     };
-    let TypeKind::Parameterized { name, parameters } = &ty.kind else {
+    let TypeKind::Sequence(element) = &ty.kind else {
         panic!()
     };
-    assert_eq!(name, "sequence");
-    let TypeKind::Union(types) = &parameters[0].kind else {
+    let TypeKind::Union(types) = &element.kind else {
         panic!()
     };
-    assert!(parameters[0].nullable);
+    assert!(element.nullable);
     assert!(types[0].extended_attributes.contains("AllowShared"));
     assert!(!types[1].extended_attributes.contains("AllowShared"));
 
@@ -82,7 +81,7 @@ fn preserves_nested_type_attributes_and_defaults() {
     assert_eq!(members[0].name, "namespace");
     assert!(members[0].required);
     assert!(members[0].extended_attributes.contains("EnforceRange"));
-    assert!(matches!(&members[0].ty.kind, TypeKind::Named(name) if name == "unsigned long long"));
+    assert!(matches!(&members[0].ty.kind, TypeKind::Named(name) if name.as_str() == "unsigned long long"));
     assert_eq!(members[1].default_value.as_deref(), Some("-3.4e+38"));
     assert_eq!(members[2].default_value.as_deref(), Some("0xFF"));
     assert_eq!(members[3].default_value.as_deref(), Some("[]"));
@@ -199,7 +198,7 @@ fn generic_types_enforce_their_own_parameter_grammar() {
             panic!()
         };
         assert!(ty.nullable);
-        let TypeKind::Parameterized { parameters, .. } = &ty.kind else {
+        let TypeKind::Record(parameters) = &ty.kind else {
             panic!()
         };
         assert!(parameters[1].extended_attributes.contains("Clamp"));

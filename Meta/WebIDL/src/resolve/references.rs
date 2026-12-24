@@ -8,7 +8,7 @@ use super::{Model, Module};
 use crate::input::SourceFile;
 use crate::overloads::{distinguishable, includes_a_dictionary_type, includes_a_nullable_type};
 use crate::parser::legacy_factory_arguments;
-use crate::syntax::{Argument, DeclarationKind, InterfaceKind, MemberKind, Type, TypeKind};
+use crate::syntax::{Argument, DeclarationKind, InterfaceKind, MemberKind, Type, TypeKind, TypeName};
 
 #[derive(Clone, Copy)]
 enum TypePosition {
@@ -18,48 +18,16 @@ enum TypePosition {
     Other,
 }
 
-pub(super) fn is_builtin(name: &str) -> bool {
-    crate::syntax::TYPED_ARRAY_TYPES.contains(&name)
-        || matches!(
-            name,
-            "any"
-                | "undefined"
-                | "boolean"
-                | "bigint"
-                | "object"
-                | "symbol"
-                | "byte"
-                | "octet"
-                | "short"
-                | "unsigned short"
-                | "long"
-                | "unsigned long"
-                | "long long"
-                | "unsigned long long"
-                | "float"
-                | "unrestricted float"
-                | "double"
-                | "unrestricted double"
-                | "DOMString"
-                | "ByteString"
-                | "USVString"
-                | "ArrayBuffer"
-                | "SharedArrayBuffer"
-                | "DataView"
-                | "WindowProxy"
-        )
-}
-
 impl Model<'_> {
     fn includes_dictionary_without_required_members(&self, ty: &Type) -> bool {
         match &ty.kind {
             TypeKind::Named(name) => {
-                self.dictionaries.contains_key(name.as_str()) && self.required_member_owner(name).is_none()
+                self.dictionaries.contains_key(name.as_str()) && self.required_member_owner(name.as_str()).is_none()
             }
             TypeKind::Union(members) => members
                 .iter()
                 .any(|member| self.includes_dictionary_without_required_members(member)),
-            TypeKind::Parameterized { .. } => false,
+            _ => false,
         }
     }
 
@@ -110,10 +78,8 @@ impl Model<'_> {
                 ty.span.start,
                 format!("ObservableArray cannot contain dictionary {name}"),
             )),
-            TypeKind::Parameterized { name, .. }
-                if matches!(name.as_str(), "sequence" | "record" | "ObservableArray") =>
-            {
-                Err((ty.span.start, format!("ObservableArray cannot contain {name}")))
+            kind @ (TypeKind::Sequence(_) | TypeKind::Record(_) | TypeKind::ObservableArray(_)) => {
+                Err((ty.span.start, format!("ObservableArray cannot contain {}", kind.name())))
             }
             _ => Ok(()),
         }
@@ -121,8 +87,8 @@ impl Model<'_> {
 
     // https://webidl.spec.whatwg.org/#idl-nullable-type
     fn check_nullable_type(&self, ty: &Type, resolved: &Type) -> Result<(), (usize, String)> {
-        if resolved.is_named("any")
-            || matches!(&resolved.kind, TypeKind::Parameterized { name, .. } if name == "Promise")
+        if resolved.is(TypeName::Any)
+            || matches!(&resolved.kind, TypeKind::Promise(_))
             || matches!(&ty.kind, TypeKind::Named(name) if self.typedefs.get(name.as_str()).is_some_and(|alias| alias.nullable))
         {
             return Err((ty.span.start, "invalid nullable type".into()));
@@ -162,7 +128,7 @@ impl Model<'_> {
         if matches!(
             position,
             TypePosition::RegularAttribute | TypePosition::OtherAttributeOrConstant
-        ) && matches!(&resolved.kind, TypeKind::Parameterized { name, .. } if name == "async_sequence")
+        ) && matches!(&resolved.kind, TypeKind::AsyncSequence(_))
         {
             return Err((
                 ty.span.start,
@@ -171,7 +137,7 @@ impl Model<'_> {
         }
         let parameters = match &ty.kind {
             TypeKind::Named(name) => {
-                if is_builtin(name) {
+                if !matches!(name, TypeName::Identifier(_)) || name.as_str() == "WindowProxy" {
                     return Ok(());
                 }
                 let Some(definition) = self.definitions.get(name.as_str()) else {
@@ -188,7 +154,7 @@ impl Model<'_> {
                 }
                 return Ok(());
             }
-            TypeKind::Union(parameters) | TypeKind::Parameterized { parameters, .. } => parameters,
+            kind => kind.children(),
         };
         for parameter in parameters {
             self.check_type(parameter, TypePosition::Other)?;
@@ -245,8 +211,7 @@ impl Model<'_> {
                             } = &member.kind
                                 && declaration.name == "Navigator"
                                 && name == "getBattery"
-                                && matches!(&return_type.kind, TypeKind::Parameterized { name, parameters }
-                                    if name == "Promise" && parameters.len() == 1 && parameters[0].is_named("BatteryManager"))
+                                && matches!(&return_type.kind, TypeKind::Promise(result) if result.is_named("BatteryManager"))
                             {
                                 check_arguments(arguments)?;
                                 continue;

@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+use crate::names::definition_path;
+use crate::syntax::TypeName;
 use std::fmt;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -14,13 +16,40 @@ pub enum UseSite {
     Conversion,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BufferUnion {
+    ArrayBufferView,
+    BufferSource,
+}
+
+impl BufferUnion {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::ArrayBufferView => "ArrayBufferView",
+            Self::BufferSource => "BufferSource",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RustType {
-    Builtin(&'static str),
+    Literal(&'static str),
+    AkString(&'static str),
+    Conversion(&'static str),
+    Callback(&'static str),
+    Buffer(BufferUnion),
+    Gc(&'static str),
+    TypedArray,
+    Value,
+    WorldValue,
+    WorldPromise,
+    StoredValue,
+    ValueOfOtherWorlds,
+    WebIdlPromise,
     Definition { path: String, borrows_vm: bool },
     Exact(String),
     Receiver(String),
-    Polymorphic(String),
+    Polymorphic { interface: String, source: String },
     Optional(Box<Self>),
     Sequence { element: Box<Self>, rooted: bool },
     Pair(Box<Self>, Box<Self>),
@@ -62,30 +91,26 @@ impl RustType {
                 name.to_owned()
             }
         };
+        let gc = |name| format!("{}<{}>", path("libjs_rust::api", "Gc"), path("libjs_rust::api", name));
         match self {
-            Self::Builtin(name) if qualified => match *name {
-                "Utf16String" | "Utf16FlyString" => format!("ak::{name}"),
-                "ArrayBufferView" | "BufferSource" | "ByteString" | "UsvString" => {
-                    format!("crate::bindings::conversions::{name}")
-                }
-                "CallbackInterface" | "CallbackFunction" | "PromiseCallbackFunction" => {
-                    format!("crate::bindings::callback::{name}")
-                }
-                "StoredValue" => "crate::bindings::world::StoredValue".to_owned(),
-                "WebIdlPromise" => "crate::bindings::promise::WebIdlPromise".to_owned(),
-                "Value" => "libjs_rust::api::Value".to_owned(),
-                "Value<'w>" => format!("crate::bindings::world::Value<{lifetime}>"),
-                "Promise<'w>" => format!("crate::bindings::world::Promise<{lifetime}>"),
-                "ValueOfOtherWorlds" => "crate::bindings::world::ValueOfOtherWorlds".to_owned(),
-                "Gc<FunctionObject>" => "libjs_rust::api::Gc<libjs_rust::api::FunctionObject>".to_owned(),
-                "Gc<Object>" => "libjs_rust::api::Gc<libjs_rust::api::Object>".to_owned(),
-                "Gc<TypedArrayBase>" => "libjs_rust::api::Gc<libjs_rust::api::TypedArrayBase>".to_owned(),
-                "Gc<ArrayBuffer>" => "libjs_rust::api::Gc<libjs_rust::api::ArrayBuffer>".to_owned(),
-                _ => (*name).to_owned(),
-            },
-            Self::Builtin(name) => (*name).to_owned(),
+            Self::Literal(name) => (*name).to_owned(),
+            Self::AkString(name) => path("ak", name),
+            Self::Conversion(name) => path("crate::bindings::conversions", name),
+            Self::Callback(name) => path("crate::bindings::callback", name),
+            Self::Buffer(kind) => path("crate::bindings::conversions", kind.name()),
+            Self::Gc(name) => gc(name),
+            Self::TypedArray => gc("TypedArrayBase"),
+            Self::Value => path("libjs_rust::api", "Value"),
+            Self::WorldValue if qualified => format!("crate::bindings::world::Value<{lifetime}>"),
+            Self::WorldValue => "Value<'w>".to_owned(),
+            Self::WorldPromise if qualified => format!("crate::bindings::world::Promise<{lifetime}>"),
+            Self::WorldPromise => "Promise<'w>".to_owned(),
+            Self::StoredValue => path("crate::bindings::world", "StoredValue"),
+            Self::ValueOfOtherWorlds => path("crate::bindings::world", "ValueOfOtherWorlds"),
+            Self::WebIdlPromise => path("crate::bindings::promise", "WebIdlPromise"),
             Self::Definition { path, borrows_vm: true } => format!("{path}<{lifetime}>"),
-            Self::Definition { path, .. } | Self::Polymorphic(path) => path.clone(),
+            Self::Definition { path, .. } => path.clone(),
+            Self::Polymorphic { interface, source } => definition_path(&format!("Any{interface}"), source),
             Self::Exact(target) => format!("{}<{target}>", path("crate::bindings::interface", "Ref")),
             Self::Receiver(target) => format!("crate::bindings::interface::Receiver<{target}>"),
             Self::Optional(inner) => format!("Option<{}>", inner.render(lifetime, qualified)),
@@ -121,23 +146,23 @@ impl fmt::Display for RustType {
     }
 }
 
-pub(super) fn plain_data(name: &str) -> Option<&'static str> {
+pub(super) fn plain_data(name: &TypeName) -> Option<RustType> {
     Some(match name {
-        "byte" => "i8",
-        "octet" => "u8",
-        "short" => "i16",
-        "unsigned short" => "u16",
-        "long" => "i32",
-        "unsigned long" => "u32",
-        "long long" => "i64",
-        "unsigned long long" => "u64",
-        "float" | "unrestricted float" => "f32",
-        "double" | "unrestricted double" => "f64",
-        "ByteString" => "ByteString",
-        "DOMString" => "Utf16String",
-        "USVString" => "UsvString",
-        "boolean" => "bool",
-        "undefined" => "()",
+        TypeName::Byte => RustType::Literal("i8"),
+        TypeName::Octet => RustType::Literal("u8"),
+        TypeName::Short => RustType::Literal("i16"),
+        TypeName::UnsignedShort => RustType::Literal("u16"),
+        TypeName::Long => RustType::Literal("i32"),
+        TypeName::UnsignedLong => RustType::Literal("u32"),
+        TypeName::LongLong => RustType::Literal("i64"),
+        TypeName::UnsignedLongLong => RustType::Literal("u64"),
+        TypeName::Float | TypeName::UnrestrictedFloat => RustType::Literal("f32"),
+        TypeName::Double | TypeName::UnrestrictedDouble => RustType::Literal("f64"),
+        TypeName::ByteString => RustType::Conversion("ByteString"),
+        TypeName::DomString => RustType::AkString("Utf16String"),
+        TypeName::UsvString => RustType::Conversion("UsvString"),
+        TypeName::Boolean => RustType::Literal("bool"),
+        TypeName::Undefined => RustType::Literal("()"),
         _ => return None,
     })
 }

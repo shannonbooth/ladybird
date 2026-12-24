@@ -153,11 +153,121 @@ pub struct Type {
     pub kind: TypeKind,
 }
 
+macro_rules! type_names {
+    ($($variant:ident => $spelling:literal),+ $(,)?) => {
+        #[derive(Clone, Debug, Eq, PartialEq, Hash)]
+        pub enum TypeName {
+            $($variant,)+
+            TypedArray(&'static str),
+            Identifier(String),
+        }
+
+        impl TypeName {
+            pub fn parse(name: &str) -> Self {
+                match name {
+                    $($spelling => Self::$variant,)+
+                    _ => match TYPED_ARRAY_TYPES.iter().find(|ty| **ty == name) {
+                        Some(ty) => Self::TypedArray(ty),
+                        None => Self::Identifier(name.to_owned()),
+                    },
+                }
+            }
+
+            pub fn as_str(&self) -> &str {
+                match self {
+                    $(Self::$variant => $spelling,)+
+                    Self::TypedArray(name) => name,
+                    Self::Identifier(name) => name,
+                }
+            }
+        }
+    };
+}
+
+type_names! {
+    Any => "any", Undefined => "undefined", Boolean => "boolean", BigInt => "bigint",
+    Object => "object", Symbol => "symbol",
+    Byte => "byte", Octet => "octet", Short => "short", UnsignedShort => "unsigned short",
+    Long => "long", UnsignedLong => "unsigned long",
+    LongLong => "long long", UnsignedLongLong => "unsigned long long",
+    Float => "float", Double => "double",
+    UnrestrictedFloat => "unrestricted float", UnrestrictedDouble => "unrestricted double",
+    DomString => "DOMString", ByteString => "ByteString", UsvString => "USVString",
+    ArrayBuffer => "ArrayBuffer", SharedArrayBuffer => "SharedArrayBuffer", DataView => "DataView",
+}
+
+impl TypeName {
+    pub fn is_integer(&self) -> bool {
+        matches!(
+            self,
+            Self::Byte
+                | Self::Octet
+                | Self::Short
+                | Self::UnsignedShort
+                | Self::Long
+                | Self::UnsignedLong
+                | Self::LongLong
+                | Self::UnsignedLongLong
+        )
+    }
+
+    pub fn is_numeric(&self) -> bool {
+        self.is_integer()
+            || matches!(
+                self,
+                Self::Float | Self::Double | Self::UnrestrictedFloat | Self::UnrestrictedDouble
+            )
+    }
+
+    pub fn is_string(&self) -> bool {
+        matches!(self, Self::DomString | Self::ByteString | Self::UsvString)
+    }
+}
+
+impl std::fmt::Display for TypeName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum TypeKind {
-    Named(String),
-    Parameterized { name: String, parameters: Vec<Type> },
+    Named(TypeName),
+    Sequence(Box<Type>),
+    AsyncSequence(Box<Type>),
+    FrozenArray(Box<Type>),
+    ObservableArray(Box<Type>),
+    Promise(Box<Type>),
+    Record(Box<[Type; 2]>),
     Union(Vec<Type>),
+}
+
+impl TypeKind {
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Named(name) => name.as_str(),
+            Self::Sequence(_) => "sequence",
+            Self::AsyncSequence(_) => "async_sequence",
+            Self::FrozenArray(_) => "FrozenArray",
+            Self::ObservableArray(_) => "ObservableArray",
+            Self::Promise(_) => "Promise",
+            Self::Record(_) => "record",
+            Self::Union(_) => "union",
+        }
+    }
+
+    pub fn children(&self) -> &[Type] {
+        match self {
+            Self::Named(_) => &[],
+            Self::Union(types) => types,
+            Self::Record(pair) => pair.as_slice(),
+            Self::Sequence(ty)
+            | Self::AsyncSequence(ty)
+            | Self::FrozenArray(ty)
+            | Self::ObservableArray(ty)
+            | Self::Promise(ty) => std::slice::from_ref(ty),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]

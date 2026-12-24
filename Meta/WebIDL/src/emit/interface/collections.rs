@@ -13,6 +13,7 @@ use crate::emit::collections::async_iterable::{
 use crate::emit::collections::iterable::{IteratorKind, define_the_iteration_methods, iterator_prototype};
 use crate::emit::collections::legacy::{self, IndexedGetter, LegacyProperties, NamedGetter};
 use crate::syntax::SpecialOperation;
+use crate::syntax::TypeName;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum PropertyKey {
@@ -34,9 +35,9 @@ pub(crate) fn property_key(model: &Model<'_>, usage: &MemberUse<'_>) -> Option<P
     if key.nullable || argument.optional || argument.variadic {
         return None;
     }
-    if key.is_named("unsigned long") {
+    if key.is(TypeName::UnsignedLong) {
         Some(PropertyKey::Indexed)
-    } else if key.is_named("DOMString") {
+    } else if key.is(TypeName::DomString) {
         Some(PropertyKey::Named)
     } else {
         None
@@ -194,7 +195,7 @@ impl<'a> Bindings<'a> {
                 let value = self.model.resolve_type(value_type);
                 let (native, registration) = if let MemberKind::Maplike { key_type, .. } = &usage.member.kind {
                     let key = self.model.resolve_type(key_type);
-                    if key.nullable || !key.is_named("DOMString") {
+                    if key.nullable || !key.is(TypeName::DomString) {
                         return Err("maplike keys must be DOMString".into());
                     }
                     collections::maplike(
@@ -309,8 +310,8 @@ impl<'a> Bindings<'a> {
                     return Err("a setter or deleter requires a matching property getter".into());
                 }
                 let result = self.model.resolve_type(return_type);
-                let returns_boolean = *special == SpecialOperation::Deleter && result.is_named("boolean");
-                if result.nullable || !(result.is_named("undefined") || returns_boolean) {
+                let returns_boolean = *special == SpecialOperation::Deleter && result.is(TypeName::Boolean);
+                if result.nullable || !(result.is(TypeName::Undefined) || returns_boolean) {
                     return Err("expected an undefined property setter or an undefined or boolean deleter".into());
                 }
                 let method = if let Some(name) = name {

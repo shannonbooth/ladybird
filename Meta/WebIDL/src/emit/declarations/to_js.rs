@@ -12,11 +12,12 @@ use crate::types::TypeMapper;
 fn uses_to_js(mapper: &TypeMapper<'_, '_>, ty: &Type) -> bool {
     match &ty.kind {
         TypeKind::Named(name) => {
-            !mapper.model.dictionaries.contains_key(name.as_str()) || !mapper.dictionary_borrows_vm(name)
+            !mapper.model.dictionaries.contains_key(name.as_str()) || !mapper.dictionary_borrows_vm(name.as_str())
         }
         TypeKind::Union(_) => ty.member_or_undefined().is_none(),
-        TypeKind::Parameterized { name, parameters } if name == "sequence" => uses_to_js(mapper, &parameters[0]),
-        TypeKind::Parameterized { name, .. } => !matches!(name.as_str(), "FrozenArray" | "record"),
+        TypeKind::Sequence(element) => uses_to_js(mapper, element),
+        TypeKind::FrozenArray(_) | TypeKind::Record(_) => false,
+        _ => true,
     }
 }
 
@@ -49,8 +50,12 @@ pub fn to_js(mapper: &TypeMapper<'_, '_>, ty: &Type, value: &Expr) -> Result<Sou
     }
 
     match &ty.kind {
-        TypeKind::Named(_) | TypeKind::Union(_) => Ok(rust!("$value.to_js(cx)")),
-        TypeKind::Parameterized { name, parameters } if name == "record" => {
+        TypeKind::Named(_)
+        | TypeKind::Union(_)
+        | TypeKind::Promise(_)
+        | TypeKind::AsyncSequence(_)
+        | TypeKind::ObservableArray(_) => Ok(rust!("$value.to_js(cx)")),
+        TypeKind::Record(parameters) => {
             let item = &parameters[1];
             let entries = if mapper.holds_cells(item) {
                 Expr::new(format!("{value}.values().iter().cloned()"))
@@ -66,8 +71,7 @@ pub fn to_js(mapper: &TypeMapper<'_, '_>, ty: &Type, value: &Expr) -> Result<Sou
                 })
             "#})
         }
-        TypeKind::Parameterized { name, parameters } => {
-            let element = &parameters[0];
+        TypeKind::Sequence(element) | TypeKind::FrozenArray(element) => {
             let array = if uses_to_js(mapper, element) {
                 rust!("$value.to_js(cx)")
             } else {
@@ -92,7 +96,7 @@ pub fn to_js(mapper: &TypeMapper<'_, '_>, ty: &Type, value: &Expr) -> Result<Sou
                     })
                 "#}
             };
-            if name == "FrozenArray" {
+            if ty.is_frozen_array() {
                 Ok(rust! {r#"
                     conversions::frozen_array_to_js(cx,
                         $array

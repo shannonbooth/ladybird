@@ -80,17 +80,17 @@ fn alias_resolution_keeps_use_site_information() {
         panic!()
     };
     let resolved = model.resolve_type(ty);
-    assert!(matches!(&ty.kind,TypeKind::Named(name) if name=="Counts"));
+    assert!(matches!(&ty.kind,TypeKind::Named(name) if name.as_str()=="Counts"));
     assert!(matches!(
         &model.definitions["Count"].declaration.kind,
         DeclarationKind::Typedef(_)
     ));
-    let TypeKind::Parameterized { parameters, .. } = resolved.kind else {
+    let TypeKind::Sequence(element) = resolved.kind else {
         panic!()
     };
-    assert!(matches!(&parameters[0].kind,TypeKind::Named(name) if name=="unsigned long"));
-    assert!(parameters[0].nullable);
-    assert!(parameters[0].extended_attributes.contains("Clamp"));
+    assert!(matches!(&element.kind,TypeKind::Named(name) if name.as_str()=="unsigned long"));
+    assert!(element.nullable);
+    assert!(element.extended_attributes.contains("Clamp"));
 }
 
 #[test]

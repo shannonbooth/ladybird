@@ -14,8 +14,8 @@ use crate::overloads::{
     Category, Optionality, category, compute_the_effective_overload_set, distinguishing_argument_index,
     includes_a_dictionary_type, includes_a_nullable_type, includes_undefined,
 };
-use crate::syntax::{Argument, Type, TypeKind};
-use crate::types::{RustType, TypeMapper, UseSite};
+use crate::syntax::{Argument, Type, TypeKind, TypeName};
+use crate::types::{BufferUnion, RustType, TypeMapper, UseSite};
 
 fn member_types(ty: &Type) -> Vec<&Type> {
     match &ty.kind {
@@ -44,14 +44,14 @@ fn object_conversion(mapper: &TypeMapper<'_, '_>, parameter: &Argument) -> Resul
                 "crate::bindings::interface::implementation_if_wrapper::<{path}>(v.as_object())"
             ))));
         }
-        RustType::Builtin("Gc<TypedArrayBase>") => {
+        RustType::TypedArray => {
             let TypeKind::Named(name) = &ty.kind else {
                 unreachable!()
             };
             args.push(Expr::new(format!("libjs_rust::api::TypedArrayKind::{name}")));
             "typed_array_if"
         }
-        RustType::Builtin("BufferSource") => {
+        RustType::Buffer(BufferUnion::BufferSource) => {
             let members = member_types(&ty);
             let includes = |name| members.iter().any(|member| member.is_named(name));
             if members.len() != crate::syntax::TYPED_ARRAY_TYPES.len() + 2
@@ -185,7 +185,7 @@ pub fn overload_resolution_algorithm(
             //     1. Let V be args[i].
             //     Note: This is the argument that will be used to resolve which overload is selected.
             let types: Vec<_> = entries.iter().map(|entry| model.resolve_type(entry.types[i])).collect();
-            if types.iter().any(|ty| ty.is_named("object") || ty.is_named("any")) {
+            if types.iter().any(|ty| ty.is_any_or_object()) {
                 rust!(values, "let argument = vm.script_argument($i);");
                 rust!(values, "let v = argument.raw();");
             } else {
@@ -443,7 +443,7 @@ pub fn overload_resolution_algorithm(
                 Some(callable)
             //     19. Otherwise: if there is an entry in S that has any at position i of its type list, then remove from
             //         S all other entries.
-            } else if let Some((callable, _, _)) = candidates.iter().find(|(_, ty, _)| ty.is_named("any")) {
+            } else if let Some((callable, _, _)) = candidates.iter().find(|(_, ty, _)| ty.is(TypeName::Any)) {
                 Some(*callable)
             //     20. Otherwise: throw a TypeError.
             } else {
@@ -516,20 +516,19 @@ pub fn overload_resolution_algorithm(
                         }
                         format!("{path}::from_js_with_method{}?", Arguments::new(args).inline())
                     }
-                    TypeKind::Parameterized { name: kind, parameters } => {
-                        let element = &parameters[0];
+                    TypeKind::Sequence(element) | TypeKind::AsyncSequence(element) | TypeKind::FrozenArray(element) => {
                         let method = if parameter.optional || ty.nullable {
                             Expr::new(r#"method.expect("sequence overload selected by GetMethod")"#)
                         } else {
                             Expr::new("method")
                         };
-                        if kind == "async_sequence" {
+                        if matches!(ty.kind, TypeKind::AsyncSequence(_)) {
                             let convert = async_sequence_converter(mapper, element, &parameter.name)?;
                             format!(
                                 "crate::bindings::async_sequence::AsyncSequence::from_method(v, {method}, {convert})"
                             )
                         } else {
-                            let function = if kind == "FrozenArray" {
+                            let function = if ty.is_frozen_array() {
                                 "frozen_array_from_iterable"
                             } else {
                                 "sequence_from_iterable"

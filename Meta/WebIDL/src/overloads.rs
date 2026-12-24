@@ -5,7 +5,7 @@
  */
 
 use crate::resolve::Model;
-use crate::syntax::{Argument, DeclarationKind, ExtendedAttributes, InterfaceKind, Type, TypeKind};
+use crate::syntax::{Argument, DeclarationKind, ExtendedAttributes, InterfaceKind, Type, TypeKind, TypeName};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Optionality {
@@ -178,41 +178,24 @@ pub(crate) enum Category<'a> {
 pub(crate) fn category<'a>(model: &'a Model<'_>, ty: &'a Type) -> Option<Category<'a>> {
     use Category::*;
 
-    let name = match &ty.kind {
-        TypeKind::Named(name) => name.as_str(),
-        TypeKind::Parameterized { name, .. } => {
-            return match name.as_str() {
-                "record" => Some(DictionaryLike),
-                "sequence" | "FrozenArray" => Some(SequenceLike),
-                "async_sequence" => Some(AsyncSequence),
-                _ => None,
-            };
-        }
-        TypeKind::Union(_) => return None,
-    };
-    Some(match name {
-        "undefined" => Undefined,
-        "boolean" => Boolean,
-        "byte"
-        | "octet"
-        | "short"
-        | "unsigned short"
-        | "long"
-        | "unsigned long"
-        | "long long"
-        | "unsigned long long"
-        | "float"
-        | "unrestricted float"
-        | "double"
-        | "unrestricted double" => Numeric,
-        "bigint" => BigInt,
-        "DOMString" | "USVString" | "ByteString" => String,
-        "object" => Object,
-        "symbol" => Symbol,
-        "ArrayBuffer" | "SharedArrayBuffer" | "DataView" | "WindowProxy" => InterfaceLike(name),
-        _ if crate::syntax::TYPED_ARRAY_TYPES.contains(&name) => InterfaceLike(name),
-        _ => {
-            let declaration = model.definitions.get(name)?.declaration;
+    use TypeKind::Named;
+    Some(match &ty.kind {
+        TypeKind::Record(_) => DictionaryLike,
+        TypeKind::Sequence(_) | TypeKind::FrozenArray(_) => SequenceLike,
+        TypeKind::AsyncSequence(_) => AsyncSequence,
+        Named(name) if name.is_numeric() => Numeric,
+        Named(name) if name.is_string() => String,
+        Named(TypeName::Undefined) => Undefined,
+        Named(TypeName::Boolean) => Boolean,
+        Named(TypeName::BigInt) => BigInt,
+        Named(TypeName::Object) => Object,
+        Named(TypeName::Symbol) => Symbol,
+        Named(
+            name @ (TypeName::ArrayBuffer | TypeName::SharedArrayBuffer | TypeName::DataView | TypeName::TypedArray(_)),
+        ) => InterfaceLike(name.as_str()),
+        Named(TypeName::Identifier(name)) if name == "WindowProxy" => InterfaceLike(name),
+        Named(TypeName::Identifier(name)) => {
+            let declaration = model.definitions.get(name.as_str())?.declaration;
             match declaration.kind {
                 DeclarationKind::Enumeration(_) => String,
                 DeclarationKind::Interface {
@@ -228,6 +211,7 @@ pub(crate) fn category<'a>(model: &'a Model<'_>, ty: &'a Type) -> Option<Categor
                 _ => return None,
             }
         }
+        _ => return None,
     })
 }
 
@@ -238,14 +222,14 @@ pub(crate) fn includes_a_nullable_type(ty: &Type) -> bool {
 
 // https://webidl.spec.whatwg.org/#dfn-includes-undefined
 pub(crate) fn includes_undefined(ty: &Type) -> bool {
-    ty.is_named("undefined") || matches!(&ty.kind, TypeKind::Union(members) if members.iter().any(includes_undefined))
+    ty.is(TypeName::Undefined) || matches!(&ty.kind, TypeKind::Union(members) if members.iter().any(includes_undefined))
 }
 
 pub(crate) fn includes_a_dictionary_type(model: &Model<'_>, ty: &Type) -> bool {
     match &ty.kind {
         TypeKind::Named(name) => model.dictionaries.contains_key(name.as_str()),
         TypeKind::Union(members) => members.iter().any(|member| includes_a_dictionary_type(model, member)),
-        TypeKind::Parameterized { .. } => false,
+        _ => false,
     }
 }
 
@@ -340,23 +324,14 @@ pub(crate) fn same_type(a: &Type, b: &Type) -> bool {
     {
         return false;
     }
-    match (&a.kind, &b.kind) {
-        (TypeKind::Named(x), TypeKind::Named(y)) => x == y,
-        (
-            TypeKind::Parameterized {
-                name: x,
-                parameters: left,
-            },
-            TypeKind::Parameterized {
-                name: y,
-                parameters: right,
-            },
-        ) if x == y => left.len() == right.len() && left.iter().zip(right).all(|(x, y)| same_type(x, y)),
-        (TypeKind::Union(left), TypeKind::Union(right)) => {
-            left.len() == right.len() && left.iter().zip(right).all(|(x, y)| same_type(x, y))
-        }
-        _ => false,
+    if let (TypeKind::Named(x), TypeKind::Named(y)) = (&a.kind, &b.kind) {
+        return x == y;
     }
+    let left = a.kind.children();
+    let right = b.kind.children();
+    std::mem::discriminant(&a.kind) == std::mem::discriminant(&b.kind)
+        && left.len() == right.len()
+        && left.iter().zip(right).all(|(x, y)| same_type(x, y))
 }
 
 // https://webidl.spec.whatwg.org/#dfn-distinguishing-argument-index
@@ -566,8 +541,8 @@ mod tests {
         let model = Model::resolve(&modules).unwrap();
         let s = compute_the_effective_overload_set(&arguments(&model), 2);
         let types = validate_overloads(&model, &s, 2).unwrap();
-        assert!(types[0].is_named("DOMString"));
-        assert!(types[1].is_named("long"));
+        assert!(types[0].is(TypeName::DomString));
+        assert!(types[1].is(TypeName::Long));
     }
 
     #[test]

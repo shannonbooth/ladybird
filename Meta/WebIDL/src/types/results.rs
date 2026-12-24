@@ -6,7 +6,7 @@
 
 use super::{RustType, TypeMapper, UseSite, storage::is_promise};
 use crate::resolve::{Interface, MemberUse};
-use crate::syntax::{MemberKind, Type};
+use crate::syntax::{MemberKind, Type, TypeName};
 
 impl TypeMapper<'_, '_> {
     pub fn result(&self, interface: &Interface<'_>, usage: &MemberUse<'_>) -> Result<RustType, String> {
@@ -26,22 +26,22 @@ impl TypeMapper<'_, '_> {
         let attributes = &usage.extended_attributes;
         let operation = matches!(usage.member.kind, MemberKind::Operation { .. });
         if attributes.contains("ReturnsValuesOfOtherWorlds") {
-            if !operation || !ty.is_named("any") || attributes.contains("CreatesPromise") {
+            if !operation || !ty.is(TypeName::Any) || attributes.contains("CreatesPromise") {
                 return Err("[ReturnsValuesOfOtherWorlds] requires an operation returning any".to_owned());
             }
-            return Ok(RustType::Builtin("ValueOfOtherWorlds"));
+            return Ok(RustType::ValueOfOtherWorlds);
         }
         if attributes.contains("CreatesPromise") {
             if !operation || !is_promise(ty) || attributes.contains("ReturnsJSValue") {
                 return Err("[CreatesPromise] requires a promise-returning operation".to_owned());
             }
-            return Ok(RustType::Builtin("()"));
+            return Ok(RustType::Literal("()"));
         }
         if attributes.contains("ReturnsJSValue") {
             let branded = self.brands(ty)
                 || matches!(&usage.member.kind, MemberKind::Operation { arguments, .. }
                     if arguments.iter().any(|arg| self.brands(&arg.ty)));
-            return Ok(RustType::Builtin(if branded { "Value<'w>" } else { "Value" }));
+            return Ok(if branded { RustType::WorldValue } else { RustType::Value });
         }
         if !operation && ty.is_frozen_array() {
             return self.map(ty, UseSite::Conversion);

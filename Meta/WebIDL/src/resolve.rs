@@ -15,7 +15,7 @@ use crate::input::SourceFile;
 use crate::parser;
 use crate::syntax::{
     Declaration, DeclarationKind, DictionaryMember, ExtendedAttributes, InterfaceKind, Member, MemberKind,
-    SpecialOperation, Type, TypeKind,
+    SpecialOperation, Type, TypeKind, TypeName,
 };
 
 #[derive(Debug)]
@@ -345,7 +345,7 @@ impl<'a> Model<'a> {
                         special: Some(SpecialOperation::Getter),
                         arguments,
                         ..
-                    } if arguments[0].ty.is_named("unsigned long") => "an indexed property getter",
+                    } if arguments[0].ty.is(TypeName::UnsignedLong) => "an indexed property getter",
                     _ => continue,
                 };
                 return Err(format!(
@@ -586,7 +586,7 @@ impl<'a> Interface<'a> {
                 };
                 arguments
                     .first()
-                    .is_some_and(|argument| matches!(&argument.ty.kind, TypeKind::Named(name) if name == "DOMString"))
+                    .is_some_and(|argument| argument.ty.is(TypeName::DomString))
             });
             if !has_named_getter {
                 return Err(format!(
@@ -638,10 +638,10 @@ impl<'a> Model<'a> {
                     if let Some(definition) = self.definitions.get(alias.as_str())
                         && let DeclarationKind::Typedef(target) = &definition.declaration.kind
                     {
-                        self.expand_alias(alias, target, visiting)?;
+                        self.expand_alias(alias.as_str(), target, visiting)?;
                     }
                 }
-                TypeKind::Parameterized { parameters, .. } | TypeKind::Union(parameters) => pending.extend(parameters),
+                kind => pending.extend(kind.children()),
             }
         }
         visiting.pop();
@@ -659,21 +659,26 @@ impl<'a> Model<'a> {
 
     pub fn resolve_type(&self, ty: &Type) -> Type {
         let mut resolved = ty.clone();
-        match &mut resolved.kind {
+        self.resolve_in_place(&mut resolved);
+        resolved
+    }
+
+    fn resolve_in_place(&self, ty: &mut Type) {
+        match &mut ty.kind {
             TypeKind::Named(name) => {
                 if let Some(alias) = self.typedefs.get(name.as_str()) {
-                    resolved = alias.clone();
-                    resolved.span = ty.span;
-                    resolved.nullable |= ty.nullable;
-                    resolved.extended_attributes = with_defaults(&ty.extended_attributes, &alias.extended_attributes);
+                    ty.nullable |= alias.nullable;
+                    ty.extended_attributes = with_defaults(&ty.extended_attributes, &alias.extended_attributes);
+                    ty.kind = alias.kind.clone();
                 }
             }
-            TypeKind::Parameterized { parameters, .. } | TypeKind::Union(parameters) => {
-                for parameter in parameters {
-                    *parameter = self.resolve_type(parameter);
-                }
-            }
+            TypeKind::Union(types) => types.iter_mut().for_each(|ty| self.resolve_in_place(ty)),
+            TypeKind::Record(pair) => pair.iter_mut().for_each(|ty| self.resolve_in_place(ty)),
+            TypeKind::Sequence(ty)
+            | TypeKind::AsyncSequence(ty)
+            | TypeKind::FrozenArray(ty)
+            | TypeKind::ObservableArray(ty)
+            | TypeKind::Promise(ty) => self.resolve_in_place(ty),
         }
-        resolved
     }
 }

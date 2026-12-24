@@ -6,6 +6,7 @@
 
 use super::*;
 use crate::overloads::same_type;
+use crate::syntax::TypeName;
 
 struct Overload<'a> {
     method: String,
@@ -190,11 +191,11 @@ impl<'a> Bindings<'a> {
                             || special.is_some()
                             || !arguments.is_empty()
                             || ty.nullable
-                            || !ty.is_named("object"))
+                            || !ty.is(TypeName::Object))
                     {
                         return Err("invalid [Default] operation".into());
                     }
-                    let is_promise = matches!(&ty.kind, TypeKind::Parameterized {name,..} if name == "Promise");
+                    let is_promise = matches!(&ty.kind, TypeKind::Promise(_));
                     if is_promise && attributes.contains("CEReactions") {
                         return Err("promise-returning operation with [CEReactions]".into());
                     }

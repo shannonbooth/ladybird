@@ -4,9 +4,9 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-use super::TypeMapper;
+use super::{BufferUnion, TypeMapper};
 use crate::overloads::includes_a_nullable_type;
-use crate::syntax::{DeclarationKind, InterfaceKind, TYPED_ARRAY_TYPES, Type, TypeKind};
+use crate::syntax::{DeclarationKind, InterfaceKind, Type, TypeKind, TypeName};
 
 #[derive(Default, Debug)]
 pub struct UnionMembers {
@@ -40,7 +40,7 @@ impl UnionMembers {
             && self
                 .numeric
                 .as_ref()
-                .is_some_and(|ty| ty.is_named("float") || ty.is_named("double"))
+                .is_some_and(|ty| ty.is(TypeName::Float) || ty.is(TypeName::Double))
     }
 }
 
@@ -55,94 +55,69 @@ impl TypeMapper<'_, '_> {
             ..UnionMembers::default()
         };
         for ty in self.unions.members(&ty) {
-            let name = match &ty.kind {
-                TypeKind::Named(name) => name.as_str(),
-                TypeKind::Union(_) => self
-                    .unions
-                    .runtime_type(&ty)
-                    .ok_or_else(|| "expected a flattened union".to_owned())?,
-                TypeKind::Parameterized { name, .. } => name.as_str(),
-            };
-            let declaration = self.model.definitions.get(name).map(|origin| &origin.declaration.kind);
-            match name {
-                "undefined" if !members.undefined => members.undefined = true,
-                "bigint" if !members.bigint => members.bigint = true,
-                "BufferSource" if members.buffer_source.is_none() => members.buffer_source = Some(ty),
-                "ArrayBuffer" if members.array_buffer.is_none() => members.array_buffer = Some(ty),
-                "SharedArrayBuffer" if members.shared_array_buffer.is_none() => members.shared_array_buffer = Some(ty),
-                "ArrayBufferView" if members.array_buffer_view.is_none() => members.array_buffer_view = Some(ty),
-                "DataView" if members.data_view.is_none() => members.data_view = Some(ty),
-                "object" if !members.object => members.object = true,
-                "boolean" if !members.boolean => members.boolean = true,
-                "ByteString" | "USVString" | "DOMString" if members.string.is_none() => {
-                    members.string = Some(ty);
+            use TypeKind::Named;
+            let invalid = || format!("unsupported or indistinguishable union member {}", ty.kind.name());
+            match ty.kind {
+                Named(ref name) if name.is_numeric() && members.numeric.is_none() => members.numeric = Some(ty),
+                Named(ref name) if name.is_string() && members.string.is_none() => members.string = Some(ty),
+                Named(TypeName::Undefined) if !members.undefined => members.undefined = true,
+                Named(TypeName::BigInt) if !members.bigint => members.bigint = true,
+                Named(TypeName::ArrayBuffer) if members.array_buffer.is_none() => members.array_buffer = Some(ty),
+                Named(TypeName::SharedArrayBuffer) if members.shared_array_buffer.is_none() => {
+                    members.shared_array_buffer = Some(ty);
                 }
-                "byte"
-                | "octet"
-                | "short"
-                | "unsigned short"
-                | "long"
-                | "unsigned long"
-                | "long long"
-                | "unsigned long long"
-                | "float"
-                | "double"
-                | "unrestricted float"
-                | "unrestricted double"
-                    if members.numeric.is_none() =>
-                {
-                    members.numeric = Some(ty);
+                Named(TypeName::DataView) if members.data_view.is_none() => members.data_view = Some(ty),
+                Named(TypeName::Object) if !members.object => members.object = true,
+                Named(TypeName::Boolean) if !members.boolean => members.boolean = true,
+                Named(TypeName::TypedArray(_)) => members.typed_arrays.push(ty),
+                TypeKind::Record(_) if members.record.is_none() => members.record = Some(ty),
+                TypeKind::Sequence(element) => {
+                    members.sequence_element = Some(*element);
                 }
-                "sequence" | "async_sequence" | "FrozenArray" => {
-                    let TypeKind::Parameterized { parameters, .. } = &ty.kind else {
-                        return Err(format!("expected a {name} element"));
-                    };
-                    let [element] = parameters.as_slice() else {
-                        return Err(format!("expected one {name} element"));
-                    };
-                    match name {
-                        "sequence" => members.sequence_element = Some(element.clone()),
-                        "async_sequence" => members.async_sequence_element = Some(element.clone()),
-                        _ => members.frozen_array_element = Some(element.clone()),
+                TypeKind::AsyncSequence(element) => {
+                    members.async_sequence_element = Some(*element);
+                }
+                TypeKind::FrozenArray(element) => {
+                    members.frozen_array_element = Some(*element);
+                }
+                TypeKind::Union(_) => match self.unions.runtime_type(&ty) {
+                    Some(BufferUnion::ArrayBufferView) if members.array_buffer_view.is_none() => {
+                        members.array_buffer_view = Some(ty);
                     }
-                }
-                "record" if members.record.is_none() => members.record = Some(ty),
-                _ if TYPED_ARRAY_TYPES.contains(&name) => members.typed_arrays.push(ty),
-                _ if members.enumeration.is_none() && matches!(declaration, Some(DeclarationKind::Enumeration(_))) => {
-                    members.enumeration = Some(ty);
-                }
-                _ if matches!(
-                    declaration,
-                    Some(DeclarationKind::Interface {
-                        kind: InterfaceKind::Interface,
-                        ..
-                    })
-                ) =>
-                {
-                    members.interfaces.push(name.to_owned());
-                }
-                _ if members.dictionary.is_none()
-                    && matches!(declaration, Some(DeclarationKind::Dictionary { .. })) =>
-                {
-                    members.dictionary = Some(ty);
-                }
-                _ if members.callback_function.is_none()
-                    && matches!(declaration, Some(DeclarationKind::Callback { .. })) =>
-                {
-                    members.callback_function = Some(ty);
-                }
-                _ if members.callback_interface.is_none()
-                    && matches!(
-                        declaration,
-                        Some(DeclarationKind::Interface {
+                    Some(BufferUnion::BufferSource) if members.buffer_source.is_none() => {
+                        members.buffer_source = Some(ty);
+                    }
+                    _ => return Err(invalid()),
+                },
+                Named(TypeName::Identifier(ref name)) => {
+                    let declaration = self
+                        .model
+                        .definitions
+                        .get(name.as_str())
+                        .ok_or_else(invalid)?
+                        .declaration;
+                    match &declaration.kind {
+                        DeclarationKind::Enumeration(_) if members.enumeration.is_none() => {
+                            members.enumeration = Some(ty);
+                        }
+                        DeclarationKind::Interface {
+                            kind: InterfaceKind::Interface,
+                            ..
+                        } => members.interfaces.push(name.clone()),
+                        DeclarationKind::Dictionary { .. } if members.dictionary.is_none() => {
+                            members.dictionary = Some(ty);
+                        }
+                        DeclarationKind::Callback { .. } if members.callback_function.is_none() => {
+                            members.callback_function = Some(ty);
+                        }
+                        DeclarationKind::Interface {
                             kind: InterfaceKind::CallbackInterface,
                             ..
-                        })
-                    ) =>
-                {
-                    members.callback_interface = Some(ty);
+                        } if members.callback_interface.is_none() => members.callback_interface = Some(ty),
+                        _ => return Err(invalid()),
+                    }
                 }
-                _ => return Err(format!("unsupported or indistinguishable union member {name}")),
+                _ => return Err(invalid()),
             }
         }
         if members.string.is_some() && members.enumeration.is_some() {
