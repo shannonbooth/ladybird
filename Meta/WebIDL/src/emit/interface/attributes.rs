@@ -177,7 +177,7 @@ impl<'a> Bindings<'a> {
 
             (Getter::EventHandler, Some(Setter::EventHandler(custom)))
         } else {
-            let result = self.result(receiver, usage, ty)?;
+            let result = self.mapper.result(receiver, usage)?;
             let get = if *inherit {
                 let (object, method) = self.inherited_getter(receiver, name)?;
                 Getter::Inherited(object, method, result)
@@ -190,32 +190,25 @@ impl<'a> Bindings<'a> {
             .filter(|_| matches!(target, Target::Instance(_)) && !output.layout.location);
         let getter_steps = alias.map(|_| Ident::new(format!("shared_{}_getter", stem(&method))));
         let steps = getter_steps.as_ref().unwrap_or(&getter);
-        let getter_target = if matches!(get, Getter::Method(..) | Getter::Inherited(..))
-            && !matches!(&resolved.kind, TypeKind::Promise(_))
-        {
-            output.host_entry(target, attributes, &getter, steps, "Getter")
-        } else {
-            target
-        };
+        let host = get.method_result().is_some_and(|result| !result.is_promise());
+        let (getter_target, getter) = output.native_entry(target, attributes, &getter, steps, host.then_some("Getter"));
         if alias.is_none_or(|first| first == name) {
-            output.add_native(steps, attribute_getter(getter_target, steps, get))?;
+            output.add_native(steps, attribute_getter(&self.mapper, getter_target, steps, get)?)?;
         }
 
         let setter = if let Some(set) = set {
             let setter = Ident::new(format!("{callback}_setter"));
             let setter_steps = alias.map(|_| Ident::new(format!("shared_{}_setter", stem(&method))));
             let steps = setter_steps.as_ref().unwrap_or(&setter);
-            let setter_target = if matches!(set, Setter::Method { .. }) {
-                output.host_entry(target, attributes, &setter, steps, "Setter")
-            } else {
-                target
-            };
+            let host = matches!(set, Setter::Method { .. });
+            let (setter_target, setter) =
+                output.native_entry(target, attributes, &setter, steps, host.then_some("Setter"));
             if alias.is_none_or(|first| first == name) {
                 output.add_native(steps, attribute_setter(setter_target, steps, set))?;
             }
-            Some(setter)
+            setter
         } else {
-            None
+            Expr::new("None")
         };
         output.properties.push(Property::Attribute {
             is_static: *is_static,

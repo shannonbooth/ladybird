@@ -90,7 +90,7 @@ impl Model<'_> {
             if group.len() <= 1 {
                 continue;
             }
-            let s = compute_the_effective_overload_set(&group, 0);
+            let s = compute_the_effective_overload_set(group.into_iter(), 0);
             for size in 0..=s.iter().map(|entry| entry.types.len()).max().unwrap() {
                 let types = validate_overloads(self, &s, size).map_err(|error| {
                     let name = key.name.unwrap_or(interface.name);

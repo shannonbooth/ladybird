@@ -15,12 +15,11 @@ mod reflect;
 
 use indexmap::IndexSet;
 
-use crate::emit::argument::branded_arguments;
 use crate::emit::member::{Operation, create_operation_function};
-use crate::emit::{Expr, Ident, Path, Return, Source, Target, rust};
+use crate::emit::{Expr, Ident, Path, Source, Target, rust};
 use crate::names::{local_name, module_name, rust_identifier};
 use crate::resolve::{self, MemberUse, Model};
-use crate::syntax::{Argument, ArgumentKind, ExtendedAttributes, InterfaceKind, MemberKind, Type, TypeKind, TypeName};
+use crate::syntax::{Argument, ArgumentKind, ExtendedAttributes, InterfaceKind, MemberKind, Type, TypeKind};
 use crate::types::TypeMapper;
 use objects::{Constructor, Interface, Property};
 use properties::Exposure;
@@ -78,39 +77,6 @@ impl<'a> Bindings<'a> {
         }
     }
 
-    fn result(&self, receiver: &resolve::Interface<'_>, usage: &MemberUse<'_>, ty: &Type) -> Result<Return, String> {
-        let native = self.mapper.result(receiver, usage)?;
-        let ty = self.model.resolve_type(ty);
-        if matches!(&ty.kind, TypeKind::Promise(_)) {
-            if ty.nullable {
-                return Err("nullable promise".into());
-            }
-            if usage.extended_attributes.contains("CreatesPromise") {
-                return Ok(Return::CreatesPromise);
-            }
-            return Ok(Return::Promise);
-        }
-        if ty.is(TypeName::Undefined) {
-            return Ok(Return::Undefined);
-        }
-        let conversion = if usage.extended_attributes.contains("ReturnsValuesOfOtherWorlds") {
-            rust!("Ok(result.into_value_for_script())")
-        } else if usage.extended_attributes.contains("ReturnsJSValue") {
-            if matches!(native, crate::types::RustType::WorldValue) {
-                rust!("Ok(cx.return_value(result))")
-            } else {
-                rust!("Ok(result)")
-            }
-        } else if ty.is_any_or_object() {
-            rust!("Ok(cx.return_value(result))")
-        } else if ty.is_frozen_array() && matches!(usage.member.kind, MemberKind::Attribute { .. }) {
-            rust!("result.to_js(cx)")
-        } else {
-            crate::emit::declarations::to_js(&self.mapper, &ty, &Expr::new("result"))?
-        };
-        Ok(Return::Value(crate::emit::Type::new(native.local_type()), conversion))
-    }
-
     pub fn interface(&self, name: &str) -> Result<Source, String> {
         self.interface_with_members(name).map(|(source, _)| source)
     }
@@ -160,7 +126,7 @@ impl<'a> Bindings<'a> {
             idl: receiver,
             module: Ident::new(module_name(name)),
             functions: IndexSet::new(),
-            host_members: Default::default(),
+            host_members: Vec::new(),
             inheritance: crate::inheritance::inheritance(self.model, receiver)
                 .map_err(|error| format!("{location}: {name}: {error}"))?,
             layout: layout::layout(self.model, receiver),
@@ -203,7 +169,7 @@ impl<'a> Bindings<'a> {
             "#});
         }
         let source = objects::module(&self.mapper, &output)?;
-        Ok((source, output.host_members.into_values().collect()))
+        Ok((source, output.host_members))
     }
 
     fn member(&self, usage: &MemberUse<'a>, output: &mut Interface<'a>) -> Result<(), String> {
@@ -234,28 +200,28 @@ impl<'a> Bindings<'a> {
 }
 
 impl Interface<'_> {
-    fn host_entry<'a>(
+    fn native_entry<'a>(
         &mut self,
         target: Target<'a>,
         attributes: &ExtendedAttributes,
         function: &Ident,
         steps: &Ident,
-        kind: &str,
-    ) -> Target<'a> {
+        host_kind: Option<&str>,
+    ) -> (Target<'a>, Expr) {
         use crate::emit::{HostReceiver, Literal};
-        let Target::Instance(name) = target else { return target };
-        if self.layout.location
-            || [
-                "CreatesPromise",
-                "Default",
-                "LegacyUnforgeable",
-                "ReturnsValuesOfOtherWorlds",
-            ]
-            .iter()
-            .any(|name| attributes.contains(name))
-        {
-            return target;
+        if attributes.contains("ReturnsValuesOfOtherWorlds") {
+            return (target, Expr::new(format!("libjs_rust::api::raw_native!({function})")));
         }
+        let (name, kind) = match (target, host_kind) {
+            (Target::Instance(name), Some(kind))
+                if !self.layout.location
+                    && !attributes.contains("Default")
+                    && !attributes.contains("LegacyUnforgeable") =>
+            {
+                (name, kind)
+            }
+            _ => return (target, Expr::new(format!("web_native!({function})"))),
+        };
 
         let receiver = self.layout.receiver;
         let how = match receiver {
@@ -271,21 +237,13 @@ impl Interface<'_> {
         let record = Ident::new(format!("{}_MEMBER", stem.to_ascii_uppercase()));
         let native = Ident::new(format!("{}_NATIVE", function.as_str().to_ascii_uppercase()));
         let entry = Ident::new(format!("{stem}_entry"));
-        self.host_members.insert(function.to_string(), record.to_string());
+        self.host_members.push(record.to_string());
         self.append_native(&rust! {r#"
             host_member!($record, $native, $entry, $wrapper $how, $kind, Implementation::NAME, $id,
                 |vm, cx, implementation| { $steps(vm, implementation, cx) }
             );
         "#});
-        Target::Host(name, receiver)
-    }
-
-    fn native(&self, function: &Ident) -> Expr {
-        if self.host_members.contains_key(function.as_str()) {
-            Expr::new(format!("{}_NATIVE", function.as_str().to_ascii_uppercase()))
-        } else {
-            Expr::new(format!("web_native!({function})"))
-        }
+        (Target::Host(name, receiver), Expr::new(native.as_str()))
     }
 
     fn add_native(&mut self, function: &Ident, source: Source) -> Result<(), String> {

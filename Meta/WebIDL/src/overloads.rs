@@ -24,7 +24,10 @@ pub struct EffectiveOverloadItem<'a> {
 }
 
 // https://webidl.spec.whatwg.org/#compute-the-effective-overload-set
-pub fn compute_the_effective_overload_set<'a>(f: &[&'a [Argument]], n: usize) -> Vec<EffectiveOverloadItem<'a>> {
+pub fn compute_the_effective_overload_set<'a>(
+    f: impl Iterator<Item = &'a [Argument]> + Clone,
+    n: usize,
+) -> Vec<EffectiveOverloadItem<'a>> {
     // 1. Let S be an ordered set.
     let mut s = Vec::new();
 
@@ -36,7 +39,7 @@ pub fn compute_the_effective_overload_set<'a>(f: &[&'a [Argument]], n: usize) ->
     //    ellipsis appears counts as a single argument.
     // Note: So undefined f(long x, long... y); is considered to be declared to take two arguments.
     let maxarg = f
-        .iter()
+        .clone()
         .map(|arguments| arguments.len())
         .max()
         .expect("non-empty overload group");
@@ -45,9 +48,9 @@ pub fn compute_the_effective_overload_set<'a>(f: &[&'a [Argument]], n: usize) ->
     let max = maxarg.max(n);
 
     // 5. For each operation or extended attribute X in F:
-    for (x, operation) in f.iter().enumerate() {
+    for (x, operation) in f.enumerate() {
         //     1. Let arguments be the list of arguments X is declared to take.
-        let arguments = *operation;
+        let arguments = operation;
 
         //     2. Let n be the size of arguments.
         let n = arguments.len();
@@ -441,7 +444,7 @@ mod tests {
         );
         let model = Model::resolve(&modules).unwrap();
         let f = arguments(&model);
-        let s = compute_the_effective_overload_set(&f, 4);
+        let s = compute_the_effective_overload_set(f.iter().copied(), 4);
         let items: Vec<_> = s
             .iter()
             .map(|item| (item.callable, item.optionality_values.as_slice()))
@@ -472,7 +475,7 @@ mod tests {
         let model = Model::resolve(&modules).unwrap();
         let f = arguments(&model);
         for (n, sizes) in [(0, vec![1, 2, 0, 2]), (4, vec![1, 2, 3, 4, 0, 2])] {
-            let s = compute_the_effective_overload_set(&f, n);
+            let s = compute_the_effective_overload_set(f.iter().copied(), n);
             assert_eq!(s.iter().map(|item| item.types.len()).collect::<Vec<_>>(), sizes);
         }
     }
@@ -539,7 +542,7 @@ mod tests {
              };",
         );
         let model = Model::resolve(&modules).unwrap();
-        let s = compute_the_effective_overload_set(&arguments(&model), 2);
+        let s = compute_the_effective_overload_set(arguments(&model).into_iter(), 2);
         let types = validate_overloads(&model, &s, 2).unwrap();
         assert!(types[0].is(TypeName::DomString));
         assert!(types[1].is(TypeName::Long));
@@ -555,7 +558,7 @@ mod tests {
              };",
         );
         let model = Model::resolve(&modules).unwrap();
-        let s = compute_the_effective_overload_set(&arguments(&model), 2);
+        let s = compute_the_effective_overload_set(arguments(&model).into_iter(), 2);
         assert_eq!(distinguishing_argument_index(&model, &s, 2), Ok(Some(1)));
         assert!(validate_overloads(&model, &s, 2).unwrap_err().contains("optionality"));
     }
@@ -570,7 +573,7 @@ mod tests {
         ] {
             let modules = parse(&format!("interface A {{ undefined f({a}); undefined f({b}); }};"));
             let model = Model::resolve(&modules).unwrap();
-            let s = compute_the_effective_overload_set(&arguments(&model), size);
+            let s = compute_the_effective_overload_set(arguments(&model).into_iter(), size);
             assert!(validate_overloads(&model, &s, size).unwrap_err().contains(error));
         }
     }

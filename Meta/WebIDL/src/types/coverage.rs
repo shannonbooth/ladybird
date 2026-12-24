@@ -77,7 +77,7 @@ impl TypeMapper<'_, '_> {
                 }
                 let mut row = json!({"kind": "attribute", "name": name, "static": is_static});
                 if !inherit {
-                    row["result"] = json!(self.result(interface, usage)?.to_string());
+                    row["result"] = json!(self.result(interface, usage)?.native_type().to_string());
                 }
                 if !readonly {
                     let ty = self.setter(ty).map_err(|error| {
@@ -94,11 +94,14 @@ impl TypeMapper<'_, '_> {
                 is_static,
                 special,
                 ..
-            } => json!({
-                "kind": "operation", "name": name, "static": is_static, "special": special.map(|kind| format!("{kind:?}")),
-                "arguments": arguments(args)?, "result": self.result(interface, usage)?.to_string(),
-                "creates_promise": attributes.contains("CreatesPromise")
-            }),
+            } => {
+                let result = self.result(interface, usage)?;
+                json!({
+                    "kind": "operation", "name": name, "static": is_static, "special": special.map(|kind| format!("{kind:?}")),
+                    "arguments": arguments(args)?, "result": result.native_type().to_string(),
+                    "creates_promise": matches!(result, super::Return::CreatesPromise)
+                })
+            }
             MemberKind::Stringifier => json!({"kind": "stringifier", "result": "Utf16String"}),
             MemberKind::AsyncIterable { arguments: args, .. } => {
                 json!({"kind": "async iterable", "arguments": arguments(args)?})
@@ -115,6 +118,25 @@ impl TypeMapper<'_, '_> {
 mod tests {
     use super::*;
     use crate::resolve::{Model, Module};
+
+    #[test]
+    fn report_uses_the_native_signature_for_promise_results() {
+        let modules = [Module::fixture(
+            "Example/Fixture.idl",
+            "[ImplementedIn=Rust] interface Test {
+                [ReturnsJSValue] Promise<undefined> wait();
+                [CreatesPromise] Promise<undefined> start();
+            };",
+        )
+        .unwrap()];
+        let model = Model::resolve(&modules).unwrap();
+        let coverage = TypeMapper::new(&model).coverage().unwrap();
+        let members = &coverage["Test"]["members"];
+        assert_eq!(members[0]["result"], "Promise<'w>");
+        assert_eq!(members[0]["creates_promise"], false);
+        assert_eq!(members[1]["result"], "()");
+        assert_eq!(members[1]["creates_promise"], true);
+    }
 
     #[test]
     fn report_keeps_each_overload_and_skips_placeholder_members() {

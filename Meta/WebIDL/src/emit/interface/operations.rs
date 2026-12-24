@@ -5,14 +5,15 @@
  */
 
 use super::*;
+use crate::emit::overload::Overload;
 use crate::overloads::same_type;
 use crate::syntax::TypeName;
 
-struct Overload<'a> {
+struct Signature<'a> {
+    member: &'a MemberUse<'a>,
     method: String,
     parameters: &'a [Argument],
     return_type: Option<&'a Type>,
-    creates_promise: bool,
 }
 
 fn same_parameter(model: &Model<'_>, a: &Argument, b: &Argument) -> bool {
@@ -28,7 +29,7 @@ fn same_parameter(model: &Model<'_>, a: &Argument, b: &Argument) -> bool {
 
 fn native_arguments(
     model: &Model<'_>,
-    overloads: &[Overload<'_>],
+    overloads: &[Signature<'_>],
     index: usize,
     instance: bool,
 ) -> Result<Vec<Expr>, String> {
@@ -47,7 +48,9 @@ fn native_arguments(
     };
 
     let method = &overload.method;
-    if overload.creates_promise != other.creates_promise {
+    if overload.member.extended_attributes.contains("CreatesPromise")
+        != other.member.extended_attributes.contains("CreatesPromise")
+    {
         return Err(format!("overloads sharing {method} disagree on [CreatesPromise]"));
     }
     let invalid = || format!("overloads sharing {method} must differ by one required parameter");
@@ -107,20 +110,19 @@ impl<'a> Bindings<'a> {
             } => (name.as_str(), *is_static, false),
             _ => unreachable!(),
         };
-        let group: Vec<_> = indices.iter().map(|&index| &receiver.members[index]).collect();
-        let Some(&usage) = group.first() else {
+        let Some(&first) = indices.first() else {
             output.properties.push(Property::UnimplementedOperation { name });
             return Ok(());
         };
 
+        let usage = &receiver.members[first];
         let target = member_target(receiver, &usage.extended_attributes, name, is_static);
         let mut overloads = Vec::new();
-        let mut promise = None;
-        for member in &group {
+        for &index in indices {
+            let member = &receiver.members[index];
             let attributes = &member.extended_attributes;
-            let creates_promise = attributes.contains("CreatesPromise");
             if constructor {
-                if creates_promise {
+                if attributes.contains("CreatesPromise") {
                     return Err("[CreatesPromise] requires a promise-returning operation".into());
                 }
                 check_attributes(attributes, &["ImplementedAs"])?;
@@ -149,7 +151,7 @@ impl<'a> Bindings<'a> {
                 )?;
             }
             if attributes.contains("DirectGetter")
-                && (group.len() != 1
+                && (indices.len() != 1
                     || is_static
                     || attributes.contains("LegacyUnforgeable")
                     || !matches!(&member.member.kind, MemberKind::Operation { arguments, .. } if arguments.is_empty()))
@@ -158,7 +160,7 @@ impl<'a> Bindings<'a> {
                     "[DirectGetter] requires one regular zero-argument operation on {name}"
                 ));
             }
-            if group.len() > 1 && !attributes.contains("ImplementedAs") {
+            if indices.len() > 1 && !attributes.contains("ImplementedAs") {
                 return Err(format!("overload of {name} has no [ImplementedAs]"));
             }
             for attribute in [
@@ -181,26 +183,17 @@ impl<'a> Bindings<'a> {
                     special,
                     ..
                 } => {
-                    let ty = self.model.resolve_type(return_type);
-                    if attributes.contains("Default")
-                        && (name != "toJSON"
+                    if attributes.contains("Default") {
+                        let ty = self.model.resolve_type(return_type);
+                        if name != "toJSON"
                             || is_static
                             || special.is_some()
                             || !arguments.is_empty()
                             || ty.nullable
-                            || !ty.is(TypeName::Object))
-                    {
-                        return Err("invalid [Default] operation".into());
-                    }
-                    let is_promise = matches!(&ty.kind, TypeKind::Promise(_));
-                    if is_promise && attributes.contains("CEReactions") {
-                        return Err("promise-returning operation with [CEReactions]".into());
-                    }
-                    if promise
-                        .replace(is_promise)
-                        .is_some_and(|previous| previous != is_promise)
-                    {
-                        return Err(format!("only some overloads of {name} return a promise"));
+                            || !ty.is(TypeName::Object)
+                        {
+                            return Err("invalid [Default] operation".into());
+                        }
                     }
                     (arguments.as_slice(), Some(return_type))
                 }
@@ -213,68 +206,76 @@ impl<'a> Bindings<'a> {
                     return Err(format!("duplicate argument {} of {name}", parameter.name));
                 }
             }
-            overloads.push(Overload {
+            overloads.push(Signature {
+                member,
                 method: method_name(attributes, if constructor { "construct" } else { name })?,
                 parameters,
                 return_type,
-                creates_promise,
             });
         }
 
         let mut operations = Vec::new();
-        for (index, (member, overload)) in group.iter().zip(&overloads).enumerate() {
-            if member.extended_attributes.contains("Default") {
-                operations.push(Operation::DefaultToJson);
-                continue;
-            }
-            let arguments = native_arguments(self.model, &overloads, index, target.is_instance() && !constructor)?;
-            let method = Path::new(format!("Implementation::{}", overload.method));
-            let brands = branded_arguments(self.model, overload.parameters)?;
-            if let Some(return_type) = overload.return_type {
-                let result = self.result(receiver, member, return_type)?;
-                operations.push(Operation::Method {
-                    method,
-                    arguments,
-                    brands,
-                    result,
-                    ce_reactions: member.extended_attributes.contains("CEReactions"),
-                });
+        for (index, overload) in overloads.iter().enumerate() {
+            let member = overload.member;
+            let parameters = overload.parameters;
+            let call = if member.extended_attributes.contains("Default") {
+                Operation::DefaultToJson
             } else {
-                output.constructors.push(Constructor {
-                    parameters: overload.parameters,
+                let arguments = native_arguments(self.model, &overloads, index, target.is_instance() && !constructor)?;
+                let method = Path::new(format!("Implementation::{}", overload.method));
+                if constructor {
+                    output.constructors.push(Constructor {
+                        parameters,
+                        method,
+                        arguments,
+                    });
+                    continue;
+                }
+                let result = self.mapper.result(receiver, member)?;
+                let ce_reactions = member.extended_attributes.contains("CEReactions");
+                if ce_reactions && result.is_promise() {
+                    return Err("promise-returning operation with [CEReactions]".into());
+                }
+                Operation::Method {
                     method,
                     arguments,
-                    brands,
-                });
-            }
+                    result,
+                    ce_reactions,
+                }
+            };
+            operations.push(Overload { parameters, call });
         }
         if constructor {
             return Ok(());
         }
 
-        let f: Vec<_> = overloads.iter().map(|overload| overload.parameters).collect();
+        let promise = operations[0].call.returns_promise();
+        if operations
+            .iter()
+            .any(|operation| operation.call.returns_promise() != promise)
+        {
+            return Err(format!("only some overloads of {name} return a promise"));
+        }
         let prefix = if is_static { "static_" } else { "" };
         let function = Ident::new(format!("{prefix}{}_function", stem(&rust_identifier(name))));
-        let target = if group.len() == 1
-            && promise == Some(false)
-            && usage.property_key != Some(resolve::PropertyKey::Indexed)
-        {
-            output.host_entry(target, &usage.extended_attributes, &function, &function, "Operation")
-        } else {
-            target
-        };
-        let (native, length) =
-            create_operation_function(&self.mapper, target, &function, &f, operations, promise.unwrap())?;
+        let host = indices.len() == 1 && !promise && usage.property_key != Some(resolve::PropertyKey::Indexed);
+        let (target, method) = output.native_entry(
+            target,
+            &usage.extended_attributes,
+            &function,
+            &function,
+            host.then_some("Operation"),
+        );
+        let (native, length) = create_operation_function(&self.mapper, target, &function, operations)?;
         output.add_native(&function, native)?;
         if usage.extended_attributes.contains("Default") {
             output.add_native(&Ident::new("default_to_json"), self.default_to_json(receiver)?)?;
         }
         output.properties.push(Property::Operation {
             is_static,
-            returns_values_of_other_worlds: usage.extended_attributes.contains("ReturnsValuesOfOtherWorlds"),
             layout: layout::property_layout(self.model, receiver, usage)?,
             name,
-            function,
+            method,
             length,
         });
         Ok(())

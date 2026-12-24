@@ -13,6 +13,8 @@ pub mod overload;
 pub mod registry;
 mod source;
 
+pub use crate::types::Return;
+use crate::types::{RustType, TypeMapper};
 pub use interface::Bindings;
 pub use source::{Arguments, Expr, Ident, Literal, Path, Source, Type};
 pub use webidl_template::rust;
@@ -53,20 +55,14 @@ impl<'a> Target<'a> {
     }
 }
 
-pub enum Return {
-    Promise,
-    CreatesPromise,
-    Value(Type, Source),
-    Undefined,
-}
-
 pub fn native_call(
+    mapper: &TypeMapper<'_, '_>,
     receiver: Option<Expr>,
     method: &Path,
     arguments: &[Expr],
     result: Return,
     ce_reactions: bool,
-) -> (Source, Source) {
+) -> Result<(Source, Source), String> {
     let promise = matches!(result, Return::CreatesPromise)
         .then(|| Expr::new("crate::bindings::world::StoredPromise::from(promise)"));
     let arguments = Arguments::new(
@@ -83,14 +79,19 @@ pub fn native_call(
             "let promise = crate::bindings::promise::create_promise(cx.vm(), cx.realm());"
         );
     }
-    let (binding, completion) = match result {
-        Return::Promise => (
-            Expr::new("result: crate::bindings::world::Promise<'_>"),
-            rust!("Ok(cx.return_value(result))"),
-        ),
-        Return::CreatesPromise => (Expr::new("()"), rust!("promise.to_js(cx)")),
-        Return::Value(ty, conversion) => (Expr::new(format!("result: {ty}")), conversion),
-        Return::Undefined => (Expr::new("()"), rust!("Ok(Value::UNDEFINED)")),
+    let binding = match result {
+        Return::CreatesPromise | Return::Undefined => Expr::new("()"),
+        _ => Expr::new(format!("result: {}", result.native_type().local_type())),
+    };
+    let completion = match result {
+        Return::Promise | Return::Value(RustType::WorldValue, _) => rust!("Ok(cx.return_value(result))"),
+        Return::CreatesPromise => rust!("promise.to_js(cx)"),
+        Return::Undefined => rust!("Ok(Value::UNDEFINED)"),
+        Return::FrozenArray(_) => rust!("result.to_js(cx)"),
+        Return::Value(RustType::ValueOfOtherWorlds, _) => rust!("Ok(result.into_value_for_script())"),
+        Return::Value(RustType::Value, _) => rust!("Ok(result)"),
+        Return::Value(_, ty) if ty.is_any_or_object() => rust!("Ok(cx.return_value(result))"),
+        Return::Value(_, ty) => declarations::to_js(mapper, &ty, &Expr::new("result"))?,
     };
     let mut invocation = if ce_reactions {
         rust! {r#"
@@ -103,7 +104,7 @@ pub fn native_call(
     };
     invocation.chain(&rust!(".or_throw(vm)?;"));
     call.append(&invocation);
-    (call, completion)
+    Ok((call, completion))
 }
 
 #[cfg(test)]
@@ -163,13 +164,23 @@ mod tests {
 
     #[test]
     fn native_calls_keep_ordinary_rust_signatures() {
+        let modules =
+            [
+                crate::resolve::Module::fixture("DOM/A.idl", "interface A { DOMString encode(DOMString input); };")
+                    .unwrap(),
+            ];
+        let model = crate::resolve::Model::resolve(&modules).unwrap();
+        let mapper = TypeMapper::new(&model);
+        let interface = &model.interfaces["A"];
         let (mut call, completion) = native_call(
+            &mapper,
             Target::Instance("encode").receiver(),
             &Path::new("Implementation::encode"),
             &[Expr::new("input")],
-            Return::Value(Type::new("ak::Utf16String"), rust!("result.to_js(cx)")),
+            mapper.result(interface, &interface.members[0]).unwrap(),
             false,
-        );
+        )
+        .unwrap();
         call.append(&completion);
         assert_eq!(
             call.as_str(),
@@ -179,12 +190,14 @@ result.to_js(cx)
 "#
         );
         let (mut call, completion) = native_call(
+            &mapper,
             Target::Instance("stopPropagation").receiver(),
             &Path::new("Implementation::stop_propagation"),
             &[],
             Return::Undefined,
             false,
-        );
+        )
+        .unwrap();
         call.append(&completion);
         assert_eq!(
             call.as_str(),

@@ -4,9 +4,10 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+use super::overload::{Overload, overload_resolution_algorithm};
 use super::{Expr, HostReceiver, Ident, Literal, Path, Return, Source, Target, native_call, rust};
 use crate::overloads::compute_the_effective_overload_set;
-use crate::syntax::Argument;
+use crate::types::TypeMapper;
 
 fn receiver_context(target: Target<'_>, context: Expr) -> (Expr, Source) {
     if matches!(
@@ -32,6 +33,15 @@ pub enum Getter {
     Method(Path, Return),
     Inherited(Expr, Path, Return),
     EventHandler,
+}
+
+impl Getter {
+    pub(super) fn method_result(&self) -> Option<&Return> {
+        match self {
+            Self::Method(_, result) | Self::Inherited(_, _, result) => Some(result),
+            Self::ObservableArray(_) | Self::EventHandler => None,
+        }
+    }
 }
 
 pub enum Setter {
@@ -83,13 +93,15 @@ fn signature(function: &Ident, target: Target<'_>, script_arguments: bool) -> Ex
 }
 
 // https://webidl.spec.whatwg.org/#dfn-attribute-getter
-pub fn attribute_getter(target: Target<'_>, getter: &Ident, implementation: Getter) -> Source {
+pub fn attribute_getter(
+    mapper: &TypeMapper<'_, '_>,
+    target: Target<'_>,
+    getter: &Ident,
+    implementation: Getter,
+) -> Result<Source, String> {
     let getter = signature(getter, target, false);
     let id = Literal(target.name());
-    let promise = matches!(
-        implementation,
-        Getter::Method(_, Return::Promise) | Getter::Inherited(_, _, Return::Promise)
-    );
+    let promise = implementation.method_result().is_some_and(Return::is_promise);
     let event_handler = matches!(implementation, Getter::EventHandler);
     let observable_array = matches!(implementation, Getter::ObservableArray(_));
     // 1. Let steps be the following series of steps:
@@ -175,8 +187,10 @@ pub fn attribute_getter(target: Target<'_>, getter: &Ident, implementation: Gett
         "#}
     } else {
         let (call, conversion) = match implementation {
-            Getter::Method(method, result) => native_call(target.receiver(), &method, &[], result, false),
-            Getter::Inherited(receiver, method, result) => native_call(Some(receiver), &method, &[], result, false),
+            Getter::Method(method, result) => native_call(mapper, target.receiver(), &method, &[], result, false)?,
+            Getter::Inherited(receiver, method, result) => {
+                native_call(mapper, Some(receiver), &method, &[], result, false)?
+            }
             Getter::ObservableArray(_) => unreachable!(),
             Getter::EventHandler => {
                 let event_type = Literal(target.name().strip_prefix("on").unwrap());
@@ -242,7 +256,7 @@ pub fn attribute_getter(target: Target<'_>, getter: &Ident, implementation: Gett
     // 3. Let F be CreateBuiltinFunction(steps, 0, name, « », realm).
     // 4. Return F.
     // NB: define_attribute creates the built-in function when installing the property.
-    steps
+    Ok(steps)
 }
 
 pub enum Operation {
@@ -250,23 +264,29 @@ pub enum Operation {
     Method {
         method: Path,
         arguments: Vec<Expr>,
-        brands: Source,
         result: Return,
         ce_reactions: bool,
     },
 }
 
+impl Operation {
+    pub(super) fn returns_promise(&self) -> bool {
+        matches!(self, Self::Method { result, .. } if result.is_promise())
+    }
+}
+
 // https://webidl.spec.whatwg.org/#dfn-create-operation-function
 pub fn create_operation_function(
-    mapper: &crate::types::TypeMapper<'_, '_>,
+    mapper: &TypeMapper<'_, '_>,
     target: Target<'_>,
     function: &Ident,
-    parameters: &[&[Argument]],
-    operations: Vec<Operation>,
-    promise: bool,
+    operations: Vec<Overload<'_, Operation>>,
 ) -> Result<(Source, usize), String> {
     // 1. Let id be op’s identifier.
-    let script_arguments = super::argument::has_script_arguments(mapper.model, parameters);
+    let promise = operations[0].call.returns_promise();
+    let script_arguments = operations
+        .iter()
+        .any(|operation| super::argument::has_script_arguments(mapper.model, operation.parameters));
     let signature = signature(function, target, script_arguments);
     let id = Literal(target.name());
 
@@ -307,7 +327,11 @@ pub fn create_operation_function(
         //            algorithm.
     "#};
     let mut calls = Vec::new();
-    for operation in operations {
+    for Overload {
+        parameters,
+        call: operation,
+    } in operations
+    {
         let start = rust! {r#"
             //         6. Let R be null.
             //         7. If operation is declared with a [Default] extended attribute, then:
@@ -315,23 +339,6 @@ pub fn create_operation_function(
             //             2. Set R to the result of running the default method steps for operation, with
             //                idlObject as this and values as the argument values.
         "#};
-        let (call, conversion, brands) = match operation {
-            Operation::DefaultToJson => (
-                rust!("let result = default_to_json(&implementation, cx)?;"),
-                rust!("Ok(Value::from_object(result))"),
-                None,
-            ),
-            Operation::Method {
-                method,
-                arguments,
-                result,
-                ce_reactions,
-                brands,
-            } => {
-                let (call, conversion) = native_call(target.receiver(), &method, &arguments, result, ce_reactions);
-                (call, conversion, Some(brands))
-            }
-        };
         let otherwise = rust! {r#"
             //         8. Otherwise, set R to the result of running the method steps of operation, with idlObject as
             //            this and values as the argument values.
@@ -339,45 +346,49 @@ pub fn create_operation_function(
         let end = rust! {r#"
             //         9. Return R, converted to a JavaScript value.
         "#};
-        let body = if let Some(brands) = brands {
-            let context = if target.is_instance() {
-                Source::default()
-            } else {
-                rust!("let cx = CallContext::new(vm, realm);")
-            };
-            let invoke = with_context(
-                script_arguments,
-                rust! {r#"
-                $brands
+        let body = match operation {
+            Operation::DefaultToJson => rust! {r#"
                 $start
+                let result = default_to_json(&implementation, cx)?;
                 $otherwise
-                $call
-
                 $end
-                $conversion
+                Ok(Value::from_object(result))
             "#},
-            );
-            rust! {r#"
-                $context
-                $invoke
-            "#}
-        } else {
-            rust! {r#"
-                $start
-                $call
-                $otherwise
-                $end
-                $conversion
-            "#}
+            Operation::Method {
+                method,
+                arguments,
+                result,
+                ce_reactions,
+            } => {
+                let brands = super::argument::branded_arguments(mapper.model, parameters)?;
+                let (call, conversion) =
+                    native_call(mapper, target.receiver(), &method, &arguments, result, ce_reactions)?;
+                let context = if target.is_instance() {
+                    Source::default()
+                } else {
+                    rust!("let cx = CallContext::new(vm, realm);")
+                };
+                let invoke = with_context(
+                    script_arguments,
+                    rust! {r#"
+                    $brands
+                    $start
+                    $otherwise
+                    $call
+
+                    $end
+                    $conversion
+                "#},
+                );
+                rust! {r#"
+                    $context
+                    $invoke
+                "#}
+            }
         };
-        calls.push(body);
+        calls.push(Overload { parameters, call: body });
     }
-    steps.append(&super::overload::overload_resolution_algorithm(
-        mapper,
-        parameters,
-        target.name(),
-        &calls,
-    )?);
+    steps.append(&overload_resolution_algorithm(mapper, &calls, target.name())?);
 
     let exception = rust! {r#"
         // And then, if an exception E was thrown:
@@ -403,7 +414,7 @@ pub fn create_operation_function(
     // 3. Compute the effective overload set for regular operations (if op is a regular operation) or for static
     //    operations (if op is a static operation) with identifier id on target and with argument count 0, and let
     //    S be the result.
-    let s = compute_the_effective_overload_set(parameters, 0);
+    let s = compute_the_effective_overload_set(calls.iter().map(|overload| overload.parameters), 0);
 
     // 4. Let length be the length of the shortest type list of the entries in S.
     let length = s.iter().map(|entry| entry.types.len()).min().unwrap();
@@ -730,11 +741,14 @@ mod tests {
 
     #[test]
     fn promise_getter_rejects_exceptions_from_the_entire_call() {
+        let model = crate::resolve::Model::resolve(&[]).unwrap();
         let getter = attribute_getter(
+            &TypeMapper::new(&model),
             Target::Instance("ready"),
             &Ident::new("ready_getter"),
             Getter::Method(Path::new("Implementation::ready"), Return::Promise),
-        );
+        )
+        .unwrap();
         let source = getter.as_str();
         let start = source.find("let steps = ||").unwrap();
         let receiver = source.find("this_implementation(").unwrap();

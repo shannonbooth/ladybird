@@ -70,27 +70,32 @@ fn object_conversion(mapper: &TypeMapper<'_, '_>, parameter: &Argument) -> Resul
     Ok(Some(Expr::new(conversion)))
 }
 
+pub struct Overload<'a, T = Source> {
+    pub parameters: &'a [Argument],
+    pub call: T,
+}
+
 // https://webidl.spec.whatwg.org/#dfn-overload-resolution-algorithm
 pub fn overload_resolution_algorithm(
     mapper: &TypeMapper<'_, '_>,
-    f: &[&[Argument]],
+    f: &[Overload<'_>],
     name: &str,
-    calls: &[Source],
 ) -> Result<Source, String> {
     let model = mapper.model;
     use Category::*;
 
-    if f.is_empty() || f.len() != calls.len() {
-        return Err(format!("{name}: expected one call for each overload"));
+    if f.is_empty() {
+        return Err(format!("{name}: empty overload group"));
     }
     // NB: One argument beyond the longest fixed signature leaves only variadic candidates.
-    let first_variadic_only_arity = f
-        .iter()
+    let parameters = f.iter().map(|overload| overload.parameters);
+    let first_variadic_only_arity = parameters
+        .clone()
         .filter(|arguments| !arguments.last().is_some_and(Argument::is_variadic))
         .map(|arguments| arguments.len() + 1)
         .max()
         .unwrap_or(0);
-    let s = compute_the_effective_overload_set(f, first_variadic_only_arity);
+    let s = compute_the_effective_overload_set(parameters, first_variadic_only_arity);
 
     // 1. Let maxarg be the length of the longest type list of the entries in S.
     let maxarg = s.iter().map(|entry| entry.types.len()).max().unwrap();
@@ -160,7 +165,7 @@ pub fn overload_resolution_algorithm(
             //     2. Let type be the type at index i in the type list of any entry in S.
             //     Note: All entries in S at this point have the same type and optionality value at index i.
             //     3. Let optionality be the value at index i in the list of optionality values of any entry in S.
-            let parameter = &f[entries[0].callable][i];
+            let parameter = &f[entries[0].callable].parameters[i];
 
             //     4. If optionality is “optional” and V is undefined, then:
             //         1. If the argument at index i is declared with a default value, then append to values that
@@ -308,7 +313,7 @@ pub fn overload_resolution_algorithm(
                 objects.entry(callable).or_default().push(test);
             }
             for (callable, checks) in objects {
-                let check = if let Some(conversion) = object_conversion(mapper, &f[callable][i])? {
+                let check = if let Some(conversion) = object_conversion(mapper, &f[callable].parameters[i])? {
                     selected.push(callable);
                     format!("let Some(selected) = {conversion}")
                 } else if checks.len() == 1 {
@@ -331,7 +336,7 @@ pub fn overload_resolution_algorithm(
 
             let mut iterator = |callable: usize, eligible: &str, lookup: &str| {
                 method = Some(callable);
-                let parameter = &f[callable][i];
+                let parameter = &f[callable].parameters[i];
                 let ty = model.resolve_type(&parameter.ty);
                 let test = if parameter.is_optional() || ty.nullable || matches!(ty.kind, TypeKind::Union(_)) {
                     // NB: Another category can select this same argument even if GetMethod found nothing.
@@ -472,13 +477,14 @@ pub fn overload_resolution_algorithm(
         let mut bodies = vec![Source::default(); f.len()];
         for entry in &entries {
             let callable = entry.callable;
-            let parameters = f[callable];
+            let parameters = f[callable].parameters;
             let mut converted = Source::default();
             // NB: Bind the prefix simultaneously because different signatures may swap argument names.
             let mut renames = Vec::new();
-            for j in 0..i {
-                let local = Expr::new(local_name(&parameters[j].name));
-                let common = Expr::new(local_name(&f[entries[0].callable][j].name));
+            let prefix = &f[entries[0].callable].parameters[..i];
+            for (parameter, first) in parameters.iter().zip(prefix) {
+                let local = Expr::new(local_name(&parameter.name));
+                let common = Expr::new(local_name(&first.name));
                 if local != common {
                     renames.push((local, common));
                 }
@@ -622,7 +628,7 @@ pub fn overload_resolution_algorithm(
             }
 
             // 17. Return the pair <callable, values>.
-            converted.append(&calls[callable]);
+            converted.append(&f[callable].call);
             bodies[callable] = converted;
         }
         let otherwise = match fallback {
@@ -676,15 +682,18 @@ mod tests {
         let f: Vec<_> = model.interfaces["A"]
             .members
             .iter()
-            .map(|usage| {
+            .enumerate()
+            .map(|(index, usage)| {
                 let MemberKind::Operation { arguments, .. } = &usage.member.kind else {
                     panic!("expected operation")
                 };
-                arguments.as_slice()
+                Overload {
+                    parameters: arguments,
+                    call: rust!("invoke($index)"),
+                }
             })
             .collect();
-        let calls: Vec<_> = (0..f.len()).map(|index| rust!("invoke($index)")).collect();
-        Ok(overload_resolution_algorithm(&TypeMapper::new(&model), &f, "f", &calls)?.into_string())
+        Ok(overload_resolution_algorithm(&TypeMapper::new(&model), &f, "f")?.into_string())
     }
 
     #[test]

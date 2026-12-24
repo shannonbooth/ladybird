@@ -159,14 +159,8 @@ pub(super) fn define_the_attributes(interface: &Interface<'_>, site: Site) -> So
 
         //     1. If attr is not exposed in realm, then continue.
         //     2. Let getter be the result of creating an attribute getter given attr, definition, and realm.
-        let getter = interface.native(getter);
-
         //     3. Let setter be the result of creating an attribute setter given attr, definition, and realm.
         //     Note: the algorithm to create an attribute setter returns undefined if attr is read only.
-        let setter = match setter {
-            Some(setter) => interface.native(setter),
-            None => Expr::new("None"),
-        };
 
         //     4. Let configurable be false if attr is unforgeable and true otherwise.
         //     5. Let desc be the PropertyDescriptor{[[Getter]]: getter, [[Setter]]: setter, [[Enumerable]]: true,
@@ -241,8 +235,7 @@ pub(super) fn define_the_operations(interface: &Interface<'_>, site: Site) -> So
         let Property::Operation {
             name,
             is_static,
-            function,
-            returns_values_of_other_worlds,
+            method,
             length,
             layout,
         } = property
@@ -255,12 +248,6 @@ pub(super) fn define_the_operations(interface: &Interface<'_>, site: Site) -> So
 
         //     1. If op is not exposed in realm, then continue.
         //     2. Let method be the result of creating an operation function given op, definition, and realm.
-        let method = if *returns_values_of_other_worlds {
-            Expr::new(format!("libjs_rust::api::raw_native!({function})"))
-        } else {
-            interface.native(function)
-        };
-
         //     3. Let modifiable be false if op is unforgeable and true otherwise.
         //     4. Let desc be the PropertyDescriptor{[[Value]]: method, [[Writable]]: modifiable, [[Enumerable]]: true,
         //        [[Configurable]]: modifiable}.

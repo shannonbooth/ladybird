@@ -8,7 +8,7 @@ use indexmap::IndexSet;
 
 use super::layout::{self, Layout, PropertyLayout};
 use super::properties::{Site, define_the_attributes, define_the_operations};
-use crate::emit::overload::overload_resolution_algorithm;
+use crate::emit::overload::{Overload, overload_resolution_algorithm};
 use crate::emit::{Arguments, Expr, HostReceiver, Ident, Literal, Path, Source, Type, rust};
 use crate::inheritance::Inheritance;
 use crate::names::{implementation_path, wrapper_host_class};
@@ -22,7 +22,7 @@ pub struct Interface<'a> {
     pub module: Ident,
     pub idl: &'a resolve::Interface<'a>,
     pub functions: IndexSet<String>,
-    pub host_members: indexmap::IndexMap<String, String>,
+    pub host_members: Vec<String>,
     pub inheritance: Inheritance,
     pub layout: Layout,
     pub collections: Collections,
@@ -44,7 +44,6 @@ pub struct Constructor<'a> {
     pub parameters: &'a [Argument],
     pub method: Path,
     pub arguments: Vec<Expr>,
-    pub brands: Source,
 }
 
 pub enum Property<'a> {
@@ -56,8 +55,8 @@ pub enum Property<'a> {
         is_static: bool,
         layout: PropertyLayout,
         name: &'a str,
-        getter: Ident,
-        setter: Option<Ident>,
+        getter: Expr,
+        setter: Expr,
         observable_array: Option<Ident>,
     },
     UnimplementedAttribute {
@@ -73,10 +72,9 @@ pub enum Property<'a> {
     },
     Operation {
         is_static: bool,
-        returns_values_of_other_worlds: bool,
         layout: PropertyLayout,
         name: &'a str,
-        function: Ident,
+        method: Expr,
         length: usize,
     },
 }
@@ -621,8 +619,9 @@ fn create_an_interface_object(
 ) -> Result<Source, String> {
     // 1. Let steps be I’s overridden constructor steps if they exist, or the following steps otherwise:
     let constructors = &interface.constructors;
-    let parameters: Vec<_> = constructors.iter().map(|constructor| constructor.parameters).collect();
-    let script_arguments = crate::emit::argument::has_script_arguments(mapper.model, &parameters);
+    let script_arguments = constructors
+        .iter()
+        .any(|constructor| crate::emit::argument::has_script_arguments(mapper.model, constructor.parameters));
     let vm = Expr::new(crate::emit::member::vm_type(script_arguments));
     let steps = if !constructors.is_empty() {
         let prepare = rust! {r#"
@@ -647,7 +646,7 @@ fn create_an_interface_object(
                     .into_iter()
                     .chain(constructor.arguments.iter().cloned()),
             );
-            let brands = &constructor.brands;
+            let brands = crate::emit::argument::branded_arguments(mapper.model, constructor.parameters)?;
             let invoke = crate::emit::member::with_context(
                 script_arguments,
                 rust! {r#"
@@ -655,7 +654,7 @@ fn create_an_interface_object(
                 $method$arguments
             "#},
             );
-            calls.push(rust! {r#"
+            let call = rust! {r#"
                 //     8. Let object be the result of internally creating a new object implementing I, with realm and NewTarget.
                 let prototype = interface::prototype_from_new_target(vm, new_target, INTERFACE_NAME)?;
                 let cx = crate::bindings::CallContext::new(vm, realm);
@@ -664,9 +663,13 @@ fn create_an_interface_object(
                 $invoke
                 .map(|implementation| (prototype, implementation))
                 .or_throw(cx.vm())
-            "#});
+            "#};
+            calls.push(Overload {
+                parameters: constructor.parameters,
+                call,
+            });
         }
-        let dispatch = overload_resolution_algorithm(mapper, &parameters, interface.idl.name, &calls)?;
+        let dispatch = overload_resolution_algorithm(mapper, &calls, interface.idl.name)?;
         let initialize_event = if interface.layout.event.is_some() {
             rust! {r#"
                 let implementation: interface::Ref<Implementation> =
@@ -719,7 +722,7 @@ fn create_an_interface_object(
     if !constructors.is_empty() {
         //     1. Compute the effective overload set for constructors with identifier id on interface I and with argument
         //        count 0, and let S be the result.
-        let s = compute_the_effective_overload_set(&parameters, 0);
+        let s = compute_the_effective_overload_set(constructors.iter().map(|constructor| constructor.parameters), 0);
 
         //     2. Set length to the length of the shortest type list of the entries in S.
         length = s.iter().map(|entry| entry.types.len()).min().unwrap();

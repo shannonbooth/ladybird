@@ -48,7 +48,7 @@ impl DefinitionUsage {
                     MemberKind::Operation { .. } => {}
                     _ => continue,
                 }
-                collect_names(&mapper.result(interface, usage)?, &mut names);
+                collect_names(mapper.result(interface, usage)?.native_type(), &mut names);
             }
         }
         for (name, directions) in &self.dictionaries {

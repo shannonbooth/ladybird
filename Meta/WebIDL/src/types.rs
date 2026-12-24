@@ -18,6 +18,7 @@ use crate::resolve::Model;
 use crate::syntax::{Argument, ArgumentKind, DeclarationKind, InterfaceKind, MemberKind, Type, TypeKind, TypeName};
 use native::plain_data;
 pub use native::{BufferUnion, RustType, UseSite};
+pub use results::Return;
 use storage::{is_promise, is_script_value, stored_collection};
 pub use union_members::UnionMembers;
 use unions::Unions;

@@ -180,7 +180,7 @@ impl<'a> Bindings<'a> {
                 let id = name.as_str();
 
                 //     3. Let value be the result of running the getter steps of attr with object as this.
-                let result = self.result(i, attr, ty)?;
+                let result = self.mapper.result(i, attr)?;
                 let (receiver, method) = if *inherit {
                     self.inherited_getter(object, id)?
                 } else {
@@ -195,7 +195,7 @@ impl<'a> Bindings<'a> {
                     };
                     (Expr::new(receiver), Path::new(format!("{path}::{method}")))
                 };
-                let (call, conversion) = native_call(Some(receiver), &method, &[], result, false);
+                let (call, conversion) = native_call(&self.mapper, Some(receiver), &method, &[], result, false)?;
                 let mut getter = Source::default();
                 if attr.extended_attributes.contains("NeedsCallerRealm") {
                     rust!(getter, "let cx = caller;");

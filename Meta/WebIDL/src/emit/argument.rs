@@ -505,8 +505,8 @@ pub(crate) fn property_setter_value(
     Ok(rust!("let idl_value = $conversion?;"))
 }
 
-pub(super) fn has_script_arguments(model: &Model<'_>, parameters: &[&[Argument]]) -> bool {
-    parameters.iter().copied().flatten().any(|argument| {
+pub(super) fn has_script_arguments(model: &Model<'_>, parameters: &[Argument]) -> bool {
+    parameters.iter().any(|argument| {
         let ty = model.resolve_type(&argument.ty);
         !argument.is_variadic() && ty.is_any_or_object()
     })
@@ -690,7 +690,7 @@ mod tests {
         let MemberKind::Operation { arguments, .. } = &model.interfaces["Handler"].members[0].member.kind else {
             panic!()
         };
-        assert!(has_script_arguments(&model, &[arguments]));
+        assert!(has_script_arguments(&model, arguments));
         let output = emit("", "any data, optional object? target").unwrap();
         assert!(output.contains("let argument = vm.script_argument(0);"));
         assert!(output.contains("let idl_data = argument;"));

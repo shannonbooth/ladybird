@@ -20,21 +20,20 @@ fn fixture_matches_the_generator() {
     )
     .unwrap()];
     let model = Model::resolve(&modules).unwrap();
-    let f: Vec<_> = model.interfaces["A"]
-        .members
-        .iter()
-        .map(|usage| {
-            let MemberKind::Operation { arguments, .. } = &usage.member.kind else {
-                panic!("expected operation")
-            };
-            arguments.as_slice()
-        })
-        .collect();
-    let calls = [
-        rust!("Ok(idl_prefix + idl_values.iter().sum::<i32>())"),
-        rust!("Ok(idl_prefix + idl_value.len() as i32)"),
+    let overload = |index: usize, call| {
+        let MemberKind::Operation { arguments, .. } = &model.interfaces["A"].members[index].member.kind else {
+            panic!("expected operation")
+        };
+        Overload {
+            parameters: arguments,
+            call,
+        }
+    };
+    let f = [
+        overload(0, rust!("Ok(idl_prefix + idl_values.iter().sum::<i32>())")),
+        overload(1, rust!("Ok(idl_prefix + idl_value.len() as i32)")),
     ];
-    let output = overload_resolution_algorithm(&TypeMapper::new(&model), &f, "f", &calls).unwrap();
+    let output = overload_resolution_algorithm(&TypeMapper::new(&model), &f, "f").unwrap();
     assert_eq!(
         output.as_str(),
         include_str!("../../../tests/fixtures/overload_iterator.rs.in")
