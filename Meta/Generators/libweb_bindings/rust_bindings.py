@@ -1436,7 +1436,7 @@ def host_receiver(interface: Interface, context: GenerationContext) -> Optional[
         if not inheriting_interfaces(interface, context):
             return f"{wrapper_class} implementation"
         if is_event_interface(interface, context):
-            return f"{wrapper_class} event"
+            return f"{wrapper_class} inline"
         return f"{wrapper_class} receiver"
     node_class = node_class_name(interface, context)
     if node_class is not None:
@@ -1517,7 +1517,7 @@ def write_host_entry(
     host_member_records.append((rust_module_name(interface), record))
 
 
-def write_host_members(out: TextIO) -> None:
+def write_host_members(out: TextIO, generated: str) -> None:
     """HOST_MEMBERS, the members with entries, which the bindings register with each VM."""
     rows = "".join(f"        &super::{module}::{record},\n" for module, record in host_member_records)
     out.write(
@@ -1526,8 +1526,8 @@ def write_host_members(out: TextIO) -> None:
 pub(crate) mod host_members {{
     use libjs_rust::api::HostMember;
 
-    pub(crate) static HOST_MEMBERS: [&HostMember; {len(host_member_records)}] = [
-{rows}    ];
+    pub(crate) static HOST_MEMBERS: &[&HostMember] = &[
+{rows}{generated}    ];
 }}
 """
     )
@@ -2861,7 +2861,7 @@ def write_rust_attribute_setter(
             "Setter",
             name,
             attribute.setter_function,
-            f"""        let value = vm.argument(0);
+            f"""        let value = vm.{"script_argument" if script_value else "argument"}(0);
         {conversion}
 {steps}""",
         )
@@ -3397,7 +3397,7 @@ def write_rust_bindings(
         else:
             with dom_node_handles() if holds_dom_node_handles(interface, context) else nullcontext():
                 write_rust_interface(out, context, module, interface, values[interface.name])
-    write_host_members(out)
+    write_host_members(out, registry.get("host_members", ""))
     if "serializable_dispatch" in registry:
         out.write(registry["serializable_dispatch"])
     else:

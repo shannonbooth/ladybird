@@ -730,6 +730,19 @@ pub(crate) fn implementation_if<T: Interface>(wrapper: Gc<Object>) -> Option<Ref
     unsafe { T::CELL_CLASS.downcast(host_data) }
 }
 
+/// # Safety
+/// The host entry's receiver check must have matched T's Rust wrapper class.
+#[cfg(web_idl_bindings)]
+#[inline]
+pub(in crate::bindings) unsafe fn implementation_of_checked_wrapper<T: Interface>(wrapper: Gc<Object>) -> Ref<T> {
+    let object = wrapper
+        .downcast::<HostObject>()
+        .expect("a Rust wrapper is a host object");
+    let cell = object.host_data.get().expect("a wrapper holds the cell of its object");
+    // SAFETY: Rust wrappers store live embedder cells, including wrappers of derived interfaces.
+    unsafe { T::CELL_CLASS.downcast(cell) }.expect("a leaf interface wraps its own implementation")
+}
+
 pub(crate) use implementation_if as implementation_if_wrapper;
 
 /// Whether the object is a wrapper of exactly this interface, and not of one that inherits from it.

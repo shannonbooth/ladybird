@@ -211,7 +211,7 @@ fn verify_host_entry_result(vm: &Vm, value: Value, name: &'static str) {
 ///
 /// The receiver says how the members of the interface check the this value and find what they run on in a wrapper
 /// that passed the check: `node Class` for the nodes of a class, and for the other interfaces the wrapper class and
-/// `implementation`, `receiver`, `event` or `cpp`, for implementation_of(), receiver_of(), event_of_wrapper() or
+/// `implementation`, `receiver`, `inline` or `cpp`, for an exact wrapper, an indirect parent, an inline parent or
 /// CppInterface::from_wrapper(). The steps are those of the native function of the member after its check of the
 /// this value, with `implementation` and its branded context `cx`.
 macro_rules! host_member {
@@ -223,11 +223,13 @@ macro_rules! host_member {
             //         native function.
             unsafe { core::hint::assert_unchecked($vm.running_execution_context().is_some()) };
             let $implementation = $crate::bindings::host_member::host_member!(@implementation object, $($receiver)+);
-            let $cx = CallContext::new($vm, object.shape().realm());
-            let steps = || -> ThrowCompletionOr<Value> { $steps };
+            let result = $crate::bindings::world::with_native_call($vm, |$vm| -> ThrowCompletionOr<Value> {
+                let $cx = CallContext::new($vm, object.shape().realm());
+                $steps
+            });
             $crate::bindings::host_member::host_entry_result(
                 $vm,
-                steps(),
+                result,
                 concat!(module_path!(), "::", stringify!($entry)),
             )
         }
@@ -268,22 +270,27 @@ macro_rules! host_member {
     (@ids $class:ident) => {
         NodeClassIds::new(node_class_id_range(node_classes::$class::ID))
     };
-    (@receiver $wrapper_class:ident $how:ident) => {
+    (@receiver $wrapper_class:ident cpp) => {
         HostReceiver::HostClass(HostAddress::new(core::ptr::from_ref(&super::wrapper_classes::$wrapper_class).cast()))
     };
+    (@receiver $wrapper_class:ident $how:ident) => {{
+        let class: &$crate::bindings::interface::WrapperClass<Implementation> = &super::wrapper_classes::$wrapper_class;
+        HostReceiver::HostClass(HostAddress::new(core::ptr::from_ref(class.host_class()).cast()))
+    }};
     (@implementation $object:ident, node $class:ident) => {
         // SAFETY: The caller of an entry passes a wrapper that passed the receiver check of the member.
         unsafe { DomNode::<node_classes::$class>::of_checked_wrapper(&$object) }
     };
     (@implementation $object:ident, $wrapper_class:ident implementation) => {
-        implementation_of($object)
+        // SAFETY: The entry's receiver check matched the typed Rust wrapper class above.
+        unsafe { $crate::bindings::interface::implementation_of_checked_wrapper::<Implementation>($object) }
     };
     (@implementation $object:ident, $wrapper_class:ident receiver) => {
         receiver_of($object)
     };
-    (@implementation $object:ident, $wrapper_class:ident event) => {
-        // SAFETY: The caller of an entry passes a wrapper that passed the receiver check of the member.
-        unsafe { crate::dom::event::event_of_wrapper($object) }
+    (@implementation $object:ident, $wrapper_class:ident inline) => {
+        $crate::bindings::interface::Receiver::<Implementation>::from_wrapper($object)
+            .expect("the wrapper has a checked inline projection")
     };
     (@implementation $object:ident, $wrapper_class:ident cpp) => {
         // SAFETY: The caller of an entry passes a wrapper that passed the receiver check of the member.
@@ -297,7 +304,7 @@ pub(crate) use host_member;
 pub(crate) fn install_host_members(vm: &Vm) {
     vm.host_classes()
         .borrow_mut()
-        .set_host_members(&super::generated::host_members::HOST_MEMBERS);
+        .set_host_members(super::generated::host_members::HOST_MEMBERS);
 }
 
 /// The address of the native function of a member, for its HostMember.
