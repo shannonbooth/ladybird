@@ -34,10 +34,7 @@ pub fn module_path(path: &str) -> String {
         _ => module_name(namespace),
     };
     let file = path.rsplit('/').next().unwrap();
-    let stem = match file.strip_suffix(".idl").unwrap_or(file) {
-        "HTMLIFrameElement" => "html_iframe_element".to_owned(),
-        name => module_name(name),
-    };
+    let stem = module_name(file.strip_suffix(".idl").unwrap_or(file));
     format!("crate::{namespace}::{stem}")
 }
 
@@ -124,10 +121,6 @@ mod tests {
             "crate::encoding::text_encoder::TextEncoderEncodeIntoResult"
         );
         assert_eq!(module_path("HTML/Canvas/CanvasPath.idl"), "crate::html::canvas_path");
-        assert_eq!(
-            module_path("HTML/HTMLIFrameElement.idl"),
-            "crate::html::html_iframe_element"
-        );
     }
 
     #[test]
