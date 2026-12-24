@@ -523,11 +523,7 @@ fn create_an_interface_prototype_object(
     let mut names = Source::default();
     for (name, layout) in interface.property_layouts().filter(|(_, layout)| layout.unscopable) {
         let id = Literal(name);
-        names.append(
-            &layout
-                .exposure
-                .guard(interface.idl.name, name, rust!("unscopable_names.push($id);")),
-        );
+        names.append(&layout.exposure.guard(rust!("unscopable_names.push($id);")));
     }
     if !names.is_empty() {
         unscopables = rust! {r#"

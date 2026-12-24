@@ -42,13 +42,13 @@ fn unforgeable_members_check_exposure_and_install_operations_before_attributes()
     );
     let members = module.split_once("fn define_unforgeable_members(").unwrap().1;
     let (members, prototype) = members.split_once("fn initialize_prototype(").unwrap();
-    let branches = members.split("if interface::").collect::<Vec<_>>();
+    let branches = members.split("if Condition::").collect::<Vec<_>>();
     assert_eq!(branches.len(), 4);
-    assert!(branches[1].starts_with("realm_is_secure_context(realm) {"));
+    assert!(branches[1].starts_with("SecureContext.is_satisfied(realm) {"));
     assert!(branches[1].contains(r#"define_unforgeable_operation(vm, realm, prototype, INTERFACE_NAME, "reset""#));
-    assert!(branches[2].starts_with("realm_is_window(realm) {"));
+    assert!(branches[2].starts_with("Window.is_satisfied(realm) {"));
     assert!(branches[2].contains(r#"define_unforgeable_attribute(vm, realm, prototype, INTERFACE_NAME, "id""#));
-    assert!(branches[3].starts_with("realm_is_secure_context(realm) {"));
+    assert!(branches[3].starts_with("SecureContext.is_satisfied(realm) {"));
     assert!(branches[3].contains(r#"define_unforgeable_operation(vm, realm, prototype, INTERFACE_NAME, "toString""#));
     assert!(!prototype.contains("define_unforgeable_"));
 }
@@ -118,7 +118,10 @@ fn observable_arrays_keep_per_attribute_backing_lists_and_convert_before_replaci
     }
     assert!(prototype.contains("ValuesObservableArray::backing_array(vm, realm, prototype)"));
     assert!(prototype.contains("LabelsObservableArray::backing_array(vm, realm, prototype)"));
-    let secure = prototype.split_once("is_secure_context(").unwrap().1;
+    let secure = prototype
+        .split_once("Condition::SecureContext.is_satisfied(realm)")
+        .unwrap()
+        .1;
     let block = secure.split_once('}').unwrap().0;
     assert!(block.contains("ExtraObservableArray::backing_array(vm, realm, prototype)"));
 }

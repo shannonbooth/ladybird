@@ -129,6 +129,13 @@ class PropertyTests(unittest.TestCase):
             with self.subTest(change=change):
                 self.assertNotEqual(fingerprint(inline), fingerprint(forwarded.replace(original, change)))
 
+    def test_inline_conditions_preserve_the_guard(self) -> None:
+        guarded = SOURCE.replace("realm_is_window(realm)", "Condition::Window.is_satisfied(realm)")
+        self.assertEqual(fingerprint(SOURCE), fingerprint(guarded))
+        self.assertNotEqual(fingerprint(SOURCE), fingerprint(guarded.replace("::Window", "::SecureContext")))
+        unguarded = guarded.replace("Condition::Window.is_satisfied(realm)", "true")
+        self.assertNotEqual(fingerprint(SOURCE), fingerprint(unguarded))
+
     def test_constant_tables_preserve_guard_order_and_signatures(self) -> None:
         start = SOURCE.index("        define_attribute(")
         end = SOURCE.index("        define_indexed_properties_iterator(")

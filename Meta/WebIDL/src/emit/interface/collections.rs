@@ -168,8 +168,8 @@ impl<'a> Bindings<'a> {
                 let unforgeable = attributes.contains("LegacyUnforgeable");
                 let (native, registration) = collections::stringifier(&Ident::new(method), unforgeable, target);
                 output.add_native(&Ident::new("to_string_function"), native)?;
-                let exposure = Exposure::new(&receiver.extended_attributes, attributes)?;
-                let registration = exposure.guard(receiver.name, "toString", registration);
+                let exposure = Exposure::new(receiver.name, &receiver.extended_attributes, "toString", attributes)?;
+                let registration = exposure.guard(registration);
                 if unforgeable {
                     output.collections.unforgeable.append(&registration);
                 } else {
@@ -432,7 +432,7 @@ mod tests {
 
         let module = emit("[Exposed=Window] stringifier;").unwrap();
         assert!(module.contains("Implementation::to_string(&implementation, cx)"));
-        assert!(module.contains("interface::realm_is_window(realm)"));
+        assert!(module.contains("Condition::Window.is_satisfied(realm)"));
         assert!(emit("stringifier; stringifier;").unwrap_err().contains("duplicate"));
     }
 

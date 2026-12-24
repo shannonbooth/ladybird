@@ -18,6 +18,22 @@ pub(crate) enum Condition {
     Experimental(&'static str),
 }
 
+impl Condition {
+    #[inline(always)]
+    pub(crate) fn is_satisfied(&self, realm: Gc<Realm>) -> bool {
+        match self {
+            Self::SecureContext => interface::realm_is_secure_context(realm),
+            Self::Window => interface::realm_is_window(realm),
+            Self::WindowOrWorker => {
+                global_object::window_or_worker_global_scope_from_global_object(realm.global_object()).is_some()
+            }
+            Self::DedicatedWorker => global_object::is_dedicated_worker_global_scope(realm.global_object()),
+            Self::CompatibilityMode(mode) => interface::navigator_compatibility_mode_is(*mode),
+            Self::Experimental(name) => interface::realm_exposes_experimental_member(realm, name),
+        }
+    }
+}
+
 enum Member {
     Attribute {
         getter: RawNativeFunctionPointer,
@@ -63,16 +79,11 @@ impl Property {
 
     pub(crate) fn define(vm: &Vm, realm: Gc<Realm>, target: Gc<Object>, properties: &[Self]) {
         for property in properties {
-            if !property.conditions.iter().all(|condition| match condition {
-                Condition::SecureContext => interface::realm_is_secure_context(realm),
-                Condition::Window => interface::realm_is_window(realm),
-                Condition::WindowOrWorker => {
-                    global_object::window_or_worker_global_scope_from_global_object(realm.global_object()).is_some()
-                }
-                Condition::DedicatedWorker => global_object::is_dedicated_worker_global_scope(realm.global_object()),
-                Condition::CompatibilityMode(mode) => interface::navigator_compatibility_mode_is(*mode),
-                Condition::Experimental(name) => interface::realm_exposes_experimental_member(realm, name),
-            }) {
+            if !property
+                .conditions
+                .iter()
+                .all(|condition| condition.is_satisfied(realm))
+            {
                 continue;
             }
 

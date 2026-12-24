@@ -258,7 +258,7 @@ fn unscopables_follow_member_exposure_and_idl_order() {
     let model = Model::resolve(&modules).unwrap();
     let module = Bindings::new(&model).interface("Control").unwrap().into_string();
     let label = module.find(r#"unscopable_names.push("label")"#).unwrap();
-    let guard = module.find("if interface::realm_is_secure_context(realm)").unwrap();
+    let guard = module.find("if Condition::SecureContext.is_satisfied(realm)").unwrap();
     let select = module.find(r#"unscopable_names.push("select")"#).unwrap();
     let define = module.find("interface::define_unscopables(").unwrap();
     let attribute = module.find("Property::attribute(").unwrap();

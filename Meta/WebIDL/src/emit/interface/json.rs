@@ -14,7 +14,6 @@ use crate::overloads::{Category, category};
 struct Attribute {
     getter: Source,
     exposure: Exposure,
-    owner: String,
 }
 
 // https://webidl.spec.whatwg.org/#dfn-json-types
@@ -103,7 +102,7 @@ impl<'a> Bindings<'a> {
                 //     3. Perform ! CreateDataPropertyOrThrow(result, k, v).
                 interface::set_dictionary_member(caller, result, k, v?)?;
             "#};
-            entries.append(&value.exposure.guard(&value.owner, key, entry));
+            entries.append(&value.exposure.guard(entry));
         }
 
         Ok(rust! {r#"
@@ -170,7 +169,7 @@ impl<'a> Bindings<'a> {
                 else {
                     continue;
                 };
-                let exposure = Exposure::new(&i.extended_attributes, &attr.extended_attributes)?;
+                let exposure = Exposure::new(i.name, &i.extended_attributes, name, &attr.extended_attributes)?;
 
                 //     1. If attr’s type is not a JSON type, then continue.
                 if !json_type(self.model, ty, &mut Vec::new()) {
@@ -203,11 +202,7 @@ impl<'a> Bindings<'a> {
                 }
                 getter.append(&call);
                 getter.append(&conversion);
-                let value = Attribute {
-                    getter,
-                    exposure,
-                    owner: i.name.to_owned(),
-                };
+                let value = Attribute { getter, exposure };
 
                 //     4. Set map[id] to value.
                 map.insert(id, value);
@@ -253,7 +248,7 @@ mod tests {
         assert!(!body.contains("this_implementation("));
         assert!(!body.contains("_getter(vm)"));
         let x = body.find("::Base::x(base, cx)").unwrap();
-        let guard = body.find("if interface::realm_is_secure_context(realm)").unwrap();
+        let guard = body.find("if Condition::SecureContext.is_satisfied(realm)").unwrap();
         let label = body.find("Implementation::point_label(implementation, cx)").unwrap();
         assert!(body[guard..label].contains("let cx = caller;"));
         assert!(x < guard && guard < label);

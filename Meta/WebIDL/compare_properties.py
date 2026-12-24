@@ -189,6 +189,22 @@ def descriptor(source: str, implementation: str, subclasses: str) -> str:
     return f"DirectGetter({field[1]}, {kinds[1]}, {parents})"
 
 
+def property_condition(guard: str) -> str:
+    check = {
+        "Condition::Window": "realm_is_window(realm)",
+        "Condition::SecureContext": "realm_is_secure_context(realm)",
+        "Condition::WindowOrWorker": "window_or_worker_global_scope_from_global_object(realm.global_object()).is_some()",
+        "Condition::DedicatedWorker": "is_dedicated_worker_global_scope(realm.global_object())",
+    }.get(guard)
+    if match := re.fullmatch(r"Condition::CompatibilityMode\((\w+::\w+)\)", guard):
+        check = f"navigator_compatibility_mode_is({match[1]})"
+    if match := re.fullmatch(r'Condition::Experimental\(("[^"]+")\)', guard):
+        check = f"realm_exposes_experimental_member(realm,{match[1]})"
+    if not check:
+        raise ValueError(f"unrecognized property condition {guard}")
+    return check
+
+
 def expand_property_tables(source: str) -> str:
     """Compare each table entry in place against its Python installation."""
 
@@ -206,26 +222,17 @@ def expand_property_tables(source: str) -> str:
             kind, arguments, guards = entry.groups()
             call = f"define_{kind}(vm,realm,{target},{arguments});"
             if guards:
-                checks = []
-                for guard in guards.split(","):
-                    check = {
-                        "Condition::Window": "realm_is_window(realm)",
-                        "Condition::SecureContext": "realm_is_secure_context(realm)",
-                        "Condition::WindowOrWorker": "window_or_worker_global_scope_from_global_object(realm.global_object()).is_some()",
-                        "Condition::DedicatedWorker": "is_dedicated_worker_global_scope(realm.global_object())",
-                    }.get(guard)
-                    if match := re.fullmatch(r"Condition::CompatibilityMode\((\w+::\w+)\)", guard):
-                        check = f"navigator_compatibility_mode_is({match[1]})"
-                    if match := re.fullmatch(r'Condition::Experimental\(("[^"]+")\)', guard):
-                        check = f"realm_exposes_experimental_member(realm,{match[1]})"
-                    if not check:
-                        raise ValueError(f"unrecognized property condition {guard}")
-                    checks.append(check)
+                checks = [property_condition(guard) for guard in guards.split(",")]
                 call = f"if{'&&'.join(checks)}{{{call}}}"
             result.append(call)
             entries = entries[entry.end() :]
         return "".join(result)
 
+    source = re.sub(
+        r'(Condition::\w+(?:\((?:[\w:]+|"[^"]+")\))?)\.is_satisfied\(realm\)',
+        lambda match: property_condition(match[1]),
+        source,
+    )
     return re.sub(r"Property::define\(vm,realm,(\w+),const\{&\[(.*?)\]\}\);", expand, source)
 
 

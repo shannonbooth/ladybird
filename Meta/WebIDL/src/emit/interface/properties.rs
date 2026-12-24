@@ -5,120 +5,70 @@
  */
 
 use super::{Interface, Property};
-use crate::emit::{Arguments, Expr, Ident, Literal, Source, rust};
+use crate::emit::{Arguments, Expr, Literal, Source, rust};
 use crate::syntax::ExtendedAttributes;
 
 #[derive(Default)]
 pub struct Exposure {
-    secure_context: bool,
-    realm: Option<Realm>,
-    compatibility_mode: Option<Ident>,
-    experimental: bool,
-}
-
-enum Realm {
-    Window,
-    WindowOrWorker,
-    DedicatedWorker,
+    conditions: Vec<String>,
 }
 
 impl Exposure {
-    pub fn new(interface: &ExtendedAttributes, member: &ExtendedAttributes) -> Result<Self, String> {
-        let realm = if let Some(exposure) = member.get("Exposed") {
-            match exposure.replace(' ', "").as_str() {
-                "Window" => Some(Realm::Window),
-                "(Window,Worker)" => Some(Realm::WindowOrWorker),
-                "DedicatedWorker" => Some(Realm::DedicatedWorker),
-                value if interface.get("Exposed").is_some_and(|s| s.replace(' ', "") == value) => None,
-                _ => return Err(format!("unsupported member exposure [Exposed={exposure}]")),
-            }
-        } else {
-            None
-        };
-        let compatibility_mode = match member.get("NavigatorCompatibilityMode") {
-            Some(mode @ ("Chrome" | "Gecko" | "WebKit")) => Some(Ident::new(mode)),
-            Some(mode) => return Err(format!("unknown navigator compatibility mode {mode}")),
-            None => None,
-        };
-        Ok(Self {
-            secure_context: member.contains("SecureContext"),
-            realm,
-            compatibility_mode,
-            experimental: member.contains("Experimental"),
-        })
-    }
-
-    fn table_entry(&self, interface: &str, member: &str, property: Expr) -> Source {
+    pub fn new(
+        interface_name: &str,
+        interface: &ExtendedAttributes,
+        name: &str,
+        member: &ExtendedAttributes,
+    ) -> Result<Self, String> {
         let mut conditions = Vec::new();
-        if self.secure_context {
+        if member.contains("SecureContext") {
             conditions.push("Condition::SecureContext".to_owned());
         }
-        if let Some(realm) = &self.realm {
-            conditions.push(match realm {
-                Realm::Window => "Condition::Window".to_owned(),
-                Realm::WindowOrWorker => "Condition::WindowOrWorker".to_owned(),
-                Realm::DedicatedWorker => "Condition::DedicatedWorker".to_owned(),
-            });
+        if let Some(exposure) = member.get("Exposed") {
+            match exposure.replace(' ', "").as_str() {
+                "Window" => conditions.push("Condition::Window".to_owned()),
+                "(Window,Worker)" => conditions.push("Condition::WindowOrWorker".to_owned()),
+                "DedicatedWorker" => conditions.push("Condition::DedicatedWorker".to_owned()),
+                value if interface.get("Exposed").is_some_and(|s| s.replace(' ', "") == value) => {}
+                _ => return Err(format!("unsupported member exposure [Exposed={exposure}]")),
+            }
         }
-        if let Some(mode) = &self.compatibility_mode {
+        if let Some(mode) = member.get("NavigatorCompatibilityMode") {
+            if !matches!(mode, "Chrome" | "Gecko" | "WebKit") {
+                return Err(format!("unknown navigator compatibility mode {mode}"));
+            }
             conditions.push(format!(
                 "Condition::CompatibilityMode(interface::NavigatorCompatibilityMode::{mode})"
             ));
         }
-        if self.experimental {
-            let name = format!("{interface}.{member}");
-            conditions.push(format!("Condition::Experimental({name:?})"));
+        if member.contains("Experimental") {
+            let key = format!("{interface_name}.{name}");
+            conditions.push(format!("Condition::Experimental({key:?})"));
         }
-        if conditions.is_empty() {
+        Ok(Self { conditions })
+    }
+
+    fn table_entry(&self, property: Expr) -> Source {
+        if self.conditions.is_empty() {
             return rust!("$property,");
         }
-        let conditions = Expr::new(conditions.join(", "));
+        let conditions = Expr::new(self.conditions.join(", "));
         rust!("$property.when(&[$conditions]),")
     }
 
-    pub(crate) fn guard(&self, interface: &str, member: &str, definition: Source) -> Source {
-        let mut conditions = Vec::new();
-        if self.secure_context {
-            conditions.push(Expr::new("interface::realm_is_secure_context(realm)"));
-        }
-        if let Some(realm) = &self.realm {
-            conditions.push(Expr::new(match realm {
-                Realm::Window => "interface::realm_is_window(realm)",
-                Realm::WindowOrWorker => {
-                    "crate::bindings::global_object::window_or_worker_global_scope_from_global_object(realm.global_object()).is_some()"
-                }
-                Realm::DedicatedWorker => "crate::bindings::global_object::is_dedicated_worker_global_scope(realm.global_object())",
-            }));
-        }
-        if let Some(mode) = &self.compatibility_mode {
-            conditions.push(Expr::new(format!(
-                "interface::navigator_compatibility_mode_is(interface::NavigatorCompatibilityMode::{mode})"
-            )));
-        }
-        if self.experimental {
-            let name = format!("{interface}.{member}");
-            conditions.push(Expr::new(format!(
-                "interface::realm_exposes_experimental_member(realm, {name:?})"
-            )));
-        }
-        let Some((first, rest)) = conditions.split_first() else {
+    pub(crate) fn guard(&self, definition: Source) -> Source {
+        if self.conditions.is_empty() {
             return definition;
-        };
-        if rest.is_empty() {
-            return rust! {r#"
-                if $first {
-                    $definition
-                }
-            "#};
         }
-        let mut others = Source::default();
-        for condition in rest {
-            rust!(others, "&& $condition");
-        }
+        let checks = Expr::new(
+            self.conditions
+                .iter()
+                .map(|condition| format!("{condition}.is_satisfied(realm)"))
+                .collect::<Vec<_>>()
+                .join(" && "),
+        );
         rust! {r#"
-            if $first
-                $others
-            {
+            if $checks {
                 $definition
             }
         "#}
@@ -249,7 +199,7 @@ pub(super) fn define_the_attributes(interface: &Interface<'_>, site: Site) -> So
         } else {
             if observable_array.is_none() {
                 let property = Expr::new(format!("Property::attribute({name:?}, {getter}, {setter})"));
-                entries.append(&layout.exposure.table_entry(interface.idl.name, name, property));
+                entries.append(&layout.exposure.table_entry(property));
                 continue;
             }
             args.extend([getter, setter]);
@@ -264,7 +214,7 @@ pub(super) fn define_the_attributes(interface: &Interface<'_>, site: Site) -> So
             rust!(definition, "$array::backing_array(vm, realm, $target);");
         }
         flush_properties(&mut attributes, &target, &mut entries);
-        attributes.append(&layout.exposure.guard(interface.idl.name, name, definition));
+        attributes.append(&layout.exposure.guard(definition));
     }
 
     flush_properties(&mut attributes, &target, &mut entries);
@@ -344,11 +294,11 @@ pub(super) fn define_the_operations(interface: &Interface<'_>, site: Site) -> So
             rust!("interface::define_direct_getter_operation$arguments;")
         } else {
             let property = Expr::new(format!("Property::operation({name:?}, {method}, {length})"));
-            entries.append(&layout.exposure.table_entry(interface.idl.name, name, property));
+            entries.append(&layout.exposure.table_entry(property));
             continue;
         };
         flush_properties(&mut operations, &target, &mut entries);
-        operations.append(&layout.exposure.guard(interface.idl.name, name, definition));
+        operations.append(&layout.exposure.guard(definition));
     }
     flush_properties(&mut operations, &target, &mut entries);
     operations.append(&unimplemented);
@@ -369,13 +319,13 @@ mod tests {
     fn exposure_combines_realm_mode_and_experimental_checks_in_order() {
         let owner = attributes("Exposed=*");
         let member = attributes("Exposed=Window, Experimental, SecureContext, NavigatorCompatibilityMode=WebKit");
-        let exposure = Exposure::new(&owner, &member).unwrap();
-        let code = exposure.guard("Example", "value", rust!("install();")).into_string();
-        let secure = code.find("realm_is_secure_context(realm)").unwrap();
-        let window = code.find("realm_is_window(realm)").unwrap();
+        let exposure = Exposure::new("Example", &owner, "value", &member).unwrap();
+        let code = exposure.guard(rust!("install();")).into_string();
+        let secure = code.find("Condition::SecureContext.is_satisfied(realm)").unwrap();
+        let window = code.find("Condition::Window.is_satisfied(realm)").unwrap();
         let mode = code.find("NavigatorCompatibilityMode::WebKit").unwrap();
         let experimental = code
-            .find(r#"realm_exposes_experimental_member(realm, "Example.value")"#)
+            .find(r#"Condition::Experimental("Example.value").is_satisfied(realm)"#)
             .unwrap();
         let property = code.find("install();").unwrap();
         assert!(secure < window && window < mode && mode < experimental && experimental < property);
@@ -384,11 +334,8 @@ mod tests {
     #[test]
     fn exposure_rejects_an_unsupported_subset_but_allows_the_declaring_interfaces_exposure() {
         let worker = attributes("Exposed=Worker");
-        assert!(Exposure::new(&attributes("Exposed=*"), &worker).is_err());
-        let exposure = Exposure::new(&worker, &worker).unwrap();
-        assert_eq!(
-            exposure.guard("Example", "value", rust!("install();")).as_str(),
-            "install();\n"
-        );
+        assert!(Exposure::new("Example", &attributes("Exposed=*"), "value", &worker).is_err());
+        let exposure = Exposure::new("Example", &worker, "value", &worker).unwrap();
+        assert_eq!(exposure.guard(rust!("install();")).as_str(), "install();\n");
     }
 }
