@@ -370,7 +370,7 @@ TEST_CASE(javascript_url_navigation_has_the_sandboxing_flags_of_both_its_page_an
     stub_of(*view).did_request_navigation_start(view->page().id(), ids.frame_id, url, navigation_id, Web::HTML::TargetSnapshotParams { .sandboxing_flags = Web::HTML::SandboxingFlagSet::SandboxedModals });
     auto navigation = view->traversable().find(ids.frame_id)->navigation_with_id(navigation_id);
     VERIFY(navigation);
-    auto flags = navigation->state.get<WebView::CanonicalNavigation::EvaluatingJavaScriptURL>().target_snapshot_params.sandboxing_flags;
+    auto flags = navigation->state.get<WebView::CanonicalNavigation::EvaluatingJavaScriptURL>().snapshot.target_snapshot_params.sandboxing_flags;
     EXPECT(has_flag(flags, Web::HTML::SandboxingFlagSet::SandboxedPointerLock));
     EXPECT(has_flag(flags, Web::HTML::SandboxingFlagSet::SandboxedModals));
 }

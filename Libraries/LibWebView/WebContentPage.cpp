@@ -3637,7 +3637,7 @@ void WebContentPage::did_request_navigation_start(Web::HTML::CrossProcessId navi
             return;
         }
         target_snapshot_params.sandboxing_flags |= target_navigable->snapshot_target_snapshot_params().sandboxing_flags;
-        target_navigable->begin_evaluating_javascript_url(url, navigation_id, target_snapshot_params, *this);
+        target_navigable->begin_evaluating_javascript_url(url, navigation_id, target_navigable->snapshot_javascript_url_navigation(target_snapshot_params), *this);
         return;
     }
 

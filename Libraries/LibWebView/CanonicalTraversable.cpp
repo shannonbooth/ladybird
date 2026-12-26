@@ -2198,14 +2198,14 @@ void CanonicalTraversable::navigate_to_a_javascript_url(WebContentPage& source_p
         target_navigable.clear_ongoing_navigation();
 
     // NB: The page's task for the steps below does not run once another document is active.
-    if (target_navigable.active_document().id() != evaluation.active_document_id)
+    if (target_navigable.active_document().id() != evaluation.snapshot.active_document_id)
         return;
 
     // 4. If initiatorOrigin is not same origin-domain with targetNavigable's active document's origin, then return.
     if (!reported_entry.initiator_origin.is_same_origin_domain(target_navigable.active_document().origin()))
         return;
     // AD-HOC: Also return if the sandbox attribute of targetNavigable's container lacks allow-same-origin.
-    if (has_flag(evaluation.iframe_sandboxing_flags, Web::HTML::SandboxingFlagSet::SandboxedOrigin))
+    if (has_flag(evaluation.snapshot.iframe_sandboxing_flags, Web::HTML::SandboxingFlagSet::SandboxedOrigin))
         return;
     // AD-HOC: Without document.domain, an initiatorOrigin that passes is the active document's origin, so use the Hub's.
     // FIXME: Once document.domain exists, take initiatorOrigin from a source document that the start request names.
@@ -2223,7 +2223,7 @@ void CanonicalTraversable::navigate_to_a_javascript_url(WebContentPage& source_p
     // NB: The renderer runs step 5, and step 7 for a null newDocument.
 
     // 6. Let newDocument be the result of evaluating a javascript: URL given targetNavigable, request's URL, initiatorOrigin, userInvolvement, and navigationId.
-    auto new_document = evaluate_javascript_url(target_navigable, navigation.url, evaluation.target_snapshot_params, initiator_origin, *parameters.document_id, parameters.environment_id);
+    auto new_document = evaluate_javascript_url(target_navigable, navigation.url, evaluation.snapshot.target_snapshot_params, initiator_origin, *parameters.document_id, parameters.environment_id);
 
     // 8. Assert: initiatorOrigin is newDocument's origin.
     VERIFY(initiator_origin == new_document->origin());

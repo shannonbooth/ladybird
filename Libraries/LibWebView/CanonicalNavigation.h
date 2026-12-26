@@ -16,8 +16,8 @@
 #include <AK/Utf16String.h>
 #include <AK/Variant.h>
 #include <LibURL/URL.h>
+#include <LibWebCommon/HTML/JavaScriptURLNavigationSnapshot.h>
 #include <LibWebCommon/HTML/NavigationPopulationRequest.h>
-#include <LibWebCommon/HTML/TargetSnapshotParams.h>
 #include <LibWebView/BlobURLStore.h>
 #include <LibWebView/CanonicalDocument.h>
 #include <LibWebView/CanonicalSessionHistoryEntry.h>
@@ -50,11 +50,7 @@ public:
     // Step 22.
     struct EvaluatingJavaScriptURL {
         static constexpr auto runs_in = RunsIn::Host;
-        Web::HTML::TargetSnapshotParams target_snapshot_params;
-        // The navigable's active document as the navigation started.
-        Web::HTML::CrossProcessId active_document_id;
-        // The iframe sandboxing flag set of the navigable's container as the navigation started.
-        Web::HTML::SandboxingFlagSet iframe_sandboxing_flags {};
+        Web::HTML::JavaScriptURLNavigationSnapshot snapshot;
     };
     // Step 25, held while a navigation being finalized is to activate a document in another page.
     struct WaitingForWorker {

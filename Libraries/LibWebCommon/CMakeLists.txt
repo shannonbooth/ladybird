@@ -37,6 +37,7 @@ set(SOURCES
     HTML/EmbedderPolicy.cpp
     HTML/FileFilter.cpp
     HTML/HistoryOperation.cpp
+    HTML/JavaScriptURLNavigationSnapshot.cpp
     HTML/NavigationParamsDescriptor.cpp
     HTML/NavigationPopulationRequest.cpp
     HTML/NavigationSourceSnapshot.cpp

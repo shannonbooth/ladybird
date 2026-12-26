@@ -2417,44 +2417,69 @@ def check_stopped_navigation_ends_navigate(bidi, context, server):
 
 
 def check_javascript_url_in_sandboxed_frame(bidi, context, server):
+    for initially_sandboxed in (True, False):
+        check_javascript_url_snapshot(bidi, context, server, initially_sandboxed)
+
+
+def check_javascript_url_snapshot(bidi, context, server, initially_sandboxed):
     url = f"http://127.0.0.1:{server.server_port}/reload"
     bidi.command("browsingContext.navigate", {"context": context, "url": url, "wait": "complete"})
     result = bidi.evaluate(
         context,
         """new Promise(resolve => {
+            const initiallySandboxed = %s;
+            window.ran = false;
             const frame = document.createElement("iframe");
             frame.onload = () => {
                 frame.onload = null;
-                frame.sandbox = "allow-scripts";
+                if (initiallySandboxed)
+                    frame.sandbox = "allow-scripts";
                 const navigation = frame.contentWindow.navigation;
                 navigation.onnavigate = event => event.intercept({ handler: () => new Promise(() => {}) });
-                navigation.onnavigateerror = () => frame.removeAttribute("sandbox");
+                navigation.onnavigateerror = () => {
+                    if (initiallySandboxed)
+                        frame.removeAttribute("sandbox");
+                    else
+                        frame.sandbox = "allow-scripts";
+                };
                 navigation.navigate("#fragment").finished.catch(() => {});
                 resolve(true);
             };
             frame.src = "/reload";
             document.body.append(frame);
-        })""",
+        })"""
+        % json.dumps(initially_sandboxed),
         awaitPromise=True,
     )
     assert result["result"]["value"] is True, result
     child = bidi.command("browsingContext.getTree", {"root": context})["contexts"][0]["children"][0]["context"]
     subscription = bidi.command(
         "session.subscribe",
-        {"events": ["browsingContext.navigationStarted", "browsingContext.navigationFailed"], "contexts": [context]},
+        {
+            "events": ["browsingContext.navigationStarted", "browsingContext.navigationFailed", "browsingContext.load"],
+            "contexts": [context],
+        },
     )["subscription"]
     try:
-        # The Hub refuses the replacement even though the abort handler removed the sandbox.
         navigate = bidi.send(
-            "browsingContext.navigate", {"context": child, "url": "javascript:'replacement'", "wait": "complete"}
+            "browsingContext.navigate",
+            {"context": child, "url": "javascript:parent.ran=true,'<body>replacement</body>'", "wait": "complete"},
         )
         response = bidi.response(navigate)
-        assert response["type"] == "error" and response["error"] == "unknown error", response
         started = bidi.event("browsingContext.navigationStarted")
-        failed = bidi.event("browsingContext.navigationFailed")
-        assert started["context"] == failed["context"] == child
-        assert started["navigation"] == failed["navigation"] and started["navigation"] is not None
-        assert bidi.evaluate(child, "document.URL")["result"]["value"] == url + "#fragment"
+        assert started["context"] == child and started["navigation"] is not None
+        if initially_sandboxed:
+            assert response["type"] == "error" and response["error"] == "unknown error", response
+            terminal = bidi.event("browsingContext.navigationFailed")
+            assert bidi.evaluate(child, "document.URL")["result"]["value"] == url + "#fragment"
+        else:
+            assert response["type"] == "success", response
+            terminal = bidi.event("browsingContext.load")
+            assert bidi.evaluate(child, "document.body.textContent")["result"]["value"] == "replacement"
+        assert terminal["context"] == child and started["navigation"] == terminal["navigation"]
+        assert bidi.evaluate(context, "window.ran")["result"]["value"] is not initially_sandboxed
+        sandbox = bidi.evaluate(context, """document.querySelector("iframe").hasAttribute("sandbox")""")
+        assert sandbox["result"]["value"] is not initially_sandboxed
     finally:
         if sys.exc_info()[0] is None:
             bidi.command("session.unsubscribe", {"subscriptions": [subscription]})

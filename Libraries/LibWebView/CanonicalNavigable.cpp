@@ -373,6 +373,10 @@ void CanonicalNavigable::begin_navigation(Web::HTML::PreparedNavigationDescripto
 
     // 18. Let targetSnapshotParams be the result of snapshotting target snapshot params given navigable.
     auto target_snapshot_params = snapshot_target_snapshot_params();
+    auto is_javascript_url = url.scheme() == "javascript"sv;
+    Optional<Web::HTML::JavaScriptURLNavigationSnapshot> javascript_url_snapshot;
+    if (is_javascript_url)
+        javascript_url_snapshot = snapshot_javascript_url_navigation(target_snapshot_params);
 
     // 19. Invoke WebDriver BiDi navigation started with navigable and a new WebDriver BiDi navigation status whose id is
     //     navigationId, status is "pending", and url is url.
@@ -393,7 +397,6 @@ void CanonicalNavigable::begin_navigation(Web::HTML::PreparedNavigationDescripto
 
     // NB: The process hosting navigable's active document evaluates a javascript: URL at step 22. A lost document is
     //     not there to evaluate it against, and the navigation does nothing.
-    auto is_javascript_url = url.scheme() == "javascript"sv;
     if (is_javascript_url && !host) {
         if (auto* webdriver_bidi = WebDriverBiDi::the())
             webdriver_bidi->navigation_failed(*this, { .id = navigation_id, .status = WebDriverBiDi::NavigationStatusType::Canceled, .url = url });
@@ -405,7 +408,7 @@ void CanonicalNavigable::begin_navigation(Web::HTML::PreparedNavigationDescripto
 
     // 22. If url's scheme is "javascript":
     if (is_javascript_url) {
-        begin_evaluating_javascript_url(url, navigation_id, target_snapshot_params, *host);
+        begin_evaluating_javascript_url(url, navigation_id, *javascript_url_snapshot, *host);
 
         // 1. Let request be a new request, with
         //    URL: url
@@ -414,7 +417,7 @@ void CanonicalNavigable::begin_navigation(Web::HTML::PreparedNavigationDescripto
         // 2. Queue a global task on the navigation and traversal task source given navigable's active window to navigate
         //    to a javascript: URL given navigable, request, historyHandling, initiatorOriginSnapshot, userInvolvement,
         //    cspNavigationType, initialInsertion, and navigationId.
-        host->async_navigate_to_a_javascript_url(id(), url, to_history_handling_behavior(history_handling), navigation.initiator_origin_snapshot, navigation.source_snapshot_params, target_snapshot_params, user_involvement, navigation.csp_navigation_type, navigation_id);
+        host->async_navigate_to_a_javascript_url(id(), url, to_history_handling_behavior(history_handling), navigation.initiator_origin_snapshot, navigation.source_snapshot_params, *javascript_url_snapshot, user_involvement, navigation.csp_navigation_type, navigation_id);
 
         // 3. Return.
         return;
@@ -2212,17 +2215,22 @@ void CanonicalNavigable::set_ongoing_navigation(CanonicalNavigation::Start navig
 }
 
 // Navigate, step 22, in the page hosting navigable's active document.
-void CanonicalNavigable::begin_evaluating_javascript_url(URL::URL const& url, Utf16String const& navigation_id, Web::HTML::TargetSnapshotParams const& target_snapshot_params, WebContentPage& host)
+Web::HTML::JavaScriptURLNavigationSnapshot CanonicalNavigable::snapshot_javascript_url_navigation(Web::HTML::TargetSnapshotParams const& target_snapshot_params) const
+{
+    return {
+        .active_document_id = active_document().id(),
+        .target_snapshot_params = target_snapshot_params,
+        .iframe_sandboxing_flags = container().has_value() ? container()->element.iframe_sandboxing_flag_set : Web::HTML::SandboxingFlagSet {},
+    };
+}
+
+void CanonicalNavigable::begin_evaluating_javascript_url(URL::URL const& url, Utf16String const& navigation_id, Web::HTML::JavaScriptURLNavigationSnapshot const& snapshot, WebContentPage& host)
 {
     set_ongoing_navigation({
         .url = url,
         .navigation_id = navigation_id,
         .sequence_number = top_level_traversable().next_sequence_number(),
-        .state = CanonicalNavigation::EvaluatingJavaScriptURL {
-            .target_snapshot_params = target_snapshot_params,
-            .active_document_id = active_document().id(),
-            .iframe_sandboxing_flags = container().has_value() ? container()->element.iframe_sandboxing_flag_set : Web::HTML::SandboxingFlagSet {},
-        },
+        .state = CanonicalNavigation::EvaluatingJavaScriptURL { snapshot },
         .page = host,
     });
     if (is_top_level_traversable() && host.displays_tab())
