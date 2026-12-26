@@ -323,6 +323,29 @@ TEST_CASE(javascript_url_other_environment_ids_are_dropped)
     EXPECT(!view->traversable().ongoing_navigation_id().has_value());
 }
 
+TEST_CASE(javascript_url_in_iframe_sandboxed_from_its_origin_is_refused)
+{
+    Test::HeadlessTestEnvironment environment { "TestJavaScriptURLInIframeSandboxedFromItsOriginIsRefused"sv };
+    auto app = TRY_OR_FAIL(environment.create_application());
+
+    auto view = Test::create_view();
+    auto& traversable = view->traversable();
+    auto runs_javascript_url_in_iframe_with = [&](Web::HTML::SandboxingFlagSet flags) {
+        auto ids = fresh_child_frame_ids(*view);
+        Web::HTML::ReplicatedContainerState container;
+        container.element.iframe_sandboxing_flag_set = flags;
+        VERIFY(report_child_frame(*view, ids, move(container)));
+        auto& frame = *traversable.find(ids.frame_id);
+        auto navigation_id = start_javascript_url(*view, frame);
+        return finish_javascript_url(*view, frame, navigation_id, fresh_javascript_url_ids(*view));
+    };
+
+    EXPECT(runs_javascript_url_in_iframe_with({}));
+    EXPECT(runs_javascript_url_in_iframe_with(Web::HTML::SandboxingFlagSet::SandboxedPointerLock));
+    EXPECT(!runs_javascript_url_in_iframe_with(Web::HTML::SandboxingFlagSet::SandboxedOrigin));
+    EXPECT(view->page().client().is_open());
+}
+
 TEST_CASE(javascript_url_navigation_has_the_sandboxing_flags_of_both_its_page_and_the_hub)
 {
     Test::HeadlessTestEnvironment environment { "TestJavaScriptURLNavigationHasTheSandboxingFlagsOfBoth"sv };

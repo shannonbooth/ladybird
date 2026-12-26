@@ -53,6 +53,8 @@ public:
         Web::HTML::TargetSnapshotParams target_snapshot_params;
         // The navigable's active document as the navigation started.
         Web::HTML::CrossProcessId active_document_id;
+        // The iframe sandboxing flag set of the navigable's container as the navigation started.
+        Web::HTML::SandboxingFlagSet iframe_sandboxing_flags {};
     };
     // Step 25, held while a navigation being finalized is to activate a document in another page.
     struct WaitingForWorker {

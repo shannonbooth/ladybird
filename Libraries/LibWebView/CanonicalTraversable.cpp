@@ -2200,6 +2200,9 @@ void CanonicalTraversable::navigate_to_a_javascript_url(WebContentPage& source_p
     // 4. If initiatorOrigin is not same origin-domain with targetNavigable's active document's origin, then return.
     if (!reported_entry.initiator_origin.is_same_origin_domain(target_navigable.active_document().origin()))
         return;
+    // AD-HOC: Also return if the sandbox attribute of targetNavigable's container lacks allow-same-origin.
+    if (has_flag(evaluation.iframe_sandboxing_flags, Web::HTML::SandboxingFlagSet::SandboxedOrigin))
+        return;
     // AD-HOC: Without document.domain, an initiatorOrigin that passes is the active document's origin, so use the Hub's.
     // FIXME: Once document.domain exists, take initiatorOrigin from a source document that the start request names.
     auto const& initiator_origin = target_navigable.active_document().origin();

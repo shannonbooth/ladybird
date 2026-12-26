@@ -2221,6 +2221,7 @@ void CanonicalNavigable::begin_evaluating_javascript_url(URL::URL const& url, Ut
         .state = CanonicalNavigation::EvaluatingJavaScriptURL {
             .target_snapshot_params = target_snapshot_params,
             .active_document_id = active_document().id(),
+            .iframe_sandboxing_flags = container().has_value() ? container()->element.iframe_sandboxing_flag_set : Web::HTML::SandboxingFlagSet {},
         },
         .page = host,
     });

@@ -1,0 +1,24 @@
+Sandboxed after its initial about:blank document was created, src:
+    contentDocument: about:blank
+Sandboxed after its document loaded, location:
+    contentDocument: about:srcdoc
+Sandboxed when its document loaded, navigates itself:
+    finished
+Sandboxed when it was inserted, src:
+    load events: 0
+No longer sandboxed after the navigation started:
+    contentDocument: about:srcdoc
+Sandboxed by a navigateerror event handler:
+    navigateerror
+    script ran
+    document kept: true
+Sandboxed after the navigation started:
+    script ran
+    result document: same origin
+Sandboxed by its Content Security Policy, navigates itself:
+    script ran
+    result document: SecurityError
+In a sandboxed iframe, navigates itself:
+    script ran
+Popup of a sandboxed iframe, navigates itself:
+    script ran
