@@ -2416,6 +2416,51 @@ def check_stopped_navigation_ends_navigate(bidi, context, server):
         server.release_held_navigation.set()
 
 
+def check_javascript_url_in_sandboxed_frame(bidi, context, server):
+    url = f"http://127.0.0.1:{server.server_port}/reload"
+    bidi.command("browsingContext.navigate", {"context": context, "url": url, "wait": "complete"})
+    result = bidi.evaluate(
+        context,
+        """new Promise(resolve => {
+            const frame = document.createElement("iframe");
+            frame.onload = () => {
+                frame.onload = null;
+                frame.sandbox = "allow-scripts";
+                const navigation = frame.contentWindow.navigation;
+                navigation.onnavigate = event => event.intercept({ handler: () => new Promise(() => {}) });
+                navigation.onnavigateerror = () => frame.removeAttribute("sandbox");
+                navigation.navigate("#fragment").finished.catch(() => {});
+                resolve(true);
+            };
+            frame.src = "/reload";
+            document.body.append(frame);
+        })""",
+        awaitPromise=True,
+    )
+    assert result["result"]["value"] is True, result
+    child = bidi.command("browsingContext.getTree", {"root": context})["contexts"][0]["children"][0]["context"]
+    subscription = bidi.command(
+        "session.subscribe",
+        {"events": ["browsingContext.navigationStarted", "browsingContext.navigationFailed"], "contexts": [context]},
+    )["subscription"]
+    try:
+        # The Hub refuses the replacement even though the abort handler removed the sandbox.
+        navigate = bidi.send(
+            "browsingContext.navigate", {"context": child, "url": "javascript:'replacement'", "wait": "complete"}
+        )
+        response = bidi.response(navigate)
+        assert response["type"] == "error" and response["error"] == "unknown error", response
+        started = bidi.event("browsingContext.navigationStarted")
+        failed = bidi.event("browsingContext.navigationFailed")
+        assert started["context"] == failed["context"] == child
+        assert started["navigation"] == failed["navigation"] and started["navigation"] is not None
+        assert bidi.evaluate(child, "document.URL")["result"]["value"] == url + "#fragment"
+    finally:
+        if sys.exc_info()[0] is None:
+            bidi.command("session.unsubscribe", {"subscriptions": [subscription]})
+            bidi.command("browsingContext.navigate", {"context": context, "url": "about:blank", "wait": "complete"})
+
+
 def check_network_abort_before_transport(bidi, context, server):
     # A cross-origin fetch waits for its CORS preflight before its own request starts, so it has no network transport.
     terminal_methods = {"network.responseCompleted", "network.fetchError"}
@@ -3351,6 +3396,7 @@ def run_test(
             check_network_adopted_navigation_events(bidi, context, server)
             check_empty_http_error_navigation(bidi, context, server)
             check_stopped_navigation_ends_navigate(bidi, context, server)
+            check_javascript_url_in_sandboxed_frame(bidi, context, server)
             check_network_adopted_frame_events(bidi, context, server)
             check_network_refused_frame_events(bidi, context, server)
             check_network_abort_before_transport(bidi, context, server)

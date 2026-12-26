@@ -318,7 +318,15 @@ TEST_CASE(javascript_url_other_environment_ids_are_dropped)
     auto app = TRY_OR_FAIL(environment.create_application());
 
     auto view = Test::create_view();
-    EXPECT(!run_javascript_url(*view, fresh_javascript_url_ids(*view), Web::HTML::EnvironmentId::generate()));
+    size_t loads_finished = 0;
+    view->on_load_finish = [&](auto const&) { ++loads_finished; };
+    auto navigation_id = start_javascript_url(*view, view->traversable());
+    EXPECT(view->is_loading());
+    EXPECT(!finish_javascript_url(*view, view->traversable(), navigation_id, fresh_javascript_url_ids(*view), Web::HTML::EnvironmentId::generate()));
+    EXPECT(!view->traversable().navigation_with_id(navigation_id));
+    EXPECT(!view->is_loading());
+    EXPECT_EQ(loads_finished, 1u);
+    view->on_load_finish = nullptr;
     EXPECT(view->page().client().is_open());
     EXPECT(!view->traversable().ongoing_navigation_id().has_value());
 }
@@ -387,6 +395,7 @@ TEST_CASE(javascript_url_navigation_does_not_replace_a_later_document)
     VERIFY(Test::spin_until([&] { return has_loaded("/second"sv); }));
 
     EXPECT(!finish_javascript_url(*view, frame, navigation_id, fresh_javascript_url_ids(*view)));
+    EXPECT(!frame.navigation_with_id(navigation_id));
     EXPECT(has_flag(frame.active_document().active_sandboxing_flag_set(), Web::HTML::SandboxingFlagSet::SandboxedNavigation));
     EXPECT(view->page().client().is_open());
 }

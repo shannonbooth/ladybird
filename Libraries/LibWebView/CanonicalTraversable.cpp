@@ -2095,20 +2095,24 @@ void CanonicalTraversable::did_attempt_to_populate_the_history_entry_document(We
     if (!navigation || navigation->is_finalizing() || navigation->host() != &source_page)
         return;
 
-    Optional<CanonicalNavigation::EvaluatingJavaScriptURL> evaluation;
-    if (auto const* evaluating = navigation->state.get_pointer<CanonicalNavigation::EvaluatingJavaScriptURL>())
-        evaluation = *evaluating;
+    if (auto const* evaluation = navigation->state.get_pointer<CanonicalNavigation::EvaluatingJavaScriptURL>()) {
+        // NB: Step 3 clears the ongoing navigation before the Hub knows whether it can accept the document.
+        auto tracked_load_id = navigable->tracked_load_navigation_id();
+        if (parameters.javascript_url_history_entry.has_value() && parameters.document_id.has_value())
+            navigate_to_a_javascript_url(source_page, *navigable, *navigation, *evaluation, parameters);
+        if (!navigation->history_entry) {
+            navigable->did_cancel_navigation(parameters.navigation_id, move(tracked_load_id));
+            return;
+        }
+        navigation->state = CanonicalNavigation::Finalizing {};
+        return;
+    }
+
     RefPtr<NavigationLoader> loader;
     if (auto* populating = navigation->state.get_pointer<CanonicalNavigation::Populating>())
         loader = move(populating->loader);
     navigation->page = source_page;
     navigation->state = CanonicalNavigation::Finalizing { move(loader) };
-
-    if (evaluation.has_value()) {
-        if (parameters.javascript_url_history_entry.has_value() && parameters.document_id.has_value())
-            navigate_to_a_javascript_url(source_page, *navigable, *navigation, *evaluation, parameters);
-        return;
-    }
 
     if (auto finalizing_loader = navigation->loader(); finalizing_loader && navigation->history_entry)
         navigable->apply_history_entry_updates(*navigation->history_entry, finalizing_loader->history_entry_updates());
