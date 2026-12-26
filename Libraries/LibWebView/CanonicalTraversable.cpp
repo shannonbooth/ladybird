@@ -2119,7 +2119,7 @@ void CanonicalTraversable::did_attempt_to_populate_the_history_entry_document(We
 }
 
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#evaluate-a-javascript:-url
-static NonnullRefPtr<CanonicalDocument> evaluate_javascript_url(CanonicalNavigable& target_navigable, URL::URL const& url, Web::HTML::TargetSnapshotParams const& target_snapshot_params, URL::Origin const& new_document_origin, Web::HTML::CrossProcessId document_id, Optional<Web::HTML::EnvironmentId> const& environment_id)
+static NonnullRefPtr<CanonicalDocument> evaluate_javascript_url(CanonicalNavigable& target_navigable, CanonicalSessionHistoryEntry const& active_entry, URL::URL const& url, Web::HTML::TargetSnapshotParams const& target_snapshot_params, URL::Origin const& new_document_origin, Web::HTML::CrossProcessId document_id, Optional<Web::HTML::EnvironmentId> const& environment_id)
 {
     // NB: The renderer runs steps 1-9, and reports only a result that is a String.
 
@@ -2129,7 +2129,7 @@ static NonnullRefPtr<CanonicalDocument> evaluate_javascript_url(CanonicalNavigab
     //     body: the UTF-8 encoding of result, as a body
     // NB: Only the renderer's newDocument reads the header list and body.
     auto response = Web::Fetch::Infrastructure::Response::create();
-    response->set_url_list({ target_navigable.active_document_url() });
+    response->set_url_list({ active_entry.url });
 
     // 11. Let policyContainer be targetNavigable's active document's policy container.
     // NB: The Hub records only the embedder policy and CSP-derived sandboxing flags of a document's policy container.
@@ -2178,7 +2178,7 @@ static NonnullRefPtr<CanonicalDocument> evaluate_javascript_url(CanonicalNavigab
         .final_sandboxing_flag_set = final_sandbox_flags,
         .iframe_element_referrer_policy = target_snapshot_params.iframe_element_referrer_policy,
         .opener_policy = coop,
-        .about_base_url = target_navigable.active_session_history_entry()->document_state->about_base_url,
+        .about_base_url = active_entry.document_state->about_base_url,
     };
 
     // 16. Return the result of loading an HTML document given navigationParams.
@@ -2191,6 +2191,13 @@ static NonnullRefPtr<CanonicalDocument> evaluate_javascript_url(CanonicalNavigab
 void CanonicalTraversable::navigate_to_a_javascript_url(WebContentPage& source_page, CanonicalNavigable& target_navigable, CanonicalNavigation& navigation, CanonicalNavigation::EvaluatingJavaScriptURL const& evaluation, Web::FinalizeCrossDocumentNavigationHistoryOperationParameters const& parameters)
 {
     auto const& reported_entry = *parameters.javascript_url_history_entry;
+
+    // NB: The active entry's same-document navigation may still be queued in the Hub.
+    auto active_entry = target_navigable.active_session_history_entry();
+    for (auto const& entry : queued_same_document_session_history_entries(target_navigable)) {
+        if (entry->identity() == reported_entry.entry_to_replace && entry->document_state->document == &target_navigable.active_document())
+            active_entry = entry;
+    }
 
     // 3. Set the ongoing navigation for targetNavigable to null.
     // AD-HOC: A later navigation may have superseded this one.
@@ -2223,18 +2230,13 @@ void CanonicalTraversable::navigate_to_a_javascript_url(WebContentPage& source_p
     // NB: The renderer runs step 5, and step 7 for a null newDocument.
 
     // 6. Let newDocument be the result of evaluating a javascript: URL given targetNavigable, request's URL, initiatorOrigin, userInvolvement, and navigationId.
-    auto new_document = evaluate_javascript_url(target_navigable, navigation.url, evaluation.snapshot.target_snapshot_params, initiator_origin, *parameters.document_id, parameters.environment_id);
+    auto new_document = evaluate_javascript_url(target_navigable, *active_entry, navigation.url, evaluation.snapshot.target_snapshot_params, initiator_origin, *parameters.document_id, parameters.environment_id);
 
     // 8. Assert: initiatorOrigin is newDocument's origin.
     VERIFY(initiator_origin == new_document->origin());
 
     // 9. Let entryToReplace be targetNavigable's active session history entry.
-    // NB: The active entry's same-document navigation may still be queued in the Hub.
-    auto entry_to_replace = target_navigable.active_session_history_entry();
-    for (auto const& entry : queued_same_document_session_history_entries(target_navigable)) {
-        if (entry->identity() == reported_entry.entry_to_replace && entry->document_state->document == &target_navigable.active_document())
-            entry_to_replace = entry;
-    }
+    auto entry_to_replace = move(active_entry);
 
     // 10. Let oldDocState be entryToReplace's document state.
     auto const& old_doc_state = *entry_to_replace->document_state;

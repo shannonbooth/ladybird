@@ -439,6 +439,7 @@ TEST_CASE(renderer_javascript_url_entry_to_replace_claims)
 
     VERIFY(navigation->history_entry);
     VERIFY(navigation->history_entry->url.serialize() == "about:blank#active"sv);
+    EXPECT(navigation->history_entry->document_state->populated_document->creation_url() == navigation->history_entry->url);
 
     outln("PASS: renderers cannot give a javascript: URL's document the URL of an entry it does not replace");
 }
@@ -469,12 +470,14 @@ TEST_CASE(renderer_javascript_url_queued_entry_to_replace)
         new_renderer_id(*view), new_renderer_id(*view));
     VERIFY(first_navigation->history_entry);
     VERIFY(first_navigation->history_entry->url.serialize() == "about:blank#first"sv);
+    EXPECT(first_navigation->history_entry->document_state->populated_document->creation_url() == first_navigation->history_entry->url);
 
     // Of two queued entries with one URL, the first, as its identity names it.
     auto same_url_navigation = report_javascript_url_document(stub, page_id, traversable, javascript_url_history_entry(*view, origin, same_url),
         new_renderer_id(*view), new_renderer_id(*view));
     VERIFY(same_url_navigation->history_entry);
     VERIFY(same_url_navigation->history_entry->url.serialize() == "about:blank#same"sv);
+    EXPECT(same_url_navigation->history_entry->document_state->populated_document->creation_url() == same_url_navigation->history_entry->url);
 
     outln("PASS: a javascript: URL's document has the URL of the queued entry that it replaces");
 }
