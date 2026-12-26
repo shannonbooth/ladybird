@@ -118,7 +118,6 @@ TEST_CASE(permission_snapshot_is_of_a_document_awaiting_activation)
             .javascript_url_history_entry = move(history_entry),
             .navigation_id = navigation_id,
             .user_involvement = Web::HTML::UserNavigationInvolvement::None,
-            .environment_id = {},
             .document_id = document_id,
         });
 

@@ -18,6 +18,7 @@
 #include <LibWebCommon/Fetch/Infrastructure/URL.h>
 #include <LibWebCommon/HTML/BrowsingContext.h>
 #include <LibWebCommon/HTML/HistoryOperation.h>
+#include <LibWebCommon/HTML/RendererSeed.h>
 #include <LibWebCommon/HTML/SerializationRecords.h>
 #include <LibWebCommon/Page/ViewportIsFullscreen.h>
 #include <LibWebView/Application.h>
@@ -579,7 +580,7 @@ CanonicalBrowsingContext::BrowsingContextAndDocument CanonicalNavigable::obtain_
 }
 
 // https://html.spec.whatwg.org/multipage/document-lifecycle.html#initialise-the-document-object
-CanonicalNavigable::InitializedDocument CanonicalNavigable::create_and_initialize_a_document(NavigationParams const& navigation_params, Web::HTML::CrossProcessId document_id, ReuseInitialWindow reuse_initial_window, Optional<Web::HTML::EnvironmentId> const& javascript_url_environment_id)
+CanonicalNavigable::InitializedDocument CanonicalNavigable::create_and_initialize_a_document(NavigationParams const& navigation_params, Web::HTML::CrossProcessId document_id, ReuseInitialWindow reuse_initial_window, WebContentPage const* javascript_url_host)
 {
     // 1. Let browsingContext be the result of obtaining a browsing context to use for a navigation response given navigationParams.
     auto browsing_context_and_document = obtain_a_browsing_context_to_use_for_a_navigation_response(navigation_params);
@@ -655,9 +656,11 @@ CanonicalNavigable::InitializedDocument CanonicalNavigable::create_and_initializ
 
         // 10. Set up a window environment settings object with creationURL, realmExecutionContext,
         //     navigationParams's reserved environment, topLevelCreationURL, and topLevelOrigin.
-        auto environment_id = javascript_url_environment_id;
+        Optional<Web::HTML::EnvironmentId> environment_id;
         if (navigation_params.reserved_environment.has_value())
             environment_id = navigation_params.reserved_environment->id;
+        else if (javascript_url_host)
+            environment_id = Web::HTML::derive_environment_id(*javascript_url_host->client().renderer_seed(), document_id);
         window->set_up_a_window_environment_settings_object(move(environment_id), top_level_creation_url);
 
         // https://html.spec.whatwg.org/multipage/browsing-the-web.html#make-active
@@ -700,7 +703,7 @@ CanonicalNavigable::InitializedDocument CanonicalNavigable::create_and_initializ
     // AD-HOC: The steps above give a document that was fetched through HTTP fetch the registration that its URL
     //         matched, also when a response's Content Security Policy sandboxes it into an opaque origin.
     //         https://github.com/w3c/ServiceWorker/issues/1390
-    if (javascript_url_environment_id.has_value()) {
+    if (javascript_url_host) {
         // NB: A javascript: URL has no reserved environment, so only a reused Window can already have a controller.
         if (window_initialization->has<Web::HTML::ReusedWindow>())
             active_service_worker = ServiceWorkerRegistry::active_service_worker_of_client(window_environment_id);

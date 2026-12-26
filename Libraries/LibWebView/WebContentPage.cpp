@@ -3881,7 +3881,6 @@ void WebContentPage::did_complete_navigation_unload_check(Web::HTML::CrossProces
                     .javascript_url_history_entry = {},
                     .navigation_id = navigation_id,
                     .user_involvement = {},
-                    .environment_id = {},
                     .document_id = {},
                 };
                 weak_navigable->top_level_traversable().enqueue_history_operation(Application::the().allocate_ui_process_cross_process_id(), move(parameters), nullptr);

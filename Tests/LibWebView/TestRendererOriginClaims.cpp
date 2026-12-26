@@ -131,7 +131,6 @@ RefPtr<WebView::CanonicalNavigation> report_javascript_url_document(WebContentCl
             .javascript_url_history_entry = move(history_entry),
             .navigation_id = navigation_id,
             .user_involvement = Web::HTML::UserNavigationInvolvement::None,
-            .environment_id = {},
             .document_id = document_id,
         });
     return navigation;

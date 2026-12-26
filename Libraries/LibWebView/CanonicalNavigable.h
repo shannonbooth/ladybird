@@ -171,7 +171,7 @@ public:
         NonnullRefPtr<CanonicalDocument> document;
         Web::HTML::DocumentInitialization initialization;
     };
-    InitializedDocument create_and_initialize_a_document(NavigationParams const&, Web::HTML::CrossProcessId document_id, ReuseInitialWindow = ReuseInitialWindow::Yes, Optional<Web::HTML::EnvironmentId> const& javascript_url_environment_id = {});
+    InitializedDocument create_and_initialize_a_document(NavigationParams const&, Web::HTML::CrossProcessId document_id, ReuseInitialWindow = ReuseInitialWindow::Yes, WebContentPage const* javascript_url_host = nullptr);
 
     CanonicalNavigable& append_child(NonnullOwnPtr<CanonicalNavigable>);
     NonnullOwnPtr<CanonicalNavigable> remove_child(CanonicalNavigable&);

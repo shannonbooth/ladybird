@@ -2116,7 +2116,7 @@ void CanonicalTraversable::did_attempt_to_populate_the_history_entry_document(We
 }
 
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#evaluate-a-javascript:-url
-static CanonicalNavigable::InitializedDocument evaluate_javascript_url(CanonicalNavigable& target_navigable, CanonicalSessionHistoryEntry const& active_entry, URL::URL const& url, Web::HTML::TargetSnapshotParams const& target_snapshot_params, URL::Origin const& new_document_origin, Web::HTML::CrossProcessId document_id, Optional<Web::HTML::EnvironmentId> const& environment_id)
+static CanonicalNavigable::InitializedDocument evaluate_javascript_url(CanonicalNavigable& target_navigable, CanonicalSessionHistoryEntry const& active_entry, URL::URL const& url, Web::HTML::TargetSnapshotParams const& target_snapshot_params, URL::Origin const& new_document_origin, Web::HTML::CrossProcessId document_id, WebContentPage const& source_page)
 {
     // NB: The renderer runs steps 1-9, and reports only a result that is a String.
 
@@ -2179,7 +2179,7 @@ static CanonicalNavigable::InitializedDocument evaluate_javascript_url(Canonical
     };
 
     // 16. Return the result of loading an HTML document given navigationParams.
-    auto initialized = target_navigable.create_and_initialize_a_document(navigation_params, document_id, CanonicalNavigable::ReuseInitialWindow::Yes, environment_id);
+    auto initialized = target_navigable.create_and_initialize_a_document(navigation_params, document_id, CanonicalNavigable::ReuseInitialWindow::Yes, &source_page);
     initialized.document->set_csp_derived_sandboxing_flags(csp_derived_sandboxing_flags);
     return initialized;
 }
@@ -2215,19 +2215,11 @@ void CanonicalTraversable::navigate_to_a_javascript_url(WebContentPage& source_p
     // FIXME: Once document.domain exists, take initiatorOrigin from a source document that the start request names.
     auto const& initiator_origin = target_navigable.active_document().origin();
 
-    // NB: The new document has the environment of the active document's window, which it reuses, or one the renderer derived.
-    if (parameters.environment_id.has_value()) {
-        auto const& environment_id = *parameters.environment_id;
-        auto is_active_window_environment = target_navigable.active_document().relevant_global_object().relevant_settings_object().id() == environment_id;
-        if (!is_active_window_environment && environment_id != Web::HTML::derive_environment_id(*source_page.client().renderer_seed(), *parameters.document_id))
-            return;
-    }
-
     // 5. If the result of should navigation request of type be blocked by Content Security Policy? given request and cspNavigationType is "Blocked", then return.
     // NB: The renderer runs step 5, and step 7 for a null newDocument.
 
     // 6. Let newDocument be the result of evaluating a javascript: URL given targetNavigable, request's URL, initiatorOrigin, userInvolvement, and navigationId.
-    auto [new_document, initialization] = evaluate_javascript_url(target_navigable, *active_entry, navigation.url, evaluation.snapshot.target_snapshot_params, initiator_origin, *parameters.document_id, parameters.environment_id);
+    auto [new_document, initialization] = evaluate_javascript_url(target_navigable, *active_entry, navigation.url, evaluation.snapshot.target_snapshot_params, initiator_origin, *parameters.document_id, source_page);
 
     // 8. Assert: initiatorOrigin is newDocument's origin.
     VERIFY(initiator_origin == new_document->origin());

@@ -40,7 +40,6 @@ ErrorOr<void> IPC::encode(Encoder& encoder, Web::FinalizeCrossDocumentNavigation
     TRY(encoder.encode(parameters.javascript_url_history_entry));
     TRY(encoder.encode(parameters.navigation_id));
     TRY(encoder.encode(parameters.user_involvement));
-    TRY(encoder.encode(parameters.environment_id));
     TRY(encoder.encode(parameters.document_id));
     return {};
 }
@@ -53,7 +52,6 @@ ErrorOr<Web::FinalizeCrossDocumentNavigationHistoryOperationParameters> IPC::dec
         .javascript_url_history_entry = TRY(decoder.decode<Optional<Web::JavaScriptURLHistoryEntry>>()),
         .navigation_id = TRY(decoder.decode<Utf16String>()),
         .user_involvement = TRY(decoder.decode<Optional<Web::HTML::UserNavigationInvolvement>>()),
-        .environment_id = TRY(decoder.decode<Optional<Web::HTML::EnvironmentId>>()),
         .document_id = TRY(decoder.decode<Optional<Web::HTML::CrossProcessId>>()),
     };
 }

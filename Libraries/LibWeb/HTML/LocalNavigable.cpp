@@ -2770,11 +2770,6 @@ static void finalize_a_cross_document_navigation(GC::Ref<LocalNavigable> navigab
         navigable->set_delaying_load_events(false);
     }
 
-    Optional<EnvironmentId> environment_id;
-    if (generated.has_value()) {
-        auto document = navigable->active_document();
-        environment_id = document->is_initial_about_blank() ? document->relevant_settings_object().id() : navigable->page().client().derive_environment_id(generated->document_id).value_or_lazy_evaluated([] { return EnvironmentId::generate(); });
-    }
     state.local_target_navigable_id = navigable->id();
     state.on_complete = GC::create_function(navigable->heap(), GC::captures(navigable, navigation_id, has_document), [](auto& navigable, auto& navigation_id, auto& has_document, HistoryOperationOutcome) {
         // AD-HOC: Step 2 runs as the navigation's document is activated. When the steps end without activating
@@ -2792,7 +2787,6 @@ static void finalize_a_cross_document_navigation(GC::Ref<LocalNavigable> navigab
             .javascript_url_history_entry = move(javascript_url_history_entry),
             .navigation_id = navigation_id,
             .user_involvement = generated.has_value() ? Optional<UserNavigationInvolvement> { user_involvement } : OptionalNone {},
-            .environment_id = move(environment_id),
             .document_id = generated.has_value() ? Optional<CrossProcessId> { generated->document_id } : OptionalNone {},
         },
         move(state));
