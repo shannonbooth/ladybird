@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2021-2025, Andreas Kling <andreas@ladybird.org>
+ * Copyright (c) 2026-present, the Ladybird developers.
  *
  * SPDX-License-Identifier: BSD-2-Clause
  */
@@ -72,11 +73,39 @@ void TaskQueue::add(GC::Ref<Task> task)
     m_event_loop->schedule_for_queued_task();
 }
 
-// A task that is runnable, and that no rendering update in flight holds back.
-bool TaskQueue::is_runnable_now(Task const& task) const
+bool TaskQueue::hold_last_added_task(TaskID id)
+{
+    if (!m_last_added_task || m_last_added_task->id() != id)
+        return false;
+    VERIFY(!m_held_tasks.contains_slow(id));
+    m_held_tasks.append(id);
+    return true;
+}
+
+void TaskQueue::release_task(TaskID id)
+{
+    if (m_held_tasks.remove_first_matching([&](auto held_id) { return held_id == id; }))
+        m_event_loop->schedule_for_queued_task();
+}
+
+bool TaskQueue::is_runnable_now(Task const& task, Vector<Task::Source, 1>& blocked_sources) const
 {
     auto const* document = task.document();
-    return Task::is_runnable_with_document(document) && !m_event_loop->holds_tasks_of(document);
+    if (!Task::is_runnable_with_document(document) || m_event_loop->holds_tasks_of(document))
+        return false;
+
+    // NB: An otherwise runnable task awaiting a reply keeps its place ahead of later tasks from the same source.
+    if (m_held_tasks.is_empty())
+        return true;
+    // NB: Waiting for a reply does not give idle work priority over a runnable task.
+    if (task.priority() == Task::Priority::Idle && !blocked_sources.is_empty())
+        return false;
+    if (blocked_sources.contains_slow(task.source()))
+        return false;
+    if (!m_held_tasks.contains_slow(task.id()))
+        return true;
+    blocked_sources.append(task.source());
+    return false;
 }
 
 // Whether a rendering task lets the tasks behind it go first until the rendering update in flight has gone on.
@@ -92,6 +121,7 @@ GC::Ptr<Task> TaskQueue::take_first_runnable()
 
     ScopeGuard run_discard_steps_guard { [&] { run_discard_steps(); } };
 
+    Vector<Task::Source, 1> blocked_sources;
     GC::Ptr<Task> rendering_task_that_yielded;
     for (auto it = m_tasks.begin(); it != m_tasks.end();) {
         auto& task = *it;
@@ -111,13 +141,14 @@ GC::Ptr<Task> TaskQueue::take_first_runnable()
         if (task.source() == Task::Source::Rendering && m_event_loop->holds_rendering_opportunity())
             return nullptr;
 
-        if (task.source() == Task::Source::Rendering && is_runnable_now(task) && m_event_loop->rendering_task_yields_to_document_loading()) {
+        auto runnable = is_runnable_now(task, blocked_sources);
+        if (task.source() == Task::Source::Rendering && runnable && m_event_loop->rendering_task_yields_to_document_loading()) {
             rendering_task_that_yielded = &task;
             ++it;
             continue;
         }
 
-        if (is_runnable_now(task)) {
+        if (runnable) {
             if (m_last_added_task.ptr() == &task)
                 m_last_added_task = {};
             it.erase();
@@ -146,7 +177,7 @@ GC::Ptr<Task> TaskQueue::take_first_runnable()
     for (auto it = m_idle_tasks.begin(); it != m_idle_tasks.end();) {
         auto& task = *it;
 
-        if (is_runnable_now(task)) {
+        if (is_runnable_now(task, blocked_sources)) {
             if (m_last_added_task.ptr() == &task)
                 m_last_added_task = {};
             it.erase();
@@ -169,6 +200,7 @@ bool TaskQueue::has_runnable_tasks() const
     if (m_event_loop->execution_paused())
         return false;
 
+    Vector<Task::Source, 1> blocked_sources;
     for (auto& task : m_tasks) {
         if (m_event_loop->running_rendering_task() && task.source() == Task::Source::Rendering)
             continue;
@@ -176,12 +208,12 @@ bool TaskQueue::has_runnable_tasks() const
             continue;
         if (task.source() == Task::Source::Rendering && m_event_loop->holds_rendering_opportunity())
             return false;
-        if (is_runnable_now(task))
+        if (is_runnable_now(task, blocked_sources))
             return true;
     }
 
     for (auto& task : m_idle_tasks) {
-        if (is_runnable_now(task))
+        if (is_runnable_now(task, blocked_sources))
             return true;
     }
     return false;
@@ -206,6 +238,7 @@ void TaskQueue::remove_without_running(Task::Queue& tasks, Task& task)
 {
     if (m_last_added_task.ptr() == &task)
         m_last_added_task = {};
+    release_task(task.id());
     tasks.remove(task);
     m_discarded_tasks.append(task);
 }

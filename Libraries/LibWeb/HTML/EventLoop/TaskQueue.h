@@ -7,11 +7,12 @@
 #pragma once
 
 #include <LibGC/Cell.h>
+#include <LibWeb/Export.h>
 #include <LibWeb/HTML/EventLoop/Task.h>
 
 namespace Web::HTML {
 
-class TaskQueue : public GC::Cell {
+class WEB_API TaskQueue : public GC::Cell {
     GC_CELL(TaskQueue, GC::Cell);
     GC_DECLARE_ALLOCATOR(TaskQueue);
 
@@ -27,6 +28,9 @@ public:
     void add(GC::Ref<HTML::Task>);
     GC::Ptr<HTML::Task> take_first_runnable();
 
+    [[nodiscard]] bool hold_last_added_task(TaskID);
+    void release_task(TaskID);
+
     void enqueue(GC::Ref<HTML::Task> task) { add(task); }
 
     void remove_tasks_matching(Function<bool(HTML::Task const&)>);
@@ -37,7 +41,7 @@ public:
 private:
     virtual void visit_edges(Visitor&) override;
 
-    bool is_runnable_now(Task const&) const;
+    bool is_runnable_now(Task const&, Vector<Task::Source, 1>& blocked_sources) const;
     void remove_without_running(Task::Queue&, Task&);
     void run_discard_steps();
 
@@ -47,6 +51,7 @@ private:
     Task::Queue m_idle_tasks;
     GC::Ptr<HTML::Task const> m_last_added_task;
     Vector<GC::Ref<HTML::Task>> m_discarded_tasks;
+    Vector<TaskID> m_held_tasks;
     bool m_discards_further_tasks { false };
 };
 
