@@ -74,6 +74,7 @@ namespace Web::HTML {
 
 enum class ClockAnimations : u8;
 class PendingDocument;
+struct JavaScriptURLResponse;
 
 // https://html.spec.whatwg.org/multipage/document-sequences.html#navigable
 // What the scrolls of a navigable have to do, which the cell of them keeps current. Laid out as ScrollingWork in
@@ -236,10 +237,10 @@ public:
     // Steps 5 on of attempt to populate the history entry's document, for the navigation params the UI process created
     // for the request. Runs no completion steps if this process cannot take the navigation params.
     // The document whose window a population reuses must still be active, with the same environment.
-    bool can_reuse_window_for_population(NavigationPopulation const&) const;
+    bool can_reuse_window_for_population(DocumentInitialization const&) const;
     ErrorOr<GC::Ptr<PendingDocument>> prepare_navigation_population(NavigationPopulation);
 
-    GC::Ptr<PendingDocument> evaluate_javascript_url(URL::URL const&, TargetSnapshotParams const&, URL::Origin const& new_document_origin, Utf16String navigation_id);
+    Optional<JavaScriptURLResponse> evaluate_javascript_url(URL::URL const&, Utf16String const& navigation_id);
 
     void reload(Optional<StorageSerializationRecord> navigation_api_state = {}, UserNavigationInvolvement = UserNavigationInvolvement::None, GC::Ptr<NavigationAPIMethodTracker> api_method_tracker = {});
 
@@ -624,9 +625,7 @@ public:
 
     static GC::Ref<PendingDocument> create(GC::Ref<NavigationParams>, DocumentLoadingAlgorithm, Utf16FlyString content_type, GC::Ref<LoadSteps>, GC::Ptr<Fetch::Infrastructure::ResponseView> response_to_load = {});
 
-    URL::Origin origin() const;
     CrossProcessId id() const;
-    EnvironmentId const& environment_id() const;
 
     bool takes_over_window_of(DOM::Document const&) const;
 
@@ -655,7 +654,6 @@ WEB_API GC::WeakHashSet<LocalNavigable>& all_local_navigables();
 WEB_API GC::Ptr<LocalNavigable> local_navigable_with_id(CrossProcessId);
 
 bool navigation_must_be_a_replace(URL::URL const& url, DOM::Document const& document);
-void finalize_a_cross_document_navigation(GC::Ref<LocalNavigable>, UserNavigationInvolvement, RefPtr<SessionHistoryEntry>, GC::Ptr<PendingDocument> pending_document, Utf16String navigation_id, Optional<JavaScriptURLHistoryEntry> = {});
 
 void perform_url_and_history_update_steps(DOM::Document& document, URL::URL new_url, Optional<StorageSerializationRecord> = {}, HistoryHandlingBehavior history_handling = HistoryHandlingBehavior::Replace, SameDocumentNavigationKind = SameDocumentNavigationKind::URLAndHistoryUpdate);
 

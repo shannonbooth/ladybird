@@ -789,6 +789,12 @@ void ConnectionFromClient::populate_history_entry_document(Web::PageId page_id, 
         }));
 }
 
+void ConnectionFromClient::prepare_javascript_url_document(Web::PageId page_id, Web::HTML::CrossProcessId operation_id, Web::HTML::CrossProcessId navigable_id, Utf16String navigation_id, Web::HTML::DocumentInitialization initialization, IPC::Reply<bool> reply)
+{
+    auto page = this->page(page_id);
+    reply(page.has_value() && page->page().history_executor().prepare_javascript_url_document(operation_id, navigable_id, navigation_id, move(initialization)));
+}
+
 void ConnectionFromClient::run_changing_navigable_history_job(Web::PageId page_id, Web::HTML::CrossProcessId operation_id, Web::HTML::CrossProcessId navigable_id, Web::HTML::SessionHistoryEntryDescriptor target_entry, Web::HTML::UserNavigationInvolvement user_involvement, Optional<Web::Bindings::NavigationType> navigation_type, Optional<Utf16String> finalized_navigation_id, bool ongoing_navigation_is_traversal, Web::HTML::HistoryStepPopulation population, IPC::Reply<Optional<Web::HTML::ChangingNavigableHistoryStepJobDisposition>, bool, Optional<Web::HTML::NavigationSourceSnapshot>> reply)
 {
     auto page = this->page(page_id);

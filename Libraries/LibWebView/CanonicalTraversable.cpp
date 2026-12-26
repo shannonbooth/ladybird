@@ -2033,7 +2033,7 @@ void CanonicalTraversable::run_history_operation_at_queue_position(HistoryOperat
     if (operation->requesting_page && !operation->requesting_page->is_open()) {
         if (auto const* parameters = operation->parameters.get_pointer<Web::FinalizeCrossDocumentNavigationHistoryOperationParameters>()) {
             if (auto navigable = find(parameters->navigable_id); navigable.has_value())
-                navigable->did_finish_finalizing_navigation(parameters->navigation_id);
+                navigable->did_finish_finalizing_navigation(parameters->navigation_id, operation->operation_id);
         }
         m_history_operations.remove(operation->operation_id);
         promise->resolve({});
@@ -2086,25 +2086,22 @@ NonnullRefPtr<CanonicalSessionHistoryEntry> CanonicalTraversable::session_histor
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#navigate
 // NB: The page conducting a navigation asks to finalize it after the navigation and traversal task runs.
 //     The UI process already has the history entry for navigations it prepared.
-void CanonicalTraversable::did_attempt_to_populate_the_history_entry_document(WebContentPage& source_page, Web::FinalizeCrossDocumentNavigationHistoryOperationParameters const& parameters)
+void CanonicalTraversable::did_attempt_to_populate_the_history_entry_document(WebContentPage& source_page, Web::HTML::CrossProcessId operation_id, Web::FinalizeCrossDocumentNavigationHistoryOperationParameters const& parameters)
 {
     auto navigable = find(parameters.navigable_id);
     if (!navigable.has_value())
         return;
     auto navigation = navigable->navigation_with_id(parameters.navigation_id);
-    if (!navigation || navigation->is_finalizing() || navigation->host() != &source_page)
+    if (!navigation || navigation->has_submitted_history_entry() || navigation->host() != &source_page)
         return;
 
     if (auto const* evaluation = navigation->state.get_pointer<CanonicalNavigation::EvaluatingJavaScriptURL>()) {
         // NB: Step 3 clears the ongoing navigation before the Hub knows whether it can accept the document.
         auto tracked_load_id = navigable->tracked_load_navigation_id();
         if (parameters.javascript_url_history_entry.has_value() && parameters.document_id.has_value())
-            navigate_to_a_javascript_url(source_page, *navigable, *navigation, *evaluation, parameters);
-        if (!navigation->history_entry) {
+            navigate_to_a_javascript_url(source_page, operation_id, *navigable, *navigation, *evaluation, parameters);
+        if (!navigation->history_entry)
             navigable->did_cancel_navigation(parameters.navigation_id, move(tracked_load_id));
-            return;
-        }
-        navigation->state = CanonicalNavigation::Finalizing {};
         return;
     }
 
@@ -2119,7 +2116,7 @@ void CanonicalTraversable::did_attempt_to_populate_the_history_entry_document(We
 }
 
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#evaluate-a-javascript:-url
-static NonnullRefPtr<CanonicalDocument> evaluate_javascript_url(CanonicalNavigable& target_navigable, CanonicalSessionHistoryEntry const& active_entry, URL::URL const& url, Web::HTML::TargetSnapshotParams const& target_snapshot_params, URL::Origin const& new_document_origin, Web::HTML::CrossProcessId document_id, Optional<Web::HTML::EnvironmentId> const& environment_id)
+static CanonicalNavigable::InitializedDocument evaluate_javascript_url(CanonicalNavigable& target_navigable, CanonicalSessionHistoryEntry const& active_entry, URL::URL const& url, Web::HTML::TargetSnapshotParams const& target_snapshot_params, URL::Origin const& new_document_origin, Web::HTML::CrossProcessId document_id, Optional<Web::HTML::EnvironmentId> const& environment_id)
 {
     // NB: The renderer runs steps 1-9, and reports only a result that is a String.
 
@@ -2182,13 +2179,13 @@ static NonnullRefPtr<CanonicalDocument> evaluate_javascript_url(CanonicalNavigab
     };
 
     // 16. Return the result of loading an HTML document given navigationParams.
-    auto document = target_navigable.create_and_initialize_a_document(navigation_params, document_id, CanonicalNavigable::ReuseInitialWindow::Yes, environment_id).document;
-    document->set_csp_derived_sandboxing_flags(csp_derived_sandboxing_flags);
-    return document;
+    auto initialized = target_navigable.create_and_initialize_a_document(navigation_params, document_id, CanonicalNavigable::ReuseInitialWindow::Yes, environment_id);
+    initialized.document->set_csp_derived_sandboxing_flags(csp_derived_sandboxing_flags);
+    return initialized;
 }
 
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#navigate-to-a-javascript:-url
-void CanonicalTraversable::navigate_to_a_javascript_url(WebContentPage& source_page, CanonicalNavigable& target_navigable, CanonicalNavigation& navigation, CanonicalNavigation::EvaluatingJavaScriptURL const& evaluation, Web::FinalizeCrossDocumentNavigationHistoryOperationParameters const& parameters)
+void CanonicalTraversable::navigate_to_a_javascript_url(WebContentPage& source_page, Web::HTML::CrossProcessId operation_id, CanonicalNavigable& target_navigable, CanonicalNavigation& navigation, CanonicalNavigation::EvaluatingJavaScriptURL const& evaluation, Web::FinalizeCrossDocumentNavigationHistoryOperationParameters const& parameters)
 {
     auto const& reported_entry = *parameters.javascript_url_history_entry;
 
@@ -2230,7 +2227,7 @@ void CanonicalTraversable::navigate_to_a_javascript_url(WebContentPage& source_p
     // NB: The renderer runs step 5, and step 7 for a null newDocument.
 
     // 6. Let newDocument be the result of evaluating a javascript: URL given targetNavigable, request's URL, initiatorOrigin, userInvolvement, and navigationId.
-    auto new_document = evaluate_javascript_url(target_navigable, *active_entry, navigation.url, evaluation.snapshot.target_snapshot_params, initiator_origin, *parameters.document_id, parameters.environment_id);
+    auto [new_document, initialization] = evaluate_javascript_url(target_navigable, *active_entry, navigation.url, evaluation.snapshot.target_snapshot_params, initiator_origin, *parameters.document_id, parameters.environment_id);
 
     // 8. Assert: initiatorOrigin is newDocument's origin.
     VERIFY(initiator_origin == new_document->origin());
@@ -2280,6 +2277,13 @@ void CanonicalTraversable::navigate_to_a_javascript_url(WebContentPage& source_p
     // 13. Append session history traversal steps to targetNavigable's traversable navigable to finalize a
     //     cross-document navigation with targetNavigable, historyHandling, userInvolvement, and historyEntry.
     target_navigable.populate_document_for_javascript_url(navigation, move(history_entry), move(new_document));
+    if (navigation.history_entry)
+        navigation.state = CanonicalNavigation::PreparingJavaScriptURLDocument {
+            .operation_id = operation_id,
+            .active_document_id = evaluation.snapshot.active_document_id,
+            .entry_to_replace = entry_to_replace->identity(),
+            .initialization = move(initialization),
+        };
 }
 
 void CanonicalTraversable::enqueue_history_operation(Web::HTML::CrossProcessId operation_id, Web::HistoryOperationParameters request, RefPtr<WebContentPage> requesting_page, Optional<ReloadRequest> reload_request)
@@ -2299,7 +2303,7 @@ void CanonicalTraversable::enqueue_history_operation(Web::HTML::CrossProcessId o
     auto sequence_number = next_sequence_number();
 
     if (auto const* parameters = request.get_pointer<Web::FinalizeCrossDocumentNavigationHistoryOperationParameters>(); parameters && requesting_page)
-        did_attempt_to_populate_the_history_entry_document(*requesting_page, *parameters);
+        did_attempt_to_populate_the_history_entry_document(*requesting_page, operation_id, *parameters);
 
     RefPtr<CanonicalSessionHistoryEntry> target_entry;
     if (auto const* parameters = request.get_pointer<Web::FinalizeSameDocumentNavigationHistoryOperationParameters>()) {
@@ -2803,9 +2807,55 @@ void CanonicalTraversable::run_history_operation(HistoryOperation& operation)
             resumed_traversal.previous_step_index = m_session_history.current_used_step_index();
             resume_applying_the_traverse_history_step(operation, resumed_traversal.target_step, resumed_traversal.user_involvement);
         },
-        [&](Web::FinalizeCrossDocumentNavigationHistoryOperationParameters const&) {
-            finalize_a_cross_document_navigation(operation);
+        [&](Web::FinalizeCrossDocumentNavigationHistoryOperationParameters const& parameters) {
+            if (parameters.javascript_url_history_entry.has_value())
+                prepare_javascript_url_document(operation);
+            else
+                finalize_a_cross_document_navigation(operation);
         });
+}
+
+RefPtr<CanonicalNavigation> CanonicalTraversable::navigation_awaiting_javascript_url_document(HistoryOperation const& operation) const
+{
+    auto const& parameters = operation.parameters.get<Web::FinalizeCrossDocumentNavigationHistoryOperationParameters>();
+    auto const& host = operation.requesting_page;
+    auto navigable = find(parameters.navigable_id);
+    if (!host || !host->is_open() || !navigable.has_value() || navigable->active_document().host() != host)
+        return nullptr;
+    auto navigation = navigable->navigation_with_id(parameters.navigation_id);
+    if (!navigation || navigation->host() != host)
+        return nullptr;
+    auto const* preparation = navigation->state.get_pointer<CanonicalNavigation::PreparingJavaScriptURLDocument>();
+    if (!preparation || preparation->operation_id != operation.operation_id
+        || navigable->active_document().id() != preparation->active_document_id
+        || navigable->active_session_history_entry()->identity() != preparation->entry_to_replace)
+        return nullptr;
+    return navigation;
+}
+
+void CanonicalTraversable::prepare_javascript_url_document(HistoryOperation& operation)
+{
+    auto navigation = navigation_awaiting_javascript_url_document(operation);
+    if (!navigation) {
+        finish_history_operation(operation.operation_id);
+        return;
+    }
+
+    // NB: Hold this queue position until the page can supply the pending document for the changing navigable job.
+    auto const& parameters = operation.parameters.get<Web::FinalizeCrossDocumentNavigationHistoryOperationParameters>();
+    auto& preparation = navigation->state.get<CanonicalNavigation::PreparingJavaScriptURLDocument>();
+    auto& host = *operation.requesting_page;
+    host.async_prepare_javascript_url_document(operation.operation_id, parameters.navigable_id, parameters.navigation_id, move(preparation.initialization),
+        host.history_requests().track([weak_this = make_weak_ptr<CanonicalTraversable>(), weak_operation = operation.make_weak_ptr(), navigation](IPC::ReplyOr<bool> reply) {
+            if (!weak_this || !weak_operation || weak_this->find_history_operation(weak_operation->operation_id) != weak_operation.ptr())
+                return;
+            if (!reply.value_or(false) || weak_this->navigation_awaiting_javascript_url_document(*weak_operation) != navigation) {
+                weak_this->finish_history_operation(weak_operation->operation_id);
+                return;
+            }
+            navigation->state = CanonicalNavigation::Finalizing {};
+            weak_this->finalize_a_cross_document_navigation(*weak_operation);
+        }));
 }
 
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#finalize-a-cross-document-navigation
@@ -2980,7 +3030,7 @@ void CanonicalTraversable::finish_history_operation(Web::HTML::CrossProcessId op
     }
     if (auto const* parameters = operation->parameters.get_pointer<Web::FinalizeCrossDocumentNavigationHistoryOperationParameters>()) {
         if (auto navigable = find(parameters->navigable_id); navigable.has_value())
-            navigable->did_finish_finalizing_navigation(parameters->navigation_id);
+            navigable->did_finish_finalizing_navigation(parameters->navigation_id, operation_id);
     }
 
     // A load the operation began ends with it if the document it was for was never activated.

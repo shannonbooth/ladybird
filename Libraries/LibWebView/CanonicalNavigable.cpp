@@ -2163,7 +2163,7 @@ RefPtr<CanonicalNavigation> CanonicalNavigable::uncommitted_navigation() const
 RefPtr<CanonicalNavigation> CanonicalNavigable::navigation_being_finalized() const
 {
     for (size_t i = m_navigations.size(); i > 0; --i) {
-        if (m_navigations[i - 1]->is_finalizing())
+        if (m_navigations[i - 1]->has_submitted_history_entry())
             return m_navigations[i - 1];
     }
     return nullptr;
@@ -2335,12 +2335,15 @@ void CanonicalNavigable::cancel_navigation_for_client(WebContentClient& client)
 }
 
 // The history operation finalizing a navigation is over.
-void CanonicalNavigable::did_finish_finalizing_navigation(Utf16String const& navigation_id)
+void CanonicalNavigable::did_finish_finalizing_navigation(Utf16String const& navigation_id, Web::HTML::CrossProcessId operation_id)
 {
     auto navigation = navigation_with_id(navigation_id);
-    if (!navigation || !navigation->is_finalizing())
+    if (!navigation)
         return;
-    end_navigation(*navigation);
+    if (auto const* preparation = navigation->state.get_pointer<CanonicalNavigation::PreparingJavaScriptURLDocument>(); preparation && preparation->operation_id == operation_id)
+        did_cancel_navigation(navigation_id);
+    else if (navigation->is_finalizing())
+        end_navigation(*navigation);
 }
 
 void CanonicalNavigable::begin_handoff(Web::HTML::CrossProcessId operation_id)

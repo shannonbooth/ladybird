@@ -16,6 +16,7 @@
 #include <LibWeb/Export.h>
 #include <LibWeb/Forward.h>
 #include <LibWeb/HTML/ApplyHistoryStep.h>
+#include <LibWeb/HTML/JavaScriptURLResponse.h>
 #include <LibWeb/HTML/NavigationSourceSnapshot.h>
 #include <LibWeb/HTML/SessionHistoryEntry.h>
 #include <LibWeb/HTML/UserNavigationInvolvement.h>
@@ -42,6 +43,7 @@ class WEB_API HistoryExecutor final : public GC::Cell {
 public:
     struct HistoryOperationState {
         GC::Ptr<PendingDocument> pending_document {};
+        Optional<JavaScriptURLResponse> javascript_url_response {};
         Optional<CrossProcessId> local_target_navigable_id {};
         RefPtr<SessionHistoryEntry> local_target_entry {};
         GC::Ptr<GC::Function<void(HistoryOperationOutcome)>> on_complete {};
@@ -57,6 +59,7 @@ public:
     CrossProcessId record_history_operation(HistoryOperationState&&);
     // Takes back a requested operation the UI process has not started.
     void revoke_history_operation(CrossProcessId operation_id);
+    bool prepare_javascript_url_document(CrossProcessId operation_id, CrossProcessId navigable_id, Utf16String const& navigation_id, DocumentInitialization);
     void complete_ui_history_operation(CrossProcessId operation_id, HistoryOperationOutcome, Optional<i32> target_entry_step);
 
     void traverse_the_history_by_delta(int delta, DOM::Document& source_document);

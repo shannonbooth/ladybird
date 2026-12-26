@@ -65,6 +65,16 @@ public:
         failed_navigations.append(navigation_id);
     }
 
+    virtual void page_did_request_history_operation(Web::HTML::CrossProcessId operation_id, Web::HistoryOperationParameters parameters) override
+    {
+        if (auto* finalize = parameters.get_pointer<Web::FinalizeCrossDocumentNavigationHistoryOperationParameters>()) {
+            history_operation_id = operation_id;
+            finalization = move(*finalize);
+        }
+    }
+
+    Optional<Web::HTML::CrossProcessId> history_operation_id;
+    Optional<Web::FinalizeCrossDocumentNavigationHistoryOperationParameters> finalization;
     Vector<GC::Ref<GC::Function<void(bool)>>> javascript_url_replies;
     Vector<Utf16String> failed_navigations;
     bool has_favicon_bitmap { false };

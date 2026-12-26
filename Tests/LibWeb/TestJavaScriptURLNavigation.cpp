@@ -11,6 +11,7 @@
 #include <LibWeb/Bindings/Testing.h>
 #include <LibWeb/DOM/Document.h>
 #include <LibWeb/HTML/EventLoop/EventLoop.h>
+#include <LibWeb/HTML/HistoryExecutor.h>
 #include <LibWeb/HTML/LocalTraversableNavigable.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
 #include <LibWeb/HTML/Window.h>
@@ -152,4 +153,55 @@ TEST_CASE(removing_an_iframe_discards_its_pending_javascript_url)
     wait_for_task(Task::Source::NavigationAndTraversal);
     EXPECT(!Web::Bindings::evaluate_script_for_testing(settings, "window.ran"_utf16).boolean);
     EXPECT_EQ(client->failed_navigations.size(), 1u);
+}
+
+TEST_CASE(javascript_url_document_preparation_preserves_the_active_window_until_activation)
+{
+    Core::EventLoop event_loop;
+    auto client = create_page();
+    auto& navigable = *client->page().local_traversable();
+    auto document = navigable.active_document();
+    auto window = navigable.active_window();
+    auto& settings = document->relevant_settings_object();
+    (void)Web::Bindings::evaluate_script_for_testing(settings, "location.href = \"javascript:'<script>window.parsed = true</script>'\""_utf16);
+    VERIFY(client->javascript_url_replies.size() == 1);
+    GC::Heap::the().collect_garbage();
+    client->javascript_url_replies[0]->function()(true);
+    wait_for_task(Task::Source::NavigationAndTraversal);
+    VERIFY(client->finalization.has_value());
+    auto const& request = *client->finalization;
+    auto operation_id = *client->history_operation_id;
+    auto& executor = client->page().history_executor();
+    GC::Heap::the().collect_garbage();
+
+    DocumentInitialization initialization {
+        .document_id = *request.document_id,
+        .creation_url = document->url(),
+        .origin = document->origin(),
+        .opener_policy = {},
+        .permissions_policy = {},
+        .window = ReusedWindow { client->allocate_cross_process_id() },
+        .environment_id = settings.id(),
+        .active_service_worker = {},
+        .new_browsing_context_group_id = {},
+        .referrer = {},
+        .navigation_cache_mode = {},
+    };
+    auto prepare = [&] {
+        return executor.prepare_javascript_url_document(operation_id, navigable.id(), request.navigation_id, initialization);
+    };
+    EXPECT(!prepare());
+    initialization.window = ReusedWindow { document->id() };
+    EXPECT(!executor.prepare_javascript_url_document(operation_id, navigable.id(), "stale"_utf16, initialization));
+    EXPECT(prepare());
+    EXPECT(!prepare());
+    GC::Heap::the().collect_garbage();
+    wait_for_task(Task::Source::Networking);
+    EXPECT(navigable.active_document() == document);
+    EXPECT(navigable.active_window() == window);
+    EXPECT(&window->associated_document() == document.ptr());
+    EXPECT_EQ(Web::Bindings::evaluate_script_for_testing(settings, "typeof window.parsed"_utf16).string, "undefined"_utf16);
+    executor.complete_ui_history_operation(operation_id, {}, {});
+    EXPECT(!prepare());
+    EXPECT(navigable.active_document() == document);
 }

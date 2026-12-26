@@ -6,6 +6,7 @@
 
 #include <AK/NeverDestroyed.h>
 #include <LibWeb/DOM/Document.h>
+#include <LibWeb/DOM/DocumentLoading.h>
 #include <LibWeb/HTML/BrowsingContext.h>
 #include <LibWeb/HTML/CheckUnloadingCanceledState.h>
 #include <LibWeb/HTML/DocumentState.h>
@@ -100,6 +101,10 @@ void HistoryExecutor::visit_edges(Cell::Visitor& visitor)
     visitor.visit(m_page);
     for (auto& operation : m_history_operations) {
         visitor.visit(operation.value.pending_document);
+        if (auto& generated = operation.value.javascript_url_response; generated.has_value()) {
+            visitor.visit(generated->response);
+            visitor.visit(generated->window);
+        }
         visitor.visit(operation.value.on_complete);
         for (auto& job : operation.value.changing_navigable_jobs) {
             visitor.visit(job.value.continuation);
@@ -139,6 +144,60 @@ void HistoryExecutor::revoke_history_operation(CrossProcessId operation_id)
 {
     if (m_history_operations.contains(operation_id))
         m_page->client().page_did_revoke_history_operation(operation_id);
+}
+
+// https://html.spec.whatwg.org/multipage/browsing-the-web.html#evaluate-a-javascript:-url
+bool HistoryExecutor::prepare_javascript_url_document(CrossProcessId operation_id, CrossProcessId navigable_id, Utf16String const& navigation_id, DocumentInitialization initialization)
+{
+    auto* operation = find_history_operation(operation_id);
+    if (!operation || operation->local_target_navigable_id != navigable_id || !operation->javascript_url_response.has_value())
+        return false;
+    auto& response = *operation->javascript_url_response;
+    if (response.navigation_id != navigation_id || response.document_id != initialization.document_id)
+        return false;
+    GC::Ptr<LocalNavigable> navigable = as_if<LocalNavigable>(m_page->navigable_with_id(navigable_id).ptr());
+    if (!navigable || navigable->active_window() != response.window)
+        return false;
+    auto document = navigable->active_document();
+    if (!document || document->id() != response.active_document_id)
+        return false;
+    if (!navigable->can_reuse_window_for_population(initialization))
+        return false;
+    auto generated = operation->javascript_url_response.release_value();
+
+    // 12. Let finalSandboxFlags be policyContainer's CSP list's CSP-derived sandboxing flags.
+    // 13. Let coop be targetNavigable's active document's opener policy.
+    // 14. Let coopEnforcementResult be a new opener policy enforcement result with
+    //     url: url
+    //     origin: newDocumentOrigin
+    //     opener policy: coop
+    // 15. Let navigationParams be a new navigation params, with
+    //     id: navigationId
+    //     navigable: targetNavigable
+    //     request: null
+    //     response: response
+    //     fetch controller: null
+    //     commit early hints: null
+    //     COOP enforcement result: coopEnforcementResult
+    //     reserved environment: null
+    //     origin: newDocumentOrigin
+    //     policy container: policyContainer
+    //     final sandboxing flag set: finalSandboxFlags
+    //     iframe element referrer policy: targetSnapshotParams's iframe element referrer policy
+    //     opener policy: coop
+    //     navigation timing type: "navigate"
+    //     about base URL: targetNavigable's active document's about base URL
+    //     user involvement: userInvolvement
+    // NB: The Hub supplies the document initialization for steps 12–15.
+    auto navigation_params = heap().allocate<NavigationParams>(
+        navigation_id, navigable, move(initialization), generated.response, move(generated.policy_container),
+        Bindings::NavigationTimingType::Navigate, move(generated.about_base_url));
+    if (navigation_params->initialization.window.has<ReusedWindow>())
+        navigation_params->window_to_reuse = generated.window;
+
+    // 16. Return the result of loading an HTML document given navigationParams.
+    operation->pending_document = load_document(navigation_params, DocumentLoadingAlgorithm::HTML, MimeSniff::MimeType::create("text"_string, "html"_string));
+    return true;
 }
 
 void HistoryExecutor::complete_ui_history_operation(CrossProcessId operation_id, HistoryOperationOutcome outcome, Optional<i32> target_entry_step)
@@ -387,7 +446,7 @@ GC::Ref<HistoryExecutor::AfterDocumentPopulated> HistoryExecutor::after_document
 //     afterDocumentPopulated.
 void HistoryExecutor::run_population_steps(GC::Ref<LocalNavigable> navigable, NavigationPopulation population, GC::Ref<AfterDocumentPopulated> after_document_populated)
 {
-    if (navigable->has_been_destroyed() || !navigable->active_window() || !navigable->can_reuse_window_for_population(population)) {
+    if (navigable->has_been_destroyed() || !navigable->active_window() || (population.document.has_value() && !navigable->can_reuse_window_for_population(population.document->initialization))) {
         after_document_populated->function()(nullptr);
         return;
     }

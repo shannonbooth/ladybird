@@ -220,6 +220,7 @@ private:
 
     HistoryOperation* find_history_operation(Web::HTML::CrossProcessId operation_id);
     ApplyHistoryStep* find_history_step_run(Web::HTML::CrossProcessId operation_id);
+    RefPtr<CanonicalNavigation> navigation_awaiting_javascript_url_document(HistoryOperation const&) const;
     RefPtr<CanonicalNavigation> finalized_navigation(HistoryOperation const&) const;
     Optional<Utf16String> finalized_navigation_id(HistoryOperation const&, Web::HTML::CrossProcessId navigable_id) const;
     bool update_session_history_entry_persisted_state(CanonicalNavigable&, Web::HTML::SessionHistoryEntryPersistedState const&);
@@ -259,8 +260,9 @@ private:
     void create_a_new_child_navigable(HistoryOperation&, Web::HTML::CrossProcessId navigable_id);
     void enqueue_browser_history_traversal(i32 target_step, bool check_for_cancelation);
     void run_browser_history_traversal_at_queue_position(i32 target_step, bool check_for_cancelation, u64 sequence_number, Function<void()> on_ready, NonnullRefPtr<Core::Promise<Empty>>);
-    void did_attempt_to_populate_the_history_entry_document(WebContentPage& source_page, Web::FinalizeCrossDocumentNavigationHistoryOperationParameters const&);
-    void navigate_to_a_javascript_url(WebContentPage& source_page, CanonicalNavigable&, CanonicalNavigation&, CanonicalNavigation::EvaluatingJavaScriptURL const&, Web::FinalizeCrossDocumentNavigationHistoryOperationParameters const&);
+    void did_attempt_to_populate_the_history_entry_document(WebContentPage& source_page, Web::HTML::CrossProcessId operation_id, Web::FinalizeCrossDocumentNavigationHistoryOperationParameters const&);
+    void navigate_to_a_javascript_url(WebContentPage& source_page, Web::HTML::CrossProcessId operation_id, CanonicalNavigable&, CanonicalNavigation&, CanonicalNavigation::EvaluatingJavaScriptURL const&, Web::FinalizeCrossDocumentNavigationHistoryOperationParameters const&);
+    void prepare_javascript_url_document(HistoryOperation&);
     void finalize_a_cross_document_navigation(HistoryOperation&);
     void apply_history_step(HistoryOperation&, i32 step, bool check_for_cancelation, Optional<Web::HTML::CrossProcessId> initiator_to_check, Web::HTML::UserNavigationInvolvement, Optional<Web::Bindings::NavigationType>, Optional<Web::HTML::NavigationSourceSnapshot> source_snapshot_params = {});
     void apply_the_push_or_replace_history_step(HistoryOperation&, i32 step, Web::HTML::HistoryHandlingBehavior, Web::HTML::UserNavigationInvolvement);

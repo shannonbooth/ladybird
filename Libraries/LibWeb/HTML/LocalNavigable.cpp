@@ -117,6 +117,8 @@
 
 namespace Web::HTML {
 
+static void finalize_a_cross_document_navigation(GC::Ref<LocalNavigable>, UserNavigationInvolvement, Utf16String navigation_id, HistoryExecutor::HistoryOperationState, Optional<JavaScriptURLHistoryEntry> = {});
+
 GC_DEFINE_ALLOCATOR(LocalNavigable);
 
 // AD-HOC: Stopping the network transport of an adopted body is an implementation hook for tearing down a network body
@@ -414,7 +416,7 @@ void LocalNavigable::set_current_session_history_entry(RefPtr<SessionHistoryEntr
 void LocalNavigable::continue_navigation_at_population(NavigationPopulation population)
 {
     auto navigation_id = population.navigation_id.value();
-    if (!active_document() || !active_window() || !can_reuse_window_for_population(population)) {
+    if (!active_document() || !active_window() || (population.document.has_value() && !can_reuse_window_for_population(population.document->initialization))) {
         page().client().navigation_population_failed(population.navigable_id, navigation_id, ResponseBodyAdopted::No);
         return;
     }
@@ -451,7 +453,7 @@ void LocalNavigable::continue_navigation_at_population(NavigationPopulation popu
     if (!document.value())
         navigable->set_ongoing_navigation({});
     // NB: The history job creates the navigation's entry from the one the UI process holds.
-    finalize_a_cross_document_navigation(navigable, user_involvement, {}, document.release_value(), navigation_id);
+    finalize_a_cross_document_navigation(navigable, user_involvement, navigation_id, { .pending_document = document.release_value() });
 }
 
 // The local session history entries a navigable can still be asked to activate or update.
@@ -1571,19 +1573,9 @@ void PendingDocument::visit_edges(Cell::Visitor& visitor)
     visitor.visit(m_response_to_load);
 }
 
-URL::Origin PendingDocument::origin() const
-{
-    return m_navigation_params->initialization.origin;
-}
-
 CrossProcessId PendingDocument::id() const
 {
     return m_navigation_params->initialization.document_id;
-}
-
-EnvironmentId const& PendingDocument::environment_id() const
-{
-    return m_navigation_params->initialization.environment_id;
 }
 
 bool PendingDocument::takes_over_window_of(DOM::Document const& document) const
@@ -1774,11 +1766,8 @@ static void populate_navigation_error_document(GC::Ref<DOM::Document> document, 
 }
 
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#process-a-navigate-response
-bool LocalNavigable::can_reuse_window_for_population(NavigationPopulation const& population) const
+bool LocalNavigable::can_reuse_window_for_population(DocumentInitialization const& initialization) const
 {
-    if (!population.document.has_value())
-        return true;
-    auto const& initialization = population.document->initialization;
     auto const* reused_window = initialization.window.get_pointer<ReusedWindow>();
     if (!reused_window)
         return true;
@@ -2441,7 +2430,7 @@ void LocalNavigable::navigate_to_a_fragment(URL::URL const& url, HistoryHandling
 }
 
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#evaluate-a-javascript:-url
-GC::Ptr<PendingDocument> LocalNavigable::evaluate_javascript_url(URL::URL const& url, TargetSnapshotParams const& target_snapshot_params, URL::Origin const& new_document_origin, Utf16String navigation_id)
+Optional<JavaScriptURLResponse> LocalNavigable::evaluate_javascript_url(URL::URL const& url, Utf16String const& navigation_id)
 {
     VERIFY(active_window());
 
@@ -2471,17 +2460,17 @@ GC::Ptr<PendingDocument> LocalNavigable::evaluate_javascript_url(URL::URL const&
 
     // 9. Otherwise, return null.
     if (!result.has_value())
-        return nullptr;
+        return {};
 
     // AD-HOC: As navigate_to_a_javascript_url() goes on for a navigation that a later one superseded, that one can be the
     //         ongoing navigation here, or one the script itself began. It is what the navigable ends on, so the script's
     //         result makes no document.
     if (has_been_destroyed() || active_document() != document || !ongoing_navigation().has<Empty>())
-        return nullptr;
+        return {};
 
     // 10. Let response be a new response with
     //     URL: targetNavigable's active document's URL
-    //     header list: «(`Content-Type`, `text/html;charset=utf-8`)»
+    //     header list: « (`Content-Type`, `text/html;charset=utf-8`) »
     //     body: the UTF-8 encoding of result, as a body
     auto result_utf8 = result->to_utf8();
     auto response = Fetch::Infrastructure::Response::create();
@@ -2490,99 +2479,15 @@ GC::Ptr<PendingDocument> LocalNavigable::evaluate_javascript_url(URL::URL const&
     response->set_body(Fetch::Infrastructure::byte_sequence_as_response_body(result_utf8.bytes()));
 
     // 11. Let policyContainer be targetNavigable's active document's policy container.
-    JavaScriptURLResponse generated_response {
+    return JavaScriptURLResponse {
+        .navigation_id = navigation_id,
+        .document_id = page().client().allocate_cross_process_id(),
+        .active_document_id = document->id(),
+        .window = *active_window(),
         .response = Fetch::Infrastructure::ResponseView::create(settings, move(response)),
         .policy_container = document->policy_container(),
         .about_base_url = document->about_base_url(),
     };
-
-    // 12. Let finalSandboxFlags be policyContainer's CSP list's CSP-derived sandboxing flags.
-    // AD-HOC: Include targetSnapshotParams's sandboxing flags, as every other navigation does.
-    auto final_sandbox_flags = target_snapshot_params.sandboxing_flags | generated_response.policy_container->csp_list.csp_derived_sandboxing_flags();
-
-    // 13. Let coop be targetNavigable's active document's opener policy.
-    auto const& coop = active_document()->opener_policy();
-
-    // 14. Let coopEnforcementResult be a new opener policy enforcement result with
-    //     url: url
-    //     origin: newDocumentOrigin
-    //     opener policy: coop
-    // NB: This navigation stays in the active browsing context. The Hub records the result for its canonical document.
-
-    // 15. Let navigationParams be a new navigation params, with
-    //     id: navigationId
-    //     navigable: targetNavigable
-    //     request: null
-    //     response: response
-    //     fetch controller: null
-    //     commit early hints: null
-    //     COOP enforcement result: coopEnforcementResult
-    //     reserved environment: null
-    //     origin: newDocumentOrigin
-    //     policy container: policyContainer
-    //     final sandboxing flag set: finalSandboxFlags
-    //     iframe element referrer policy: targetSnapshotParams's iframe element referrer policy
-    //     opener policy: coop
-    //     navigation timing type: "navigate"
-    //     about base URL: targetNavigable's active document's about base URL
-    //     user involvement: userInvolvement
-    // NB: Prepare the document initialization values locally because the response came from a script in this agent.
-    auto displayed_document = active_document();
-    auto const& window_settings = as<WindowEnvironmentSettingsObject>(displayed_document->relevant_settings_object());
-    auto reuse_window = displayed_document->is_initial_about_blank() && displayed_document->origin().is_same_origin_domain(new_document_origin);
-    Optional<Variant<ReusedWindow, NewWindow>> window_initialization;
-    if (reuse_window) {
-        window_initialization = ReusedWindow { .document_id = displayed_document->id() };
-    } else {
-        auto top_level_creation_url = displayed_document->url();
-        auto top_level_origin = new_document_origin;
-        if (auto parent_navigable = parent()) {
-            top_level_creation_url = parent_navigable->active_document_top_level_creation_url().value();
-            top_level_origin = parent_navigable->active_document_top_level_origin().value();
-        }
-        window_initialization = NewWindow {
-            .top_level_creation_url = move(top_level_creation_url),
-            .top_level_origin = move(top_level_origin),
-            .agent_cluster_id = window_settings.agent_cluster_id(),
-            .cross_origin_isolation_mode = window_settings.agent_cluster_cross_origin_isolation_mode(),
-        };
-    }
-    auto new_document_id = page().client().allocate_cross_process_id();
-    auto environment_id = reuse_window ? window_settings.id() : page().client().derive_environment_id(new_document_id).value_or_lazy_evaluated([] { return EnvironmentId::generate(); });
-    // NB: The new document has the same container document as the one it replaces.
-    auto const& container_document_origins = displayed_document->container_document_origins();
-    DocumentInitialization initialization {
-        .document_id = new_document_id,
-        .creation_url = displayed_document->url(),
-        .origin = new_document_origin,
-        .sandboxing_flags = final_sandbox_flags,
-        .opener_policy = coop,
-        .permissions_policy = create_a_permissions_policy_from_a_response(new_document_origin, *generated_response.response->header_list()),
-        .internal_ancestor_origin_objects_list = DOM::internal_ancestor_origin_objects_list_creation_steps(new_document_origin, container_document_origins, target_snapshot_params.iframe_element_referrer_policy),
-        .container_document_origins = container_document_origins,
-        .window = window_initialization.release_value(),
-        .environment_id = move(environment_id),
-        // NB: The navigation params have no reserved environment, so only a reused window has an active service worker.
-        .active_service_worker = reuse_window ? window_settings.active_service_worker : Optional<ServiceWorker::ServiceWorkerDescriptor> {},
-        .agent_cluster_is_origin_keyed = window_settings.agent_cluster_is_origin_keyed() || new_document_origin.is_opaque() || window_settings.agent_cluster_cross_origin_isolation_mode() != CrossOriginIsolationMode::None,
-        .new_browsing_context_group_id = {},
-        .popup_sandboxing_flags = active_browsing_context()->popup_sandboxing_flag_set(),
-        .referrer = {},
-        .navigation_cache_mode = {},
-    };
-    auto navigation_params = heap().allocate<NavigationParams>(
-        navigation_id,
-        this,
-        move(initialization),
-        generated_response.response,
-        move(generated_response.policy_container),
-        Bindings::NavigationTimingType::Navigate,
-        move(generated_response.about_base_url));
-    if (reuse_window)
-        navigation_params->window_to_reuse = active_window();
-
-    // 16. Return the result of loading an HTML document given navigationParams.
-    return load_document(navigation_params, DocumentLoadingAlgorithm::HTML, MimeSniff::MimeType::create("text"_string, "html"_string));
 }
 
 void LocalNavigable::cancel_queued_javascript_url_navigations()
@@ -2678,15 +2583,14 @@ void LocalNavigable::navigate_to_a_javascript_url(NonnullRefPtr<Fetch::Infrastru
     }
 
     // 6. Let newDocument be the result of evaluating a javascript: URL given targetNavigable, request's URL, initiatorOrigin, userInvolvement, and navigationId.
-    // AD-HOC: Pass targetSnapshotParams. See https://github.com/whatwg/html/issues/12563
     // AD-HOC: The script would run in targetNavigable's active document, which can allow scripts even if the Document that
     //         initiated the navigation does not. See https://github.com/whatwg/html/pull/13479
-    GC::Ptr<PendingDocument> new_document;
+    Optional<JavaScriptURLResponse> new_document;
     if (!has_flag(source_snapshot_params.sandboxing_flags, SandboxingFlagSet::SandboxedScripts))
-        new_document = evaluate_javascript_url(request->url(), snapshot.target_snapshot_params, initiator_origin, navigation_id);
+        new_document = evaluate_javascript_url(request->url(), navigation_id);
 
     // 7. If newDocument is null:
-    if (!new_document) {
+    if (!new_document.has_value()) {
         // 1. Let container be targetNavigable's container.
         auto container = this->container();
 
@@ -2715,7 +2619,7 @@ void LocalNavigable::navigate_to_a_javascript_url(NonnullRefPtr<Fetch::Infrastru
     }
 
     // 8. Assert: initiatorOrigin is newDocument's origin.
-    VERIFY(initiator_origin == new_document->origin());
+    // NB: The Hub checks this when it initializes the document.
 
     // 9. Let entryToReplace be targetNavigable's active session history entry.
     auto entry_to_replace = active_session_history_entry();
@@ -2759,7 +2663,8 @@ void LocalNavigable::navigate_to_a_javascript_url(NonnullRefPtr<Fetch::Infrastru
     // 13. Append session history traversal steps to targetNavigable's traversable navigable to finalize a cross-document navigation with targetNavigable, historyHandling, userInvolvement, and historyEntry.
     // NB: The navigation ID lets the Hub match this to the navigation it admitted. It is not compared with the
     //     ongoing navigation, which step 3 set to null.
-    finalize_a_cross_document_navigation(*this, user_involvement, history_entry, new_document, navigation_id,
+    finalize_a_cross_document_navigation(*this, user_involvement, navigation_id,
+        { .javascript_url_response = move(new_document), .local_target_entry = history_entry },
         JavaScriptURLHistoryEntry {
             .initiator_origin = initiator_origin,
             .entry_to_replace = session_history_entry_identity(*entry_to_replace),
@@ -2844,9 +2749,11 @@ bool navigation_must_be_a_replace(URL::URL const& url, DOM::Document const& docu
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#finalize-a-cross-document-navigation
 // NB: The UI process appends the steps finalizing the navigation, and runs them, once this process reports that
 //     populating historyEntry's document is over.
-void finalize_a_cross_document_navigation(GC::Ref<LocalNavigable> navigable, UserNavigationInvolvement user_involvement, RefPtr<SessionHistoryEntry> history_entry, GC::Ptr<PendingDocument> pending_document, Utf16String navigation_id, Optional<JavaScriptURLHistoryEntry> javascript_url_history_entry)
+static void finalize_a_cross_document_navigation(GC::Ref<LocalNavigable> navigable, UserNavigationInvolvement user_involvement, Utf16String navigation_id, HistoryExecutor::HistoryOperationState state, Optional<JavaScriptURLHistoryEntry> javascript_url_history_entry)
 {
-    bool const is_javascript_url = javascript_url_history_entry.has_value();
+    auto pending_document = state.pending_document;
+    auto& generated = state.javascript_url_response;
+    bool const has_document = pending_document || generated.has_value();
 
     // NOTE: This is not in the spec but we should not navigate destroyed navigable.
     if (navigable->has_been_destroyed()) {
@@ -2857,36 +2764,38 @@ void finalize_a_cross_document_navigation(GC::Ref<LocalNavigable> navigable, Use
         return;
     }
 
-    if (!pending_document) {
+    if (!has_document) {
         // 2. Set navigable's is delaying load events to false.
         // 3. If historyEntry's document is null, then return.
         navigable->set_delaying_load_events(false);
     }
 
+    Optional<EnvironmentId> environment_id;
+    if (generated.has_value()) {
+        auto document = navigable->active_document();
+        environment_id = document->is_initial_about_blank() ? document->relevant_settings_object().id() : navigable->page().client().derive_environment_id(generated->document_id).value_or_lazy_evaluated([] { return EnvironmentId::generate(); });
+    }
+    state.local_target_navigable_id = navigable->id();
+    state.on_complete = GC::create_function(navigable->heap(), GC::captures(navigable, navigation_id, has_document), [](auto& navigable, auto& navigation_id, auto& has_document, HistoryOperationOutcome) {
+        // AD-HOC: Step 2 runs as the navigation's document is activated. When the steps end without activating
+        //         it, the navigation is dropped, and stops delaying load events.
+        if (has_document && !navigable->has_been_destroyed() && navigable->is_delaying_load_events())
+            navigable->stop_delaying_load_events_for_navigation(navigation_id);
+
+        // AD-HOC: Trigger a relayout in the container document for size negotiation with SVG documents.
+        if (auto container = navigable->container())
+            container->set_needs_layout_update(DOM::SetNeedsLayoutReason::FinalizeACrossDocumentNavigation);
+    });
     navigable->page().history_executor().request_history_operation(
         FinalizeCrossDocumentNavigationHistoryOperationParameters {
             .navigable_id = navigable->id(),
             .javascript_url_history_entry = move(javascript_url_history_entry),
             .navigation_id = navigation_id,
-            .user_involvement = is_javascript_url ? Optional<UserNavigationInvolvement> { user_involvement } : OptionalNone {},
-            .environment_id = is_javascript_url && pending_document ? Optional<EnvironmentId> { pending_document->environment_id() } : OptionalNone {},
-            .document_id = is_javascript_url && pending_document ? Optional<CrossProcessId> { pending_document->id() } : OptionalNone {},
+            .user_involvement = generated.has_value() ? Optional<UserNavigationInvolvement> { user_involvement } : OptionalNone {},
+            .environment_id = move(environment_id),
+            .document_id = generated.has_value() ? Optional<CrossProcessId> { generated->document_id } : OptionalNone {},
         },
-        {
-            .pending_document = pending_document,
-            .local_target_navigable_id = navigable->id(),
-            .local_target_entry = history_entry,
-            .on_complete = GC::create_function(navigable->heap(), GC::captures(navigable, navigation_id, !!pending_document), [](auto& navigable, auto& navigation_id, auto& has_document, HistoryOperationOutcome) {
-                // AD-HOC: Step 2 runs as the navigation's document is activated. When the steps end without activating
-                //         it, the navigation is dropped, and stops delaying load events.
-                if (has_document && !navigable->has_been_destroyed() && navigable->is_delaying_load_events())
-                    navigable->stop_delaying_load_events_for_navigation(navigation_id);
-
-                // AD-HOC: Trigger a relayout in the container document for size negotiation with SVG documents.
-                if (auto container = navigable->container())
-                    container->set_needs_layout_update(DOM::SetNeedsLayoutReason::FinalizeACrossDocumentNavigation);
-            }),
-        });
+        move(state));
 }
 
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#url-and-history-update-steps

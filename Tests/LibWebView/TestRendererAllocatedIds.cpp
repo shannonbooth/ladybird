@@ -8,6 +8,7 @@
 #include "JavaScriptURLNavigation.h"
 #include "PageServer.h"
 #include <AK/Random.h>
+#include <LibCore/Promise.h>
 #include <LibTest/TestCase.h>
 #include <LibURL/Parser.h>
 #include <LibWebCommon/HTML/HistoryOperation.h>
@@ -450,6 +451,108 @@ TEST_CASE(javascript_url_document_has_the_sandbox_its_iframe_had_when_the_hub_st
     EXPECT_EQ(title, "not sandboxed"sv);
     EXPECT(!has_flag(frame.active_document().active_sandboxing_flag_set(), Web::HTML::SandboxingFlagSet::SandboxedDocumentDomain));
     view->on_title_change = nullptr;
+}
+
+TEST_CASE(javascript_url_document_preparation_precedes_history_replacement)
+{
+    Test::HeadlessTestEnvironment environment { "TestJavaScriptURLDocumentPreparation"sv };
+    auto app = TRY_OR_FAIL(environment.create_application());
+
+    enum class Outcome {
+        Prepared,
+        MissingResponse,
+        Abandoned,
+        ClosedBeforeDispatch,
+        PageClosed,
+        Disconnected,
+    };
+    for (auto outcome : { Outcome::Prepared, Outcome::MissingResponse, Outcome::Abandoned, Outcome::ClosedBeforeDispatch, Outcome::PageClosed, Outcome::Disconnected }) {
+        auto view = Test::create_view();
+        auto& traversable = view->traversable();
+        auto page = NonnullRefPtr { view->page() };
+        auto old_entry = traversable.active_session_history_entry();
+        auto old_document_id = traversable.active_document().id();
+
+        RefPtr<Core::Promise<Empty>> gate;
+        traversable.append_history_queue_steps([&](auto promise) { gate = move(promise); });
+        VERIFY(Test::spin_until([&] { return gate != nullptr; }));
+        if (outcome == Outcome::MissingResponse) {
+            // The Hub has the result report but the page has no matching operation.
+            VERIFY(run_javascript_url(*view, fresh_javascript_url_ids(*view)));
+        } else {
+            view->run_javascript("location.href = \"javascript:'<title>replacement</title>'\""_string);
+        }
+        VERIFY(Test::spin_until([&] { return traversable.navigation_being_finalized() != nullptr; }));
+        auto navigation = traversable.navigation_being_finalized();
+        VERIFY(navigation->state.has<WebView::CanonicalNavigation::PreparingJavaScriptURLDocument>());
+        auto new_document_id = navigation->history_entry->document_state->populated_document->id();
+        bool advanced = false;
+        traversable.append_history_queue_steps([&](auto promise) {
+            advanced = true;
+            promise->resolve({});
+        });
+
+        // Resolving the gate sends the request synchronously. Its reply needs a turn of the event loop.
+        VERIFY(page->history_requests().is_empty());
+        if (outcome == Outcome::ClosedBeforeDispatch)
+            page->close();
+        gate->resolve({});
+        EXPECT_EQ(page->history_requests().is_empty(), outcome == Outcome::ClosedBeforeDispatch);
+        EXPECT_EQ(advanced, outcome == Outcome::ClosedBeforeDispatch);
+        EXPECT(!navigation->is_finalizing());
+        EXPECT(traversable.active_session_history_entry() == old_entry);
+        EXPECT(traversable.active_document().id() == old_document_id);
+        if (outcome == Outcome::Abandoned) {
+            traversable.abandon_history_operations();
+            EXPECT(advanced);
+            EXPECT(!page->history_requests().is_empty());
+        } else if (outcome == Outcome::PageClosed) {
+            page->close();
+        } else if (outcome == Outcome::Disconnected) {
+            page->client().shutdown();
+        }
+
+        VERIFY(Test::spin_until([&] { return advanced && page->history_requests().is_empty(); }));
+        EXPECT(!traversable.navigation_with_id(navigation->navigation_id));
+        if (outcome == Outcome::Prepared) {
+            EXPECT(traversable.active_session_history_entry() == navigation->history_entry);
+            EXPECT(traversable.active_document().id() == new_document_id);
+        } else {
+            EXPECT(traversable.active_session_history_entry() == old_entry);
+            EXPECT(traversable.active_document().id() == old_document_id);
+            EXPECT(!view->is_loading());
+        }
+    }
+}
+
+TEST_CASE(a_submitted_javascript_url_document_precedes_a_newer_load)
+{
+    Test::HeadlessTestEnvironment environment { "TestJavaScriptURLBeforeNewerLoad"sv };
+    auto app = TRY_OR_FAIL(environment.create_application());
+    auto view = Test::create_view();
+    auto& traversable = view->traversable();
+    RefPtr<Core::Promise<Empty>> gate;
+    traversable.append_history_queue_steps([&](auto promise) { gate = move(promise); });
+    VERIFY(Test::spin_until([&] { return gate != nullptr; }));
+    view->run_javascript("location.href = \"javascript:'<title>first</title>'\""_string);
+    VERIFY(Test::spin_until([&] { return traversable.navigation_being_finalized() != nullptr; }));
+    auto first = traversable.navigation_being_finalized();
+    VERIFY(first->state.has<WebView::CanonicalNavigation::PreparingJavaScriptURLDocument>());
+    auto first_id = first->history_entry->document_state->populated_document->id();
+    RefPtr<Core::Promise<Empty>> between;
+    traversable.append_history_queue_steps([&](auto promise) { between = move(promise); });
+
+    auto newer_url = URL::Parser::basic_parse("data:text/html,<title>second</title>"sv).release_value();
+    view->load_from_browser_ui(newer_url);
+    VERIFY(Test::spin_until([&] {
+        auto navigation = traversable.navigation_being_finalized();
+        return navigation && navigation != first;
+    }));
+    gate->resolve({});
+    VERIFY(Test::spin_until([&] { return between != nullptr; }));
+    EXPECT(traversable.active_document().id() == first_id);
+    between->resolve({});
+    EXPECT(Test::spin_until([&] { return traversable.active_document_url() == newer_url && !view->is_loading(); }));
 }
 
 // Only a javascript: URL's document that replaces the initial about:blank document reuses its window.

@@ -52,6 +52,13 @@ public:
         static constexpr auto runs_in = RunsIn::Host;
         Web::HTML::JavaScriptURLNavigationSnapshot snapshot;
     };
+    struct PreparingJavaScriptURLDocument {
+        static constexpr auto runs_in = RunsIn::Host;
+        Web::HTML::CrossProcessId operation_id;
+        Web::HTML::CrossProcessId active_document_id;
+        Web::HTML::SessionHistoryEntryIdentity entry_to_replace;
+        Web::HTML::DocumentInitialization initialization;
+    };
     // Step 25, held while a navigation being finalized is to activate a document in another page.
     struct WaitingForWorker {
         Web::HTML::NavigationStartRequest start_request;
@@ -74,7 +81,7 @@ public:
         static constexpr auto runs_in = RunsIn::Host;
         RefPtr<NavigationLoader> loader;
     };
-    using State = Variant<EvaluatingJavaScriptURL, WaitingForWorker, CheckingIfUnloadingIsCanceled, Populating, Finalizing>;
+    using State = Variant<EvaluatingJavaScriptURL, PreparingJavaScriptURLDocument, WaitingForWorker, CheckingIfUnloadingIsCanceled, Populating, Finalizing>;
 
     struct Start {
         URL::URL url;
@@ -120,9 +127,10 @@ public:
     RefPtr<NavigationLoader> loader() const;
     URL::URL const& current_url() const;
     bool is_finalizing() const { return state.has<Finalizing>(); }
+    bool has_submitted_history_entry() const { return is_finalizing() || state.has<PreparingJavaScriptURLDocument>(); }
     // AD-HOC: A later navigation doesn't end a javascript: URL's evaluation, only stopping or a form submission does
     //         (whatwg/html#12120).
-    bool ends_when_superseded() const { return !is_finalizing() && !state.has<EvaluatingJavaScriptURL>(); }
+    bool ends_when_superseded() const { return !has_submitted_history_entry() && !state.has<EvaluatingJavaScriptURL>(); }
 
 private:
     explicit CanonicalNavigation(Start start)
