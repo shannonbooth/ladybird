@@ -5,6 +5,7 @@
  */
 
 #include "HeadlessTest.h"
+#include "JavaScriptURLNavigation.h"
 #include "PageServer.h"
 #include <AK/Random.h>
 #include <LibTest/TestCase.h>
@@ -125,7 +126,7 @@ JavaScriptURLIds fresh_javascript_url_ids(View& view)
 Utf16String start_javascript_url(View& view, WebView::CanonicalNavigable& navigable)
 {
     auto navigation_id = new_navigation_id();
-    stub_of(view).did_request_navigation_start(view.page().id(), navigable.id(), URL::Parser::basic_parse("javascript:'new document'"sv).release_value(), navigation_id, Web::HTML::TargetSnapshotParams {});
+    Test::request_javascript_url_navigation(stub_of(view), view.page().id(), navigable, navigation_id);
     return navigation_id;
 }
 
@@ -345,6 +346,8 @@ TEST_CASE(javascript_url_in_iframe_sandboxed_from_its_origin_is_refused)
         VERIFY(report_child_frame(*view, ids, move(container)));
         auto& frame = *traversable.find(ids.frame_id);
         auto navigation_id = start_javascript_url(*view, frame);
+        if (!frame.navigation_with_id(navigation_id))
+            return false;
         return finish_javascript_url(*view, frame, navigation_id, fresh_javascript_url_ids(*view));
     };
 
@@ -354,25 +357,42 @@ TEST_CASE(javascript_url_in_iframe_sandboxed_from_its_origin_is_refused)
     EXPECT(view->page().client().is_open());
 }
 
-TEST_CASE(javascript_url_navigation_has_the_sandboxing_flags_of_both_its_page_and_the_hub)
+TEST_CASE(javascript_url_admission_requires_the_same_target_snapshot)
 {
-    Test::HeadlessTestEnvironment environment { "TestJavaScriptURLNavigationHasTheSandboxingFlagsOfBoth"sv };
+    Test::HeadlessTestEnvironment environment { "TestJavaScriptURLNavigationSnapshot"sv };
     auto app = TRY_OR_FAIL(environment.create_application());
-
     auto view = Test::create_view();
     auto ids = fresh_child_frame_ids(*view);
     Web::HTML::ReplicatedContainerState container;
     container.element.iframe_sandboxing_flag_set = Web::HTML::SandboxingFlagSet::SandboxedPointerLock;
     VERIFY(report_child_frame(*view, ids, move(container)));
-
-    auto navigation_id = new_navigation_id();
-    auto url = URL::Parser::basic_parse("javascript:'new document'"sv).release_value();
-    stub_of(*view).did_request_navigation_start(view->page().id(), ids.frame_id, url, navigation_id, Web::HTML::TargetSnapshotParams { .sandboxing_flags = Web::HTML::SandboxingFlagSet::SandboxedModals });
-    auto navigation = view->traversable().find(ids.frame_id)->navigation_with_id(navigation_id);
+    auto& frame = *view->traversable().find(ids.frame_id);
+    auto snapshot = frame.snapshot_javascript_url_navigation();
+    auto admitted_id = start_javascript_url(*view, frame);
+    auto navigation = frame.navigation_with_id(admitted_id);
     VERIFY(navigation);
-    auto flags = navigation->state.get<WebView::CanonicalNavigation::EvaluatingJavaScriptURL>().snapshot.target_snapshot_params.sandboxing_flags;
-    EXPECT(has_flag(flags, Web::HTML::SandboxingFlagSet::SandboxedPointerLock));
-    EXPECT(has_flag(flags, Web::HTML::SandboxingFlagSet::SandboxedModals));
+    EXPECT(navigation->state.get<WebView::CanonicalNavigation::EvaluatingJavaScriptURL>().snapshot == snapshot);
+
+    auto expect_refused = [&](auto reported) {
+        auto id = new_navigation_id();
+        Test::request_javascript_url_navigation(stub_of(*view), view->page().id(), frame, id, reported);
+        EXPECT(!frame.navigation_with_id(id));
+        EXPECT(frame.ongoing_navigation_id() == admitted_id);
+        EXPECT(view->page().client().is_open());
+    };
+    auto reported = snapshot;
+    reported.active_document_id = view->traversable().active_document().id();
+    expect_refused(reported);
+    reported = snapshot;
+    reported.target_snapshot_params.sandboxing_flags |= Web::HTML::SandboxingFlagSet::SandboxedModals;
+    expect_refused(reported);
+    reported = snapshot;
+    reported.target_snapshot_params.iframe_element_referrer_policy = Web::ReferrerPolicy::ReferrerPolicy::NoReferrer;
+    expect_refused(reported);
+    // The same creation flags can come from an inherited restriction instead of the iframe.
+    reported = snapshot;
+    reported.iframe_sandboxing_flags = {};
+    expect_refused(reported);
 }
 
 TEST_CASE(javascript_url_navigation_does_not_replace_a_later_document)

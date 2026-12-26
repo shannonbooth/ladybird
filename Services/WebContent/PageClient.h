@@ -153,7 +153,7 @@ public:
     void set_ongoing_navigation(Web::HTML::CrossProcessId navigable_id, Utf16String navigation_id);
     void adopt_held_navigation(Web::HTML::CrossProcessId navigable_id, Utf16String navigation_id);
     void navigate_to_a_fragment(Web::HTML::CrossProcessId navigable_id, URL::URL const&, Web::HTML::HistoryHandlingBehavior, Web::HTML::UserNavigationInvolvement, Utf16String navigation_id);
-    void navigate_to_a_javascript_url(Web::HTML::CrossProcessId navigable_id, URL::URL const&, Web::HTML::HistoryHandlingBehavior, URL::Origin const& initiator_origin, Web::HTML::NavigationSourceSnapshot const&, Web::HTML::JavaScriptURLNavigationSnapshot const&, Web::HTML::UserNavigationInvolvement, Web::ContentSecurityPolicy::Directives::Directive::NavigationType csp_navigation_type, Utf16String navigation_id);
+    void navigate_to_a_javascript_url(Web::HTML::CrossProcessId navigable_id, URL::URL const&, Web::HTML::HistoryHandlingBehavior, URL::Origin const& initiator_origin, Web::HTML::NavigationSourceSnapshot const&, Web::HTML::JavaScriptURLNavigationSnapshot const&, bool admitted, Web::HTML::UserNavigationInvolvement, Web::ContentSecurityPolicy::Directives::Directive::NavigationType csp_navigation_type, Utf16String navigation_id);
     void deliver_posted_message(Web::HTML::CrossProcessId navigable_id, Web::HTML::MessageDescriptor);
     void report_violation_of_environment(Web::HTML::EnvironmentId const&, u64 policy_index, Web::ContentSecurityPolicy::RemoteViolationDirective, URL::URL resource);
     void report_navigation_response_violation(Web::HTML::CrossProcessId navigable_id, Web::ContentSecurityPolicy::SerializedPolicy const&, Utf16FlyString const& directive, URL::URL resource);
@@ -203,7 +203,8 @@ private:
 
     // ^PageClient
     virtual bool is_connection_open() const override;
-    virtual void request_navigation_start(Web::HTML::LocalNavigable&, URL::URL const& url, Utf16String navigation_id, Variant<Web::HTML::NavigationStartRequest, Web::HTML::TargetSnapshotParams>) override;
+    virtual void request_javascript_url_navigation(Web::HTML::LocalNavigable&, URL::URL const&, Utf16String navigation_id, Web::HTML::JavaScriptURLNavigationSnapshot const&, GC::Ref<GC::Function<void(bool)>>) override;
+    virtual void request_navigation_start(Web::HTML::LocalNavigable&, URL::URL const& url, Utf16String navigation_id, Web::HTML::NavigationStartRequest) override;
     virtual void request_navigation_of_navigable(Web::HTML::Navigable&, Web::HTML::Navigable& source_navigable, Web::DOM::Document const& source_document, Web::HTML::PreparedNavigationDescriptor) override;
     virtual void request_post_message_to_remote_navigable(Web::HTML::RemoteNavigable&, Web::HTML::PostedMessageDescriptor) override;
     virtual void request_close_of_remote_traversable(Web::HTML::RemoteNavigable&, Web::HTML::LocalNavigable const& source, Web::HTML::NavigationSourceSnapshot) override;

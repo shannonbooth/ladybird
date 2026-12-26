@@ -5,6 +5,7 @@
  */
 
 #include "HeadlessTest.h"
+#include "JavaScriptURLNavigation.h"
 #include <AK/LexicalPath.h>
 #include <AK/Random.h>
 #include <LibCore/AnonymousBuffer.h>
@@ -119,7 +120,7 @@ Web::HTML::SessionHistoryEntryIdentity report_pushed_entry(WebContentClientStub&
 RefPtr<WebView::CanonicalNavigation> report_javascript_url_document(WebContentClientStub& stub, Web::PageId page_id, WebView::CanonicalTraversable& traversable, Web::JavaScriptURLHistoryEntry history_entry, Web::HTML::CrossProcessId document_id, Web::HTML::CrossProcessId operation_id)
 {
     auto navigation_id = new_navigation_id();
-    stub.did_request_navigation_start(page_id, traversable.id(), URL::Parser::basic_parse("javascript:void(0)"sv).release_value(), navigation_id, Web::HTML::TargetSnapshotParams {});
+    Test::request_javascript_url_navigation(stub, page_id, traversable, navigation_id);
     auto navigation = traversable.navigation_with_id(navigation_id);
     VERIFY(navigation);
     VERIFY(navigation->state.has<WebView::CanonicalNavigation::EvaluatingJavaScriptURL>());

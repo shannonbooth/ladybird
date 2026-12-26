@@ -5,6 +5,7 @@
  */
 
 #include "HeadlessTest.h"
+#include "JavaScriptURLNavigation.h"
 #include "PageServer.h"
 #include <AK/Random.h>
 #include <LibTest/TestCase.h>
@@ -98,7 +99,7 @@ TEST_CASE(permission_snapshot_is_of_a_document_awaiting_activation)
     auto site = active_document.top_level_origin().release_value();
 
     auto navigation_id = new_navigation_id();
-    stub.did_request_navigation_start(page.id(), traversable.id(), URL::Parser::basic_parse("javascript:void(0)"sv).release_value(), navigation_id, Web::HTML::TargetSnapshotParams {});
+    Test::request_javascript_url_navigation(stub, page.id(), traversable, navigation_id);
     auto navigation = traversable.navigation_with_id(navigation_id);
     VERIFY(navigation);
 

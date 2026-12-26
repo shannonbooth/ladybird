@@ -66,15 +66,13 @@
         frame.remove();
 
         println("Sandboxed when its document loaded, navigates itself:");
-        const finished = nextMessage("finished");
         frame = await loadFrame({
             sandbox: "allow-scripts",
             srcdoc: `<script>
                 location.replace(${JSON.stringify(url)});
-                setTimeout(() => parent.postMessage("finished", "*"));
             <\/script>`,
         });
-        await finished;
+        await runControl();
         frame.remove();
 
         println("Sandboxed when it was inserted, src:");
@@ -114,6 +112,21 @@
         frame.contentWindow.location = url;
         await runControl();
         println(`    document kept: ${frame.contentDocument?.URL === src + "#fragment"}`);
+        frame.remove();
+
+        println("No longer sandboxed by a navigateerror event handler:");
+        frame = await loadFrame({ src });
+        frame.sandbox = "allow-scripts";
+        const pending = frame.contentWindow.navigation;
+        pending.onnavigate = event => event.intercept({ handler: () => new Promise(() => {}) });
+        pending.onnavigateerror = () => {
+            println("    navigateerror");
+            frame.removeAttribute("sandbox");
+        };
+        pending.navigate("#fragment").finished.catch(() => {});
+        const replacement = nextMessage("result document");
+        frame.contentWindow.location = url;
+        await replacement;
         frame.remove();
 
         println("Sandboxed after the navigation started:");

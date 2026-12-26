@@ -82,6 +82,7 @@
 #include <LibWebCommon/HTML/FocusTrigger.h>
 #include <LibWebCommon/HTML/HistoryHandlingBehavior.h>
 #include <LibWebCommon/HTML/HistoryOperation.h>
+#include <LibWebCommon/HTML/JavaScriptURLNavigationSnapshot.h>
 #include <LibWebCommon/HTML/POSTResource.h>
 #include <LibWebCommon/HTML/PostedMessageDescriptor.h>
 #include <LibWebCommon/HTML/ReplicatedNavigableState.h>
@@ -734,7 +735,8 @@ public:
     virtual bool devtools_takes_console_errors() const { return false; }
     virtual void did_output_js_console_message(WebView::ConsoleOutput const&) { }
 
-    virtual void request_navigation_start(HTML::LocalNavigable&, URL::URL const& url, Utf16String navigation_id, Variant<HTML::NavigationStartRequest, HTML::TargetSnapshotParams>);
+    virtual void request_javascript_url_navigation(HTML::LocalNavigable&, URL::URL const&, Utf16String navigation_id, HTML::JavaScriptURLNavigationSnapshot const&, GC::Ref<GC::Function<void(bool)>>);
+    virtual void request_navigation_start(HTML::LocalNavigable&, URL::URL const& url, Utf16String navigation_id, HTML::NavigationStartRequest);
     virtual void request_navigation_of_navigable(HTML::Navigable&, HTML::Navigable&, DOM::Document const&, HTML::PreparedNavigationDescriptor) { VERIFY_NOT_REACHED(); }
     virtual void request_post_message_to_remote_navigable(HTML::RemoteNavigable&, HTML::PostedMessageDescriptor) { VERIFY_NOT_REACHED(); }
     virtual void request_close_of_remote_traversable(HTML::RemoteNavigable&, HTML::LocalNavigable const&, HTML::NavigationSourceSnapshot) { VERIFY_NOT_REACHED(); }

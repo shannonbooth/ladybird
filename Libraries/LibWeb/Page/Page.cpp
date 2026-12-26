@@ -2213,7 +2213,12 @@ Optional<MediaSession::MediaSessionState> PageClient::page_did_request_now_playi
     return {};
 }
 
-void PageClient::request_navigation_start(HTML::LocalNavigable&, URL::URL const&, Utf16String, Variant<HTML::NavigationStartRequest, HTML::TargetSnapshotParams>)
+void PageClient::request_javascript_url_navigation(HTML::LocalNavigable&, URL::URL const&, Utf16String, HTML::JavaScriptURLNavigationSnapshot const&, GC::Ref<GC::Function<void(bool)>> on_reply)
+{
+    on_reply->function()(false);
+}
+
+void PageClient::request_navigation_start(HTML::LocalNavigable&, URL::URL const&, Utf16String, HTML::NavigationStartRequest)
 {
     VERIFY_NOT_REACHED();
 }

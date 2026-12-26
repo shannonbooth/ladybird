@@ -456,7 +456,9 @@ private:
     virtual void did_request_set_system_focus(bool has_system_focus) override;
     virtual void did_request_set_system_visibility_state(Web::HTML::VisibilityState visibility_state) override;
     void did_complete_navigation_unload_check(Web::HTML::CrossProcessId, Utf16String navigation_id, Web::HTML::CheckIfUnloadingIsCanceledResult);
-    virtual void did_request_navigation_start(Web::HTML::CrossProcessId navigable_id, URL::URL url, Utf16String navigation_id, Variant<Web::HTML::NavigationStartRequest, Web::HTML::TargetSnapshotParams> start_request) override;
+    virtual void did_request_javascript_url_navigation(Web::HTML::CrossProcessId navigable_id, URL::URL url, Utf16String navigation_id, Web::HTML::JavaScriptURLNavigationSnapshot, IPC::Reply<bool>) override;
+    virtual void did_request_navigation_start(Web::HTML::CrossProcessId navigable_id, URL::URL url, Utf16String navigation_id, Web::HTML::NavigationStartRequest) override;
+    bool start_navigation(Web::HTML::CrossProcessId navigable_id, URL::URL url, Utf16String navigation_id, Variant<Web::HTML::NavigationStartRequest, Web::HTML::JavaScriptURLNavigationSnapshot>);
     virtual void did_fail_navigation_population(Web::HTML::CrossProcessId navigable_id, Utf16String navigation_id, Web::HTML::ResponseBodyAdopted) override;
     virtual void did_stop_navigation(Web::HTML::CrossProcessId navigable_id, Utf16String navigation_id) override;
     virtual void did_change_hosted_navigable_state(Web::HTML::CrossProcessId navigable_id, Web::HTML::HostedNavigableState state) override;

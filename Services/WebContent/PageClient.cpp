@@ -353,7 +353,14 @@ Web::HTML::CrossProcessId PageClient::allocate_navigable_id()
     return allocate_cross_process_id();
 }
 
-void PageClient::request_navigation_start(Web::HTML::LocalNavigable& navigable, URL::URL const& url, Utf16String navigation_id, Variant<Web::HTML::NavigationStartRequest, Web::HTML::TargetSnapshotParams> start_request)
+void PageClient::request_javascript_url_navigation(Web::HTML::LocalNavigable& navigable, URL::URL const& url, Utf16String navigation_id, Web::HTML::JavaScriptURLNavigationSnapshot const& snapshot, GC::Ref<GC::Function<void(bool)>> on_reply)
+{
+    client().async_did_request_javascript_url_navigation(m_id, navigable.id(), url, move(navigation_id), snapshot, m_requests.track([on_reply = GC::Root { on_reply }](IPC::ReplyOr<bool> reply) {
+        on_reply->function()(reply.value_or(false));
+    }));
+}
+
+void PageClient::request_navigation_start(Web::HTML::LocalNavigable& navigable, URL::URL const& url, Utf16String navigation_id, Web::HTML::NavigationStartRequest start_request)
 {
     client().async_did_request_navigation_start(m_id, navigable.id(), url, move(navigation_id), move(start_request));
 }
@@ -490,14 +497,15 @@ void PageClient::navigate_to_a_fragment(Web::HTML::CrossProcessId navigable_id, 
     navigable->navigate_to_a_fragment(url, history_handling, user_involvement, nullptr, {}, move(navigation_id), nullptr, {});
 }
 
-void PageClient::navigate_to_a_javascript_url(Web::HTML::CrossProcessId navigable_id, URL::URL const& url, Web::HTML::HistoryHandlingBehavior history_handling, URL::Origin const& initiator_origin, Web::HTML::NavigationSourceSnapshot const& source_snapshot_params, Web::HTML::JavaScriptURLNavigationSnapshot const& snapshot, Web::HTML::UserNavigationInvolvement user_involvement, Web::ContentSecurityPolicy::Directives::Directive::NavigationType csp_navigation_type, Utf16String navigation_id)
+void PageClient::navigate_to_a_javascript_url(Web::HTML::CrossProcessId navigable_id, URL::URL const& url, Web::HTML::HistoryHandlingBehavior history_handling, URL::Origin const& initiator_origin, Web::HTML::NavigationSourceSnapshot const& source_snapshot_params, Web::HTML::JavaScriptURLNavigationSnapshot const& snapshot, bool admitted, Web::HTML::UserNavigationInvolvement user_involvement, Web::ContentSecurityPolicy::Directives::Directive::NavigationType csp_navigation_type, Utf16String navigation_id)
 {
     auto* navigable = as_if<Web::HTML::LocalNavigable>(page().navigable_with_id(navigable_id).ptr());
     if (!navigable) {
-        navigation_population_failed(navigable_id, navigation_id, Web::HTML::ResponseBodyAdopted::No);
+        if (admitted)
+            navigation_population_failed(navigable_id, navigation_id, Web::HTML::ResponseBodyAdopted::No);
         return;
     }
-    navigable->navigate_to_a_javascript_url_from_ui_process(url, history_handling, initiator_origin, source_snapshot_params, snapshot, user_involvement, csp_navigation_type, move(navigation_id));
+    navigable->navigate_to_a_javascript_url_from_ui_process(url, history_handling, initiator_origin, source_snapshot_params, snapshot, admitted, user_involvement, csp_navigation_type, move(navigation_id));
 }
 
 void PageClient::page_did_change_hosted_navigable_state(Web::HTML::CrossProcessId navigable_id, Web::HTML::HostedNavigableState const& state)

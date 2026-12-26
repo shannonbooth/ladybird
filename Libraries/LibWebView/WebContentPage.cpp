@@ -3569,19 +3569,38 @@ void WebContentPage::did_request_set_system_visibility_state(Web::HTML::Visibili
     view().set_system_visibility_state(visibility_state);
 }
 
-void WebContentPage::did_request_navigation_start(Web::HTML::CrossProcessId navigable_id, URL::URL url, Utf16String navigation_id, Variant<Web::HTML::NavigationStartRequest, Web::HTML::TargetSnapshotParams> start)
+void WebContentPage::did_request_javascript_url_navigation(Web::HTML::CrossProcessId navigable_id, URL::URL url, Utf16String navigation_id, Web::HTML::JavaScriptURLNavigationSnapshot snapshot, IPC::Reply<bool> reply)
+{
+    reply(start_navigation(navigable_id, move(url), move(navigation_id), move(snapshot)));
+}
+
+void WebContentPage::did_request_navigation_start(Web::HTML::CrossProcessId navigable_id, URL::URL url, Utf16String navigation_id, Web::HTML::NavigationStartRequest start_request)
+{
+    if (!start_navigation(navigable_id, move(url), navigation_id, move(start_request)))
+        async_navigation_ended(navigable_id, navigation_id);
+}
+
+bool WebContentPage::start_navigation(Web::HTML::CrossProcessId navigable_id, URL::URL url, Utf16String navigation_id, Variant<Web::HTML::NavigationStartRequest, Web::HTML::JavaScriptURLNavigationSnapshot> start)
 {
     (void)rebind_blob_url_entry(client().session().blob_url_store.ptr(), url);
     auto target_navigable = hosted_navigable(navigable_id);
+    if (!target_navigable.has_value())
+        return false;
+
+    // NB: The page has already announced the start to WebDriver BiDi.
+    auto report_failure = [&] {
+        if (auto* webdriver_bidi = WebDriverBiDi::the())
+            webdriver_bidi->navigation_failed(*target_navigable, { .id = navigation_id, .status = WebDriverBiDi::NavigationStatusType::Canceled, .url = url });
+    };
 
     // https://html.spec.whatwg.org/multipage/browsing-the-web.html#navigate
     // 20. If navigable's ongoing navigation is "traversal":
     //     2. Return.
     // NB: The page ran this step against the ongoing navigation it knew of, which the traversal queue can have set to
     //     "traversal" since.
-    if (!target_navigable.has_value() || target_navigable->ongoing_navigation().has<OngoingTraversal>()) {
-        async_navigation_ended(navigable_id, navigation_id);
-        return;
+    if (target_navigable->ongoing_navigation().has<OngoingTraversal>()) {
+        report_failure();
+        return false;
     }
 
     Optional<SourceOfNavigation> source;
@@ -3589,10 +3608,8 @@ void WebContentPage::did_request_navigation_start(Web::HTML::CrossProcessId navi
     if (start_request) {
         if (auto const& fetch_client = start_request->source_snapshot_params.fetch_client; fetch_client.has_value()) {
             source = find_source_of_navigation(client(), *fetch_client);
-            if (!source.has_value()) {
-                async_navigation_ended(navigable_id, navigation_id);
-                return;
-            }
+            if (!source.has_value())
+                return false;
             start_request->initiator_origin = source->client_context->origin;
             // NB: The Hub's record of the source document says whether it allows downloading, which its process does not.
             start_request->source_snapshot_params.allows_downloading = source->allows_downloading();
@@ -3603,8 +3620,7 @@ void WebContentPage::did_request_navigation_start(Web::HTML::CrossProcessId navi
             start_request->source_snapshot_params = Web::HTML::create_navigation_source_snapshot_without_a_source_document();
             start_request->initiator_origin = URL::Origin::create_opaque();
         } else {
-            async_navigation_ended(navigable_id, navigation_id);
-            return;
+            return false;
         }
     }
 
@@ -3612,36 +3628,34 @@ void WebContentPage::did_request_navigation_start(Web::HTML::CrossProcessId navi
     //     starts must not take the ID of one that the navigable has, as one that the browser's UI started.
     if (target_navigable->navigation_with_id(navigation_id)) {
         client().did_misbehave("did_request_navigation_start"sv, "navigation ID is taken"sv);
-        return;
+        return false;
     }
-    if (start_request && url.scheme() == "file"sv && !may_navigate_to_a_local_file(client())) {
-        async_navigation_ended(navigable_id, navigation_id);
-        return;
-    }
+    if (start_request && url.scheme() == "file"sv && !may_navigate_to_a_local_file(client()))
+        return false;
     if (ExtensionIdentity::intercept_navigation(*target_navigable, url) || target_navigable->is_navigation_refused_by_extension_popup(url)) {
-        // NB: The page's process has already reported the start of the navigation to WebDriver BiDi.
-        if (auto* webdriver_bidi = WebDriverBiDi::the())
-            webdriver_bidi->navigation_failed(*target_navigable, { .id = navigation_id, .status = WebDriverBiDi::NavigationStatusType::Canceled, .url = url });
-        async_navigation_ended(navigable_id, navigation_id);
-        return;
+        report_failure();
+        return false;
+    }
+
+    if (auto const* reported_snapshot = start.get_pointer<Web::HTML::JavaScriptURLNavigationSnapshot>()) {
+        if (url.scheme() != "javascript"sv) {
+            client().did_misbehave("did_request_javascript_url_navigation"sv, "URL is not a javascript: URL"sv);
+            return false;
+        }
+        auto snapshot = target_navigable->snapshot_javascript_url_navigation();
+        if (*reported_snapshot != snapshot) {
+            report_failure();
+            return false;
+        }
+        return target_navigable->admit_javascript_url_navigation(url, navigation_id, snapshot, *this);
     }
 
     // NB: Only the page holding the navigable's container determines the iframe element referrer policy.
-    auto& target_snapshot_params = start_request ? start_request->target_snapshot_params : start.get<Web::HTML::TargetSnapshotParams>();
     if (target_navigable->reporting_page().ptr() != this)
-        target_snapshot_params.iframe_element_referrer_policy = target_navigable->snapshot_target_snapshot_params().iframe_element_referrer_policy;
-
-    if (!start_request) {
-        if (url.scheme() != "javascript"sv) {
-            client().did_misbehave("did_request_navigation_start"sv, "navigation without a start request is not to a javascript: URL"sv);
-            return;
-        }
-        target_snapshot_params.sandboxing_flags |= target_navigable->snapshot_target_snapshot_params().sandboxing_flags;
-        target_navigable->begin_evaluating_javascript_url(url, navigation_id, target_navigable->snapshot_javascript_url_navigation(target_snapshot_params), *this);
-        return;
-    }
+        start_request->target_snapshot_params.iframe_element_referrer_policy = target_navigable->snapshot_target_snapshot_params().iframe_element_referrer_policy;
 
     target_navigable->admit_navigation(move(url), move(navigation_id), move(*start_request), move(source), *this, StartedInBrowserUI::No);
+    return true;
 }
 
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#navigate

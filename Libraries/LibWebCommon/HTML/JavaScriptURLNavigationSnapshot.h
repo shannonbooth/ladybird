@@ -18,6 +18,9 @@ struct JavaScriptURLNavigationSnapshot {
     CrossProcessId active_document_id;
     TargetSnapshotParams target_snapshot_params;
     SandboxingFlagSet iframe_sandboxing_flags {};
+
+    bool allows_evaluation() const { return !has_flag(iframe_sandboxing_flags, SandboxingFlagSet::SandboxedOrigin); }
+    bool operator==(JavaScriptURLNavigationSnapshot const&) const = default;
 };
 
 }

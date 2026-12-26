@@ -222,6 +222,7 @@ LocalNavigable::~LocalNavigable() = default;
 
 void LocalNavigable::set_has_been_destroyed()
 {
+    cancel_queued_javascript_url_navigations();
     m_event_handler.stop_middle_button_scroll();
     if (m_scrolling)
         web_navigable_scrolling_tear_down(*m_scrolling, ScrollingTeardown::HoverUpdate);
@@ -1108,6 +1109,7 @@ void LocalNavigable::set_active_document(GC::Ptr<DOM::Document> document)
     if (is_top_level_traversable() && m_active_document != document)
         page().invalidate_compositor_keyboard_scroll_state();
     if (m_active_document && m_active_document != document) {
+        cancel_queued_javascript_url_navigations();
         // The outgoing document's frame in flight reaches the compositor before any of the new one's.
         (void)presenter();
         // The pending post-scroll hover refresh and scrollend settlement belong to the outgoing document; drop them.
@@ -1878,7 +1880,7 @@ bool LocalNavigable::is_superseded_by_newer_navigation(Utf16String const& naviga
 {
     auto const* ongoing_navigation_id = m_ongoing_navigation.get_pointer<Utf16String>();
     return ongoing_navigation_id && *ongoing_navigation_id != navigation_id
-        && (has_navigation_parked_for_population(*ongoing_navigation_id) || m_queued_javascript_url_navigations.contains_slow(*ongoing_navigation_id));
+        && (has_navigation_parked_for_population(*ongoing_navigation_id) || m_queued_javascript_url_navigations.contains(*ongoing_navigation_id));
 }
 
 // AD-HOC: A navigation the UI process held while another activated a document here does not replace one this process
@@ -1918,18 +1920,21 @@ void LocalNavigable::adopt_navigation_started_in_ui_process(Utf16String navigati
 
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#navigate
 // NB: The UI process ran the steps of a navigation from the browser's UI to a javascript: URL before step 21.
-void LocalNavigable::navigate_to_a_javascript_url_from_ui_process(URL::URL const& url, HistoryHandlingBehavior history_handling, URL::Origin const& initiator_origin, NavigationSourceSnapshot const& source_snapshot, JavaScriptURLNavigationSnapshot const& snapshot, UserNavigationInvolvement user_involvement, ContentSecurityPolicy::Directives::Directive::NavigationType csp_navigation_type, Utf16String navigation_id)
+void LocalNavigable::navigate_to_a_javascript_url_from_ui_process(URL::URL const& url, HistoryHandlingBehavior history_handling, URL::Origin const& initiator_origin, NavigationSourceSnapshot const& source_snapshot, JavaScriptURLNavigationSnapshot const& snapshot, bool admitted, UserNavigationInvolvement user_involvement, ContentSecurityPolicy::Directives::Directive::NavigationType csp_navigation_type, Utf16String navigation_id)
 {
     auto window = active_window();
     if (has_been_destroyed() || !window || active_document()->id() != snapshot.active_document_id) {
-        page().client().navigation_population_failed(id(), navigation_id, ResponseBodyAdopted::No);
+        if (admitted)
+            page().client().navigation_population_failed(id(), navigation_id, ResponseBodyAdopted::No);
         return;
     }
 
     // 21. Set the ongoing navigation for navigable to navigationId.
     set_ongoing_navigation(navigation_id);
     if (has_been_destroyed() || !active_document() || active_document()->id() != snapshot.active_document_id) {
-        page().client().navigation_population_failed(id(), navigation_id, ResponseBodyAdopted::No);
+        navigation_ended(navigation_id);
+        if (admitted)
+            page().client().navigation_population_failed(id(), navigation_id, ResponseBodyAdopted::No);
         return;
     }
 
@@ -1951,10 +1956,7 @@ void LocalNavigable::navigate_to_a_javascript_url_from_ui_process(URL::URL const
     //        cspNavigationType, initialInsertion, and navigationId.
     // NB: initialInsertion is false for a navigation the UI process runs: it never inserts a container.
     // NB: sourceSnapshotParams holds request's client until the task runs.
-    m_queued_javascript_url_navigations.append(navigation_id);
-    queue_global_task(Task::Source::NavigationAndTraversal, relevant_settings_object(*window), GC::create_function(heap(), GC::captures(*this, request, source_snapshot_params, history_handling, snapshot, initiator_origin, user_involvement, csp_navigation_type, move(navigation_id)), [](auto& self, auto& request, auto& source_snapshot_params, auto& history_handling, auto& snapshot, auto& initiator_origin, auto& user_involvement, auto& csp_navigation_type, auto& navigation_id) {
-        self.navigate_to_a_javascript_url(request, source_snapshot_params, history_handling, snapshot, initiator_origin, user_involvement, csp_navigation_type, InitialInsertion::No, navigation_id);
-    }));
+    queue_javascript_url_navigation(move(request), source_snapshot_params, history_handling, snapshot, initiator_origin, user_involvement, csp_navigation_type, InitialInsertion::No, move(navigation_id), admitted ? JavaScriptURLAdmission::Admitted : JavaScriptURLAdmission::Refused);
 }
 
 // https://html.spec.whatwg.org/multipage/web-messaging.html#window-post-message-steps
@@ -2090,8 +2092,10 @@ void LocalNavigable::begin_navigation(PreparedNavigation navigation)
         set_delaying_load_events(true);
 
     // 18. Let targetSnapshotParams be the result of snapshotting target snapshot params given navigable.
-    auto target_snapshot_params = snapshot_target_snapshot_params(*this);
-    auto iframe_sandboxing_flags = container_iframe_sandboxing_flag_set();
+    // AD-HOC: For javascript: URLs, capture the target after step 21, which can run a navigateerror handler.
+    TargetSnapshotParams target_snapshot_params;
+    if (url.scheme() != "javascript"sv)
+        target_snapshot_params = snapshot_target_snapshot_params(*this);
 
     // 19. Invoke WebDriver BiDi navigation started with navigable and a new WebDriver BiDi navigation status whose id is
     //     navigationId, status is "pending", and url is url.
@@ -2114,7 +2118,12 @@ void LocalNavigable::begin_navigation(PreparedNavigation navigation)
 
     // 22. If url's scheme is "javascript":
     if (url.scheme() == "javascript"sv) {
-        active_browsing_context()->page().client().request_navigation_start(*this, url, navigation_id, target_snapshot_params);
+        if (has_been_destroyed() || !active_document_is(active_document) || !active_window()) {
+            if (WebDriver::BiDi::is_active())
+                WebDriver::BiDi::navigation_event(*this, "browsingContext.navigationFailed"sv, navigation_id, url);
+            navigation_ended(navigation_id);
+            return;
+        }
 
         // 1. Let request be a new request, with
         //    URL: url
@@ -2132,12 +2141,8 @@ void LocalNavigable::begin_navigation(PreparedNavigation navigation)
         //    to a javascript: URL given navigable, request, historyHandling, initiatorOriginSnapshot, userInvolvement,
         //    cspNavigationType, initialInsertion, and navigationId.
         // NB: sourceSnapshotParams holds request's client until the task runs.
-        VERIFY(active_window());
-        JavaScriptURLNavigationSnapshot snapshot { active_document.id(), target_snapshot_params, iframe_sandboxing_flags };
-        m_queued_javascript_url_navigations.append(navigation_id);
-        queue_global_task(Task::Source::NavigationAndTraversal, HTML::relevant_settings_object(*active_window()), GC::create_function(heap(), GC::captures(*this, request, source_snapshot_params, history_handling, snapshot, initiator_origin_snapshot, user_involvement, csp_navigation_type, initial_insertion, navigation_id), [](auto& self, auto& request, auto& source_snapshot_params, auto& history_handling, auto& snapshot, auto& initiator_origin_snapshot, auto& user_involvement, auto& csp_navigation_type, auto& initial_insertion, auto& navigation_id) {
-            self.navigate_to_a_javascript_url(request, source_snapshot_params, to_history_handling_behavior(history_handling), snapshot, initiator_origin_snapshot, user_involvement, csp_navigation_type, initial_insertion, navigation_id);
-        }));
+        JavaScriptURLNavigationSnapshot snapshot { active_document.id(), snapshot_target_snapshot_params(*this), container_iframe_sandboxing_flag_set() };
+        queue_javascript_url_navigation(move(request), source_snapshot_params, to_history_handling_behavior(history_handling), snapshot, initiator_origin_snapshot, user_involvement, csp_navigation_type, initial_insertion, move(navigation_id), JavaScriptURLAdmission::Pending);
 
         // 3. Return.
         return;
@@ -2260,6 +2265,8 @@ bool LocalNavigable::take_text_directive_user_activation()
 void LocalNavigable::navigation_ended(Utf16String const& navigation_id)
 {
     (void)take_navigation_parked_for_population(navigation_id);
+    if (auto queued = m_queued_javascript_url_navigations.take(navigation_id); queued.has_value())
+        main_thread_event_loop().task_queue().remove_tasks_matching([&](auto const& task) { return task.id() == queued->task_id; });
     if (ongoing_navigation() == navigation_id)
         set_ongoing_navigation({});
     stop_delaying_load_events_for_navigation(navigation_id);
@@ -2453,7 +2460,7 @@ GC::Ptr<PendingDocument> LocalNavigable::evaluate_javascript_url(URL::URL const&
     // 4. Let baseURL be settings's API base URL.
     auto base_url = settings.api_base_url();
 
-    // 5. Let script be the result of creating a classic script given scriptSource, settings, baseURL, and the default classic script fetch options.
+    // 5. Let script be the result of creating a classic script given scriptSource, settings, baseURL, and the default script fetch options.
     auto script = HTML::ClassicScript::create("(javascript url)", script_source, settings, base_url);
 
     // 6. Let evaluationStatus be the result of running the classic script script.
@@ -2573,6 +2580,56 @@ GC::Ptr<PendingDocument> LocalNavigable::evaluate_javascript_url(URL::URL const&
     return load_document(navigation_params, DocumentLoadingAlgorithm::HTML, MimeSniff::MimeType::create("text"_string, "html"_string));
 }
 
+void LocalNavigable::cancel_queued_javascript_url_navigations()
+{
+    if (m_queued_javascript_url_navigations.is_empty())
+        return;
+    main_thread_event_loop().task_queue().remove_tasks_matching([&](auto const& task) {
+        return any_of(m_queued_javascript_url_navigations, [&](auto const& entry) { return entry.value.task_id == task.id(); });
+    });
+}
+
+void LocalNavigable::queue_javascript_url_navigation(NonnullRefPtr<Fetch::Infrastructure::Request> request, GC::Ref<SourceSnapshotParams> source_snapshot_params, HistoryHandlingBehavior history_handling, JavaScriptURLNavigationSnapshot const& snapshot, URL::Origin const& initiator_origin, UserNavigationInvolvement user_involvement, ContentSecurityPolicy::Directives::Directive::NavigationType csp_navigation_type, InitialInsertion initial_insertion, Utf16String navigation_id, JavaScriptURLAdmission admission)
+{
+    m_queued_javascript_url_navigations.set(navigation_id, QueuedJavaScriptURLNavigation { {}, admission });
+    auto discard = GC::create_function(heap(), GC::captures(*this, navigation_id), [](auto& self, auto& navigation_id) {
+        auto queued = self.m_queued_javascript_url_navigations.take(navigation_id);
+        if (!queued.has_value())
+            return;
+        self.stop_delaying_load_events_for_navigation(navigation_id);
+        if (queued->admission != JavaScriptURLAdmission::Refused && self.page().client().is_connection_open())
+            self.page().client().navigation_population_failed(self.id(), navigation_id, ResponseBodyAdopted::No);
+    });
+    auto task_id = queue_global_task(Task::Source::NavigationAndTraversal, relevant_settings_object(*active_window()), GC::create_function(heap(), GC::captures(*this, request, source_snapshot_params, history_handling, snapshot, initiator_origin, user_involvement, csp_navigation_type, initial_insertion, navigation_id), [](auto& self, auto& request, auto& source_snapshot_params, auto& history_handling, auto& snapshot, auto& initiator_origin, auto& user_involvement, auto& csp_navigation_type, auto& initial_insertion, auto& navigation_id) {
+        auto queued = self.m_queued_javascript_url_navigations.take(navigation_id);
+        if (!queued.has_value())
+            return;
+        if (queued->admission != JavaScriptURLAdmission::Admitted) {
+            self.navigation_ended(navigation_id);
+            return;
+        }
+        self.navigate_to_a_javascript_url(request, source_snapshot_params, history_handling, snapshot, initiator_origin, user_involvement, csp_navigation_type, initial_insertion, navigation_id);
+    }),
+        Task::Priority::Normal, discard);
+
+    auto queued = m_queued_javascript_url_navigations.find(navigation_id);
+    if (queued == m_queued_javascript_url_navigations.end())
+        return;
+    queued->value.task_id = task_id;
+    if (admission != JavaScriptURLAdmission::Pending)
+        return;
+
+    // NB: Only the task queued on the original Window can run script, including the Trusted Types default policy.
+    VERIFY(main_thread_event_loop().task_queue().hold_last_added_task(task_id));
+    page().client().request_javascript_url_navigation(*this, request->url(), navigation_id, snapshot, GC::create_function(heap(), GC::captures(*this, navigation_id), [](auto& self, auto& navigation_id, bool admitted) {
+        auto queued = self.m_queued_javascript_url_navigations.find(navigation_id);
+        if (queued == self.m_queued_javascript_url_navigations.end() || queued->value.admission != JavaScriptURLAdmission::Pending)
+            return;
+        queued->value.admission = admitted ? JavaScriptURLAdmission::Admitted : JavaScriptURLAdmission::Refused;
+        main_thread_event_loop().task_queue().release_task(queued->value.task_id);
+    }));
+}
+
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#navigate-to-a-javascript:-url
 void LocalNavigable::navigate_to_a_javascript_url(NonnullRefPtr<Fetch::Infrastructure::Request> request, SourceSnapshotParams const& source_snapshot_params, HistoryHandlingBehavior history_handling, JavaScriptURLNavigationSnapshot const& snapshot, URL::Origin const& initiator_origin, UserNavigationInvolvement user_involvement, ContentSecurityPolicy::Directives::Directive::NavigationType csp_navigation_type, InitialInsertion initial_insertion, Utf16String navigation_id)
 {
@@ -2587,11 +2644,8 @@ void LocalNavigable::navigate_to_a_javascript_url(NonnullRefPtr<Fetch::Infrastru
     VERIFY(history_handling == HistoryHandlingBehavior::Replace);
 
     // 2. If targetNavigable's ongoing navigation is no longer navigationId, then return.
-    // AD-HOC: Browsers return here only for a navigation that was stopped or that a form submission cancelled, not for
-    //         one any other later navigation superseded; see https://github.com/whatwg/html/issues/12120. Stopping
-    //         loading and planning a form submission's navigation forget the navigation's queued task.
-    if (!m_queued_javascript_url_navigations.remove_first_matching([&](auto const& id) { return id == navigation_id; })
-        || has_been_destroyed() || !active_document() || active_document()->id() != snapshot.active_document_id) {
+    // AD-HOC: Stop and planned form submission discard the task, but supersession alone does not (whatwg/html#12120).
+    if (has_been_destroyed() || !active_document() || active_document()->id() != snapshot.active_document_id) {
         finish_loading_without_navigation();
         return;
     }
@@ -2603,14 +2657,8 @@ void LocalNavigable::navigate_to_a_javascript_url(NonnullRefPtr<Fetch::Infrastru
         set_ongoing_navigation({});
 
     // 4. If initiatorOrigin is not same origin-domain with targetNavigable's active document's origin, then return.
-    if (!initiator_origin.is_same_origin_domain(active_document()->origin())) {
-        finish_loading_without_navigation();
-        return;
-    }
-
-    // AD-HOC: Also return if the sandbox attribute of targetNavigable's container lacks allow-same-origin. The active
-    //         document can predate the attribute, and newDocument would have its origin.
-    if (has_flag(snapshot.iframe_sandboxing_flags, SandboxingFlagSet::SandboxedOrigin)) {
+    if (has_been_destroyed() || !active_document() || active_document()->id() != snapshot.active_document_id
+        || !initiator_origin.is_same_origin_domain(active_document()->origin())) {
         finish_loading_without_navigation();
         return;
     }
@@ -3727,7 +3775,7 @@ void LocalNavigable::stop_loading()
     clear_parked_navigations();
 
     // NB: This is what makes step 2 of navigate to a javascript: URL return for a navigation this stops.
-    m_queued_javascript_url_navigations.clear();
+    cancel_queued_javascript_url_navigations();
 
     // 2. If document's unload counter is 0, and navigable's ongoing navigation is a navigation ID, then set the ongoing navigation for navigable to null.
     // AD-HOC: Inform the navigation API about aborting navigation in navigable first, even when its ongoing navigation

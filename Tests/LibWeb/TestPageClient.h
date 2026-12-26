@@ -46,6 +46,7 @@ public:
     {
         Base::visit_edges(visitor);
         visitor.visit(m_page);
+        visitor.visit(javascript_url_replies);
     }
 
     virtual void page_did_change_favicon(Web::HTML::CrossProcessId, Optional<URL::URL> const& url, Optional<Gfx::Bitmap const&> favicon, Web::HTML::FaviconChangeCause) override
@@ -54,6 +55,18 @@ public:
         favicon_url = url;
     }
 
+    virtual void request_javascript_url_navigation(Web::HTML::LocalNavigable&, URL::URL const&, Utf16String, Web::HTML::JavaScriptURLNavigationSnapshot const&, GC::Ref<GC::Function<void(bool)>> reply) override
+    {
+        javascript_url_replies.append(reply);
+    }
+
+    virtual void navigation_population_failed(Web::HTML::CrossProcessId, Utf16String const& navigation_id, Web::HTML::ResponseBodyAdopted) override
+    {
+        failed_navigations.append(navigation_id);
+    }
+
+    Vector<GC::Ref<GC::Function<void(bool)>>> javascript_url_replies;
+    Vector<Utf16String> failed_navigations;
     bool has_favicon_bitmap { false };
     Optional<URL::URL> favicon_url;
     Gfx::Palette m_palette;

@@ -2419,6 +2419,7 @@ def check_stopped_navigation_ends_navigate(bidi, context, server):
 def check_javascript_url_in_sandboxed_frame(bidi, context, server):
     for initially_sandboxed in (True, False):
         check_javascript_url_snapshot(bidi, context, server, initially_sandboxed)
+    check_javascript_url_in_remote_frame(bidi, context, server)
 
 
 def check_javascript_url_snapshot(bidi, context, server, initially_sandboxed):
@@ -2480,6 +2481,48 @@ def check_javascript_url_snapshot(bidi, context, server, initially_sandboxed):
         assert bidi.evaluate(context, "window.ran")["result"]["value"] is not initially_sandboxed
         sandbox = bidi.evaluate(context, """document.querySelector("iframe").hasAttribute("sandbox")""")
         assert sandbox["result"]["value"] is not initially_sandboxed
+    finally:
+        if sys.exc_info()[0] is None:
+            bidi.command("session.unsubscribe", {"subscriptions": [subscription]})
+            bidi.command("browsingContext.navigate", {"context": context, "url": "about:blank", "wait": "complete"})
+
+
+def check_javascript_url_in_remote_frame(bidi, context, server):
+    url = f"http://127.0.0.1:{server.server_port}/input-parent"
+    bidi.command("browsingContext.navigate", {"context": context, "url": url, "wait": "complete"})
+    child = bidi.command("browsingContext.getTree", {"root": context})["contexts"][0]["children"][0]["context"]
+    script = """window.ran = false; location.href = "javascript:window.ran=true,'<body>replacement</body>'" """
+    subscription = bidi.command(
+        "session.subscribe",
+        {
+            "events": ["browsingContext.navigationStarted", "browsingContext.navigationFailed", "browsingContext.load"],
+            "contexts": [context],
+        },
+    )["subscription"]
+    try:
+        # The embedder changes the sandbox from another process. The child initiates both navigations.
+        bidi.evaluate(context, """document.querySelector("iframe").sandbox = "allow-scripts" """)
+        bidi.evaluate(child, script)
+        started = bidi.event("browsingContext.navigationStarted")
+        failed = bidi.event("browsingContext.navigationFailed")
+        assert started["context"] == failed["context"] == child
+        assert started["navigation"] == failed["navigation"] and started["navigation"] is not None
+        assert bidi.evaluate(child, "window.ran")["result"]["value"] is False
+        assert (
+            bidi.evaluate(child, "document.URL")["result"]["value"]
+            == f"http://localhost:{server.server_port}/input-child"
+        )
+
+        bidi.evaluate(context, """document.querySelector("iframe").removeAttribute("sandbox")""")
+        bidi.evaluate(child, script)
+        started = bidi.event("browsingContext.navigationStarted")
+        loaded = bidi.event("browsingContext.load")
+        assert started["context"] == loaded["context"] == child
+        assert started["navigation"] == loaded["navigation"] != failed["navigation"]
+        assert bidi.evaluate(child, "document.body.textContent")["result"]["value"] == "replacement"
+        assert not any(
+            e["method"] == "browsingContext.navigationFailed" and e["params"]["context"] == child for e in bidi.events
+        )
     finally:
         if sys.exc_info()[0] is None:
             bidi.command("session.unsubscribe", {"subscriptions": [subscription]})

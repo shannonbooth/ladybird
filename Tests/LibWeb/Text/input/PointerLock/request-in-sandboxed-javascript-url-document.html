@@ -98,6 +98,15 @@
         await requestLock(ready);
         frame.remove();
 
+        println("Sandboxed by a navigateerror event handler:");
+        frame = await loadFrameWithOngoingNavigation({}, frame => {
+            frame.sandbox = "allow-scripts allow-same-origin";
+        });
+        ready = nextMessage();
+        frame.contentWindow.location = url;
+        await requestLock(ready);
+        frame.remove();
+
         println("No longer sandboxed by a navigateerror event handler:");
         frame = await loadFrameWithOngoingNavigation({ sandbox: "allow-scripts allow-same-origin" }, frame => {
             frame.removeAttribute("sandbox");

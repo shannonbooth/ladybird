@@ -28,6 +28,7 @@
 #include <LibWeb/Forward.h>
 #include <LibWeb/HTML/ApplyHistoryStep.h>
 #include <LibWeb/HTML/DocumentState.h>
+#include <LibWeb/HTML/EventLoop/Task.h>
 #include <LibWeb/HTML/Navigable.h>
 #include <LibWeb/HTML/NavigateParams.h>
 #include <LibWeb/HTML/NavigationObserver.h>
@@ -139,7 +140,7 @@ public:
     bool is_script_closable();
 
     void stop_loading();
-    void cancel_queued_javascript_url_navigations() { m_queued_javascript_url_navigations.clear(); }
+    void cancel_queued_javascript_url_navigations();
 
     void set_delaying_load_events(bool value);
     void stop_delaying_load_events_for_navigation(Utf16String const& navigation_id);
@@ -226,7 +227,7 @@ public:
     void adopt_navigation_started_in_ui_process(Utf16String navigation_id);
     void adopt_navigation_held_in_ui_process(Utf16String navigation_id);
     bool is_superseded_by_newer_navigation(Utf16String const& navigation_id) const;
-    void navigate_to_a_javascript_url_from_ui_process(URL::URL const&, HistoryHandlingBehavior, URL::Origin const& initiator_origin, NavigationSourceSnapshot const&, JavaScriptURLNavigationSnapshot const&, UserNavigationInvolvement, ContentSecurityPolicy::Directives::Directive::NavigationType csp_navigation_type, Utf16String navigation_id);
+    void navigate_to_a_javascript_url_from_ui_process(URL::URL const&, HistoryHandlingBehavior, URL::Origin const& initiator_origin, NavigationSourceSnapshot const&, JavaScriptURLNavigationSnapshot const&, bool admitted, UserNavigationInvolvement, ContentSecurityPolicy::Directives::Directive::NavigationType csp_navigation_type, Utf16String navigation_id);
     void navigate_to_a_fragment(URL::URL const&, HistoryHandlingBehavior, UserNavigationInvolvement, GC::Ptr<DOM::Element> source_element, Optional<StorageSerializationRecord> navigation_api_state, Utf16String navigation_id, GC::Ptr<NavigationAPIMethodTracker> api_method_tracker, Optional<URL::Origin> initiator_origin);
     void deliver_posted_message_from_another_process(MessageDescriptor);
     bool take_text_directive_user_activation();
@@ -486,6 +487,12 @@ private:
     void park_navigation_for_population(Utf16String navigation_id, Optional<CrossProcessId> document_checked_for_unloading = {});
     void clear_parked_navigations();
     Optional<NavigationParkedForPopulation> take_navigation_parked_for_population(Utf16String const& navigation_id);
+    enum class JavaScriptURLAdmission {
+        Pending,
+        Admitted,
+        Refused,
+    };
+    void queue_javascript_url_navigation(NonnullRefPtr<Fetch::Infrastructure::Request>, GC::Ref<SourceSnapshotParams>, HistoryHandlingBehavior, JavaScriptURLNavigationSnapshot const&, URL::Origin const& initiator_origin, UserNavigationInvolvement, ContentSecurityPolicy::Directives::Directive::NavigationType, InitialInsertion, Utf16String navigation_id, JavaScriptURLAdmission);
     void navigate_to_a_javascript_url(NonnullRefPtr<Fetch::Infrastructure::Request>, SourceSnapshotParams const&, HistoryHandlingBehavior, JavaScriptURLNavigationSnapshot const&, URL::Origin const& initiator_origin, UserNavigationInvolvement, ContentSecurityPolicy::Directives::Directive::NavigationType csp_navigation_type, InitialInsertion, Utf16String navigation_id);
 
     void reset_cursor_blink_cycle();
@@ -537,7 +544,11 @@ private:
     Vector<NavigationParkedForPopulation> m_navigations_parked_for_population;
 
     // The navigation IDs of javascript: URL navigations whose navigate to a javascript: URL task is queued.
-    Vector<Utf16String> m_queued_javascript_url_navigations;
+    struct QueuedJavaScriptURLNavigation {
+        TaskID task_id;
+        JavaScriptURLAdmission admission;
+    };
+    HashMap<Utf16String, QueuedJavaScriptURLNavigation> m_queued_javascript_url_navigations;
 
     bool m_is_svg_page { false };
     bool m_stats_ancestors_displayed { false };

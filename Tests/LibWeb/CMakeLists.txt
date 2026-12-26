@@ -33,6 +33,7 @@ set(TEST_SOURCES
     TestHighResolutionTime.cpp
     TestImageData.cpp
     TestInlineStyle.cpp
+    TestJavaScriptURLNavigation.cpp
     TestLoaderConfig.cpp
     TestLocalTraversableNavigable.cpp
     TestMimeSniff.cpp

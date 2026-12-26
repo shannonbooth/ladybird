@@ -21,6 +21,8 @@ struct TargetSnapshotParams {
 
     // iframe element referrer policy: a referrer policy
     ReferrerPolicy::ReferrerPolicy iframe_element_referrer_policy { ReferrerPolicy::ReferrerPolicy::EmptyString };
+
+    bool operator==(TargetSnapshotParams const&) const = default;
 };
 
 }

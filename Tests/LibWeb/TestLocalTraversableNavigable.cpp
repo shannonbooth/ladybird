@@ -78,6 +78,6 @@ TEST_CASE(javascript_url_for_a_previous_document_leaves_the_new_navigation_alone
     navigable.adopt_navigation_started_in_ui_process("next"_utf16);
 
     auto url = URL::Parser::basic_parse("javascript:void(0)"sv).release_value();
-    navigable.navigate_to_a_javascript_url_from_ui_process(url, Web::HTML::HistoryHandlingBehavior::Replace, document->origin(), Web::HTML::create_navigation_source_snapshot_without_a_source_document(), snapshot, Web::HTML::UserNavigationInvolvement::BrowserUI, Web::ContentSecurityPolicy::Directives::NavigationType::Other, "previous"_utf16);
+    navigable.navigate_to_a_javascript_url_from_ui_process(url, Web::HTML::HistoryHandlingBehavior::Replace, document->origin(), Web::HTML::create_navigation_source_snapshot_without_a_source_document(), snapshot, true, Web::HTML::UserNavigationInvolvement::BrowserUI, Web::ContentSecurityPolicy::Directives::NavigationType::Other, "previous"_utf16);
     EXPECT(navigable.ongoing_navigation() == "next"_utf16);
 }
