@@ -136,8 +136,7 @@ ErrorOr<void> encode(Encoder& encoder, Web::HTML::NavigationStartRequest const& 
     // NB: The initiator origin is not sent, as the Hub takes it from its record of the source document.
     TRY(encoder.encode(request.initiator_base_url));
     TRY(encoder.encode(request.source_snapshot_params));
-    TRY(encoder.encode(request.target_snapshot_params.sandboxing_flags));
-    TRY(encoder.encode(request.target_snapshot_params.iframe_element_referrer_policy));
+    TRY(encoder.encode(request.target_snapshot_params));
     TRY(encoder.encode(request.csp_navigation_type));
     TRY(encoder.encode(request.history_handling));
     TRY(encoder.encode(request.user_involvement));
@@ -154,10 +153,7 @@ ErrorOr<Web::HTML::NavigationStartRequest> decode(Decoder& decoder)
         .initiator_origin = URL::Origin::create_opaque(),
         .initiator_base_url = TRY(decoder.decode<Optional<URL::URL>>()),
         .source_snapshot_params = TRY(decoder.decode<Web::HTML::NavigationSourceSnapshot>()),
-        .target_snapshot_params = {
-            .sandboxing_flags = TRY(decoder.decode<Web::HTML::SandboxingFlagSet>()),
-            .iframe_element_referrer_policy = TRY(decoder.decode<Web::ReferrerPolicy::ReferrerPolicy>()),
-        },
+        .target_snapshot_params = TRY(decoder.decode<Web::HTML::TargetSnapshotParams>()),
         .csp_navigation_type = TRY(decoder.decode<Web::ContentSecurityPolicy::Directives::NavigationType>()),
         .history_handling = TRY(decoder.decode<Web::HTML::HistoryHandlingBehavior>()),
         .user_involvement = TRY(decoder.decode<Web::HTML::UserNavigationInvolvement>()),

@@ -2213,7 +2213,7 @@ Optional<MediaSession::MediaSessionState> PageClient::page_did_request_now_playi
     return {};
 }
 
-void PageClient::request_navigation_start(HTML::LocalNavigable&, URL::URL const&, Utf16String, Optional<HTML::NavigationStartRequest>)
+void PageClient::request_navigation_start(HTML::LocalNavigable&, URL::URL const&, Utf16String, Variant<HTML::NavigationStartRequest, HTML::TargetSnapshotParams>)
 {
     VERIFY_NOT_REACHED();
 }

@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    iframe {
+        position: absolute;
+        left: 0;
+        top: 0;
+        width: 100px;
+        height: 100px;
+        border: none;
+    }
+</style>
+<script>
+    const resultDocument = `<body style="height: 100px"><script>
+        // Setting document.domain throws in any sandboxed document.
+        let sandboxed = "not sandboxed";
+        try {
+            document.domain = document.domain;
+        } catch {
+            sandboxed = "sandboxed";
+        }
+        onclick = async () => {
+            try {
+                await document.body.requestPointerLock();
+                document.exitPointerLock();
+                parent.postMessage(sandboxed + ", locked", "*");
+            } catch (e) {
+                parent.postMessage(sandboxed + ", " + e.name, "*");
+            }
+        };
+        requestAnimationFrame(() => requestAnimationFrame(() => parent.postMessage("ready", "*")));
+    <\/script>`;
+    const url = `javascript:${encodeURIComponent(JSON.stringify(resultDocument))}`;
+
+    function nextMessage() {
+        return new Promise(resolve => addEventListener("message", ({ data }) => resolve(data), { once: true }));
+    }
+
+    function loadFrame(attributes) {
+        return new Promise(resolve => {
+            const frame = document.createElement("iframe");
+            Object.assign(frame, attributes);
+            frame.addEventListener("load", () => resolve(frame), { once: true });
+            document.body.append(frame);
+        });
+    }
+
+    // Starting another navigation aborts this one, which runs the navigateerror event handler.
+    async function loadFrameWithOngoingNavigation(attributes, onnavigateerror) {
+        const src = await httpTestServer().createEcho("GET", "/javascript-url-ongoing-navigation-pointer-lock", {
+            status: 200,
+            headers: { "Content-Type": "text/html" },
+            body: "",
+        });
+        const frame = await loadFrame({ src, ...attributes });
+        const { navigation } = frame.contentWindow;
+        navigation.addEventListener("navigate", event => event.intercept({ handler: () => new Promise(() => {}) }), {
+            once: true,
+        });
+        navigation.addEventListener("navigateerror", () => onnavigateerror(frame), { once: true });
+        navigation.navigate("#fragment").finished.catch(() => {});
+        return frame;
+    }
+
+    async function requestLock(ready) {
+        await ready;
+        const outcome = nextMessage();
+        await internals.mouseEventThroughUIProcess("mousedown", 50, 50);
+        await internals.mouseEventThroughUIProcess("mouseup", 50, 50);
+        println(`    ${await outcome}`);
+    }
+
+    promiseTest(async () => {
+        println("Sandboxed after the replaced document loaded:");
+        let frame = await loadFrame({ srcdoc: "" });
+        let ready = nextMessage();
+        frame.sandbox = "allow-scripts allow-same-origin";
+        frame.contentWindow.location = url;
+        await requestLock(ready);
+        frame.remove();
+
+        println("No longer sandboxed after the replaced document loaded:");
+        frame = await loadFrame({ srcdoc: "", sandbox: "allow-scripts allow-same-origin" });
+        ready = nextMessage();
+        frame.removeAttribute("sandbox");
+        frame.contentWindow.location = url;
+        await requestLock(ready);
+        frame.remove();
+
+        println("Replaced document sandboxed by its Content Security Policy:");
+        const response = await httpTestServer().createEcho("GET", "/javascript-url-csp-sandbox-pointer-lock", {
+            status: 200,
+            headers: { "Content-Type": "text/html", "Content-Security-Policy": "sandbox allow-scripts" },
+            body: `<script>location.replace(${JSON.stringify(url)});<\/script>`,
+        });
+        ready = nextMessage();
+        frame = await loadFrame({ src: response });
+        await requestLock(ready);
+        frame.remove();
+
+        println("No longer sandboxed by a navigateerror event handler:");
+        frame = await loadFrameWithOngoingNavigation({ sandbox: "allow-scripts allow-same-origin" }, frame => {
+            frame.removeAttribute("sandbox");
+        });
+        ready = nextMessage();
+        frame.contentWindow.location = url;
+        await requestLock(ready);
+        frame.remove();
+    });
+</script>

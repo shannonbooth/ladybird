@@ -405,7 +405,7 @@ void CanonicalNavigable::begin_navigation(Web::HTML::PreparedNavigationDescripto
 
     // 22. If url's scheme is "javascript":
     if (is_javascript_url) {
-        begin_evaluating_javascript_url(url, navigation_id, *host);
+        begin_evaluating_javascript_url(url, navigation_id, target_snapshot_params, *host);
 
         // 1. Let request be a new request, with
         //    URL: url
@@ -414,7 +414,7 @@ void CanonicalNavigable::begin_navigation(Web::HTML::PreparedNavigationDescripto
         // 2. Queue a global task on the navigation and traversal task source given navigable's active window to navigate
         //    to a javascript: URL given navigable, request, historyHandling, initiatorOriginSnapshot, userInvolvement,
         //    cspNavigationType, initialInsertion, and navigationId.
-        host->async_navigate_to_a_javascript_url(id(), url, to_history_handling_behavior(history_handling), navigation.initiator_origin_snapshot, navigation.source_snapshot_params, user_involvement, navigation.csp_navigation_type, navigation_id);
+        host->async_navigate_to_a_javascript_url(id(), url, to_history_handling_behavior(history_handling), navigation.initiator_origin_snapshot, navigation.source_snapshot_params, target_snapshot_params, user_involvement, navigation.csp_navigation_type, navigation_id);
 
         // 3. Return.
         return;
@@ -765,11 +765,13 @@ CanonicalNavigable::InitializedDocument CanonicalNavigable::create_and_initializ
     //    active sandboxing flag set: navigationParams's final sandboxing flag set
     //    opener policy: navigationParams's cross-origin opener policy
     //    URL: creationURL
-    // NB: The Hub holds the policy container's embedder policy. The document's agent initializes the remaining fields.
+    // NB: The Hub holds the policy container's embedder policy and CSP-derived sandboxing flags. The document's agent
+    //     initializes the remaining fields.
     auto document = CanonicalDocument::create(initialization.document_id, initialization.creation_url, initialization.origin, browsing_context, window.release_nonnull(), initialization.sandboxing_flags, CanonicalDocument::IsInitialAboutBlank::No);
     document->set_navigable({}, this);
     document->set_opener_policy(initialization.opener_policy);
     document->set_embedder_policy(navigation_params.policy_container->embedder_policy);
+    document->set_csp_derived_sandboxing_flags(navigation_params.policy_container->csp_list.csp_derived_sandboxing_flags());
     document->set_permissions_policy(initialization.permissions_policy);
 
     // 17. Set document's internal ancestor origin objects list to the result of running the internal ancestor origin
@@ -2210,13 +2212,16 @@ void CanonicalNavigable::set_ongoing_navigation(CanonicalNavigation::Start navig
 }
 
 // Navigate, step 22, in the page hosting navigable's active document.
-void CanonicalNavigable::begin_evaluating_javascript_url(URL::URL const& url, Utf16String const& navigation_id, WebContentPage& host)
+void CanonicalNavigable::begin_evaluating_javascript_url(URL::URL const& url, Utf16String const& navigation_id, Web::HTML::TargetSnapshotParams const& target_snapshot_params, WebContentPage& host)
 {
     set_ongoing_navigation({
         .url = url,
         .navigation_id = navigation_id,
         .sequence_number = top_level_traversable().next_sequence_number(),
-        .state = CanonicalNavigation::EvaluatingJavaScriptURL {},
+        .state = CanonicalNavigation::EvaluatingJavaScriptURL {
+            .target_snapshot_params = target_snapshot_params,
+            .active_document_id = active_document().id(),
+        },
         .page = host,
     });
     if (is_top_level_traversable() && host.displays_tab())

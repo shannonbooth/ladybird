@@ -297,7 +297,7 @@ public:
     void retain_blob_url_token(URL::BlobURLEntry::Token);
 
     void set_ongoing_navigation(CanonicalNavigation::Start);
-    void begin_evaluating_javascript_url(URL::URL const&, Utf16String const& navigation_id, WebContentPage& host);
+    void begin_evaluating_javascript_url(URL::URL const&, Utf16String const& navigation_id, Web::HTML::TargetSnapshotParams const&, WebContentPage& host);
     void set_ongoing_navigation_to_traversal(Web::HTML::CrossProcessId operation_id);
     void clear_ongoing_navigation_traversal(Web::HTML::CrossProcessId operation_id);
     void clear_ongoing_navigation();

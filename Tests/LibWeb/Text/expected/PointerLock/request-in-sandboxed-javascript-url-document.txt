@@ -1,0 +1,8 @@
+Sandboxed after the replaced document loaded:
+    sandboxed, SecurityError
+No longer sandboxed after the replaced document loaded:
+    not sandboxed, locked
+Replaced document sandboxed by its Content Security Policy:
+    sandboxed, SecurityError
+No longer sandboxed by a navigateerror event handler:
+    sandboxed, SecurityError

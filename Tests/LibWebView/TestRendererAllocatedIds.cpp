@@ -122,20 +122,24 @@ JavaScriptURLIds fresh_javascript_url_ids(View& view)
     return { fresh_id(view), fresh_id(view), fresh_id(view), fresh_id(view) };
 }
 
-bool run_javascript_url(View& view, JavaScriptURLIds const& ids, Optional<Web::HTML::EnvironmentId> environment_id = {})
+Utf16String start_javascript_url(View& view, WebView::CanonicalNavigable& navigable)
 {
-    auto& traversable = view.traversable();
     auto navigation_id = new_navigation_id();
-    stub_of(view).did_request_navigation_start(view.page().id(), traversable.id(), URL::Parser::basic_parse("javascript:'new document'"sv).release_value(), navigation_id, {});
-    auto navigation = traversable.navigation_with_id(navigation_id);
+    stub_of(view).did_request_navigation_start(view.page().id(), navigable.id(), URL::Parser::basic_parse("javascript:'new document'"sv).release_value(), navigation_id, Web::HTML::TargetSnapshotParams {});
+    return navigation_id;
+}
+
+bool finish_javascript_url(View& view, WebView::CanonicalNavigable& navigable, Utf16String const& navigation_id, JavaScriptURLIds const& ids, Optional<Web::HTML::EnvironmentId> environment_id = {})
+{
+    auto navigation = navigable.navigation_with_id(navigation_id);
     VERIFY(navigation);
 
     stub_of(view).request_history_operation(view.page().id(), ids.operation_id,
         Web::FinalizeCrossDocumentNavigationHistoryOperationParameters {
-            .navigable_id = traversable.id(),
+            .navigable_id = navigable.id(),
             .javascript_url_history_entry = Web::JavaScriptURLHistoryEntry {
-                .initiator_origin = traversable.active_document().origin(),
-                .entry_to_replace = traversable.active_session_history_entry()->identity(),
+                .initiator_origin = navigable.active_document().origin(),
+                .entry_to_replace = navigable.active_session_history_entry()->identity(),
                 .document_state_id = ids.document_state_id,
                 .navigation_api_key = new_navigation_id(),
                 .navigation_api_id = new_navigation_id(),
@@ -150,6 +154,12 @@ bool run_javascript_url(View& view, JavaScriptURLIds const& ids, Optional<Web::H
         return false;
     auto const& populated_document = navigation->history_entry->document_state->populated_document;
     return populated_document && populated_document->id() == ids.document_id;
+}
+
+bool run_javascript_url(View& view, JavaScriptURLIds const& ids, Optional<Web::HTML::EnvironmentId> environment_id = {})
+{
+    auto navigation_id = start_javascript_url(view, view.traversable());
+    return finish_javascript_url(view, view.traversable(), navigation_id, ids, move(environment_id));
 }
 
 }
@@ -311,6 +321,83 @@ TEST_CASE(javascript_url_other_environment_ids_are_dropped)
     EXPECT(!run_javascript_url(*view, fresh_javascript_url_ids(*view), Web::HTML::EnvironmentId::generate()));
     EXPECT(view->page().client().is_open());
     EXPECT(!view->traversable().ongoing_navigation_id().has_value());
+}
+
+TEST_CASE(javascript_url_navigation_has_the_sandboxing_flags_of_both_its_page_and_the_hub)
+{
+    Test::HeadlessTestEnvironment environment { "TestJavaScriptURLNavigationHasTheSandboxingFlagsOfBoth"sv };
+    auto app = TRY_OR_FAIL(environment.create_application());
+
+    auto view = Test::create_view();
+    auto ids = fresh_child_frame_ids(*view);
+    Web::HTML::ReplicatedContainerState container;
+    container.element.iframe_sandboxing_flag_set = Web::HTML::SandboxingFlagSet::SandboxedPointerLock;
+    VERIFY(report_child_frame(*view, ids, move(container)));
+
+    auto navigation_id = new_navigation_id();
+    auto url = URL::Parser::basic_parse("javascript:'new document'"sv).release_value();
+    stub_of(*view).did_request_navigation_start(view->page().id(), ids.frame_id, url, navigation_id, Web::HTML::TargetSnapshotParams { .sandboxing_flags = Web::HTML::SandboxingFlagSet::SandboxedModals });
+    auto navigation = view->traversable().find(ids.frame_id)->navigation_with_id(navigation_id);
+    VERIFY(navigation);
+    auto flags = navigation->state.get<WebView::CanonicalNavigation::EvaluatingJavaScriptURL>().target_snapshot_params.sandboxing_flags;
+    EXPECT(has_flag(flags, Web::HTML::SandboxingFlagSet::SandboxedPointerLock));
+    EXPECT(has_flag(flags, Web::HTML::SandboxingFlagSet::SandboxedModals));
+}
+
+TEST_CASE(javascript_url_navigation_does_not_replace_a_later_document)
+{
+    Test::HeadlessTestEnvironment environment { "TestJavaScriptURLNavigationDoesNotReplaceALaterDocument"sv };
+    auto app = TRY_OR_FAIL(environment.create_application());
+
+    Test::PageServer server { [](StringView path) { return Test::PageResponse { .body = path == "/"sv ? "<!DOCTYPE html><iframe src='/first'></iframe>"sv : "<!DOCTYPE html>"sv }; } };
+    auto view = Test::create_view();
+    auto& traversable = view->traversable();
+    view->load_from_browser_ui(server.url("localhost"sv, "/"sv));
+    auto has_loaded = [&](StringView path) {
+        return traversable.children().size() == 1 && traversable.children().first()->active_document_url() == server.url("localhost"sv, path);
+    };
+    VERIFY(Test::spin_until([&] { return has_loaded("/first"sv); }));
+
+    auto& frame = *traversable.children().first();
+    auto navigation_id = start_javascript_url(*view, frame);
+    view->run_javascript("const frame = document.querySelector('iframe'); frame.sandbox = 'allow-same-origin'; frame.src = '/second';"_string);
+    VERIFY(Test::spin_until([&] { return has_loaded("/second"sv); }));
+
+    EXPECT(!finish_javascript_url(*view, frame, navigation_id, fresh_javascript_url_ids(*view)));
+    EXPECT(has_flag(frame.active_document().active_sandboxing_flag_set(), Web::HTML::SandboxingFlagSet::SandboxedNavigation));
+    EXPECT(view->page().client().is_open());
+}
+
+TEST_CASE(javascript_url_document_has_the_sandbox_its_iframe_had_when_the_hub_started_the_navigation)
+{
+    Test::HeadlessTestEnvironment environment { "TestJavaScriptURLDocumentHasTheSandboxItsIframeHad"sv };
+    auto app = TRY_OR_FAIL(environment.create_application());
+
+    // NB: Setting document.domain throws in any sandboxed document.
+    Test::PageServer server { [](StringView) { return Test::PageResponse { .body = "<!DOCTYPE html><iframe></iframe><title>loaded</title>"sv }; } };
+    auto view = Test::create_view();
+    Utf16String title;
+    view->on_title_change = [&](Utf16String const& new_title) { title = new_title; };
+    view->load_from_browser_ui(server.url("localhost"sv, "/"sv));
+    VERIFY(Test::spin_until([&] { return title == "loaded"sv && view->traversable().children().size() == 1; }));
+    auto& frame = *view->traversable().children().first();
+
+    // The page adds the sandbox before it hears of the navigation, and the Hub hears of the sandbox after starting it.
+    view->run_javascript("document.querySelector('iframe').sandbox = 'allow-scripts allow-same-origin'"_string);
+    frame.navigate(URL::Parser::basic_parse(R"(javascript:`<script>
+        let result = "not sandboxed";
+        try {
+            document.domain = document.domain;
+        } catch {
+            result = "sandboxed";
+        }
+        parent.document.title = result;
+    </script>`)"sv)
+            .release_value());
+    EXPECT(Test::spin_until([&] { return title != "loaded"sv; }));
+    EXPECT_EQ(title, "not sandboxed"sv);
+    EXPECT(!has_flag(frame.active_document().active_sandboxing_flag_set(), Web::HTML::SandboxingFlagSet::SandboxedDocumentDomain));
+    view->on_title_change = nullptr;
 }
 
 // Only a javascript: URL's document that replaces the initial about:blank document reuses its window.

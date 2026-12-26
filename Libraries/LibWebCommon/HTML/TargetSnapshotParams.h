@@ -6,6 +6,9 @@
 
 #pragma once
 
+#include <LibGC/HoldsNoCellEdges.h>
+#include <LibIPC/Forward.h>
+#include <LibWebCommon/Export.h>
 #include <LibWebCommon/HTML/SandboxingFlagSet.h>
 #include <LibWebCommon/ReferrerPolicy/ReferrerPolicy.h>
 
@@ -21,3 +24,14 @@ struct TargetSnapshotParams {
 };
 
 }
+
+namespace IPC {
+
+template<>
+WEBCOMMON_API ErrorOr<void> encode(Encoder&, Web::HTML::TargetSnapshotParams const&);
+template<>
+WEBCOMMON_API ErrorOr<Web::HTML::TargetSnapshotParams> decode(Decoder&);
+
+}
+
+GC_UNTRACED_CAPTURE(Web::HTML::TargetSnapshotParams);

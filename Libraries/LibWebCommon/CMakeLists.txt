@@ -58,6 +58,7 @@ set(SOURCES
     HTML/SerializedPolicyContainer.cpp
     HTML/SessionHistoryEntryDescriptor.cpp
     HTML/SessionHistoryEntryIdentity.cpp
+    HTML/TargetSnapshotParams.cpp
     HTML/URLRewriting.cpp
     HTML/WebViewHints.cpp
     HTML/WorkerAgentTypes.cpp

@@ -3569,7 +3569,7 @@ void WebContentPage::did_request_set_system_visibility_state(Web::HTML::Visibili
     view().set_system_visibility_state(visibility_state);
 }
 
-void WebContentPage::did_request_navigation_start(Web::HTML::CrossProcessId navigable_id, URL::URL url, Utf16String navigation_id, Optional<Web::HTML::NavigationStartRequest> start_request)
+void WebContentPage::did_request_navigation_start(Web::HTML::CrossProcessId navigable_id, URL::URL url, Utf16String navigation_id, Variant<Web::HTML::NavigationStartRequest, Web::HTML::TargetSnapshotParams> start)
 {
     (void)rebind_blob_url_entry(client().session().blob_url_store.ptr(), url);
     auto target_navigable = hosted_navigable(navigable_id);
@@ -3585,7 +3585,8 @@ void WebContentPage::did_request_navigation_start(Web::HTML::CrossProcessId navi
     }
 
     Optional<SourceOfNavigation> source;
-    if (start_request.has_value()) {
+    auto* start_request = start.get_pointer<Web::HTML::NavigationStartRequest>();
+    if (start_request) {
         if (auto const& fetch_client = start_request->source_snapshot_params.fetch_client; fetch_client.has_value()) {
             source = find_source_of_navigation(client(), *fetch_client);
             if (!source.has_value()) {
@@ -3613,7 +3614,7 @@ void WebContentPage::did_request_navigation_start(Web::HTML::CrossProcessId navi
         client().did_misbehave("did_request_navigation_start"sv, "navigation ID is taken"sv);
         return;
     }
-    if (start_request.has_value() && url.scheme() == "file"sv && !may_navigate_to_a_local_file(client())) {
+    if (start_request && url.scheme() == "file"sv && !may_navigate_to_a_local_file(client())) {
         async_navigation_ended(navigable_id, navigation_id);
         return;
     }
@@ -3626,19 +3627,21 @@ void WebContentPage::did_request_navigation_start(Web::HTML::CrossProcessId navi
     }
 
     // NB: Only the page holding the navigable's container determines the iframe element referrer policy.
-    if (start_request.has_value() && target_navigable->reporting_page().ptr() != this)
-        start_request->target_snapshot_params.iframe_element_referrer_policy = target_navigable->snapshot_target_snapshot_params().iframe_element_referrer_policy;
+    auto& target_snapshot_params = start_request ? start_request->target_snapshot_params : start.get<Web::HTML::TargetSnapshotParams>();
+    if (target_navigable->reporting_page().ptr() != this)
+        target_snapshot_params.iframe_element_referrer_policy = target_navigable->snapshot_target_snapshot_params().iframe_element_referrer_policy;
 
-    if (!start_request.has_value()) {
+    if (!start_request) {
         if (url.scheme() != "javascript"sv) {
             client().did_misbehave("did_request_navigation_start"sv, "navigation without a start request is not to a javascript: URL"sv);
             return;
         }
-        target_navigable->begin_evaluating_javascript_url(url, navigation_id, *this);
+        target_snapshot_params.sandboxing_flags |= target_navigable->snapshot_target_snapshot_params().sandboxing_flags;
+        target_navigable->begin_evaluating_javascript_url(url, navigation_id, target_snapshot_params, *this);
         return;
     }
 
-    target_navigable->admit_navigation(move(url), move(navigation_id), start_request.release_value(), move(source), *this, StartedInBrowserUI::No);
+    target_navigable->admit_navigation(move(url), move(navigation_id), move(*start_request), move(source), *this, StartedInBrowserUI::No);
 }
 
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#navigate
