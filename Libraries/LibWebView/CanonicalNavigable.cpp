@@ -579,7 +579,7 @@ CanonicalBrowsingContext::BrowsingContextAndDocument CanonicalNavigable::obtain_
 }
 
 // https://html.spec.whatwg.org/multipage/document-lifecycle.html#initialise-the-document-object
-CanonicalNavigable::InitializedDocument CanonicalNavigable::create_and_initialize_a_document(NavigationParams const& navigation_params, Web::HTML::CrossProcessId document_id, ReuseInitialWindow reuse_initial_window, Optional<Web::HTML::EnvironmentId> existing_environment_id)
+CanonicalNavigable::InitializedDocument CanonicalNavigable::create_and_initialize_a_document(NavigationParams const& navigation_params, Web::HTML::CrossProcessId document_id, ReuseInitialWindow reuse_initial_window, Optional<Web::HTML::EnvironmentId> const& javascript_url_environment_id)
 {
     // 1. Let browsingContext be the result of obtaining a browsing context to use for a navigation response given navigationParams.
     auto browsing_context_and_document = obtain_a_browsing_context_to_use_for_a_navigation_response(navigation_params);
@@ -655,9 +655,10 @@ CanonicalNavigable::InitializedDocument CanonicalNavigable::create_and_initializ
 
         // 10. Set up a window environment settings object with creationURL, realmExecutionContext,
         //     navigationParams's reserved environment, topLevelCreationURL, and topLevelOrigin.
+        auto environment_id = javascript_url_environment_id;
         if (navigation_params.reserved_environment.has_value())
-            existing_environment_id = navigation_params.reserved_environment->id;
-        window->set_up_a_window_environment_settings_object(move(existing_environment_id), top_level_creation_url);
+            environment_id = navigation_params.reserved_environment->id;
+        window->set_up_a_window_environment_settings_object(move(environment_id), top_level_creation_url);
 
         // https://html.spec.whatwg.org/multipage/browsing-the-web.html#make-active
         // 4. Set window's relevant settings object's execution ready flag.
@@ -699,14 +700,18 @@ CanonicalNavigable::InitializedDocument CanonicalNavigable::create_and_initializ
     // AD-HOC: The steps above give a document that was fetched through HTTP fetch the registration that its URL
     //         matched, also when a response's Content Security Policy sandboxes it into an opaque origin.
     //         https://github.com/w3c/ServiceWorker/issues/1390
-    if (navigation_params.origin.is_opaque() && Web::Fetch::Infrastructure::is_http_or_https_scheme(creation_url->scheme())) {
-        ServiceWorkerRegistry::client_has_no_active_service_worker(window_environment_id);
-        active_service_worker = {};
-    }
-
-    // NB: The creator document of a child navigable's document is its container's node document.
-    // FIXME: Find the creator document of a top-level navigable's document.
-    if (!Web::Fetch::Infrastructure::is_http_or_https_scheme(creation_url->scheme())) {
+    if (javascript_url_environment_id.has_value()) {
+        // NB: A javascript: URL has no reserved environment, so only a reused Window can already have a controller.
+        if (window_initialization->has<Web::HTML::ReusedWindow>())
+            active_service_worker = ServiceWorkerRegistry::active_service_worker_of_client(window_environment_id);
+    } else if (Web::Fetch::Infrastructure::is_http_or_https_scheme(creation_url->scheme())) {
+        if (navigation_params.origin.is_opaque()) {
+            ServiceWorkerRegistry::client_has_no_active_service_worker(window_environment_id);
+            active_service_worker = {};
+        }
+    } else {
+        // NB: The creator document of a child navigable's document is its container's node document.
+        // FIXME: Find the creator document of a top-level navigable's document.
         auto const* creator = container_document();
         if (creator && !navigation_params.origin.is_opaque() && navigation_params.origin.is_same_origin(creator->origin())) {
             active_service_worker = ServiceWorkerRegistry::client_inherits_active_service_worker(window_environment_id, creator->relevant_global_object().relevant_settings_object().id());

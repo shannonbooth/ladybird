@@ -610,6 +610,16 @@ void ServiceWorkerRegistry::finish_clients_gets_waiting_for(Web::HTML::Environme
     });
 }
 
+Optional<ServiceWorkerDescriptor> ServiceWorkerRegistry::active_service_worker_of_client(Web::HTML::EnvironmentId const& client_id)
+{
+    for (auto* registry : live_registries()) {
+        auto client = registry->m_controlled_clients.find_if([&](ControlledClient const& client) { return client.id == client_id; });
+        if (client != registry->m_controlled_clients.end())
+            return registry->descriptor_of(client->active_service_worker);
+    }
+    return {};
+}
+
 Optional<ServiceWorkerDescriptor> ServiceWorkerRegistry::client_inherits_active_service_worker(Web::HTML::EnvironmentId const& client_id, Web::HTML::EnvironmentId const& creator_id)
 {
     for (auto* registry : live_registries()) {

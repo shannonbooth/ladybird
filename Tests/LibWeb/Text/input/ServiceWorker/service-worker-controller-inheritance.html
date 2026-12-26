@@ -6,7 +6,9 @@
         const script = await server.createEcho("GET", "/worker.js", {
             status: 200,
             headers: { "Content-Type": "text/javascript" },
-            body: "",
+            body: `self.addEventListener("message", async event => {
+                event.source.postMessage((await clients.matchAll()).length);
+            });`,
         });
         const frameURL = await server.createEcho("GET", "/frame.html", {
             status: 200,
@@ -30,6 +32,21 @@
 
         const blankFrame = await loadFrame(frame.contentDocument, () => {});
         println(`An about:blank frame in it is controlled: ${blankFrame.contentWindow.navigator.serviceWorker.controller !== null}`);
+
+        async function replaceDocument(target) {
+            const loaded = new Promise(resolve => target.addEventListener("load", resolve, { once: true }));
+            target.contentWindow.location = "javascript:'<!DOCTYPE html><title>replacement</title>'";
+            await loaded;
+            const controlled = target.contentWindow.navigator.serviceWorker.controller !== null;
+            const count = new Promise(resolve => {
+                navigator.serviceWorker.addEventListener("message", event => resolve(event.data), { once: true });
+            });
+            worker.postMessage("count");
+            return `${controlled} (worker sees ${await count} controlled windows)`;
+        }
+        println(`Reused Window is controlled: ${await replaceDocument(blankFrame)}`);
+        println(`New Window at about:blank is controlled: ${await replaceDocument(blankFrame)}`);
+        println(`New Window at the HTTP URL is controlled: ${await replaceDocument(frame)}`);
 
         frame.remove();
         println(`unregister(): ${await registration.unregister()}`);

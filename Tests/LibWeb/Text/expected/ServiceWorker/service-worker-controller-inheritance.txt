@@ -1,3 +1,6 @@
 The frame is controlled: true
 An about:blank frame in it is controlled: true
+Reused Window is controlled: true (worker sees 2 controlled windows)
+New Window at about:blank is controlled: false (worker sees 1 controlled windows)
+New Window at the HTTP URL is controlled: false (worker sees 0 controlled windows)
 unregister(): true
