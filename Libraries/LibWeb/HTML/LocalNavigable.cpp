@@ -58,6 +58,7 @@
 #include <LibWeb/HTML/HTMLParagraphElement.h>
 #include <LibWeb/HTML/History.h>
 #include <LibWeb/HTML/HistoryExecutor.h>
+#include <LibWeb/HTML/JavaScriptURLResponse.h>
 #include <LibWeb/HTML/LocalNavigable.h>
 #include <LibWeb/HTML/LocalTraversableNavigable.h>
 #include <LibWeb/HTML/NavigableContainer.h>
@@ -2489,11 +2490,15 @@ GC::Ptr<PendingDocument> LocalNavigable::evaluate_javascript_url(URL::URL const&
     response->set_body(Fetch::Infrastructure::byte_sequence_as_response_body(result_utf8.bytes()));
 
     // 11. Let policyContainer be targetNavigable's active document's policy container.
-    auto const& policy_container = active_document()->policy_container();
+    JavaScriptURLResponse generated_response {
+        .response = Fetch::Infrastructure::ResponseView::create(settings, move(response)),
+        .policy_container = document->policy_container(),
+        .about_base_url = document->about_base_url(),
+    };
 
     // 12. Let finalSandboxFlags be policyContainer's CSP list's CSP-derived sandboxing flags.
     // AD-HOC: Include targetSnapshotParams's sandboxing flags, as every other navigation does.
-    auto final_sandbox_flags = target_snapshot_params.sandboxing_flags | policy_container->csp_list.csp_derived_sandboxing_flags();
+    auto final_sandbox_flags = target_snapshot_params.sandboxing_flags | generated_response.policy_container->csp_list.csp_derived_sandboxing_flags();
 
     // 13. Let coop be targetNavigable's active document's opener policy.
     auto const& coop = active_document()->opener_policy();
@@ -2552,7 +2557,7 @@ GC::Ptr<PendingDocument> LocalNavigable::evaluate_javascript_url(URL::URL const&
         .origin = new_document_origin,
         .sandboxing_flags = final_sandbox_flags,
         .opener_policy = coop,
-        .permissions_policy = create_a_permissions_policy_from_a_response(new_document_origin, *response->header_list()),
+        .permissions_policy = create_a_permissions_policy_from_a_response(new_document_origin, *generated_response.response->header_list()),
         .internal_ancestor_origin_objects_list = DOM::internal_ancestor_origin_objects_list_creation_steps(new_document_origin, container_document_origins, target_snapshot_params.iframe_element_referrer_policy),
         .container_document_origins = container_document_origins,
         .window = window_initialization.release_value(),
@@ -2569,10 +2574,10 @@ GC::Ptr<PendingDocument> LocalNavigable::evaluate_javascript_url(URL::URL const&
         navigation_id,
         this,
         move(initialization),
-        Fetch::Infrastructure::ResponseView::create(active_window()->relevant_settings_object(), response),
-        policy_container,
+        generated_response.response,
+        move(generated_response.policy_container),
         Bindings::NavigationTimingType::Navigate,
-        displayed_document->about_base_url());
+        move(generated_response.about_base_url));
     if (reuse_window)
         navigation_params->window_to_reuse = active_window();
 

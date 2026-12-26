@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script>
+    function replacement(label, next) {
+        const markup = `<!DOCTYPE html><body>${label}<script>
+            let sandbox;
+            try {
+                document.domain = document.domain;
+                sandbox = "unrestricted";
+            } catch (e) {
+                sandbox = e.name;
+            }
+            let policy;
+            try {
+                eval("1");
+                policy = "unrestricted";
+            } catch (e) {
+                policy = e.name;
+            }
+            parent.postMessage([document.body.firstChild.data, document.characterSet,
+                document.readyState, sandbox, policy].join(" "), "*");
+            onload = () => {
+                parent.postMessage("${label} " + document.readyState, "*");
+                ${next ? "location.replace(" + JSON.stringify(next) + ");" : ""}
+            };
+        <\/script>`;
+        return "javascript:" + encodeURIComponent(JSON.stringify(markup));
+    }
+
+    promiseTest(async () => {
+        const url = replacement("é", replacement("雪"));
+        const src = await httpTestServer().createEcho("GET", "/javascript-url-successive-replacements", {
+            status: 200,
+            headers: {
+                "Content-Type": "text/html",
+                "Content-Security-Policy": "sandbox allow-scripts allow-same-origin; script-src 'unsafe-inline'",
+            },
+            body: `<!DOCTYPE html><script>location.replace(${JSON.stringify(url)});<\/script>`,
+        });
+        const frame = document.createElement("iframe");
+        const finished = new Promise(resolve => {
+            addEventListener("message", function listener(event) {
+                if (event.source !== frame.contentWindow)
+                    return;
+                println(event.data);
+                if (event.data === "雪 complete") {
+                    removeEventListener("message", listener);
+                    resolve();
+                }
+            });
+        });
+        frame.src = src;
+        document.body.append(frame);
+        await finished;
+        frame.remove();
+    });
+</script>
