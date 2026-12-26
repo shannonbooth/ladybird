@@ -445,29 +445,42 @@ TEST_CASE(javascript_url_document_has_the_sandbox_its_iframe_had_when_the_hub_st
 
     // NB: Setting document.domain throws in any sandboxed document.
     Test::PageServer server { [](StringView) { return Test::PageResponse { .body = "<!DOCTYPE html><iframe></iframe><title>loaded</title>"sv }; } };
-    auto view = Test::create_view();
-    Utf16String title;
-    view->on_title_change = [&](Utf16String const& new_title) { title = new_title; };
-    view->load_from_browser_ui(server.url("localhost"sv, "/"sv));
-    VERIFY(Test::spin_until([&] { return title == "loaded"sv && view->traversable().children().size() == 1; }));
-    auto& frame = *view->traversable().children().first();
+    for (auto sandbox : { "allow-scripts allow-same-origin"sv, "allow-scripts"sv }) {
+        auto view = Test::create_view();
+        Utf16String title;
+        view->on_title_change = [&](Utf16String const& new_title) { title = new_title; };
+        view->load_from_browser_ui(server.url("localhost"sv, "/"sv));
+        VERIFY(Test::spin_until([&] { return title == "loaded"sv && view->traversable().children().size() == 1; }));
+        auto& frame = *view->traversable().children().first();
+        auto old_document_id = frame.active_document().id();
+        RefPtr<Core::Promise<Empty>> gate;
+        view->traversable().append_history_queue_steps([&](auto promise) { gate = move(promise); });
+        VERIFY(Test::spin_until([&] { return gate != nullptr; }));
 
-    // The page adds the sandbox before it hears of the navigation, and the Hub hears of the sandbox after starting it.
-    view->run_javascript("document.querySelector('iframe').sandbox = 'allow-scripts allow-same-origin'"_string);
-    frame.navigate(URL::Parser::basic_parse(R"(javascript:`<script>
-        let result = "not sandboxed";
-        try {
-            document.domain = document.domain;
-        } catch {
-            result = "sandboxed";
-        }
-        parent.document.title = result;
-    </script>`)"sv)
-            .release_value());
-    EXPECT(Test::spin_until([&] { return title != "loaded"sv; }));
-    EXPECT_EQ(title, "not sandboxed"sv);
-    EXPECT(!has_flag(frame.active_document().active_sandboxing_flag_set(), Web::HTML::SandboxingFlagSet::SandboxedDocumentDomain));
-    view->on_title_change = nullptr;
+        // The page adds the sandbox before delivery, and the Hub hears of it after starting the navigation.
+        view->run_javascript(MUST(String::formatted("document.querySelector('iframe').sandbox = '{}'", sandbox)));
+        frame.navigate(URL::Parser::basic_parse(R"(javascript:parent.document.title = "ran"; `<script>
+            let result = "not sandboxed";
+            try {
+                document.domain = document.domain;
+            } catch {
+                result = "sandboxed";
+            }
+            parent.document.title = result;
+        </script>`)"sv)
+                .release_value());
+
+        VERIFY(Test::spin_until([&] { return title == "ran"sv && frame.navigation_being_finalized(); }));
+        EXPECT(frame.snapshot_javascript_url_navigation().allows_evaluation() == (sandbox == "allow-scripts allow-same-origin"sv));
+        EXPECT(frame.active_document().id() == old_document_id);
+        gate->resolve({});
+        VERIFY(Test::spin_until([&] { return title != "ran"sv; }));
+        EXPECT_EQ(title, "not sandboxed"sv);
+        EXPECT(frame.active_document().id() != old_document_id);
+        EXPECT(frame.active_document().origin().is_same_origin(view->traversable().active_document().origin()));
+        EXPECT(!has_flag(frame.active_document().active_sandboxing_flag_set(), Web::HTML::SandboxingFlagSet::SandboxedDocumentDomain));
+        view->on_title_change = nullptr;
+    }
 }
 
 TEST_CASE(javascript_url_document_preparation_precedes_history_replacement)
