@@ -496,13 +496,6 @@ pub(crate) fn run_iframe_load_event_steps(main_thread: &mut MainThread<'_>, ifra
     }
 }
 
-/// Stops intersection-observing `iframe` as a lazy loading element, and sets its lazy load resumption steps to null.
-#[unsafe(no_mangle)]
-pub extern "C" fn rust_html_iframe_element_stop_lazy_loading(iframe: EntryNode<'_>) {
-    let (mut main_thread, iframe) = iframe.enter();
-    stop_lazy_loading(&mut main_thread, iframe);
-}
-
 /// https://html.spec.whatwg.org/multipage/browsers.html#iframe-sandboxing-flag-set
 pub(super) fn iframe_sandboxing_flag_set(iframe: NodeRef) -> SandboxingFlagSet {
     iframe_core(&iframe).iframe_sandboxing_flag_set.get()

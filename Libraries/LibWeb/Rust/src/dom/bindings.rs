@@ -127,6 +127,7 @@ use super::node_core::DocumentLoadingFlag;
 use super::node_core::DocumentReadyState;
 use super::node_core::DocumentUnloadTimingInfo;
 use super::node_core::NodeType;
+use super::node_core::ParserStartHold;
 use super::node_interface::node_name as node_interface_node_name;
 use super::node_interface::node_value as node_interface_node_value;
 use super::node_interface::set_node_value as node_interface_set_node_value;
@@ -262,6 +263,8 @@ use crate::html::declarative_refresh;
 use crate::html::dialog;
 pub use crate::html::dialog::DialogException;
 use crate::html::document_activation;
+use crate::html::document_lifecycle;
+pub use crate::html::document_lifecycle::UnloadOfReplacedDocument;
 use crate::html::file_input;
 pub use crate::html::file_input::FileListOps;
 pub use crate::html::file_input::register_file_list_ops;
@@ -5318,6 +5321,45 @@ pub fn stop_lazy_loading(cx: impl OnMainThread, iframe: &NodeCell) {
 pub fn run_iframe_load_event_steps(cx: impl OnMainThread, iframe: &NodeCell) {
     let (mut main_thread, iframe) = main_thread_and_node(cx, iframe);
     iframe::run_iframe_load_event_steps(&mut main_thread, iframe);
+}
+
+/// Can run script.
+/// https://html.spec.whatwg.org/multipage/document-lifecycle.html#unload-a-document
+pub fn unload_a_document(cx: impl OnMainThread, old_document: &NodeCell, new_document: Option<&NodeCell>) {
+    let new_document = new_document.map(|new_document| node(cx, new_document));
+    let (mut main_thread, old_document) = main_thread_and_node(cx, old_document);
+    document_lifecycle::unload_a_document(&mut main_thread, old_document, new_document);
+}
+
+/// Can run script.
+/// https://html.spec.whatwg.org/multipage/document-lifecycle.html#unload-a-document
+pub fn unload_a_replaced_document(cx: impl OnMainThread, old_document: &NodeCell) -> Option<UnloadOfReplacedDocument> {
+    let (mut main_thread, old_document) = main_thread_and_node(cx, old_document);
+    document_lifecycle::unload_a_replaced_document(&mut main_thread, old_document)
+}
+
+/// https://html.spec.whatwg.org/multipage/document-lifecycle.html#unload-a-document
+pub fn take_unload_timing_of_replaced_document(
+    cx: impl OnMainThread,
+    new_document: &NodeCell,
+    unload: &UnloadOfReplacedDocument,
+) {
+    document_lifecycle::take_unload_timing_of_replaced_document(node(cx, new_document), unload);
+}
+
+pub fn set_document_window_is_taken_over_after_unload(cx: impl OnMainThread, document: &NodeCell) {
+    node(cx, document)
+        .document_core()
+        .window_is_taken_over_after_unload()
+        .set(true);
+}
+
+/// Has the document wait for the embedder to release its parser start.
+pub fn hold_document_parser_start(cx: impl OnMainThread, document: &NodeCell) {
+    node(cx, document)
+        .document_core()
+        .parser_start_hold()
+        .set(ParserStartHold::Requested);
 }
 
 pub fn document_cross_process_id(cx: impl OnMainThread, document: &NodeCell) -> CrossProcessId {

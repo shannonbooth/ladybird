@@ -18,15 +18,15 @@ use std::rc::Rc;
 
 use ak::Utf16String;
 use libjs_rust::api::{Value, Vm};
+use liburl_rust::Url;
+use liburl_rust::origin::Origin;
 use liburl_rust::url::ExcludeFragment;
-use liburl_rust::{FfiOrigin, Url};
 use libweb_rust::dom::bindings as dom_bindings;
 use libweb_rust::dom::node_directory::unique_id_of;
 use libweb_rust::html::navigable::UserNavigationInvolvement;
 use libweb_rust::html::session_history_entry::SessionHistoryEntry;
 
 use crate::bindings::conversions::UsvString;
-use crate::bindings::cpp_cell::{LentCppCell, cpp_class};
 use crate::bindings::event_target::current_high_resolution_time_of_node_document;
 use crate::bindings::global_object::window_from_global_object;
 use crate::bindings::interface::with_temporary_execution_context;
@@ -35,7 +35,7 @@ use crate::bindings::world::{on_main_thread, with_call_context};
 use crate::dom::document::CppDocument;
 use crate::dom::event::EventInit;
 use crate::html::hash_change_event::{HashChangeEvent, HashChangeEventInit};
-use crate::html::navigation::{navigation_of_window, navigation_type_from_u8};
+use crate::html::navigation::navigation_of_window;
 use crate::html::navigation_activation::NavigationActivation;
 use crate::html::navigation_history_entry::NavigationHistoryEntry;
 use crate::html::navigation_type::NavigationType;
@@ -96,10 +96,10 @@ pub(crate) fn update_document_for_history_step_application(
     script_history_length: u64,
     script_history_index: u64,
     navigation_type: Option<NavigationType>,
-    entries_for_navigation_api: Option<&[*const SessionHistoryEntry]>,
+    entries_for_navigation_api: Option<&[Rc<SessionHistoryEntry>]>,
     previous_entry_for_activation: Option<Rc<SessionHistoryEntry>>,
     previous_entry_for_activation_document_is_initial_about_blank: bool,
-    initiator_origin: Option<&FfiOrigin>,
+    initiator_origin: Option<&Origin>,
     user_involvement: Option<UserNavigationInvolvement>,
 ) {
     let cx = on_main_thread(vm);
@@ -168,12 +168,10 @@ pub(crate) fn update_document_for_history_step_application(
         // Check permission after applying the entry's directive state so the check sees this entry's pending
         // directives.
         if user_involvement.is_some() && text_directive_state_changed {
-            // SAFETY: LibWeb lends the origin for the call.
-            let initiator_origin = initiator_origin.map(|origin| unsafe { origin.to_origin() });
             allow_text_directive_scroll = dom_bindings::check_if_a_text_directive_can_be_scrolled(
                 cx,
                 document.cell(),
-                initiator_origin.as_ref(),
+                initiator_origin,
                 user_involvement,
             );
         }
@@ -370,47 +368,4 @@ pub(crate) fn update_document_for_history_step_application(
 
         // FIXME: 2. Reactivate document given entry and entriesForNavigationAPI.
     }
-}
-
-// What follows is the interface of these algorithms for LibWeb's C++ code.
-
-/// # Safety
-///
-/// `entry` must be a live HTML::SessionHistoryEntry, as must `previous_entry_for_activation` unless it is null and the
-/// entries of `entries_for_navigation_api`.
-#[allow(clippy::too_many_arguments, reason = "the parameters of the algorithm")]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn web_rust_update_document_for_history_step_application(
-    document: &LentCppCell<cpp_class::Document>,
-    entry: *const SessionHistoryEntry,
-    do_not_reactivate: bool,
-    script_history_length: u64,
-    script_history_index: u64,
-    navigation_type: Option<&u8>,
-    entries_for_navigation_api: Option<&ak::Span<'_, *const SessionHistoryEntry>>,
-    previous_entry_for_activation: *const SessionHistoryEntry,
-    previous_entry_for_activation_document_is_initial_about_blank: bool,
-    initiator_origin: Option<&FfiOrigin>,
-    user_involvement: Option<&UserNavigationInvolvement>,
-) {
-    let vm = document.vm();
-    // SAFETY: Guaranteed by the caller.
-    let entry = unsafe { SessionHistoryEntry::from_raw(entry) };
-    // SAFETY: Guaranteed by the caller.
-    let previous_entry_for_activation = (!previous_entry_for_activation.is_null())
-        .then(|| unsafe { SessionHistoryEntry::from_raw(previous_entry_for_activation) });
-    update_document_for_history_step_application(
-        vm,
-        &CppDocument::from_lent(document),
-        entry,
-        do_not_reactivate,
-        script_history_length,
-        script_history_index,
-        navigation_type.copied().map(navigation_type_from_u8),
-        entries_for_navigation_api.map(|entries| entries.as_slice()),
-        previous_entry_for_activation,
-        previous_entry_for_activation_document_is_initial_about_blank,
-        initiator_origin,
-        user_involvement.copied(),
-    );
 }

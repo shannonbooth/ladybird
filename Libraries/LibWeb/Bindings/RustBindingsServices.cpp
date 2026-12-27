@@ -39,6 +39,7 @@ extern "C" {
 
 void web_bindings_deferred_invoke(void* cell, void (*steps)(void*));
 void web_bindings_queue_a_task(u8 task_source, void* cell, void (*steps)(void*));
+void web_bindings_queue_a_task_with_document(DOM::Document*, u8 task_source, void* cell, void* discard_cell, void (*steps)(void*));
 u64 web_bindings_queue_a_global_task(HTML::EnvironmentSettingsObject& global_settings_object, u8 task_source, u8 priority, void* cell, void (*steps)(void*));
 void web_bindings_queue_a_timer_task(HTML::EnvironmentSettingsObject& global_settings_object, u32 timer_nesting_level, void* cell, void (*steps)(void*));
 void web_bindings_remove_tasks(HTML::EnvironmentSettingsObject*, ReadonlySpan<u64> task_ids);
@@ -295,6 +296,20 @@ void web_bindings_queue_a_task(u8 task_source, void* cell, void (*steps)(void*))
     HTML::queue_a_task(static_cast<HTML::Task::Source>(task_source), nullptr, nullptr, GC::create_function(GC::Heap::the(), GC::captures(GC::Ref { *static_cast<GC::Cell*>(cell) }, steps), [](auto& cell, auto& steps) {
         steps(cell.ptr());
     }));
+}
+
+void web_bindings_queue_a_task_with_document(DOM::Document* document, u8 task_source, void* cell, void* discard_cell, void (*steps)(void*))
+{
+    // NB: The task's captures, which the collector traces, keep the cell alive until the steps run.
+    auto create_steps = [&](void* cell) {
+        return GC::create_function(GC::Heap::the(), GC::captures(GC::Ref { *static_cast<GC::Cell*>(cell) }, steps), [](auto& cell, auto& steps) {
+            steps(cell.ptr());
+        });
+    };
+    GC::Ptr<GC::Function<void()>> discard_steps;
+    if (discard_cell)
+        discard_steps = create_steps(discard_cell);
+    HTML::queue_a_task(static_cast<HTML::Task::Source>(task_source), nullptr, document, create_steps(cell), HTML::Task::Priority::Normal, discard_steps);
 }
 
 u64 web_bindings_queue_a_global_task(HTML::EnvironmentSettingsObject& global_settings_object, u8 task_source, u8 priority, void* cell, void (*steps)(void*))

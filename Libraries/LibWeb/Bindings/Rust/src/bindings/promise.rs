@@ -42,6 +42,16 @@ unsafe extern "C" {
     /// HTML::queue_a_task() queues one without a document. The cell lives until then.
     fn web_bindings_queue_a_task(task_source: u8, cell: *mut c_void, steps: unsafe extern "C" fn(*mut c_void));
 
+    /// Queues a task on the task source, an HTML::Task::Source, with the document, which may be null, that calls the
+    /// steps with the cell, or with `discard_cell`, which may be null, if the task is discarded. The cells live until then.
+    fn web_bindings_queue_a_task_with_document(
+        document: *mut c_void,
+        task_source: u8,
+        cell: *mut c_void,
+        discard_cell: *mut c_void,
+        steps: unsafe extern "C" fn(*mut c_void),
+    );
+
     /// Queues a global task on the task source, an HTML::Task::Source, with the global object of the settings object,
     /// that calls the steps with the cell, as HTML::queue_global_task() queues one. The cell lives until then. Returns
     /// the task's HTML::TaskID.
@@ -869,6 +879,30 @@ pub(crate) fn queue_a_task<C: Trace + Clone + 'static>(
     let cell = pending_steps(vm, captures, steps);
     // SAFETY: The cell is live.
     unsafe { web_bindings_queue_a_task(task_source as u8, cell, run_pending_steps) };
+}
+
+/// Queues a task as queue_a_task() does, with the document, a DOM::Document, if any. If the task is discarded, the
+/// discard steps run instead.
+pub(crate) fn queue_a_task_with_document<C: Trace + Clone + 'static>(
+    vm: &Vm,
+    task_source: TaskSource,
+    document: Option<&CppCell>,
+    captures: C,
+    steps: fn(&Vm, C),
+    discard_steps: Option<fn(&Vm, C)>,
+) {
+    let discard_steps = discard_steps.map(|discard_steps| OnceSteps::new(vm, captures.clone(), discard_steps));
+    let cell = pending_steps(vm, captures, steps);
+    // SAFETY: The document and the cells are live.
+    unsafe {
+        web_bindings_queue_a_task_with_document(
+            document.map_or(core::ptr::null_mut(), CppCell::as_ptr),
+            task_source as u8,
+            cell,
+            discard_steps.map_or(core::ptr::null_mut(), |discard_steps| discard_steps.0.as_ptr().cast()),
+            run_pending_steps,
+        );
+    }
 }
 
 /// Queues a global task on the task source, given the global object, that performs the steps with the captures,

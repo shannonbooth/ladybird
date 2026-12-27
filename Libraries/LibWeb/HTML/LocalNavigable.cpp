@@ -1221,16 +1221,6 @@ void LocalNavigable::stop_ongoing_navigation()
     DOM::RustFFI::rust_html_local_navigable_stop_ongoing_navigation(this);
 }
 
-void LocalNavigable::clear_ongoing_history_traversal()
-{
-    if (has_been_destroyed())
-        return;
-
-    // AD-HOC: Only clear the process-local traversal projection. A newer navigation can already own the navigable.
-    if (ongoing_navigation().has<Traversal>())
-        set_ongoing_navigation_without_informing_navigation_api({});
-}
-
 bool LocalNavigable::has_navigation_parked_for_population(Utf16String const& navigation_id) const
 {
     return DOM::RustFFI::rust_html_local_navigable_has_navigation_parked_for_population(const_cast<LocalNavigable*>(this), navigation_id.raw_identity());
@@ -1867,7 +1857,30 @@ void web_html_local_navigable_save_persisted_state(LocalNavigable* navigable)
 
 void web_html_local_navigable_finalize_a_same_document_navigation(LocalNavigable* navigable, SessionHistoryEntry* target_entry, SessionHistoryEntry* entry_to_replace, HistoryHandlingBehavior history_handling, u8 user_involvement, SessionHistoryEntry* previous_entry, SameDocumentNavigationKind kind)
 {
-    navigable->page().history_executor().finalize_same_document_navigation(*navigable, *target_entry, entry_to_replace, history_handling, static_cast<UserNavigationInvolvement>(user_involvement), create_session_history_entry_persisted_state(*previous_entry), kind);
+    Optional<SessionHistoryEntryIdentity> entry_to_replace_identity;
+    if (entry_to_replace)
+        entry_to_replace_identity = session_history_entry_identity(*entry_to_replace);
+
+    // NB: Script can run between a directive state's creation and this, and the Hub requires a process to introduce
+    //     the IDs it allocates in order.
+    if (auto& directive_state = *target_entry->directive_state(); !directive_state.optional_cross_process_id().has_value())
+        directive_state.set_cross_process_id(navigable->page().client().allocate_cross_process_id());
+
+    navigable->page().history_executor().request_history_operation(
+        FinalizeSameDocumentNavigationHistoryOperationParameters {
+            .navigable_id = navigable->id(),
+            .document_id = navigable->active_document()->id(),
+            .target_entry = create_same_document_navigation_entry(*target_entry),
+            .entry_to_replace = move(entry_to_replace_identity),
+            .previous_entry_persisted_state = create_session_history_entry_persisted_state(*previous_entry),
+            .history_handling = history_handling,
+            .user_involvement = static_cast<UserNavigationInvolvement>(user_involvement),
+            .kind = kind,
+        },
+        {
+            .local_target_navigable_id = navigable->id(),
+            .local_target_entry = target_entry,
+        });
 }
 
 void web_html_local_navigable_apply_the_reload_history_step(LocalNavigable* navigable, SessionHistoryEntry* entry, ReadonlyBytes const* navigation_api_state, u8 user_involvement)

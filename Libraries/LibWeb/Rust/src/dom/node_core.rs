@@ -1514,8 +1514,8 @@ impl DocumentCore {
         self.has_service_worker_jobs_waiting_for_dom_content_loaded.get()
     }
 
-    pub(crate) fn window_is_taken_over_after_unload(&self) -> bool {
-        self.window_is_taken_over_after_unload.get()
+    pub(crate) fn window_is_taken_over_after_unload(&self) -> &Cell<bool> {
+        &self.window_is_taken_over_after_unload
     }
 
     pub(crate) fn observers_consider_document_fully_active(&self) -> &Cell<bool> {

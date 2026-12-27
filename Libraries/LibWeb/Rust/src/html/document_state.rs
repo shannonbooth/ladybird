@@ -200,6 +200,10 @@ impl DocumentState {
         })
     }
 
+    pub fn cross_process_id(&self) -> CrossProcessId {
+        self.cross_process_id
+    }
+
     /// https://html.spec.whatwg.org/multipage/browsing-the-web.html#document-state-history-policy-container
     pub fn set_history_policy_container_to_a_clone_of_that_of(&self, other: &Self) {
         self.history_policy_container
@@ -219,6 +223,11 @@ impl DocumentState {
     /// https://html.spec.whatwg.org/multipage/browsing-the-web.html#document-state-request-referrer-policy
     pub fn set_request_referrer_policy(&self, request_referrer_policy: ReferrerPolicy) {
         self.request_referrer_policy.set(request_referrer_policy);
+    }
+
+    /// https://html.spec.whatwg.org/multipage/browsing-the-web.html#document-state-initiator-origin
+    pub fn initiator_origin(&self) -> Option<Rc<Origin>> {
+        self.initiator_origin.get()
     }
 
     /// https://html.spec.whatwg.org/multipage/browsing-the-web.html#document-state-initiator-origin
@@ -274,8 +283,17 @@ impl DocumentState {
     }
 
     /// https://html.spec.whatwg.org/multipage/browsing-the-web.html#document-state-reload-pending
+    pub fn reload_pending(&self) -> bool {
+        self.reload_pending.get()
+    }
+
+    /// https://html.spec.whatwg.org/multipage/browsing-the-web.html#document-state-reload-pending
     pub fn set_reload_pending(&self, reload_pending: bool) {
         self.reload_pending.set(reload_pending);
+    }
+
+    pub fn set_reload_bypasses_cache(&self, reload_bypasses_cache: bool) {
+        self.reload_bypasses_cache.set(reload_bypasses_cache);
     }
 
     /// https://html.spec.whatwg.org/multipage/browsing-the-web.html#document-state-document

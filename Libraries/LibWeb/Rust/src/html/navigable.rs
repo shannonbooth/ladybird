@@ -861,6 +861,11 @@ impl LocalNavigableRef {
             .map(|document| unsafe { NodeRef::from_pointer(document) })
     }
 
+    /// https://html.spec.whatwg.org/multipage/document-sequences.html#nav-current-history-entry
+    pub fn set_current_session_history_entry(self, entry: Rc<SessionHistoryEntry>) {
+        self.local_core().current_session_history_entry.set(Some(entry));
+    }
+
     /// https://html.spec.whatwg.org/multipage/document-sequences.html#nav-active-history-entry
     pub fn active_session_history_entry(self) -> Option<Rc<SessionHistoryEntry>> {
         self.local_core().active_session_history_entry.get()
@@ -1212,6 +1217,17 @@ impl LocalNavigableRef {
 
     pub fn set_the_ongoing_navigation_without_informing_the_navigation_api(self, new_value: Option<OngoingNavigation>) {
         self.local_core().ongoing_navigation.set(new_value);
+    }
+
+    pub fn clear_ongoing_history_traversal(self) {
+        if self.has_been_destroyed() {
+            return;
+        }
+
+        // AD-HOC: Only clear the process-local traversal projection. A newer navigation can already own the navigable.
+        if self.ongoing_navigation() == Some(OngoingNavigation::Traversal) {
+            self.set_the_ongoing_navigation_without_informing_the_navigation_api(None);
+        }
     }
 
     pub fn is_ongoing_navigation(self, navigation_id: &Utf16String) -> bool {

@@ -19,6 +19,7 @@ use std::rc::Rc;
 
 use libgc_api::ForeignCellRoot;
 use libhttp_rust::cache::CacheMode;
+use liburl_rust::origin::Origin;
 use libwebcommon_rust::html::sandboxing_flag_set::SandboxingFlagSet;
 
 use super::event_loop::task::TaskSource;
@@ -134,6 +135,7 @@ pub enum DocumentLifecycleQuery {
     WindowHasStickyActivation,
     ShowingAnUnloadPromptIsUnlikelyToBeAnnoyingDeceptiveOrPointless,
     WasFetchedByPost,
+    HasCrossOriginIsolatedCapability,
 }
 
 unsafe extern "C" {
@@ -148,13 +150,12 @@ unsafe extern "C" {
     fn web_dom_document_cancel_other_fetches(document: RawNodeRef) -> bool;
     /// Answers the unsafe shared current time if `new_document` is null.
     fn web_dom_document_unload_event_time(old_document: RawNodeRef, new_document: RawNullableNodeRef) -> f64;
-    /// `unload` is an optional DOM::UnloadOfReplacedDocument.
-    fn web_dom_document_set_unload_of_replaced_document(
+    /// The time relative to the document's time origin, coarsened, for an unsafe shared current time.
+    fn web_dom_document_coarsened_relative_time(
         document: RawNodeRef,
-        unload: NonNull<c_void>,
-        unload_event_start_time: f64,
-        unload_event_end_time: f64,
-    );
+        time: f64,
+        cross_origin_isolated_capability: bool,
+    ) -> f64;
     /// Answers false if the event was canceled.
     fn web_html_fire_beforeunload(document: RawNodeRef, return_value_is_empty: &mut bool) -> bool;
     /// `check_id` is an HTML::CrossProcessId.
@@ -298,18 +299,78 @@ pub extern "C" fn rust_html_update_the_visibility_state(document: EntryNode<'_>,
 #[derive(Clone, Copy)]
 enum UnloadTimingRecipient {
     NewDocument(NodeRef),
-    /// An optional DOM::UnloadOfReplacedDocument, which newDocument takes the times from once it is created.
-    UnloadOfReplacedDocument(NonNull<c_void>),
+    DocumentCreatedAfterUnload,
+}
+
+/// The times are unsafe shared current times, as the document they are relative to is created after the unload.
+pub struct UnloadOfReplacedDocument {
+    origin: Rc<Origin>,
+    cross_origin_isolated_capability: bool,
+    unload_event_start_time: f64,
+    unload_event_end_time: f64,
 }
 
 impl UnloadTimingRecipient {
     fn current_time(self, old_document: NodeRef) -> f64 {
         let new_document = match self {
             Self::NewDocument(new_document) => Some(new_document),
-            Self::UnloadOfReplacedDocument(_) => None,
+            Self::DocumentCreatedAfterUnload => None,
         };
         // SAFETY: The documents are live.
         unsafe { web_dom_document_unload_event_time(old_document, new_document.into()) }
+    }
+}
+
+/// Can run script.
+/// https://html.spec.whatwg.org/multipage/document-lifecycle.html#unload-a-document
+pub(crate) fn unload_a_document(
+    main_thread: &mut MainThread<'_>,
+    old_document: NodeRef,
+    new_document: Option<NodeRef>,
+) {
+    unload(
+        main_thread,
+        old_document,
+        new_document.map(UnloadTimingRecipient::NewDocument),
+    );
+}
+
+/// Can run script.
+/// https://html.spec.whatwg.org/multipage/document-lifecycle.html#unload-a-document
+pub(crate) fn unload_a_replaced_document(
+    main_thread: &mut MainThread<'_>,
+    old_document: NodeRef,
+) -> Option<UnloadOfReplacedDocument> {
+    unload(
+        main_thread,
+        old_document,
+        Some(UnloadTimingRecipient::DocumentCreatedAfterUnload),
+    )
+}
+
+/// https://html.spec.whatwg.org/multipage/document-lifecycle.html#unload-a-document
+pub(crate) fn take_unload_timing_of_replaced_document(new_document: NodeRef, unload: &UnloadOfReplacedDocument) {
+    // 11. If unloadTimingInfo is not null, then set unloadTimingInfo's unload event start time to the current high
+    //     resolution time given newDocument's relevant global object, coarsened given oldDocument's relevant settings
+    //     object's cross-origin isolated capability.
+    // 13. If unloadTimingInfo is not null, then set unloadTimingInfo's unload event end time to the current high
+    //     resolution time given newDocument's relevant global object, coarsened given oldDocument's relevant settings
+    //     object's cross-origin isolated capability.
+    let coarsened_relative_time = |time| {
+        // SAFETY: The document is live.
+        unsafe { web_dom_document_coarsened_relative_time(new_document, time, unload.cross_origin_isolated_capability) }
+    };
+    let unload_timing_info = DocumentUnloadTimingInfo {
+        unload_event_start_time: coarsened_relative_time(unload.unload_event_start_time),
+        unload_event_end_time: coarsened_relative_time(unload.unload_event_end_time),
+    };
+
+    // 22. If newDocument is given, newDocument's was created via cross-origin redirects is false, and newDocument's
+    //     origin is the same as oldDocument's origin, then set newDocument's previous document unload timing to
+    //     unloadTimingInfo.
+    let core = new_document.document_core();
+    if !core.was_created_via_cross_origin_redirects() && core.origin.get().is_same_origin(&unload.origin) {
+        core.set_previous_document_unload_timing(unload_timing_info);
     }
 }
 
@@ -319,7 +380,7 @@ fn unload(
     main_thread: &mut MainThread<'_>,
     old_document: NodeRef,
     unload_timing_recipient: Option<UnloadTimingRecipient>,
-) {
+) -> Option<UnloadOfReplacedDocument> {
     let core = old_document.document_core();
 
     // FIXME: 1. Assert: this is running as part of a task queued on oldDocument's relevant agent's event loop.
@@ -391,17 +452,16 @@ fn unload(
     if let Some(recipient) = unload_timing_recipient {
         unload_event_end_time = recipient.current_time(old_document);
     }
-    if let Some(UnloadTimingRecipient::UnloadOfReplacedDocument(unload)) = unload_timing_recipient {
-        // SAFETY: The document is live, and C++ keeps the unload for the call.
-        unsafe {
-            web_dom_document_set_unload_of_replaced_document(
-                old_document,
-                unload,
-                unload_event_start_time,
-                unload_event_end_time,
-            );
-        }
-    }
+    let unload_of_replaced_document = matches!(
+        unload_timing_recipient,
+        Some(UnloadTimingRecipient::DocumentCreatedAfterUnload)
+    )
+    .then(|| UnloadOfReplacedDocument {
+        origin: core.origin.get(),
+        cross_origin_isolated_capability: query(main_thread, old_document, Query::HasCrossOriginIsolatedCapability),
+        unload_event_start_time,
+        unload_event_end_time,
+    });
 
     // 14. Decrease eventLoop's termination nesting level by 1.
     run(main_thread, old_document, Operation::DecrementTerminationNestingLevel);
@@ -453,6 +513,7 @@ fn unload(
         Operation::DidStopBeingActiveDocumentInNavigable,
     );
     tell_observers_document_became_inactive(main_thread, old_document);
+    unload_of_replaced_document
 }
 
 fn tell_observers_document_became_inactive(main_thread: &mut MainThread<'_>, document: NodeRef) {
@@ -465,25 +526,10 @@ fn tell_observers_document_became_inactive(main_thread: &mut MainThread<'_>, doc
     }
 }
 
-/// # Safety
-///
-/// `unload_of_replaced_document` must be null or point at an optional DOM::UnloadOfReplacedDocument that outlives the
-/// call.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn rust_html_unload_a_document(
-    old_document: EntryNode<'_>,
-    new_document: Option<&NodeCell>,
-    unload_of_replaced_document: *mut c_void,
-) {
+pub extern "C" fn rust_html_unload_a_document(old_document: EntryNode<'_>) {
     let (mut main_thread, old_document) = old_document.enter();
-    let unload_timing_recipient = match new_document {
-        Some(new_document) => {
-            let new_document = NodeRef::from_cell(new_document, &main_thread);
-            Some(UnloadTimingRecipient::NewDocument(new_document))
-        }
-        None => NonNull::new(unload_of_replaced_document).map(UnloadTimingRecipient::UnloadOfReplacedDocument),
-    };
-    unload(&mut main_thread, old_document, unload_timing_recipient);
+    unload_a_document(&mut main_thread, old_document, None);
 }
 
 /// https://html.spec.whatwg.org/multipage/document-lifecycle.html#unloading-document-cleanup-steps
@@ -569,7 +615,7 @@ fn destroy(main_thread: &mut MainThread<'_>, document: NodeRef) {
     //         took part in, so that the ports at their other ends learn that nothing arrives any more. A window that
     //         was reused for another document, or that the document created once this one is unloaded takes over, keeps
     //         its ports. The specification once did this here, as steps of destroying a document, and no longer does.
-    if !core.window_is_taken_over_after_unload() {
+    if !core.window_is_taken_over_after_unload().get() {
         run(main_thread, document, Operation::DisentanglePorts);
     }
 

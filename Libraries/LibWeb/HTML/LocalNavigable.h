@@ -196,7 +196,6 @@ public:
     void set_ongoing_navigation_without_informing_navigation_api(Variant<Empty, Traversal, Utf16String> const&);
     // Sets the ongoing navigation to null, and tells the UI process of a navigation ID that this stops.
     void stop_ongoing_navigation();
-    void clear_ongoing_history_traversal();
 
     void navigation_ended(Utf16String const& navigation_id);
     // The navigation keeps delaying load events while it is the ongoing navigation.

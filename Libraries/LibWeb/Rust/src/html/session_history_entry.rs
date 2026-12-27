@@ -121,6 +121,16 @@ impl SessionHistoryEntry {
         }
     }
 
+    /// https://html.spec.whatwg.org/multipage/browsing-the-web.html#she-step
+    pub fn step(&self) -> Option<i32> {
+        self.step.get()
+    }
+
+    /// https://html.spec.whatwg.org/multipage/browsing-the-web.html#she-step
+    pub fn set_step(&self, step: i32) {
+        self.step.set(Some(step));
+    }
+
     /// https://html.spec.whatwg.org/multipage/browsing-the-web.html#she-url
     pub fn url(&self) -> Rc<Url> {
         self.url.get()

@@ -1839,7 +1839,7 @@ impl Navigation {
     }
 
     // https://html.spec.whatwg.org/multipage/nav-history-apis.html#fire-a-traverse-navigate-event
-    fn fire_a_traverse_navigate_event(
+    pub(crate) fn fire_a_traverse_navigate_event(
         &self,
         vm: &Vm,
         destination_she: Rc<SessionHistoryEntry>,
@@ -2018,7 +2018,7 @@ impl Navigation {
     pub(crate) fn initialize_the_navigation_api_entries_for_a_new_document(
         &self,
         vm: &Vm,
-        new_shes: &[*const SessionHistoryEntry],
+        new_shes: &[Rc<SessionHistoryEntry>],
         initial_she: &Rc<SessionHistoryEntry>,
     ) {
         // 1. Assert: navigation's entry list is empty.
@@ -2037,12 +2037,10 @@ impl Navigation {
         }
 
         // 4. For each newSHE of newSHEs:
-        for &new_she in new_shes {
+        for new_she in new_shes {
             // 1. Let newNHE be a new NavigationHistoryEntry created in the relevant realm of navigation.
             // 2. Set newNHE's session history entry to newSHE.
-            // SAFETY: LibWeb passes live session history entries.
-            let new_nhe =
-                NavigationHistoryEntry::create(vm, &self.window, unsafe { SessionHistoryEntry::from_raw(new_she) });
+            let new_nhe = NavigationHistoryEntry::create(vm, &self.window, new_she.clone());
 
             // 3. Append newNHE to navigation's entry list.
             self.entry_list.borrow_mut(vm).push(new_nhe);
@@ -2311,9 +2309,18 @@ pub extern "C" fn web_rust_navigation_initialize_the_navigation_api_entries_for_
     let navigation = navigation.object::<Navigation>();
     navigation.entry_list.borrow_mut(vm).clear();
     navigation.current_entry_index.set(-1);
-    // SAFETY: LibWeb passes a live session history entry.
-    let initial_she = unsafe { SessionHistoryEntry::from_raw(initial_she) };
-    navigation.initialize_the_navigation_api_entries_for_a_new_document(vm, new_shes.as_slice(), &initial_she);
+    // SAFETY: LibWeb passes live session history entries.
+    let (new_shes, initial_she) = unsafe {
+        (
+            new_shes
+                .as_slice()
+                .iter()
+                .map(|&new_she| SessionHistoryEntry::from_raw(new_she))
+                .collect::<Vec<_>>(),
+            SessionHistoryEntry::from_raw(initial_she),
+        )
+    };
+    navigation.initialize_the_navigation_api_entries_for_a_new_document(vm, &new_shes, &initial_she);
 }
 
 /// The steps of performing a navigation API traversal for when its traversal finds no target entry, or one that is

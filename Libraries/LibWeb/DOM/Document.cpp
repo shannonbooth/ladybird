@@ -219,9 +219,6 @@ void rust_dom_document_populate_with_html_head_and_body(Document&);
 void web_page_find_in_page_did_drop_highlighted_matches(GC::ForeignCell const*);
 void web_page_find_in_page_forget_document(GC::ForeignCell const*, Document const*);
 
-// Defined in Bindings/Rust/src/html/history_step_application.rs.
-void web_rust_update_document_for_history_step_application(Document*, HTML::SessionHistoryEntry*, bool do_not_reactivate, u64 script_history_length, u64 script_history_index, HTML::NavigationType const*, ReadonlySpan<HTML::SessionHistoryEntry*> const* entries_for_navigation_api, HTML::SessionHistoryEntry* previous_entry_for_activation, bool previous_entry_for_activation_document_is_initial_about_blank, URL::FFI::FfiOrigin const* initiator_origin, RustFFI::UserNavigationInvolvement const*);
-
 // Defined in Bindings/Rust/src/paint_timing/paint_timing.rs.
 bool web_rust_paint_timing_has_reported_paint(Document const&, bool contentful);
 
@@ -3379,6 +3376,8 @@ bool Document::answer_lifecycle_query(RustFFI::DocumentLifecycleQuery query) con
         auto active_entry = navigable()->active_session_history_entry();
         return active_entry && active_entry->document_state()->resource().has<HTML::POSTResource>();
     }
+    case RustFFI::DocumentLifecycleQuery::HasCrossOriginIsolatedCapability:
+        return relevant_settings_object().cross_origin_isolated_capability() == HTML::CanUseCrossOriginIsolatedAPIs::Yes;
     }
     VERIFY_NOT_REACHED();
 }
@@ -3536,31 +3535,9 @@ void Document::ensure_style_engine_tracks_tree()
 
 // https://html.spec.whatwg.org/multipage/document-lifecycle.html#unload-a-document
 // When the initial Window is reused, keep the unload times until its replacement Document can be created.
-void Document::unload(GC::Ptr<Document> new_document, Optional<UnloadOfReplacedDocument>* unload_of_replaced_document)
+void Document::unload()
 {
-    RustFFI::rust_html_unload_a_document(this, new_document.ptr(), unload_of_replaced_document);
-}
-
-// https://html.spec.whatwg.org/multipage/document-lifecycle.html#unload-a-document
-void Document::take_unload_timing_of_replaced_document(UnloadOfReplacedDocument const& unload)
-{
-    // 11. If unloadTimingInfo is not null, then set unloadTimingInfo's unload event start time to the current high
-    //     resolution time given newDocument's relevant global object, coarsened given oldDocument's relevant settings
-    //     object's cross-origin isolated capability.
-    // 13. If unloadTimingInfo is not null, then set unloadTimingInfo's unload event end time to the current high
-    //     resolution time given newDocument's relevant global object, coarsened given oldDocument's relevant settings
-    //     object's cross-origin isolated capability.
-    auto& global_settings_object = relevant_settings_object();
-    RustFFI::DocumentUnloadTimingInfo unload_timing_info {
-        .unload_event_start_time = HighResolutionTime::coarsen_time(HighResolutionTime::relative_high_resolution_time(unload.unload_event_start_time, global_settings_object), unload.cross_origin_isolated_capability),
-        .unload_event_end_time = HighResolutionTime::coarsen_time(HighResolutionTime::relative_high_resolution_time(unload.unload_event_end_time, global_settings_object), unload.cross_origin_isolated_capability),
-    };
-
-    // 22. If newDocument is given, newDocument's was created via cross-origin redirects is false, and newDocument's
-    //     origin is the same as oldDocument's origin, then set newDocument's previous document unload timing to
-    //     unloadTimingInfo.
-    if (!m_document_core.was_created_via_cross_origin_redirects && origin().is_same_origin(unload.origin))
-        m_document_core.previous_document_unload_timing = unload_timing_info;
+    RustFFI::rust_html_unload_a_document(this);
 }
 
 // https://w3c.github.io/webappsec-permissions-policy/#algo-is-feature-enabled
@@ -3793,32 +3770,6 @@ bool Document::video_intersects_viewport(HTML::HTMLVideoElement const& video) co
 bool Document::has_boxes_with_auto_content_visibility() const
 {
     return m_has_paint_state && Layout::RustFFI::document_host_has_boxes_with_auto_content_visibility(m_layout_node_arena->host());
-}
-
-// https://html.spec.whatwg.org/multipage/browsing-the-web.html#update-document-for-history-step-application
-void Document::update_for_history_step_application(HTML::SessionHistoryEntry& entry, bool do_not_reactivate, size_t script_history_length, size_t script_history_index, Optional<HTML::NavigationType> navigation_type, Optional<Vector<NonnullRefPtr<HTML::SessionHistoryEntry>>> const& entries_for_navigation_api, RefPtr<HTML::SessionHistoryEntry> previous_entry_for_activation, bool previous_entry_for_activation_document_is_initial_about_blank, Optional<URL::Origin> const& initiator_origin, Optional<HTML::UserNavigationInvolvement> user_involvement)
-{
-    Vector<HTML::SessionHistoryEntry*> raw_entries;
-    Optional<ReadonlySpan<HTML::SessionHistoryEntry*>> entries;
-    if (entries_for_navigation_api.has_value()) {
-        raw_entries.ensure_capacity(entries_for_navigation_api->size());
-        for (auto const& entry_for_navigation_api : *entries_for_navigation_api)
-            raw_entries.unchecked_append(entry_for_navigation_api.ptr());
-        entries = raw_entries.span();
-    }
-
-    auto involvement = user_involvement.map([](auto involvement) { return static_cast<RustFFI::UserNavigationInvolvement>(involvement); });
-
-    auto update = [&](URL::FFI::FfiOrigin const* initiator_origin) {
-        web_rust_update_document_for_history_step_application(this, &entry, do_not_reactivate, script_history_length, script_history_index,
-            navigation_type.has_value() ? &*navigation_type : nullptr, entries.has_value() ? &*entries : nullptr,
-            previous_entry_for_activation.ptr(), previous_entry_for_activation_document_is_initial_about_blank,
-            initiator_origin, involvement.has_value() ? &*involvement : nullptr);
-    };
-    if (initiator_origin.has_value())
-        URL::RustIntegration::lend_origin_to_ffi(*initiator_origin, [&](auto const& origin) { update(&origin); });
-    else
-        update(nullptr);
 }
 
 void Document::release_held_parser_start()
@@ -5590,14 +5541,10 @@ double web_dom_document_unload_event_time(Node* old_document, Node* new_document
     return HighResolutionTime::coarsen_time(current_high_resolution_time, HTML::relevant_settings_object(*old_document).cross_origin_isolated_capability());
 }
 
-void web_dom_document_set_unload_of_replaced_document(Node* document, void* unload, double unload_event_start_time, double unload_event_end_time)
+double web_dom_document_coarsened_relative_time(Node* document, double time, bool cross_origin_isolated_capability)
 {
-    *static_cast<Optional<UnloadOfReplacedDocument>*>(unload) = UnloadOfReplacedDocument {
-        .origin = as<Document>(*document).origin(),
-        .cross_origin_isolated_capability = HTML::relevant_settings_object(*document).cross_origin_isolated_capability(),
-        .unload_event_start_time = unload_event_start_time,
-        .unload_event_end_time = unload_event_end_time,
-    };
+    auto relative_time = HighResolutionTime::relative_high_resolution_time(time, as<Document>(*document).relevant_settings_object());
+    return HighResolutionTime::coarsen_time(relative_time, cross_origin_isolated_capability ? HTML::CanUseCrossOriginIsolatedAPIs::Yes : HTML::CanUseCrossOriginIsolatedAPIs::No);
 }
 
 // The longest that a document waits for the embedder to release its held parser start.

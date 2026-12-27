@@ -280,7 +280,7 @@ impl CppNavigable {
     }
 
     // NB: The navigable must be local.
-    fn as_local_navigable_ref(&self) -> LocalNavigableRef {
+    pub(crate) fn as_local_navigable_ref(&self) -> LocalNavigableRef {
         self.as_navigable_ref().as_local().expect("the navigable is local")
     }
 
@@ -518,7 +518,7 @@ impl CppNavigable {
     }
 
     /// https://html.spec.whatwg.org/multipage/browsing-the-web.html#finalize-a-same-document-navigation
-    // NB: The navigable must be local. The Hub process runs the steps.
+    // NB: The navigable must be local. The Hub process runs the other steps.
     fn finalize_a_same_document_navigation(
         &self,
         target_entry: &Rc<SessionHistoryEntry>,
@@ -528,6 +528,18 @@ impl CppNavigable {
         previous_entry: &Rc<SessionHistoryEntry>,
         kind: SameDocumentNavigationKind,
     ) {
+        if self.as_navigable_ref().has_been_destroyed() {
+            return;
+        }
+
+        // 2. If targetNavigable's active session history entry is not targetEntry, then return.
+        if self
+            .active_session_history_entry()
+            .is_none_or(|active_entry| !Rc::ptr_eq(&active_entry, target_entry))
+        {
+            return;
+        }
+
         // SAFETY: The navigable and the entries are live.
         unsafe {
             web_html_local_navigable_finalize_a_same_document_navigation(

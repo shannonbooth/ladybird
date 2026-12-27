@@ -156,14 +156,6 @@ enum class InvalidateLayoutTreeReason {
 
 [[nodiscard]] Utf16View to_string(InvalidateLayoutTreeReason);
 
-// The times are unsafe shared current times, as the document they are relative to is created after the unload.
-struct UnloadOfReplacedDocument {
-    URL::Origin origin;
-    HTML::CanUseCrossOriginIsolatedAPIs cross_origin_isolated_capability { HTML::CanUseCrossOriginIsolatedAPIs::No };
-    HighResolutionTime::DOMHighResTimeStamp unload_event_start_time { 0 };
-    HighResolutionTime::DOMHighResTimeStamp unload_event_end_time { 0 };
-};
-
 using PolicyControlledFeature = PermissionsPolicy::PolicyControlledFeature;
 
 // NB: libweb_rust allocates, traces and destroys every document, and makes the prefix of each, over which C++
@@ -853,9 +845,7 @@ public:
     void abort_a_document_and_its_descendants();
 
     // https://html.spec.whatwg.org/multipage/document-lifecycle.html#unload-a-document
-    void unload(GC::Ptr<Document> new_document = nullptr, Optional<UnloadOfReplacedDocument>* unload_of_replaced_document = nullptr);
-    void take_unload_timing_of_replaced_document(UnloadOfReplacedDocument const&);
-    void set_window_is_taken_over_after_unload() { m_document_core.window_is_taken_over_after_unload = true; }
+    void unload();
     bool window_is_taken_over_after_unload() const { return m_document_core.window_is_taken_over_after_unload; }
 
     // https://html.spec.whatwg.org/multipage/dom.html#load-timing-info
@@ -930,8 +920,6 @@ public:
     // https://html.spec.whatwg.org/multipage/browsing-the-web.html#unload-counter
     u32 unload_counter() const { return m_document_core.unload_counter; }
 
-    void update_for_history_step_application(HTML::SessionHistoryEntry&, bool do_not_reactivate, size_t script_history_length, size_t script_history_index, Optional<HTML::NavigationType> navigation_type, Optional<Vector<NonnullRefPtr<HTML::SessionHistoryEntry>>> const& entries_for_navigation_api = {}, RefPtr<HTML::SessionHistoryEntry> previous_entry_for_activation = {}, bool previous_entry_for_activation_document_is_initial_about_blank = false, Optional<URL::Origin> const& initiator_origin = {}, Optional<HTML::UserNavigationInvolvement> user_involvement = {});
-
     HashMap<HTML::SharedResourceRequest::Key, GC::Ptr<HTML::SharedResourceRequest>>& shared_resource_requests();
     HashMap<HTML::SharedResourceRequest::Key, GC::Ptr<HTML::SharedResourceRequest>> const& shared_resource_requests() const;
     HashMap<URL::URL, GC::Ref<SVG::SVGResourceDocument>>& svg_resource_documents() { return m_svg_resource_documents; }
@@ -970,7 +958,6 @@ public:
     bool has_deferred_parser_start() const { return !!m_document_core.deferred_parser_start; }
     // The embedder may hold the parser start of a new document past its activation: scripts may run for it once the
     // embedder releases it.
-    void hold_parser_start() { m_document_core.parser_start_hold = RustFFI::ParserStartHold::Requested; }
     void release_held_parser_start();
     bool navigation_parser_was_aborted() const { return has_open_flag(RustFFI::DOCUMENT_OPEN_NAVIGATION_PARSER_WAS_ABORTED); }
     void set_navigation_parser_is_pending(bool pending) { set_loading_flag(RustFFI::DocumentLoadingFlag::NavigationParserIsPending, pending); }

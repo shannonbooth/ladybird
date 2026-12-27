@@ -2283,6 +2283,7 @@ void web_page_hosted_navigables(Page const&, void* navigables, void (*on_navigab
 // Called by Bindings/Rust/src/page/page_client.rs.
 u64 web_page_client_id(PageClient const&);
 void web_page_client_allocate_cross_process_id(PageClient&, HTML::CrossProcessId&);
+void web_page_client_page_did_revoke_history_operation(PageClient&, HTML::CrossProcessId const& operation_id);
 double web_page_client_device_pixels_per_css_pixel(PageClient const&);
 double web_page_client_maximum_frames_per_second(PageClient const&);
 bool web_page_client_wait_for_display_tick(PageClient&);
@@ -2396,6 +2397,11 @@ u64 web_page_client_id(PageClient const& page_client)
 void web_page_client_allocate_cross_process_id(PageClient& page_client, HTML::CrossProcessId& id)
 {
     id = page_client.allocate_cross_process_id();
+}
+
+void web_page_client_page_did_revoke_history_operation(PageClient& page_client, HTML::CrossProcessId const& operation_id)
+{
+    page_client.page_did_revoke_history_operation(operation_id);
 }
 
 double web_page_client_device_pixels_per_css_pixel(PageClient const& page_client)

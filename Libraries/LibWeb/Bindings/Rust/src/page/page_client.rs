@@ -51,6 +51,7 @@ type ReceiveRumbleEffects =
 unsafe extern "C" {
     fn web_page_client_id(page_client: *mut c_void) -> u64;
     fn web_page_client_allocate_cross_process_id(page_client: *mut c_void, id: &mut CrossProcessId);
+    fn web_page_client_page_did_revoke_history_operation(page_client: *mut c_void, operation_id: &CrossProcessId);
     fn web_page_client_device_pixels_per_css_pixel(page_client: *mut c_void) -> f64;
     fn web_page_client_maximum_frames_per_second(page_client: *mut c_void) -> f64;
     fn web_page_client_wait_for_display_tick(page_client: *mut c_void) -> bool;
@@ -180,6 +181,11 @@ impl CppPageClient {
         // SAFETY: The page client is live.
         unsafe { web_page_client_allocate_cross_process_id(self.0.as_ptr(), &mut id) };
         id
+    }
+
+    pub(crate) fn page_did_revoke_history_operation(&self, operation_id: CrossProcessId) {
+        // SAFETY: The page client is live.
+        unsafe { web_page_client_page_did_revoke_history_operation(self.0.as_ptr(), &operation_id) };
     }
 
     pub(crate) fn device_pixels_per_css_pixel(&self) -> f64 {
