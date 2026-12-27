@@ -633,7 +633,7 @@ void HistoryExecutor::clear_ui_changing_navigable_ongoing_traversal(CrossProcess
     job->continuation->navigable->clear_ongoing_history_traversal();
 }
 
-// Steps 14.4 to 14.9 and step 14.12 of apply the history step, for the changing navigable continuation the UI process
+// Steps 14.4 to 14.9 and step 14.13 of apply the history step, for the changing navigable continuation the UI process
 // dequeued.
 Optional<HistoryExecutor::DequeuedChangingNavigableContinuation> HistoryExecutor::dequeue_ui_changing_navigable_continuation(CrossProcessId operation_id, CrossProcessId navigable_id, SessionHistoryEntryIdentity target_entry_identity, HistoryObjectLengthAndIndex history_object_length_and_index, Vector<SessionHistoryEntryDescriptor> entry_descriptors_for_navigation_api, HistoryEntryUpdates updates, bool hold_parser_start, GC::Ref<OnChangingNavigableContinuationApplied> on_complete)
 {
@@ -682,7 +682,7 @@ Optional<HistoryExecutor::DequeuedChangingNavigableContinuation> HistoryExecutor
         target_entry = *updated_target_entry;
     }
 
-    // 12. In both cases, let afterPotentialUnloads be the following steps:
+    // 13. In both cases, let afterPotentialUnloads be the following steps:
     continuation->history_entry_updates = move(updates);
     continuation->hold_parser_start = hold_parser_start;
     if (hold_parser_start) {
@@ -710,7 +710,7 @@ Optional<HistoryExecutor::DequeuedChangingNavigableContinuation> HistoryExecutor
             return;
         }
 
-        // NB: Only step 14.10 applies a same-document push or replace: its targetEntry's document is displayedDocument.
+        // NB: Only step 14.11 applies a same-document push or replace: its targetEntry's document is displayedDocument.
         if (is_same_document_push_or_replace(navigation_type, *target_entry, displayed_document)
             && navigable->active_session_history_entry() != target_entry) {
             discard_pending_document(continuation);
@@ -764,7 +764,7 @@ Optional<HistoryExecutor::DequeuedChangingNavigableContinuation> HistoryExecutor
 
         // 3. Let updateDocument be an algorithm step which performs update document for history step application given
         //    targetEntry's document, targetEntry, changingNavigableContinuation's update-only, scriptHistoryLength,
-        //    scriptHistoryIndex, navigationType, entriesForNavigationAPI, and previousEntry.
+        //    scriptHistoryIndex, navigationType, entriesForNavigationAPI, previousEntry, and stickyActivationToCarryOver.
         auto update_document = GC::create_function(GC::Heap::the(), GC::captures(script_history_length, script_history_index, entries_for_navigation_api, target_entry, update_only, navigation_type, previous_entry, previous_entry_document_is_initial_about_blank, resolved_document, navigable, continuation), [](auto& script_history_length, auto& script_history_index, auto& entries_for_navigation_api, auto& target_entry, auto& update_only, auto& navigation_type, auto& previous_entry, auto& previous_entry_document_is_initial_about_blank, auto& resolved_document, auto& navigable, auto& continuation) {
             // NB: The specification initializes the navigation API entries for every newly activated document.
             //     Gating this on a non-null navigationType left documents activated by a creation/destruction
@@ -809,7 +809,7 @@ Optional<HistoryExecutor::DequeuedChangingNavigableContinuation> HistoryExecutor
     return DequeuedChangingNavigableContinuation { continuation, after_potential_unload };
 }
 
-// 10. If changingNavigableContinuation's update-only is true, or targetEntry's document is displayedDocument:
+// 11. If changingNavigableContinuation's update-only is true, or targetEntry's document is displayedDocument:
 void HistoryExecutor::apply_ui_changing_navigable_continuation(CrossProcessId operation_id, CrossProcessId navigable_id, SessionHistoryEntryIdentity target_entry_identity, HistoryObjectLengthAndIndex history_object_length_and_index, Vector<SessionHistoryEntryDescriptor> entries_for_navigation_api, HistoryEntryUpdates updates, bool hold_parser_start, GC::Ref<OnChangingNavigableContinuationApplied> on_complete)
 {
     auto dequeued = dequeue_ui_changing_navigable_continuation(operation_id, navigable_id, target_entry_identity, history_object_length_and_index, move(entries_for_navigation_api), move(updates), hold_parser_start, on_complete);
@@ -828,8 +828,8 @@ void HistoryExecutor::apply_ui_changing_navigable_continuation(CrossProcessId op
     queue_apply_history_step_task(*navigable, dequeued->after_potential_unloads);
 }
 
-// 11. Otherwise:
-//     2. Deactivate displayedDocument, given userInvolvement, targetEntry, navigationType, and afterPotentialUnloads.
+// 12. Otherwise:
+//     3. Deactivate displayedDocument, given userInvolvement, targetEntry, navigationType, and afterPotentialUnloads.
 // NB: The UI process has unloaded every descendant subtree of displayedDocument. This is the task that unload a document
 //     and its descendants queues last, for displayedDocument.
 void HistoryExecutor::unload_displayed_document_and_apply_ui_changing_navigable_continuation(CrossProcessId operation_id, CrossProcessId navigable_id, SessionHistoryEntryIdentity target_entry_identity, HistoryObjectLengthAndIndex history_object_length_and_index, Vector<SessionHistoryEntryDescriptor> entries_for_navigation_api, HistoryEntryUpdates updates, bool hold_parser_start, GC::Ref<OnChangingNavigableContinuationApplied> on_complete)
