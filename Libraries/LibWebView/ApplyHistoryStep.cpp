@@ -160,6 +160,11 @@ void ApplyHistoryStep::continue_after_unload_check()
         set_ongoing_navigation_to_traversal(navigable, *target_entry);
     }
 
+    // 9. Let totalChangeJobs be the size of changingNavigables.
+    // 10. Let completedChangeJobs be 0.
+    // 11. Let changingNavigableContinuations be an empty queue of changing navigable continuation states.
+    // NB: The job count is the vector size and the run owns the counter and queue.
+
     // 12. For each navigable of changingNavigables, queue a global task on the navigation and traversal task source of
     //     navigable's active window to run the steps:
     for (auto& changing_navigable : m_changing_navigables) {
@@ -170,6 +175,8 @@ void ApplyHistoryStep::continue_after_unload_check()
             end_changing_navigable_job(*changing_navigable);
     }
 
+    // 13. Let navigablesThatMustWaitBeforeHandlingSyncNavigation be an empty set.
+    // NB: The run owns this set.
     process_changing_navigable_continuations();
 }
 
@@ -239,7 +246,7 @@ void ApplyHistoryStep::end_changing_navigable_job(ChangingNavigable& changing_na
     if (m_continuation_being_applied == &changing_navigable)
         m_continuation_being_applied = nullptr;
 
-    // 14.12.6. Increment completedChangeJobs.
+    // 14.13.6. Increment completedChangeJobs.
     // NB: Also for a job that ends without its continuation being applied.
     m_completed_change_jobs++;
 }
@@ -266,7 +273,7 @@ void ApplyHistoryStep::process_changing_navigable_continuations()
         //       point, so they can be added to the correct place in traversable's session history entries before this
         //       traversal potentially unloads their document. More details can be found here:
         //       https://html.spec.whatwg.org/multipage/browsing-the-web.html#sync-navigation-steps-queue-jumping-examples
-        // 1. If traversable's running nested apply history step is false, then:
+        // 1. If traversable's running nested apply history step is false:
         // AD-HOC: Applying synchronous navigation steps can continue asynchronously. Do not let a later synchronous
         //         navigation jump into that application. Both pushes could otherwise derive their target from the same
         //         current history step and the later push could remove the earlier entry as forward history.
@@ -388,7 +395,9 @@ void ApplyHistoryStep::process_changing_navigable_continuations()
             .entries_for_navigation_api = entries_for_navigation_api.release_value(),
         };
 
-        // 10. If changingNavigableContinuation's update-only is true, or targetEntry's document is displayedDocument:
+        // FIXME: 10. Let stickyActivationToCarryOver be false.
+
+        // 11. If changingNavigableContinuation's update-only is true, or targetEntry's document is displayedDocument:
         auto target_document = changing_navigable_continuation.target_document(*m_traversable.changing_job_endpoint(changing_navigable_continuation));
         if (changing_navigable_continuation.update_only || target_document == changing_navigable_continuation.displayed_document) {
             // 1. Set navigable's ongoing navigation to null.
@@ -399,7 +408,7 @@ void ApplyHistoryStep::process_changing_navigable_continuations()
             //    perform afterPotentialUnloads.
             m_traversable.send_changing_navigable_continuation_task(m_operation, changing_navigable_continuation);
         }
-        // 11. Otherwise:
+        // 12. Otherwise:
         else {
             // 1. Assert: navigationType is not null.
             // AD-HOC: Except for a navigable created by a document repopulated for its entry, which displays its initial
@@ -407,7 +416,16 @@ void ApplyHistoryStep::process_changing_navigable_continuations()
             //         history kept. See https://github.com/whatwg/html/issues/12724.
             VERIFY(m_navigation_type.has_value() || navigable.active_document().is_initial_about_blank());
 
-            // 2. Deactivate displayedDocument, given userInvolvement, targetEntry, navigationType, and
+            // FIXME: 2. If all of the following are true:
+            //           - displayedDocument's relevant global object has sticky activation;
+            //           - displayedDocument's origin is same origin with targetEntry's document's origin;
+            //           - targetEntry's document's was created via cross-origin redirects is false; and
+            //           - navigationType is "reload", or both of the following are true:
+            //             - targetEntry's document state's initiator origin is not null and is same origin with targetEntry's document's origin; and
+            //             - targetEntry's document state's was created via cross-origin redirects is false,
+            //           then set stickyActivationToCarryOver to true.
+
+            // 3. Deactivate displayedDocument, given userInvolvement, targetEntry, navigationType, and
             //    afterPotentialUnloads.
             m_traversable.deactivate_a_document_for_cross_document_navigation(m_operation, changing_navigable_continuation);
         }
@@ -439,6 +457,10 @@ void ApplyHistoryStep::append_the_claimed_target_entry_again(CanonicalNavigable&
 
 void ApplyHistoryStep::update_nonchanging_navigables()
 {
+    // 15. Let totalNonchangingJobs be the size of nonchangingNavigablesThatStillNeedUpdates.
+    // 16. Let completedNonchangingJobs be 0.
+    // NB: The job count is the vector size and the run owns the counter.
+
     // NB: targetStep is re-normalized once more; the continuation loop can have removed child navigables.
     m_target_step = m_session_history.get_the_used_step(m_step);
 
