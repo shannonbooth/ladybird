@@ -185,8 +185,9 @@ public:
     // What currently_focused_area() would be with system focus.
     [[nodiscard]] GC::Ptr<DOM::Node> focused_area_regardless_of_system_focus();
 
-    enum class Traversal {
-        Tag
+    struct Traversal {
+        CrossProcessId operation_id;
+        bool operator==(Traversal const&) const = default;
     };
 
     Variant<Empty, Traversal, Utf16String> ongoing_navigation() const;
@@ -194,7 +195,7 @@ public:
     void set_ongoing_navigation_without_informing_navigation_api(Variant<Empty, Traversal, Utf16String> const&);
     // Sets the ongoing navigation to null, and tells the UI process of a navigation ID that this stops.
     void stop_ongoing_navigation();
-    void clear_ongoing_history_traversal();
+    void clear_ongoing_history_traversal(CrossProcessId operation_id);
 
     void navigation_ended(Utf16String const& navigation_id);
     // The navigation keeps delaying load events while it is the ongoing navigation.

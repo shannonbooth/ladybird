@@ -1177,7 +1177,7 @@ Variant<Empty, LocalNavigable::Traversal, Utf16String> LocalNavigable::ongoing_n
     case DOM::RustFFI::OngoingNavigationKind::Null:
         return Empty {};
     case DOM::RustFFI::OngoingNavigationKind::Traversal:
-        return Traversal::Tag;
+        return Traversal { { ongoing_navigation.operation_namespace_id, ongoing_navigation.operation_local_id } };
     case DOM::RustFFI::OngoingNavigationKind::NavigationId:
         return Utf16String::from_raw(ongoing_navigation.navigation_id);
     }
@@ -1187,9 +1187,9 @@ Variant<Empty, LocalNavigable::Traversal, Utf16String> LocalNavigable::ongoing_n
 static DOM::RustFFI::FfiOngoingNavigation ongoing_navigation_to_ffi(Variant<Empty, LocalNavigable::Traversal, Utf16String> const& ongoing_navigation)
 {
     return ongoing_navigation.visit(
-        [](Empty) { return DOM::RustFFI::FfiOngoingNavigation { DOM::RustFFI::OngoingNavigationKind::Null, 0 }; },
-        [](LocalNavigable::Traversal) { return DOM::RustFFI::FfiOngoingNavigation { DOM::RustFFI::OngoingNavigationKind::Traversal, 0 }; },
-        [](Utf16String const& navigation_id) { return DOM::RustFFI::FfiOngoingNavigation { DOM::RustFFI::OngoingNavigationKind::NavigationId, navigation_id.raw_identity() }; });
+        [](Empty) { return DOM::RustFFI::FfiOngoingNavigation { DOM::RustFFI::OngoingNavigationKind::Null, 0, 0, 0 }; },
+        [](LocalNavigable::Traversal traversal) { return DOM::RustFFI::FfiOngoingNavigation { DOM::RustFFI::OngoingNavigationKind::Traversal, 0, traversal.operation_id.namespace_id, traversal.operation_id.local_id }; },
+        [](Utf16String const& navigation_id) { return DOM::RustFFI::FfiOngoingNavigation { DOM::RustFFI::OngoingNavigationKind::NavigationId, navigation_id.raw_identity(), 0, 0 }; });
 }
 
 void LocalNavigable::set_ongoing_navigation(Variant<Empty, Traversal, Utf16String> const& ongoing_navigation)
@@ -1207,13 +1207,13 @@ void LocalNavigable::stop_ongoing_navigation()
     DOM::RustFFI::rust_html_local_navigable_stop_ongoing_navigation(this);
 }
 
-void LocalNavigable::clear_ongoing_history_traversal()
+void LocalNavigable::clear_ongoing_history_traversal(CrossProcessId operation_id)
 {
     if (has_been_destroyed())
         return;
 
-    // AD-HOC: Only clear the process-local traversal projection. A newer navigation can already own the navigable.
-    if (ongoing_navigation().has<Traversal>())
+    // NB: A newer operation can already own the renderer's traversal marker.
+    if (ongoing_navigation() == Traversal { operation_id })
         set_ongoing_navigation_without_informing_navigation_api({});
 }
 

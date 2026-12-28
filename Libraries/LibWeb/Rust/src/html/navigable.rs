@@ -403,7 +403,7 @@ pub struct NavigablePrefix {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OngoingNavigation {
     NavigationId(Utf16String),
-    Traversal,
+    Traversal(CrossProcessId),
 }
 
 #[repr(transparent)]
@@ -1880,6 +1880,8 @@ pub struct FfiOngoingNavigation {
     kind: OngoingNavigationKind,
     /// The raw word of a string, if `kind` is NavigationId.
     navigation_id: usize,
+    operation_namespace_id: u64,
+    operation_local_id: u64,
 }
 
 impl FfiOngoingNavigation {
@@ -1889,7 +1891,10 @@ impl FfiOngoingNavigation {
     unsafe fn to_ongoing_navigation(self) -> Option<OngoingNavigation> {
         match self.kind {
             OngoingNavigationKind::Null => None,
-            OngoingNavigationKind::Traversal => Some(OngoingNavigation::Traversal),
+            OngoingNavigationKind::Traversal => Some(OngoingNavigation::Traversal(CrossProcessId {
+                namespace_id: self.operation_namespace_id,
+                local_id: self.operation_local_id,
+            })),
             // SAFETY: Guaranteed by the caller.
             OngoingNavigationKind::NavigationId => Some(OngoingNavigation::NavigationId(unsafe {
                 Utf16String::from_raw_borrowed(self.navigation_id)
@@ -1907,14 +1912,21 @@ impl FfiOngoingNavigation {
 pub unsafe extern "C" fn rust_html_local_navigable_ongoing_navigation(
     navigable: RawLocalNavigableRef,
 ) -> FfiOngoingNavigation {
-    let (kind, navigation_id) = match navigable.ongoing_navigation() {
-        None => (OngoingNavigationKind::Null, 0),
-        Some(OngoingNavigation::Traversal) => (OngoingNavigationKind::Traversal, 0),
-        Some(OngoingNavigation::NavigationId(navigation_id)) => {
-            (OngoingNavigationKind::NavigationId, navigation_id.raw_identity())
-        }
+    let (kind, navigation_id, operation_id) = match navigable.ongoing_navigation() {
+        None => (OngoingNavigationKind::Null, 0, CrossProcessId::default()),
+        Some(OngoingNavigation::Traversal(operation_id)) => (OngoingNavigationKind::Traversal, 0, operation_id),
+        Some(OngoingNavigation::NavigationId(navigation_id)) => (
+            OngoingNavigationKind::NavigationId,
+            navigation_id.raw_identity(),
+            CrossProcessId::default(),
+        ),
     };
-    FfiOngoingNavigation { kind, navigation_id }
+    FfiOngoingNavigation {
+        kind,
+        navigation_id,
+        operation_namespace_id: operation_id.namespace_id,
+        operation_local_id: operation_id.local_id,
+    }
 }
 
 /// Can run script.

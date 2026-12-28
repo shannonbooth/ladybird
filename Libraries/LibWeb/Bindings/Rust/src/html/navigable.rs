@@ -703,7 +703,7 @@ impl CppNavigable {
         navigation_event(self, "browsingContext.navigationStarted", Some(navigation_id), url);
 
         // 20. If navigable's ongoing navigation is "traversal":
-        if navigable.ongoing_navigation() == Some(OngoingNavigation::Traversal) {
+        if matches!(navigable.ongoing_navigation(), Some(OngoingNavigation::Traversal(_))) {
             // 1. Invoke WebDriver BiDi navigation failed with navigable and a new WebDriver BiDi navigation status whose id
             //    is navigationId, status is "canceled", and url is url.
             navigation_event(self, "browsingContext.navigationFailed", Some(navigation_id), url);

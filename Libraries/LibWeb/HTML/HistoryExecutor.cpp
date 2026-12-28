@@ -168,7 +168,7 @@ void HistoryExecutor::complete_ui_history_operation(CrossProcessId operation_id,
     // AD-HOC: A canceled or stale operation can leave a claimed navigable whose continuation was never applied.
     for (auto navigable_id : changing_navigable_ids) {
         if (auto navigable = local_navigable_with_id(navigable_id))
-            navigable->clear_ongoing_history_traversal();
+            navigable->clear_ongoing_history_traversal(operation_id);
     }
 
     for (auto& document : populated_documents)
@@ -408,7 +408,7 @@ void HistoryExecutor::run_population_steps(GC::Ref<LocalNavigable> navigable, Na
 
 // Steps 8.1 and 8.2 of apply the history step, and the ongoing navigation step 8.4 gives navigable, as the UI process ran
 // them for a navigable this process hosts.
-NonnullRefPtr<SessionHistoryEntry> HistoryExecutor::claim_ui_target_entry(LocalNavigable& navigable, RefPtr<SessionHistoryEntry> local_target_entry, SessionHistoryEntryDescriptor target_entry_descriptor, Optional<Bindings::NavigationType> navigation_type, Optional<Utf16String> const& finalized_navigation_id, bool ongoing_navigation_is_traversal)
+NonnullRefPtr<SessionHistoryEntry> HistoryExecutor::claim_ui_target_entry(CrossProcessId operation_id, LocalNavigable& navigable, RefPtr<SessionHistoryEntry> local_target_entry, SessionHistoryEntryDescriptor target_entry_descriptor, Optional<Bindings::NavigationType> navigation_type, Optional<Utf16String> const& finalized_navigation_id, bool ongoing_navigation_is_traversal)
 {
     if (local_target_entry) {
         apply_session_history_entry_descriptor_from_ui_process(*local_target_entry, target_entry_descriptor, navigable.active_session_history_entry());
@@ -430,7 +430,7 @@ NonnullRefPtr<SessionHistoryEntry> HistoryExecutor::claim_ui_target_entry(LocalN
     // AD-HOC: A push or replace leaves a newer navigation's ID in place, as that navigation goes on and commits after
     //         this one, and nulls the ID of the navigation it finalizes. See https://github.com/whatwg/html/issues/12581.
     if (ongoing_navigation_is_traversal) {
-        navigable.set_ongoing_navigation_without_informing_navigation_api(HTML::LocalNavigable::Traversal::Tag);
+        navigable.set_ongoing_navigation_without_informing_navigation_api(HTML::LocalNavigable::Traversal { operation_id });
 
         // AD-HOC: Only step 12 of navigate stops an iframe's lazy loading, but the update for a navigable's creation
         //         also traverses a child that a repopulated document created, to the entry its restored nested history
@@ -469,7 +469,7 @@ void HistoryExecutor::run_ui_changing_navigable_history_job(CrossProcessId opera
         return;
     }
 
-    auto claimed_target_entry = claim_ui_target_entry(*navigable, move(local_target_entry), move(target_entry_descriptor), navigation_type, finalized_navigation_id, ongoing_navigation_is_traversal);
+    auto claimed_target_entry = claim_ui_target_entry(operation_id, *navigable, move(local_target_entry), move(target_entry_descriptor), navigation_type, finalized_navigation_id, ongoing_navigation_is_traversal);
 
     operation.changing_navigable_jobs.ensure(navigable_id);
 
@@ -614,7 +614,7 @@ void HistoryExecutor::populate_ui_history_entry_document(CrossProcessId operatio
 
     auto changing_navigable_continuation = heap().allocate<ChangingNavigableContinuationState>();
     changing_navigable_continuation->displayed_document = navigable->active_document();
-    changing_navigable_continuation->target_entry = claim_ui_target_entry(*navigable, {}, move(target_entry_descriptor), navigation_type, {}, ongoing_navigation_is_traversal);
+    changing_navigable_continuation->target_entry = claim_ui_target_entry(operation_id, *navigable, {}, move(target_entry_descriptor), navigation_type, {}, ongoing_navigation_is_traversal);
     changing_navigable_continuation->navigable = navigable;
     changing_navigable_continuation->navigation_type = navigation_type;
     changing_navigable_continuation->user_involvement = population.user_involvement;
@@ -630,7 +630,7 @@ void HistoryExecutor::clear_ui_changing_navigable_ongoing_traversal(CrossProcess
     auto job = operation ? operation->changing_navigable_jobs.get(navigable_id) : OptionalNone {};
     if (!job.has_value() || !job->continuation)
         return;
-    job->continuation->navigable->clear_ongoing_history_traversal();
+    job->continuation->navigable->clear_ongoing_history_traversal(operation_id);
 }
 
 // Steps 14.4 to 14.9 and step 14.13 of apply the history step, for the changing navigable continuation the UI process
@@ -821,7 +821,7 @@ void HistoryExecutor::apply_ui_changing_navigable_continuation(CrossProcessId op
 
     // 1. Set navigable's ongoing navigation to null.
     // NB: This mirrors the UI process's transition in the local projection.
-    navigable->clear_ongoing_history_traversal();
+    navigable->clear_ongoing_history_traversal(operation_id);
 
     // 2. Queue a global task on the navigation and traversal task source given navigable's active window to perform
     //    afterPotentialUnloads.
