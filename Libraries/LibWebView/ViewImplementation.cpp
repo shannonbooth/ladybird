@@ -1157,6 +1157,7 @@ void ViewImplementation::set_has_system_focus(bool has_system_focus)
 
 void ViewImplementation::load_from_browser_ui(URL::URL const& url, Web::Bindings::NavigationHistoryBehavior history_handling)
 {
+    m_first_history_input_id = m_next_input_event_id;
     load(traversable().prepare_navigation(url, {}, history_handling), {}, StartedInBrowserUI::Yes, ShowPendingURL::Yes);
 }
 
@@ -1373,6 +1374,7 @@ void ViewImplementation::answer_certificate_warning(Badge<CertificateUI>, URL::U
 
 void ViewImplementation::reload(BypassCache bypass_cache)
 {
+    m_first_history_input_id = m_next_input_event_id;
     m_history_visit_transition_for_next_load = HistoryVisitTransition::Reload;
 
     // A load stopped before its document was activated is loaded again, rather than the document it was to replace.
@@ -1421,6 +1423,7 @@ void ViewImplementation::reload(BypassCache bypass_cache)
 
 void ViewImplementation::reload_for_webdriver_bidi(BypassCache bypass_cache, Utf16String navigation_id)
 {
+    m_first_history_input_id = m_next_input_event_id;
     m_history_visit_transition_for_next_load = HistoryVisitTransition::Reload;
     if (on_before_browser_initiated_navigation)
         on_before_browser_initiated_navigation();
@@ -1436,6 +1439,7 @@ void ViewImplementation::reload_for_webdriver_bidi(BypassCache bypass_cache, Utf
 
 void ViewImplementation::stop_loading()
 {
+    m_first_history_input_id = m_next_input_event_id;
     auto stop_load = is_loading();
     if (stop_load)
         m_last_stopped_navigation = traversable().has_uncommitted_navigation() ? navigation_to_retry_for_ongoing_navigation() : Optional<NavigationToRetry> {};

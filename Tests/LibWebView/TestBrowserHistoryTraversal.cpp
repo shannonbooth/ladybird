@@ -1533,3 +1533,31 @@ TEST_CASE(back_key_while_a_page_is_unloading)
         test.expect_page('a');
     }
 }
+
+TEST_CASE(stop_before_the_page_answers_a_back_key)
+{
+    UnloadingPageTest test { { .event = "keydown"sv } };
+    press_history_traversal_key(test.view(), Web::UIEvents::Key_Left);
+    test.wait_until_unloading();
+    test.view().stop_loading();
+    test.finish_unloading();
+
+    // The page answers its input in order.
+    bool answered = false;
+    test.view().on_finish_handling_key_event = [&](auto const&) { answered = true; };
+    test.view().enqueue_input_event(Web::KeyEvent {
+        .type = Web::KeyEvent::Type::KeyUp,
+        .key = Web::UIEvents::Key_A,
+        .modifiers = Web::UIEvents::Mod_None,
+        .code_point = 'a',
+        .browser_data = nullptr,
+    });
+    test.spin_until([&] { return answered; });
+    test.wait_until_traversals_are_over();
+    test.expect_page('c');
+
+    press_history_traversal_key(test.view(), Web::UIEvents::Key_Left);
+    test.spin_until([&] { return test.view().url() == test.url('b'); });
+    test.wait_until_traversals_are_over();
+    test.expect_page('b');
+}
