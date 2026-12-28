@@ -1828,29 +1828,7 @@ void WebDriverBiDi::browsing_context_traverse_history(JsonObject const& params, 
 
     // 4. Let delta be command parameters["delta"].
     // 5. Let resume id be a unique string.
-    // 6. Queue a task on navigable's session history traversal queue to run the following steps:
-    //     1. Let all steps be the result of getting all used history steps for navigable.
-    //     2. Let current index be the index of navigable's current session history step within all steps.
-    //     3. Let target index be current index plus delta.
-    //     4. Let valid entry be false if all steps[target index] does not exist, or true otherwise.
-    //     5. Resume with "check history", resume id, and valid entry.
-    // 7. Let is valid entry be await with «"check history"», and resume id.
-    // NB: The browser process holds the session history, so it checks the entry right away.
-    auto all_steps = traversable->session_history().used_steps();
-    auto current_index = all_steps.find_first_index(traversable->session_history().current_step());
-    auto target_index = current_index.has_value() ? static_cast<double>(*current_index) + *delta : -1.0;
-    auto is_valid_entry = target_index >= 0 && target_index < static_cast<double>(all_steps.size());
-
-    // 8. If is valid entry is false, return error with error code no such history entry.
-    if (!is_valid_entry)
-        return on_complete(Web::WebDriver::Error::from_code(Web::WebDriver::ErrorCode::NoSuchHistoryEntry, "No history entry at the given delta"sv));
-
-    // 9. Traverse the history by a delta given delta and navigable.
-    // 10. TODO: Support waiting for the history traversal to complete.
-    // 11. Let body be a map matching the browsingContext.TraverseHistoryResult production.
-    // 12. Return success with data body.
-    // NB: The command completes once the traversal is applied.
-    // NB: A traversal that is canceled or that does not apply completes the command with an error.
+    // NB: The pending command identifies the continuation and replies if its queue is destroyed.
     struct PendingTraversal : RefCounted<PendingTraversal> {
         explicit PendingTraversal(CommandResult on_complete)
             : on_complete(move(on_complete))
@@ -1864,10 +1842,49 @@ void WebDriverBiDi::browsing_context_traverse_history(JsonObject const& params, 
         CommandResult on_complete;
     };
     auto pending_traversal = adopt_ref(*new PendingTraversal(move(on_complete)));
-    traversable->view()->traverse_the_history_by_delta(static_cast<int>(*delta), [pending_traversal] {
-        if (auto on_complete = move(pending_traversal->on_complete))
-            on_complete(JsonValue {});
-    });
+
+    // 6. Queue a task on navigable’s session history traversal queue to run the following steps:
+    auto select_step = [traversable, delta = *delta, pending_traversal]() -> Optional<i32> {
+        // 1. Let all steps be the result of getting all used history steps for navigable.
+        auto all_steps = traversable->session_history().used_steps();
+
+        // 2. Let current index be the index of navigable’s current session history step within all steps.
+        auto current_index = all_steps.find_first_index(traversable->session_history().current_step());
+
+        // 3. Let target index be current index plus delta.
+        auto target_index = current_index.has_value() ? static_cast<double>(*current_index) + delta : -1.0;
+
+        // 4. Let valid entry be false if all steps[target index] does not exist, or true otherwise.
+        bool valid_entry = target_index >= 0 && target_index < static_cast<double>(all_steps.size());
+
+        // 5. Resume with "check history", resume id, and valid entry.
+        // 7. Let is valid entry be await with «"check history"», and resume id.
+        // NB: Resume in this queue position so another write cannot invalidate the checked entry.
+
+        // 8. If is valid entry is false, return error with error code no such history entry.
+        if (!valid_entry) {
+            auto complete = move(pending_traversal->on_complete);
+            complete(Web::WebDriver::Error::from_code(Web::WebDriver::ErrorCode::NoSuchHistoryEntry, "No history entry at the given delta"sv));
+            return {};
+        }
+        return all_steps[static_cast<size_t>(target_index)];
+    };
+
+    // 9. Traverse the history by a delta given delta and navigable.
+    // 10. TODO: Support waiting for the history traversal to complete.
+    // NB: Acknowledge dispatch once, even if a later push removes the requested history entry.
+    auto reply = [pending_traversal](bool started) {
+        auto complete = move(pending_traversal->on_complete);
+        if (!complete)
+            return;
+        if (!started)
+            return complete(Web::WebDriver::Error::from_code(Web::WebDriver::ErrorCode::UnknownError, "History traversal did not start"sv));
+
+        // 11. Let body be a map matching the browsingContext.TraverseHistoryResult production.
+        // 12. Return success with data body.
+        complete(JsonValue { JsonObject {} });
+    };
+    traversable->view()->traverse_the_history_for_webdriver(move(select_step), [reply] { reply(true); }, [reply](bool applied) { reply(applied); });
 }
 
 void WebDriverBiDi::route_to_navigable(String const& method, JsonObject const& params, CommandResult on_complete)

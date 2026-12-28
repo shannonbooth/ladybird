@@ -33,6 +33,7 @@
 #include <LibWebView/Utilities.h>
 #include <LibWebView/WebContentClient.h>
 #include <LibWebView/WebContentPage.h>
+#include <LibWebView/WebDriverBiDi.h>
 
 namespace {
 
@@ -4424,6 +4425,34 @@ TEST_CASE(a_webdriver_frame_traversal_completes_once_before_the_pruned_response)
     EXPECT(history_queue_drained(test));
     EXPECT_EQ(ready, 1u);
     EXPECT_EQ(completed, 1u);
+}
+
+TEST_CASE(bidi_acknowledges_a_started_frame_forward_once_before_the_response)
+{
+    unsigned replies = 0;
+    FrameTraversal test;
+    test.navigate(test.url("/two"sv));
+    test.traverse(-1);
+    test.held_path = "/two"sv;
+    JsonObject params;
+    params.set("context"sv, WebView::WebDriverBiDi::navigable_id(test.tab));
+    params.set("delta"sv, 1);
+    WebView::WebDriverBiDi::browsing_context_traverse_history(params, [&](auto response) {
+        ++replies;
+        EXPECT(!response.is_error());
+    });
+    spin_until("the BiDi Forward"sv, [&] { return test.server.holds_a_response(); });
+    EXPECT_EQ(replies, 1u);
+    test.push();
+    EXPECT(history_queue_drained(test));
+    EXPECT_EQ(replies, 1u);
+    EXPECT(test.server.holds_a_response());
+    test.held_path = {};
+    test.server.send_held_responses();
+    EXPECT(wait_for_stop_result([&] { return test.frame().active_document().creation_url() == test.url("/two"sv); }));
+    EXPECT(history_queue_drained(test));
+    EXPECT_EQ(test.history.current_entry().url, test.url("/page#new"sv));
+    EXPECT_EQ(replies, 1u);
 }
 
 TEST_CASE(stop_before_dispatch_settles_an_iframes_navigation_api_forward)

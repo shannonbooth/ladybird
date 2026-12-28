@@ -49,6 +49,7 @@ public:
 
     using CommandResult = Function<void(Web::WebDriver::Response)>;
     void run_command(String const& method, JsonValue params, CommandResult on_complete);
+    WEBVIEW_API static void browsing_context_traverse_history(JsonObject const& params, CommandResult);
     void get_top_level_traversables(Vector<String> const& navigable_ids, CommandResult on_complete);
     void run_subscribe_steps(String const& event_name, Vector<String> const& top_level_traversable_ids, CommandResult on_complete);
     void set_enabled_events(Vector<String> const& event_names, HashMap<String, Optional<Vector<String>>> event_contexts);
@@ -164,7 +165,6 @@ private:
     void browsing_context_navigate(JsonObject const& params, CommandResult);
     void browsing_context_reload(JsonObject const& params, CommandResult);
     void browsing_context_set_viewport(JsonObject const& params, CommandResult);
-    void browsing_context_traverse_history(JsonObject const& params, CommandResult);
     void route_to_navigable(String const& method, JsonObject const& params, CommandResult);
     String os_window_of(String const& top_level_traversable_id) const;
 

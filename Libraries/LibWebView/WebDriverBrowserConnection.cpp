@@ -7,6 +7,7 @@
 #include <AK/JsonObject.h>
 #include <LibCore/EventLoop.h>
 #include <LibWebView/Application.h>
+#include <LibWebView/CanonicalTraversable.h>
 #include <LibWebView/PermissionManager.h>
 #include <LibWebView/ViewImplementation.h>
 #include <LibWebView/WebDriverBrowserConnection.h>
@@ -284,9 +285,11 @@ void WebDriverBrowserConnection::traverse_history(String window_handle, i32 delt
                 return;
             }
 
-            view->traverse_the_history_by_delta(delta, [reply = move(reply)]() {
-                reply(JsonValue {});
-            });
+            // Classic WebDriver starts its page load timeout as soon as the traversal is dispatched.
+            auto select_step = [&traversable = view->traversable(), delta] {
+                return traversable.session_history().step_at_delta(delta);
+            };
+            view->traverse_the_history_for_webdriver(move(select_step), [reply = move(reply)] { reply(JsonValue {}); }, nullptr);
         });
     };
 

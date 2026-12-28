@@ -31,6 +31,7 @@
 #include <LibWebView/Utilities.h>
 #include <LibWebView/WebContentClient.h>
 #include <LibWebView/WebContentPage.h>
+#include <LibWebView/WebDriverBiDi.h>
 #include <signal.h>
 #include <stdlib.h>
 
@@ -1315,6 +1316,122 @@ TEST_CASE(more_backs_than_entries_while_a_page_is_unloading)
         test.wait_until_traversals_are_over();
         test.expect_page('a');
     }
+}
+
+static void traverse_with_bidi(UnloadingPageTest& test, int delta, WebView::WebDriverBiDi::CommandResult on_complete)
+{
+    JsonObject params;
+    params.set("context"sv, WebView::WebDriverBiDi::navigable_id(test.view().traversable()));
+    params.set("delta"sv, delta);
+    WebView::WebDriverBiDi::browsing_context_traverse_history(params, move(on_complete));
+}
+
+TEST_CASE(stop_drops_a_waiting_bidi_back)
+{
+    UnloadingPageTest test { { .event = "none"sv } };
+    RefPtr<Core::Promise<Empty>> resume;
+    test.view().traversable().append_history_queue_steps([&](auto promise) { resume = move(promise); });
+    test.spin_until([&] { return !!resume; });
+    unsigned replies = 0;
+    traverse_with_bidi(test, -1, [&](auto response) {
+        ++replies;
+        EXPECT(response.is_error());
+    });
+    test.view().stop_loading();
+    resume->resolve({});
+    test.wait_until_traversals_are_over();
+    EXPECT_EQ(replies, 1u);
+    test.expect_page('c');
+}
+
+TEST_CASE(stop_after_a_bidi_back_started_does_not_reply_twice)
+{
+    UnloadingPageTest test { { .event = "none"sv, .hold_back_response = true } };
+    unsigned replies = 0;
+    traverse_with_bidi(test, -1, [&](auto response) {
+        ++replies;
+        EXPECT(!response.is_error());
+    });
+    test.spin_until([&] { return test.times_requested('b') == 2; });
+    EXPECT_EQ(replies, 1u);
+    test.view().stop_loading();
+    test.wait_until_traversals_are_over();
+    EXPECT_EQ(replies, 1u);
+    test.expect_page('c');
+}
+
+TEST_CASE(bidi_checks_the_destination_at_its_queue_position)
+{
+    UnloadingPageTest test { { .event = "none"sv } };
+    test.view().traverse_the_history_by_delta(-2);
+    unsigned replies = 0;
+    traverse_with_bidi(test, -1, [&](auto response) {
+        ++replies;
+        EXPECT(response.is_error());
+        if (response.is_error())
+            EXPECT_EQ(response.error().error, "no such history entry"sv);
+    });
+    test.wait_until_traversals_are_over();
+    EXPECT_EQ(replies, 1u);
+    test.expect_page('a');
+}
+
+TEST_CASE(invalid_bidi_traversals_leave_a_pending_navigation_alone)
+{
+    UnloadingPageTest test { { .event = "none"sv, .hold_back_response = true } };
+    test.view().load_from_browser_ui(test.url('b'));
+    test.spin_until([&] { return test.times_requested('b') == 2; });
+    EXPECT(test.view().is_loading());
+    unsigned replies = 0;
+    traverse_with_bidi(test, -4, [&](auto response) {
+        ++replies;
+        EXPECT(response.is_error());
+        if (response.is_error())
+            EXPECT_EQ(response.error().error, "no such history entry"sv);
+    });
+    test.wait_until_traversals_are_over();
+    EXPECT_EQ(replies, 1u);
+    EXPECT(test.view().is_loading());
+    test.view().stop_loading();
+}
+
+TEST_CASE(bidi_acknowledges_each_back_when_it_starts)
+{
+    UnloadingPageTest test { { .event = "none"sv } };
+    unsigned replies = 0;
+    for (auto expected : { 'c', 'b' }) {
+        traverse_with_bidi(test, -1, [&, expected](auto response) {
+            ++replies;
+            EXPECT(!response.is_error());
+            EXPECT_EQ(test.view().traversable().active_document().creation_url(), test.url(expected));
+        });
+    }
+    EXPECT_EQ(replies, 0u);
+    test.wait_until_traversals_are_over();
+    EXPECT_EQ(replies, 2u);
+    test.expect_page('a');
+}
+
+TEST_CASE(a_vetoed_bidi_back_reports_failure)
+{
+    UnloadingPageTest test { { .event = "none"sv } };
+    unsigned prompts = 0;
+    test.view().on_request_before_unload = [&](auto const&, auto answer) {
+        ++prompts;
+        answer(false);
+    };
+    test.view().run_javascript("onbeforeunload = event => event.preventDefault(); onmousedown = () => document.title = 'armed'"_string);
+    press_history_traversal_button(test.view(), Web::UIEvents::MouseButton::Primary);
+    test.spin_until([&] { return test.view().title() == "armed"_utf16; });
+    unsigned replies = 0;
+    traverse_with_bidi(test, -1, [&](auto response) {
+        ++replies;
+        EXPECT(response.is_error());
+    });
+    test.wait_until_traversals_are_over();
+    EXPECT_EQ(replies, 1u);
+    EXPECT_EQ(prompts, 1u);
+    test.expect_page('c');
 }
 
 TEST_CASE(stop_while_a_page_is_unloading)
