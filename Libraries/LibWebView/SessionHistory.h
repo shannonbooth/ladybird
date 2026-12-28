@@ -29,6 +29,13 @@ inline constexpr size_t MAX_NESTED_HISTORY_DEPTH = 16;
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#getting-all-used-history-steps
 class WEBVIEW_API TraversableSessionHistory {
 public:
+    static constexpr size_t maximum_step_count = 50;
+
+    struct HistoryStepTarget {
+        Web::HTML::CrossProcessId navigable_id;
+        RefPtr<CanonicalSessionHistoryEntry> entry;
+    };
+
     struct TraversalTarget {
         size_t target_step_index { 0 };
         bool changes_top_level_entry { false };
@@ -55,10 +62,11 @@ public:
     void clear_the_forward_session_history();
     // Clears the forward session history, then appends entry to navigable's session history entries at the step after
     // the current one, which it returns.
-    i32 push_session_history_entry(CanonicalNavigable const&, NonnullRefPtr<CanonicalSessionHistoryEntry>);
-    // Replaces entry_to_replace in navigable's session history entries with entry, at its step. Changes nothing if
-    // entry_to_replace is not among them.
+    i32 push_session_history_entry(CanonicalNavigable&, NonnullRefPtr<CanonicalSessionHistoryEntry>);
+    // A pruned displayed entry can be replaced without making its old visit reachable again.
     bool replace_session_history_entry(CanonicalNavigable const&, CanonicalSessionHistoryEntry const& entry_to_replace, NonnullRefPtr<CanonicalSessionHistoryEntry>);
+    void replace_displayed_entry_after_traversal(CanonicalNavigable&, CanonicalSessionHistoryEntry&);
+    Web::HTML::HistoryObjectLengthAndIndex projected_history_length_and_index(i32 step) const;
     void update_directive_state_value(Web::HTML::CrossProcessId, Optional<String>);
     Vector<Web::HTML::SessionHistoryEntryDescriptor> entries() const;
     Vector<Web::HTML::CrossProcessId> document_states_holding_local_file_content() const;
@@ -71,11 +79,12 @@ public:
     [[nodiscard]] Optional<Vector<NonnullRefPtr<CanonicalSessionHistoryEntry>> const&> get_session_history_entries(CanonicalNavigable const&) const;
     [[nodiscard]] i32 get_the_used_step(i32 step) const;
     [[nodiscard]] CanonicalSessionHistoryEntry* get_the_target_history_entry(CanonicalNavigable const&, i32 step) const;
+    CanonicalSessionHistoryEntry* history_step_target(CanonicalNavigable const&, i32 step, Optional<HistoryStepTarget> const&) const;
     [[nodiscard]] Web::HTML::HistoryObjectLengthAndIndex get_the_history_object_length_and_index(i32 step) const;
-    [[nodiscard]] Optional<Vector<Web::HTML::SessionHistoryEntryDescriptor>> get_session_history_entries_for_the_navigation_api(CanonicalNavigable const&, i32 target_step) const;
-    [[nodiscard]] Vector<CanonicalNavigable&> get_all_navigables_whose_current_session_history_entry_will_change_or_reload(CanonicalNavigable& traversable, i32 target_step) const;
-    [[nodiscard]] Vector<Web::HTML::CrossProcessId> get_all_navigables_that_might_experience_a_cross_document_traversal(CanonicalNavigable const& traversable, i32 target_step) const;
-    [[nodiscard]] Vector<Web::HTML::CrossProcessId> get_all_navigables_that_only_need_history_object_length_index_update(CanonicalNavigable const& traversable, i32 target_step) const;
+    [[nodiscard]] Optional<Vector<Web::HTML::SessionHistoryEntryDescriptor>> get_session_history_entries_for_the_navigation_api(CanonicalNavigable const&, CanonicalSessionHistoryEntry const& target_entry) const;
+    [[nodiscard]] Vector<CanonicalNavigable&> get_all_navigables_whose_current_session_history_entry_will_change_or_reload(CanonicalNavigable& traversable, i32 target_step, Optional<HistoryStepTarget> const& = {}) const;
+    [[nodiscard]] Vector<Web::HTML::CrossProcessId> get_all_navigables_that_might_experience_a_cross_document_traversal(CanonicalNavigable const& traversable, i32 target_step, Optional<HistoryStepTarget> const& = {}) const;
+    [[nodiscard]] Vector<Web::HTML::CrossProcessId> get_all_navigables_that_only_need_history_object_length_index_update(CanonicalNavigable const& traversable, i32 target_step, Optional<HistoryStepTarget> const& = {}) const;
     void set_current_session_history_step(i32 step)
     {
         VERIFY(used_steps().contains_slow(step));
@@ -83,6 +92,7 @@ public:
     }
     [[nodiscard]] CanonicalSessionHistoryEntry& current_entry() const;
     [[nodiscard]] CanonicalSessionHistoryEntry* entry_at(size_t index) const;
+    [[nodiscard]] CanonicalSessionHistoryEntry* entry_at_step(i32) const;
     [[nodiscard]] CanonicalSessionHistoryEntry* top_level_entry_for_step(i32 step) const;
 
 private:

@@ -1,2 +1,2 @@
-204: popstate at the entry's URL: true
-attachment: popstate at the entry's URL: true
+204: first popstate is at the displayed document's URL: true
+attachment: first popstate is at the displayed document's URL: true

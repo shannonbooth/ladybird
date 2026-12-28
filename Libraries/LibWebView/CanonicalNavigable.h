@@ -277,6 +277,8 @@ public:
     void apply_history_entry_updates(CanonicalSessionHistoryEntry&, Web::HTML::HistoryEntryUpdates const&);
     void did_commit_navigation(CanonicalSessionHistoryEntry&, Web::HTML::HistoryEntryUpdates const&, Web::HTML::HostedNavigableState, u64 operation_sequence_number, Optional<Utf16String const&> navigation_id, RefPtr<WebContentPage> host);
 
+    bool has_outstanding_history_load() const { return m_outstanding_history_load.has_value(); }
+    bool has_outstanding_history_load(HistoryOperation const& operation) const { return has_outstanding_history_load() && &m_outstanding_history_load->operation == &operation; }
     OngoingNavigation const& ongoing_navigation() const { return m_ongoing_navigation; }
     Optional<Utf16String const&> ongoing_navigation_id() const;
 
@@ -291,6 +293,7 @@ public:
     void begin_handoff(Web::HTML::CrossProcessId operation_id);
     void end_handoff(Web::HTML::CrossProcessId operation_id);
     void cancel_navigations_waiting_for_handoff();
+    bool cancel_queued_navigation_finalizations();
 
     // Held so that revoking a blob URL cannot take the entry away from a navigation on its way to this navigable, or
     // from the document it loaded. Session history holds none, so a revoked blob URL cannot be traversed back to.
@@ -329,8 +332,18 @@ private:
     void notify_view_of_ongoing_navigation() const;
     void end_navigation(CanonicalNavigation&);
     void cancel_uncommitted_navigation(CanonicalNavigation&);
+    void cancel_navigation(CanonicalNavigation&);
     bool has_document_to_activate_in_another_page() const;
     void continue_navigation_waiting_for_worker();
+
+    friend class CanonicalTraversable;
+    friend struct ChangingNavigable;
+    struct OutstandingHistoryLoad {
+        HistoryOperation& operation;
+        ChangingNavigable& job;
+        RefPtr<NavigationLoader> loader;
+    };
+    Optional<OutstandingHistoryLoad> m_outstanding_history_load;
     OngoingNavigation m_ongoing_navigation;
     Vector<NonnullRefPtr<CanonicalNavigation>> m_navigations;
 

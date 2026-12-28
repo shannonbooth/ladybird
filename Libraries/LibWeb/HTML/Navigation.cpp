@@ -27,6 +27,7 @@ namespace Web::HTML {
 extern "C" {
 // Defined in Bindings/Rust/src/html/navigation.rs.
 void web_rust_navigation_for_each_entry(void* navigation, void* context, void (*callback)(void*, SessionHistoryEntry*));
+void web_rust_navigation_dispose_removed_entries(void* navigation, ReadonlySpan<SessionHistoryEntry*> removed);
 bool web_rust_navigation_has_entries_and_events_disabled(void* navigation);
 void web_rust_navigation_clear_ongoing_navigation(void* navigation);
 bool web_rust_navigation_suppress_normal_scroll_restoration_during_ongoing_navigation(void* navigation);
@@ -36,6 +37,7 @@ bool web_rust_navigation_fire_a_traverse_navigate_event(void* navigation, Sessio
 bool web_rust_navigation_fire_a_download_request_navigate_event(void* navigation, URL::FFI::RustUrl const* destination_url, u8 user_involvement, DOM::Element* source_element, FlatPtr filename);
 void web_rust_navigation_initialize_the_navigation_api_entries_for_reconstructed_session_history(void* navigation, ReadonlySpan<SessionHistoryEntry*> new_shes, SessionHistoryEntry* initial_she);
 void web_rust_navigation_traversal_rejected(void* navigation, NavigationAPIMethodTracker* api_method_tracker);
+void web_rust_navigation_traversal_abandoned(void* navigation, NavigationAPIMethodTracker* api_method_tracker);
 void web_rust_navigation_traversal_completed(void* navigation, NavigationAPIMethodTracker* api_method_tracker, u8 result);
 
 // Called by Bindings/Rust/src/html/navigation.rs and Bindings/Rust/src/html/navigate_event.rs.
@@ -113,6 +115,12 @@ static Vector<SessionHistoryEntry*> raw_entries(Vector<NonnullRefPtr<SessionHist
     return raw;
 }
 
+void Navigation::dispose_removed_entries(Vector<NonnullRefPtr<SessionHistoryEntry>> const& removed)
+{
+    auto entries = raw_entries(removed);
+    web_rust_navigation_dispose_removed_entries(to_abi(this), entries.span());
+}
+
 void Navigation::initialize_the_navigation_api_entries_for_reconstructed_session_history(Vector<NonnullRefPtr<SessionHistoryEntry>> const& new_shes, SessionHistoryEntry& initial_she)
 {
     auto entries = raw_entries(new_shes);
@@ -151,7 +159,9 @@ void web_html_navigation_request_traversal(void* navigation, DOM::Document* docu
     auto& navigation_cell = *static_cast<Bindings::RustInterfaceCell*>(navigation);
     auto on_complete = GC::create_function<void(HistoryOperationOutcome)>(GC::Heap::the(), GC::captures(navigation_cell, *api_method_tracker), [](Bindings::RustInterfaceCell& navigation, NavigationAPIMethodTracker& api_method_tracker, HistoryOperationOutcome outcome) {
         outcome.visit(
-            [](Empty) { },
+            [&](Empty) {
+                web_rust_navigation_traversal_abandoned(&navigation, &api_method_tracker);
+            },
             [&](HistoryStepResult result) {
                 web_rust_navigation_traversal_completed(&navigation, &api_method_tracker, to_underlying(result));
             },

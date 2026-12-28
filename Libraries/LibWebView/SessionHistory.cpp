@@ -10,6 +10,7 @@
 #include <AK/StringBuilder.h>
 #include <LibURL/Parser.h>
 #include <LibWebView/CanonicalNavigable.h>
+#include <LibWebView/CanonicalTraversable.h>
 #include <LibWebView/SessionHistory.h>
 
 namespace WebView {
@@ -331,15 +332,19 @@ bool TraversableSessionHistory::remove_nested_history(CanonicalNavigable const& 
     // Let parentDocState be container's node navigable's active session history entry's document state. The live
     // parent entry was read before these traversal steps were appended, so use the reported stable document-state
     // identity instead of resolving the UI's current step again when the IPC request arrives.
-    auto parent_entries = get_session_history_entries(parent_navigable);
-    if (!parent_entries.has_value())
-        return false;
-    auto parent_entry = parent_entries->find_if([&](auto const& entry) { return entry->document_state->id == parent_document_state_id; });
-    if (parent_entry == parent_entries->end())
-        return false;
+    auto parent_entry = parent_navigable.active_session_history_entry();
+    if (!parent_entry || parent_entry->document_state->id != parent_document_state_id) {
+        auto parent_entries = get_session_history_entries(parent_navigable);
+        if (!parent_entries.has_value())
+            return false;
+        auto entry = parent_entries->find_if([&](auto const& entry) { return entry->document_state->id == parent_document_state_id; });
+        if (entry == parent_entries->end())
+            return false;
+        parent_entry = *entry;
+    }
 
     // Remove the nested history from parentDocState's nested histories whose id equals navigable's id.
-    (*parent_entry)->document_state->nested_histories.remove_all_matching([child_navigable_id](auto const& nested_history) {
+    parent_entry->document_state->nested_histories.remove_all_matching([child_navigable_id](auto const& nested_history) {
         return nested_history.id == child_navigable_id;
     });
 
@@ -351,16 +356,127 @@ void TraversableSessionHistory::clear_the_forward_session_history()
     clear_forward_session_history_entries(m_entries, m_current_session_history_step);
 }
 
+struct DisplacedHistoryEntry {
+    Vector<NonnullRefPtr<CanonicalSessionHistoryEntry>>& entries;
+    NonnullRefPtr<CanonicalSessionHistoryEntry> entry;
+};
+
+static void prune_histories_carried_by_displayed_document(TraversableSessionHistory& history, CanonicalNavigable& root, CanonicalNavigable& writer, bool writer_keeps_document)
+{
+    auto step = history.current_step();
+    root.for_each_in_subtree([&](CanonicalNavigable& frame) {
+        if (&frame == &writer || frame.is_ancestor_of(writer) || (!writer_keeps_document && writer.is_ancestor_of(frame)))
+            return IterationDecision::Continue;
+        if (frame.ongoing_navigation().has<OngoingTraversal>() && !frame.has_outstanding_history_load())
+            return IterationDecision::Continue;
+        auto const& active = frame.active_session_history_entry();
+        auto raw_entries = history.get_session_history_entries(frame);
+        if (!active || !raw_entries.has_value())
+            return IterationDecision::Continue;
+        auto& entries = const_cast<Vector<NonnullRefPtr<CanonicalSessionHistoryEntry>>&>(*raw_entries);
+        Vector<Web::HTML::SessionHistoryEntryIdentity> removed;
+        entries.remove_all_matching([&](auto const& entry) {
+            if (entry->step <= step || entry == active)
+                return false;
+            removed.append(entry->identity());
+            return true;
+        });
+        if (active->step > step)
+            active->step = step + 1;
+        if (auto page = writer.top_level_traversable().page_hosting(frame); page && page->is_open())
+            page->async_reconcile_displayed_history_entry(frame.id(), active->identity(), active->step, move(removed), false);
+        return IterationDecision::Continue;
+    });
+}
+
+// AD-HOC: A descendant's push must attach its displayed ancestors to the new joint step.
+static Vector<DisplacedHistoryEntry> reconcile_displayed_history(TraversableSessionHistory& history, CanonicalNavigable& writer, bool writer_keeps_document)
+{
+    Vector<DisplacedHistoryEntry> displaced;
+    auto step = history.current_step();
+    for (auto* frame = writer.parent(); frame && frame->parent(); frame = frame->parent()) {
+        auto const& active = frame->active_session_history_entry();
+        if (!active || (active->step <= step && history.get_the_target_history_entry(*frame, step) == active.ptr()))
+            continue;
+        if (frame->ongoing_navigation().has<OngoingTraversal>() && !frame->has_outstanding_history_load())
+            continue;
+        auto raw_entries = history.get_session_history_entries(*frame);
+        if (!raw_entries.has_value())
+            continue;
+        auto& entries = const_cast<Vector<NonnullRefPtr<CanonicalSessionHistoryEntry>>&>(*raw_entries);
+        Vector<Web::HTML::SessionHistoryEntryIdentity> removed;
+        auto last_step = min(step, active->step);
+        entries.remove_all_matching([&](auto const& entry) {
+            if (entry->step <= last_step)
+                return false;
+            if (entry != active)
+                removed.append(entry->identity());
+            return true;
+        });
+        auto displayed_step = active->step;
+        if (active->step > step) {
+            prune_histories_carried_by_displayed_document(history, *frame, writer, writer_keeps_document);
+            displaced.append({ entries, *active });
+            displayed_step = step + 1;
+        } else if (!any_of(entries, [&](auto const& entry) { return entry == active; })) {
+            entries.append(*active);
+        }
+        if (!frame->has_outstanding_history_load())
+            frame->set_current_session_history_entry(active);
+        if (auto page = writer.top_level_traversable().page_hosting(*frame); page && page->is_open())
+            page->async_reconcile_displayed_history_entry(frame->id(), active->identity(), displayed_step, move(removed), !frame->has_outstanding_history_load());
+    }
+    return displaced;
+}
+
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#finalize-a-cross-document-navigation, step 9
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#finalize-a-same-document-navigation, step 5
-i32 TraversableSessionHistory::push_session_history_entry(CanonicalNavigable const& navigable, NonnullRefPtr<CanonicalSessionHistoryEntry> entry)
+i32 TraversableSessionHistory::push_session_history_entry(CanonicalNavigable& navigable, NonnullRefPtr<CanonicalSessionHistoryEntry> entry)
 {
+    VERIFY(m_current_session_history_step < NumericLimits<i32>::max());
+    auto const& displayed = navigable.active_session_history_entry();
+    auto writer_keeps_document = displayed && displayed->document_state == entry->document_state;
+    auto writer_is_off_step = navigable.parent() && displayed && (displayed->step > current_step() || get_the_target_history_entry(navigable, current_step()) != displayed.ptr());
+    auto writer_cutoff = writer_is_off_step ? min(current_step(), displayed->step) : current_step();
+    auto displaced = reconcile_displayed_history(*this, navigable, writer_keeps_document);
+    if (writer_keeps_document && writer_is_off_step)
+        prune_histories_carried_by_displayed_document(*this, navigable, navigable, true);
+
+    struct EntryListBeforePruning {
+        CanonicalNavigable& navigable;
+        Vector<NonnullRefPtr<CanonicalSessionHistoryEntry>> const& entries;
+        Vector<Web::HTML::SessionHistoryEntryIdentity> identities;
+        i32 displayed_step;
+    };
+    Vector<EntryListBeforePruning> lists_before_pruning;
+    auto& traversable = navigable.top_level_traversable();
+    traversable.for_each_in_inclusive_subtree([&](CanonicalNavigable& frame) {
+        auto const& active = frame.active_session_history_entry();
+        auto entries = get_session_history_entries(frame);
+        if (!active || !entries.has_value())
+            return IterationDecision::Continue;
+        Vector<Web::HTML::SessionHistoryEntryIdentity> identities;
+        for (auto const& entry : *entries)
+            identities.append(entry->identity());
+        lists_before_pruning.append({ frame, *entries, move(identities), active->step });
+        return IterationDecision::Continue;
+    });
+
+    // AD-HOC: The writer's displayed parent can be outside the reachable history tree.
+    if (auto entries = get_session_history_entries(navigable); entries.has_value())
+        clear_forward_session_history_entries(const_cast<Vector<NonnullRefPtr<CanonicalSessionHistoryEntry>>&>(*entries), writer_cutoff);
+
     // 1. Clear the forward session history of traversable.
     clear_the_forward_session_history();
 
     // 2. Set targetStep to traversable's current session history step + 1.
-    VERIFY(m_current_session_history_step < NumericLimits<i32>::max());
     auto target_step = m_current_session_history_step + 1;
+
+    // AD-HOC: Retain the displayed entries alongside the push without overwriting the preceding visit.
+    for (auto& [entries, displayed] : displaced) {
+        displayed->step = target_step;
+        entries.append(move(displayed));
+    }
 
     // 3. Set historyEntry's step to targetStep.
     entry->step = target_step;
@@ -369,13 +485,34 @@ i32 TraversableSessionHistory::push_session_history_entry(CanonicalNavigable con
     auto target_entries = get_session_history_entries(navigable);
     VERIFY(target_entries.has_value());
     // NB: targetEntries is a list of this session history.
-    const_cast<Vector<NonnullRefPtr<CanonicalSessionHistoryEntry>>&>(*target_entries).append(move(entry));
+    const_cast<Vector<NonnullRefPtr<CanonicalSessionHistoryEntry>>&>(*target_entries).append(entry);
 
     // https://html.spec.whatwg.org/multipage/nav-history-apis.html#the-history-interface:implementation-defined
     // Cap the session history to 50 steps. See: https://github.com/whatwg/html/issues/8620
-    if (auto steps = used_steps(); steps.size() > 50)
-        clear_back_session_history_entries(m_entries, steps[steps.size() - 50]);
+    if (auto steps = used_steps(); steps.size() > maximum_step_count) {
+        auto cutoff = steps[steps.size() - maximum_step_count];
+        clear_back_session_history_entries(m_entries, cutoff);
+    }
 
+    // Detached displayed lists are not necessarily visited by reachable-history pruning.
+    for (auto const& before : lists_before_pruning) {
+        auto& frame = before.navigable;
+        auto const& active = frame.active_session_history_entry();
+        Vector<Web::HTML::SessionHistoryEntryIdentity> removed;
+        for (auto const& identity : before.identities) {
+            if (identity == active->identity() && (&frame != &navigable || !writer_keeps_document))
+                continue;
+            if (!any_of(before.entries, [&](auto const& entry) { return entry->identity() == identity; }))
+                removed.append(identity);
+        }
+        if (removed.is_empty() && active->step == before.displayed_step)
+            continue;
+        auto select_displayed = frame.current_session_history_entry() && removed.contains_slow(frame.current_session_history_entry()->identity());
+        if (auto page = traversable.page_hosting(frame); page && page->is_open())
+            page->async_reconcile_displayed_history_entry(frame.id(), active->identity(), active->step, move(removed), select_displayed);
+    }
+
+    ASSERT(get_the_target_history_entry(navigable, target_step) == entry.ptr());
     return target_step;
 }
 
@@ -389,8 +526,13 @@ bool TraversableSessionHistory::replace_session_history_entry(CanonicalNavigable
     // NB: targetEntries is a list of this session history.
     auto& entries = const_cast<Vector<NonnullRefPtr<CanonicalSessionHistoryEntry>>&>(*target_entries);
     auto existing_entry = entries.find_if([&](auto const& entry) { return entry.ptr() == &entry_to_replace; });
-    if (existing_entry == entries.end())
-        return false;
+    if (existing_entry == entries.end()) {
+        // AD-HOC: A pruned displayed entry can be replaced without restoring its history visit.
+        if (navigable.active_session_history_entry().ptr() != &entry_to_replace || !entry_to_replace.document_state->document)
+            return false;
+        entry->step = entry_to_replace.step;
+        return true;
+    }
 
     // 1. Replace entryToReplace with historyEntry in targetEntries.
     // 2. Set historyEntry's step to entryToReplace's step.
@@ -398,6 +540,16 @@ bool TraversableSessionHistory::replace_session_history_entry(CanonicalNavigable
     *existing_entry = move(entry);
 
     return true;
+}
+
+void TraversableSessionHistory::replace_displayed_entry_after_traversal(CanonicalNavigable& frame, CanonicalSessionHistoryEntry& target)
+{
+    auto const& displayed = *frame.active_session_history_entry();
+    VERIFY(replace_session_history_entry(frame, displayed, target));
+
+    // Earlier same-document entries can still reach the old subtree up to the replaced step.
+    for (auto& child : displayed.document_state->nested_histories)
+        clear_forward_session_history_entries(child.entries, displayed.step - 1);
 }
 
 void TraversableSessionHistory::update_directive_state_value(Web::HTML::CrossProcessId directive_state_id, Optional<String> directive_state_value)
@@ -435,6 +587,17 @@ static size_t index_of_used_step(Vector<i32> const& steps, i32 step)
     while (index + 1 < steps.size() && steps[index + 1] <= step)
         ++index;
     return index;
+}
+
+Web::HTML::HistoryObjectLengthAndIndex TraversableSessionHistory::projected_history_length_and_index(i32 step) const
+{
+    // The displaced document still owns its children until the new host acknowledges activation.
+    auto steps = used_steps();
+    steps.remove_all_matching([&](i32 candidate) {
+        auto* entry = top_level_entry_for_step(candidate);
+        return !entry || !active_path_reaches_step(*entry, candidate);
+    });
+    return { steps.size(), index_of_used_step(steps, step) };
 }
 
 static Optional<i32> used_step_at_index(Vector<i32> const& steps, i64 index)
@@ -513,6 +676,22 @@ Vector<i32> TraversableSessionHistory::used_steps() const
     return get_all_used_history_steps(m_entries);
 }
 
+CanonicalSessionHistoryEntry* TraversableSessionHistory::entry_at_step(i32 step) const
+{
+    Vector<Vector<NonnullRefPtr<CanonicalSessionHistoryEntry>> const*> lists { &m_entries };
+    for (size_t i = 0; i < lists.size(); ++i) {
+        for (auto const& entry : *lists[i]) {
+            if (entry->step == step)
+                return entry.ptr();
+            for (auto const& history : entry->document_state->nested_histories) {
+                if (!lists.contains_slow(&history.entries))
+                    lists.append(&history.entries);
+            }
+        }
+    }
+    return nullptr;
+}
+
 bool TraversableSessionHistory::has_only_top_level_used_steps() const
 {
     if (entries_have_nested_histories(m_entries))
@@ -544,54 +723,19 @@ Optional<TraversableSessionHistory::TraversalTarget> TraversableSessionHistory::
     };
 }
 
-// https://html.spec.whatwg.org/multipage/browsing-the-web.html#getting-session-history-entries
-static Optional<Vector<NonnullRefPtr<CanonicalSessionHistoryEntry>> const&> get_session_history_entries(Vector<NonnullRefPtr<CanonicalSessionHistoryEntry>> const& traversable_session_history_entries, CanonicalNavigable const& navigable)
-{
-    // 1. Let traversable be navigable's traversable navigable.
-    // NB: The caller has already resolved navigable through its CanonicalTraversable.
-
-    // FIXME: 2. Assert: this is running within traversable's session history traversal queue.
-
-    // 3. If navigable is traversable, return traversable's session history entries.
-    if (navigable.is_top_level_traversable())
-        return traversable_session_history_entries;
-
-    // 4. Let docStates be an empty ordered set of document states.
-    Vector<CanonicalDocumentState const*> document_states;
-    auto append_document_state = [&](CanonicalSessionHistoryEntry const& entry) {
-        if (!document_states.contains_slow(entry.document_state.ptr()))
-            document_states.append(entry.document_state.ptr());
-    };
-
-    // 5. For each entry of traversable's session history entries, append entry's document state to docStates.
-    for (auto const& entry : traversable_session_history_entries)
-        append_document_state(*entry);
-
-    // 6. For each docState of docStates:
-    for (size_t i = 0; i < document_states.size(); ++i) {
-        auto const& document_state = *document_states[i];
-
-        // 1. For each nestedHistory of docState's nested histories:
-        for (auto const& nested_history : document_state.nested_histories) {
-            // 1. If nestedHistory's id equals navigable's id, return nestedHistory's entries.
-            if (nested_history.id == navigable.id())
-                return nested_history.entries;
-
-            // 2. For each entry of nestedHistory's entries, append entry's document state to docStates.
-            for (auto const& entry : nested_history.entries)
-                append_document_state(*entry);
-        }
-    }
-
-    // AD-HOC: A navigable has no entries until the update for its creation has run. Nor does one created in a frame's
-    //         initial about:blank while the frame repopulates the entries its nested history kept, as that document is
-    //         about to be replaced.
-    return {};
-}
-
 Optional<Vector<NonnullRefPtr<CanonicalSessionHistoryEntry>> const&> TraversableSessionHistory::get_session_history_entries(CanonicalNavigable const& navigable) const
 {
-    return WebView::get_session_history_entries(m_entries, navigable);
+    if (navigable.is_top_level_traversable())
+        return m_entries;
+    // AD-HOC: Live children belong to the displayed parent even after its entry is pruned from joint history.
+    auto const& parent_entry = navigable.parent()->active_session_history_entry();
+    if (!parent_entry)
+        return {};
+    for (auto const& history : parent_entry->document_state->nested_histories) {
+        if (history.id == navigable.id())
+            return history.entries;
+    }
+    return {};
 }
 
 CanonicalSessionHistoryEntry& TraversableSessionHistory::current_entry() const
@@ -638,7 +782,36 @@ CanonicalSessionHistoryEntry* TraversableSessionHistory::get_the_target_history_
         if (entry->step <= step && (!target_entry || entry->step > target_entry->step))
             target_entry = entry.ptr();
     }
+    // AD-HOC: Pruning a displayed child's first visit can leave only an entry after the requested step.
+    if (!target_entry && !entries->is_empty())
+        return entries->first().ptr();
     return target_entry;
+}
+
+CanonicalSessionHistoryEntry* TraversableSessionHistory::history_step_target(CanonicalNavigable const& navigable, i32 step, Optional<HistoryStepTarget> const& target) const
+{
+    // AD-HOC: A non-traversal has no target in unrelated frames, whose displayed children remain accessible.
+    if (target.has_value()) {
+        if (target->navigable_id == navigable.id()) {
+            if (!target->entry)
+                return nullptr;
+            // A replacement keeps the claimed entry's document state and Navigation API key.
+            auto matches_target = [&](CanonicalSessionHistoryEntry const& entry) {
+                return entry.document_state == target->entry->document_state && entry.navigation_api_key == target->entry->navigation_api_key;
+            };
+            if (auto entries = get_session_history_entries(navigable); entries.has_value()) {
+                for (auto const& entry : *entries) {
+                    if (matches_target(entry))
+                        return entry.ptr();
+                }
+            }
+            if (auto const& active = navigable.active_session_history_entry(); active && matches_target(*active))
+                return active.ptr();
+            return target->entry.ptr();
+        }
+        return nullptr;
+    }
+    return get_the_target_history_entry(navigable, step);
 }
 
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#getting-the-history-object-length-and-index
@@ -663,29 +836,32 @@ Web::HTML::HistoryObjectLengthAndIndex TraversableSessionHistory::get_the_histor
 }
 
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#getting-session-history-entries-for-the-navigation-api
-Optional<Vector<Web::HTML::SessionHistoryEntryDescriptor>> TraversableSessionHistory::get_session_history_entries_for_the_navigation_api(CanonicalNavigable const& navigable, i32 target_step) const
+Optional<Vector<Web::HTML::SessionHistoryEntryDescriptor>> TraversableSessionHistory::get_session_history_entries_for_the_navigation_api(CanonicalNavigable const& navigable, CanonicalSessionHistoryEntry const& target_entry) const
 {
     // 1. Let rawEntries be the result of getting session history entries for navigable.
     auto raw_entries = get_session_history_entries(navigable);
     if (!raw_entries.has_value())
         return {};
 
+    // AD-HOC: A pruned displayed entry remains usable by its document without becoming a reachable visit.
+    Vector<NonnullRefPtr<CanonicalSessionHistoryEntry>> retained_entries;
+    if (!any_of(*raw_entries, [&](auto const& entry) { return entry.ptr() == &target_entry; })) {
+        retained_entries = *raw_entries;
+        size_t index = 0;
+        while (index < retained_entries.size() && retained_entries[index]->step < target_entry.step)
+            ++index;
+        retained_entries.insert(index, const_cast<CanonicalSessionHistoryEntry&>(target_entry));
+        raw_entries = retained_entries;
+    }
+
     // 2. Let entriesForNavigationAPI be a new empty list.
     Vector<Web::HTML::SessionHistoryEntryDescriptor> entries_for_navigation_api;
 
     // 3. Let startingIndex be the index of the session history entry in rawEntries who has the greatest step less
     //    than or equal to targetStep.
-    Optional<size_t> starting_index;
-    Optional<i32> greatest_step;
-    for (size_t i = 0; i < raw_entries->size(); ++i) {
-        auto const& entry = raw_entries->at(i);
-        if (entry->step <= target_step && (!greatest_step.has_value() || entry->step > *greatest_step)) {
-            starting_index = i;
-            greatest_step = entry->step;
-        }
-    }
-    if (!starting_index.has_value())
-        return entries_for_navigation_api;
+    // AD-HOC: Use the selected target, including an earliest surviving or retained displayed entry.
+    auto starting_index = raw_entries->find_first_index_if([&](auto const& entry) { return entry.ptr() == &target_entry; });
+    VERIFY(starting_index.has_value());
 
     // 4. Append rawEntries[startingIndex] to entriesForNavigationAPI.
     entries_for_navigation_api.append(raw_entries->at(*starting_index)->descriptor());
@@ -745,7 +921,7 @@ Optional<Vector<Web::HTML::SessionHistoryEntryDescriptor>> TraversableSessionHis
 }
 
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#get-all-navigables-whose-current-session-history-entry-will-change-or-reload
-Vector<CanonicalNavigable&> TraversableSessionHistory::get_all_navigables_whose_current_session_history_entry_will_change_or_reload(CanonicalNavigable& traversable, i32 target_step) const
+Vector<CanonicalNavigable&> TraversableSessionHistory::get_all_navigables_whose_current_session_history_entry_will_change_or_reload(CanonicalNavigable& traversable, i32 target_step, Optional<HistoryStepTarget> const& target) const
 {
     // 1. Let results be an empty list.
     Vector<CanonicalNavigable&> results;
@@ -758,9 +934,14 @@ Vector<CanonicalNavigable&> TraversableSessionHistory::get_all_navigables_whose_
         auto* navigable = navigables_to_check.take_first();
 
         // 1. Let targetEntry be the result of getting the target history entry given navigable and targetStep.
-        auto const* target_entry = get_the_target_history_entry(*navigable, target_step);
-        if (!target_entry)
+        auto const* target_entry = history_step_target(*navigable, target_step, target);
+        if (!target_entry) {
+            if (target.has_value()) {
+                for (auto const& child : navigable->children())
+                    navigables_to_check.append(child.ptr());
+            }
             continue;
+        }
 
         // 2. If targetEntry is not navigable's current session history entry or targetEntry's document state's reload
         //    pending is true, then append navigable to results.
@@ -780,7 +961,7 @@ Vector<CanonicalNavigable&> TraversableSessionHistory::get_all_navigables_whose_
 }
 
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#getting-all-navigables-that-might-experience-a-cross-document-traversal
-Vector<Web::HTML::CrossProcessId> TraversableSessionHistory::get_all_navigables_that_might_experience_a_cross_document_traversal(CanonicalNavigable const& traversable, i32 target_step) const
+Vector<Web::HTML::CrossProcessId> TraversableSessionHistory::get_all_navigables_that_might_experience_a_cross_document_traversal(CanonicalNavigable const& traversable, i32 target_step, Optional<HistoryStepTarget> const& target) const
 {
     // 1. Let results be an empty list.
     Vector<Web::HTML::CrossProcessId> results;
@@ -793,9 +974,14 @@ Vector<Web::HTML::CrossProcessId> TraversableSessionHistory::get_all_navigables_
         auto const* navigable = navigables_to_check.take_first();
 
         // 1. Let targetEntry be the result of getting the target history entry given navigable and targetStep.
-        auto const* target_entry = get_the_target_history_entry(*navigable, target_step);
-        if (!target_entry)
+        auto const* target_entry = history_step_target(*navigable, target_step, target);
+        if (!target_entry) {
+            if (target.has_value()) {
+                for (auto const& child : navigable->children())
+                    navigables_to_check.append(child.ptr());
+            }
             continue;
+        }
 
         // 2. If targetEntry's document is not navigable's active document or targetEntry's document state's reload
         //    pending is true, then append navigable to results.
@@ -815,7 +1001,7 @@ Vector<Web::HTML::CrossProcessId> TraversableSessionHistory::get_all_navigables_
 }
 
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#getting-all-navigables-that-only-need-history-object-length/index-update
-Vector<Web::HTML::CrossProcessId> TraversableSessionHistory::get_all_navigables_that_only_need_history_object_length_index_update(CanonicalNavigable const& traversable, i32 target_step) const
+Vector<Web::HTML::CrossProcessId> TraversableSessionHistory::get_all_navigables_that_only_need_history_object_length_index_update(CanonicalNavigable const& traversable, i32 target_step, Optional<HistoryStepTarget> const& target) const
 {
     // 1. Let results be an empty list.
     Vector<Web::HTML::CrossProcessId> results;
@@ -828,9 +1014,15 @@ Vector<Web::HTML::CrossProcessId> TraversableSessionHistory::get_all_navigables_
         auto const* navigable = navigables_to_check.take_first();
 
         // 1. Let targetEntry be the result of getting the target history entry given navigable and targetStep.
-        auto const* target_entry = get_the_target_history_entry(*navigable, target_step);
-        if (!target_entry)
+        auto const* target_entry = history_step_target(*navigable, target_step, target);
+        if (!target_entry) {
+            if (target.has_value()) {
+                results.append(navigable->id());
+                for (auto const& child : navigable->children())
+                    navigables_to_check.append(child.ptr());
+            }
             continue;
+        }
 
         // 2. If targetEntry is navigable's current session history entry and targetEntry's document state's reload
         //    pending is false:

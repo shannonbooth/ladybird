@@ -263,6 +263,11 @@ bool NavigationLoader::attempt_to_populate_the_history_entrys_document(Canonical
             m_creator_content_script_precursor = precursor->precursor;
     }
     m_population_completion_steps = move(completion_steps);
+    // A local failure already supplied the navigation params.
+    if (m_result.has_value()) {
+        process_navigation_response();
+        return true;
+    }
     m_navigation_params_creation = population_page.start_creating_navigation_params(navigable, m_request, m_expected_ongoing_navigation, source, allow_POST, may_read_local_file, started_in_browser_ui, entry.document_state->held_extension_uuid, [weak_this = make_weak_ptr()](NavigationPopulationResult result) {
         if (weak_this)
             weak_this->did_create_navigation_params(move(result));

@@ -306,6 +306,9 @@ void CanonicalNavigable::begin_navigation(Web::HTML::PreparedNavigationDescripto
         return;
     }
 
+    if (is_top_level_traversable() && user_involvement == Web::HTML::UserNavigationInvolvement::BrowserUI)
+        traversable.interrupt_browser_history_traversals();
+
     // AD-HOC: While the navigable is handed to another page, continue against the document activated next.
     if (m_handoff.has_value()) {
         auto blob_url = BlobURLHandle::for_url(blob_url_store(), url);
@@ -2406,10 +2409,26 @@ void CanonicalNavigable::cancel_navigations_waiting_for_handoff()
         webdriver_bidi->navigation_failed(*this, { .id = waiting.navigation.navigation_id, .status = WebDriverBiDi::NavigationStatusType::Canceled, .url = waiting.navigation.url });
 }
 
+bool CanonicalNavigable::cancel_queued_navigation_finalizations()
+{
+    Vector<NonnullRefPtr<CanonicalNavigation>> pending;
+    for (auto const& navigation : m_navigations) {
+        if (navigation->is_finalizing() && !top_level_traversable().is_finalizing_navigation(*navigation))
+            pending.append(navigation);
+    }
+    for (auto& navigation : pending)
+        cancel_navigation(*navigation);
+    return !pending.is_empty();
+}
+
 void CanonicalNavigable::cancel_uncommitted_navigation(CanonicalNavigation& navigation)
 {
     VERIFY(!navigation.is_finalizing());
+    cancel_navigation(navigation);
+}
 
+void CanonicalNavigable::cancel_navigation(CanonicalNavigation& navigation)
+{
     // AD-HOC: A navigation canceled before its document is populated is reported as failed, as navigate's own exits are.
     auto loader = navigation.loader();
     auto* webdriver_bidi = WebDriverBiDi::the();

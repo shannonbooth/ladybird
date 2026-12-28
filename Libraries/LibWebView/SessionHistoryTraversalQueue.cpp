@@ -16,10 +16,28 @@ void SessionHistoryTraversalQueue::append_session_history_traversal_steps(Sessio
     schedule_processing();
 }
 
+void SessionHistoryTraversalQueue::append_history_commit_steps(SessionHistoryTraversalSteps steps)
+{
+    // Resuming an earlier operation cannot separate consecutive browser presses.
+    m_algorithm_set.append({ {}, move(steps), m_last_enqueued_sequence_number, {}, false });
+    schedule_processing();
+}
+
+void SessionHistoryTraversalQueue::set_position_pending(bool pending)
+{
+    m_position_pending = pending;
+    if (!pending)
+        schedule_processing();
+}
+
 void SessionHistoryTraversalQueue::append_session_history_synchronous_navigation_steps(Web::HTML::CrossProcessId target_navigable, RefPtr<CanonicalSessionHistoryEntry> target_entry, SessionHistoryTraversalSteps steps)
 {
-    m_algorithm_set.append({ target_navigable, move(steps), ++m_last_enqueued_sequence_number, move(target_entry) });
-    schedule_processing();
+    m_algorithm_set.append({ target_navigable, move(steps), ++m_last_enqueued_sequence_number, move(target_entry), false });
+    // Reflect a synchronous push before a later browser press selects a destination.
+    if (m_position_pending && (!m_running_steps || m_running_steps->is_resolved()))
+        process_queue();
+    else
+        schedule_processing();
 }
 
 void SessionHistoryTraversalQueue::for_each_synchronous_navigation_target_entry(Web::HTML::CrossProcessId target_navigable, Function<void(CanonicalSessionHistoryEntry&)> const& callback) const
@@ -32,14 +50,8 @@ void SessionHistoryTraversalQueue::for_each_synchronous_navigation_target_entry(
 
 Optional<SessionHistoryTraversalQueue::Item> SessionHistoryTraversalQueue::take_first_synchronous_navigation_steps_not_targeting(HashTable<Web::HTML::CrossProcessId> const& excluded_navigables)
 {
-    return take_first_synchronous_navigation_steps_not_targeting(excluded_navigables, m_last_enqueued_sequence_number);
-}
-
-Optional<SessionHistoryTraversalQueue::Item> SessionHistoryTraversalQueue::take_first_synchronous_navigation_steps_not_targeting(HashTable<Web::HTML::CrossProcessId> const& excluded_navigables, u64 maximum_sequence_number)
-{
     auto index = m_algorithm_set.find_first_index_if([&](auto const& item) {
-        return item.sequence_number <= maximum_sequence_number
-            && item.target_navigable.has_value()
+        return item.target_navigable.has_value()
             && !excluded_navigables.contains(*item.target_navigable);
     });
     if (!index.has_value())
@@ -58,12 +70,16 @@ void SessionHistoryTraversalQueue::process_queue()
             return;
         }
 
-        m_current_item_is_synchronous_navigation_steps = false;
         if (m_algorithm_set.is_empty())
             return;
 
-        auto item = m_algorithm_set.take_first();
-        m_current_item_is_synchronous_navigation_steps = item.target_navigable.has_value();
+        // Selections and fences depend on the preceding position. Writes and ready documents can already commit.
+        auto index = m_algorithm_set.find_first_index_if([&](auto const& item) {
+            return !m_position_pending || !item.requires_settled_position;
+        });
+        if (!index.has_value())
+            return;
+        auto item = m_algorithm_set.take(*index);
         m_running_steps = Core::Promise<Empty>::construct();
         item.steps(*m_running_steps);
     }

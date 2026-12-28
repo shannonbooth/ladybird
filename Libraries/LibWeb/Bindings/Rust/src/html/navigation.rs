@@ -1829,7 +1829,11 @@ impl Navigation {
             }
 
             // 9. If endResultIsSameDocument is false and apiMethodTracker is non-null, then clean up apiMethodTracker.
-            if !end_result_is_same_document && let Some(api_method_tracker) = api_method_tracker {
+            // AD-HOC: Keep a traversal's tracker until the document switches so an aborted traversal rejects both promises.
+            if !end_result_is_same_document
+                && navigation_type != NavigationType::Traverse
+                && let Some(api_method_tracker) = api_method_tracker
+            {
                 self.clean_up(vm, api_method_tracker);
             }
 
@@ -2302,6 +2306,38 @@ pub extern "C" fn web_rust_navigation_fire_a_download_request_navigate_event(
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn web_rust_navigation_dispose_removed_entries(
+    navigation: &InterfaceCell,
+    removed: ak::Span<'_, *const SessionHistoryEntry>,
+) {
+    let vm = navigation.vm();
+    let navigation = navigation.object::<Navigation>();
+    let Some(current) = navigation.current_entry_of() else {
+        return;
+    };
+    let disposed = MarkedVec::new(vm);
+    navigation.entry_list.borrow_mut(vm).retain(|entry| {
+        if removed.as_slice().contains(&Rc::as_ptr(entry.session_history_entry())) {
+            disposed.push(*entry);
+            return false;
+        }
+        true
+    });
+    navigation
+        .current_entry_index
+        .set(navigation.get_the_navigation_api_entry_index(current.session_history_entry()));
+    let realm = navigation.realm();
+    with_temporary_execution_context_and_callbacks(realm, || {
+        for index in 0..disposed.len() {
+            let entry = disposed.get(index).expect("the index is in bounds");
+            entry
+                .event_target()
+                .dispatch_event(Event::create(realm, "dispose", false, false, false));
+        }
+    });
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn web_rust_navigation_initialize_the_navigation_api_entries_for_reconstructed_session_history(
     navigation: &InterfaceCell,
     new_shes: ak::Span<'_, *const SessionHistoryEntry>,
@@ -2345,6 +2381,44 @@ pub extern "C" fn web_rust_navigation_traversal_rejected(navigation: &InterfaceC
                     realm,
                     dom_exception("InvalidStateError", "Cannot traverse with stale session history entry"),
                 );
+                navigation.reject_the_finished_promise(vm, api_method_tracker, error);
+            });
+        },
+    );
+}
+
+// AD-HOC: Stop can abandon the traversal before its navigate event promotes the tracker.
+#[unsafe(no_mangle)]
+pub extern "C" fn web_rust_navigation_traversal_abandoned(navigation: &InterfaceCell, api_method_tracker: *mut c_void) {
+    let vm = navigation.vm();
+    let navigation = navigation.object::<Navigation>();
+    // SAFETY: LibWeb passes a live tracker.
+    let api_method_tracker = unsafe { tracker_from_abi(api_method_tracker) }.expect("LibWeb passes a tracker");
+    queue_a_global_task(
+        vm,
+        navigation.global_object(),
+        TaskSource::NavigationAndTraversal,
+        (navigation, api_method_tracker),
+        |vm, (navigation, api_method_tracker)| {
+            // A synchronous push can remove a same-document target after navigate fired.
+            if navigation.ongoing_api_method_tracker.get() == Some(api_method_tracker)
+                && api_method_tracker.committed_to_entry.get().is_none()
+                && navigation.has_ongoing_navigate_event()
+            {
+                with_temporary_execution_context(navigation.realm(), || {
+                    navigation.abort_the_ongoing_navigation(vm, None)
+                });
+                return;
+            }
+            let key = api_method_tracker.key.clone().expect("a traversal has a key");
+            let upcoming = navigation.upcoming_traverse_api_method_trackers.borrow();
+            if upcoming.get(&NavigationApiKey(key)).copied() != Some(api_method_tracker) {
+                return;
+            }
+            drop(upcoming);
+            let realm = navigation.realm();
+            with_temporary_execution_context(realm, || {
+                let error = exception_value(vm, realm, dom_exception("AbortError", "History traversal stopped"));
                 navigation.reject_the_finished_promise(vm, api_method_tracker, error);
             });
         },

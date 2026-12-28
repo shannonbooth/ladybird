@@ -813,6 +813,30 @@ void ConnectionFromClient::clear_ongoing_history_traversal(Web::PageId page_id, 
         page->page().history_executor().clear_ui_changing_navigable_ongoing_traversal(operation_id, navigable_id);
 }
 
+void ConnectionFromClient::reconcile_displayed_history_entry(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id, Web::HTML::SessionHistoryEntryIdentity active_entry, i32 step, Vector<Web::HTML::SessionHistoryEntryIdentity> removed_entries, bool select_displayed)
+{
+    if (auto page = this->page(page_id); page.has_value())
+        page->page().history_executor().reconcile_displayed_history_entry(navigable_id, active_entry, step, removed_entries, select_displayed);
+}
+
+void ConnectionFromClient::settle_navigation_api_traversal(Web::PageId page_id, Web::HTML::CrossProcessId operation_id, Web::HistoryOperationOutcome outcome)
+{
+    if (auto page = this->page(page_id); page.has_value())
+        page->page().history_executor().settle_navigation_api_traversal(operation_id, move(outcome));
+}
+
+void ConnectionFromClient::abort_changing_navigable_history_job(Web::PageId page_id, Web::HTML::CrossProcessId operation_id, Web::HTML::CrossProcessId navigable_id)
+{
+    if (auto page = this->page(page_id); page.has_value())
+        page->page().history_executor().abort_changing_navigable_history_job(operation_id, navigable_id);
+}
+
+void ConnectionFromClient::restore_current_history_entry(Web::PageId page_id, Web::HTML::CrossProcessId operation_id, Web::HTML::CrossProcessId navigable_id)
+{
+    if (auto page = this->page(page_id); page.has_value())
+        page->page().history_executor().restore_current_history_entry(operation_id, navigable_id);
+}
+
 void ConnectionFromClient::apply_changing_navigable_continuation(Web::PageId page_id, Web::HTML::CrossProcessId operation_id, Web::HTML::CrossProcessId navigable_id, Web::HTML::SessionHistoryEntryIdentity target_entry, u64 script_history_length, u64 script_history_index, Vector<Web::HTML::SessionHistoryEntryDescriptor> entries_for_navigation_api, Web::HTML::HistoryEntryUpdates updates, bool hold_parser_start, IPC::Reply<Optional<Web::HTML::HostedNavigableState>, Optional<Web::HTML::SessionHistoryEntryPersistedState>> reply)
 {
     auto page = this->page(page_id);

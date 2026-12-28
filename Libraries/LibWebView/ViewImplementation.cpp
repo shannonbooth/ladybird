@@ -1436,13 +1436,10 @@ void ViewImplementation::reload_for_webdriver_bidi(BypassCache bypass_cache, Utf
 
 void ViewImplementation::stop_loading()
 {
-    if (!m_is_loading)
-        return;
-    // Only a stopped navigation that never activated its document needs reissuing on reload; a stopped
-    // active-document load reloads through the session history. A navigation a history operation is finalizing is
-    // not stopped, and activates its document.
-    m_last_stopped_navigation = traversable().has_uncommitted_navigation() ? navigation_to_retry_for_ongoing_navigation() : Optional<NavigationToRetry> {};
-    traversable().stop_loading();
+    auto stop_load = is_loading();
+    if (stop_load)
+        m_last_stopped_navigation = traversable().has_uncommitted_navigation() ? navigation_to_retry_for_ongoing_navigation() : Optional<NavigationToRetry> {};
+    traversable().interrupt_browser_history_traversals(stop_load ? CanonicalTraversable::StopLoading::Yes : CanonicalTraversable::StopLoading::No);
 }
 
 void ViewImplementation::did_stop_loading(Badge<CanonicalTraversable>, bool stopped_navigation)
@@ -1468,6 +1465,15 @@ void ViewImplementation::traverse_the_history_by_delta(int delta, Function<void(
 {
     m_first_history_input_id = m_next_input_event_id;
     traverse_the_history_by_delta_impl(delta, move(on_ready));
+}
+
+void ViewImplementation::traverse_the_history_for_webdriver(Function<Optional<i32>()> select_step, Function<void()> on_ready, Function<void(bool)> on_complete)
+{
+    m_first_history_input_id = m_next_input_event_id;
+    if (on_before_browser_initiated_navigation)
+        on_before_browser_initiated_navigation();
+    prepare_for_navigation_after_crash();
+    traversable().append_webdriver_traversal_steps(move(select_step), move(on_ready), move(on_complete));
 }
 
 void ViewImplementation::traverse_the_history_by_delta_impl(int delta, Function<void()> on_ready)
@@ -4833,18 +4839,28 @@ void ViewImplementation::did_finish_navigation()
     }
 }
 
-void ViewImplementation::set_loading_state(bool is_loading)
+bool ViewImplementation::is_loading() const
 {
-    if (m_is_loading == is_loading)
-        return;
-    m_is_loading = is_loading;
-    if (is_loading)
+    return m_is_loading || (has_traversable() && traversable().is_loading_child_for_traversal());
+}
+
+void ViewImplementation::set_loading_state(bool loading)
+{
+    auto was_loading = is_loading();
+    m_is_loading = loading;
+    if (was_loading != is_loading())
+        loading_state_changed();
+}
+
+void ViewImplementation::loading_state_changed()
+{
+    if (is_loading())
         m_finished_loading_time.clear();
     else
         m_finished_loading_time = MonotonicTime::now();
     did_change_activity();
     if (on_loading_state_change)
-        on_loading_state_change(is_loading);
+        on_loading_state_change(is_loading());
     ExtensionTabs::view_did_change(*this);
 }
 

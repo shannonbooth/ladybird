@@ -364,7 +364,7 @@ public:
     void reload(BypassCache = BypassCache::No);
     void reload_for_webdriver_bidi(BypassCache, Utf16String navigation_id);
     void stop_loading();
-    bool is_loading() const { return m_is_loading; }
+    bool is_loading() const;
 
     bool crash_overlay_active() const { return m_crash_state.has_value(); }
     String crash_overlay_failed_url() const;
@@ -378,6 +378,7 @@ public:
     };
     static Web::UIEvents::KeyModifier history_traversal_key_modifier();
     void traverse_the_history_by_delta(int delta, Function<void()> on_ready = nullptr);
+    void traverse_the_history_for_webdriver(Function<Optional<i32>()> select_step, Function<void()> on_ready, Function<void(bool)> on_complete);
     void traverse_the_history_to_step(i32 step, Function<void()> on_ready = nullptr);
     [[nodiscard]] Vector<SessionHistoryTraversalItem> session_history_traversal_items(int direction) const;
 
@@ -1031,6 +1032,7 @@ protected:
     void did_finish_navigation();
     void did_end_uncommitted_navigation(StringView reason);
     void set_loading_state(bool);
+    void loading_state_changed();
     void complete_webdriver_navigation_completion(u64 request_id, Web::WebDriver::Response);
     void set_webdriver_current_browsing_context(CanonicalNavigable const&);
     enum class WebDriverNavigationCompletionSource : u8 {

@@ -150,7 +150,7 @@ static NonnullRefPtr<WebView::CanonicalSessionHistoryEntry> canonical_entry(Web:
 }
 
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#finalize-a-cross-document-navigation
-static Optional<i32> finalize_cross_document_navigation_for_testing(WebView::TraversableSessionHistory& history, WebView::CanonicalNavigable const& navigable, Web::HTML::PendingSessionHistoryEntryDescriptor pending_history_entry, Web::HTML::HistoryHandlingBehavior history_handling)
+static Optional<i32> finalize_cross_document_navigation_for_testing(WebView::TraversableSessionHistory& history, WebView::CanonicalNavigable& navigable, Web::HTML::PendingSessionHistoryEntryDescriptor pending_history_entry, Web::HTML::HistoryHandlingBehavior history_handling)
 {
     auto history_entry = canonical_entry(entry_with_step(move(pending_history_entry), 0));
     if (history_handling != Web::HTML::HistoryHandlingBehavior::Replace)
@@ -937,6 +937,7 @@ TEST_CASE(nested_cross_document_push_updates_copied_session_histories)
     second_parent_entry.url = parse_url("https://parent.example/pushed"sv);
     auto update_result = history.initialize_for_testing({ move(first_parent_entry), move(second_parent_entry) }, { 0, 1 }, 1);
     EXPECT_EQ(update_result, true);
+    traversable.set_active_session_history_entry(history.current_entry());
     child.set_active_session_history_entry(history.get_the_target_history_entry(child, 1));
 
     auto committed_entry = entry(0, "https://frame.example/second"sv, 21, ""sv);
@@ -973,6 +974,7 @@ TEST_CASE(nested_cross_document_replacement_updates_copied_session_histories)
     second_parent_entry.url = parse_url("https://parent.example/pushed"sv);
     auto update_result = history.initialize_for_testing({ move(first_parent_entry), move(second_parent_entry) }, { 0, 1 }, 1);
     EXPECT_EQ(update_result, true);
+    traversable.set_active_session_history_entry(history.current_entry());
     child.set_active_session_history_entry(history.get_the_target_history_entry(child, 1));
 
     auto committed_entry = entry(0, "https://frame.example/replaced"sv, 21, ""sv);
@@ -1010,6 +1012,7 @@ TEST_CASE(nested_finalization_rejects_a_changed_initial_entry_identity)
                                                                                              }) },
         { 0 }, 0);
     EXPECT_EQ(update_result, true);
+    traversable.set_active_session_history_entry(history.current_entry());
 
     auto committed_entry = entry(0, "https://frame.example/"sv, 2, ""sv);
     committed_entry.navigation_api_key = Utf16String::from_utf8("live-initial"sv);
@@ -1038,6 +1041,7 @@ TEST_CASE(nested_finalization_rejects_wrong_active_entry_for_populated_history)
                                                                                              }) },
         { 0 }, 0);
     EXPECT_EQ(update_result, true);
+    traversable.set_active_session_history_entry(history.current_entry());
 
     auto committed_entry = entry(0, "https://frame.example/second"sv, 3, ""sv);
     committed_entry.navigation_api_key = Utf16String::from_utf8("stale"sv);

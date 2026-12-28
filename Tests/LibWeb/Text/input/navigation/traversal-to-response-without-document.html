@@ -1,8 +1,8 @@
 <!DOCTYPE html>
 <script src="../include.js"></script>
 <script>
-    // Traverses a frame back to an entry whose response creates no document, which the document the frame still
-    // displays then takes as its own.
+    // A traversal that produces no document leaves the displayed document's URL alone.
+    // Queue a same-document Forward behind it so we can observe both traversals without a timer.
     async function traverseBackTo(server, what, response) {
         const id = uniqueID();
         const target = await server.createEcho("GET", `/traversal-without-document-target-${id}`, response);
@@ -10,7 +10,11 @@
             status: 200,
             headers: { "Cache-Control": "no-store", "Content-Type": "text/html" },
             body: `<!DOCTYPE html><script>
-                addEventListener("message", event => history.back());
+                addEventListener("message", () => {
+                    history.pushState(null, "", "#sentinel");
+                    history.go(-2);
+                    history.forward();
+                });
                 addEventListener("popstate", () => parent.postMessage({ popstate: location.href }, "*"));
                 parent.postMessage("second", "*");
             <\/script>`,
@@ -41,12 +45,8 @@
 
         const popstate = nextMessage();
         frame.contentWindow.postMessage("back", "*");
-        const timeout = new Promise(resolve => setTimeout(() => resolve(null), 10000));
-        const data = await Promise.race([popstate, timeout]);
-        if (!data)
-            println(`${what}: no popstate`);
-        else
-            println(`${what}: popstate at the entry's URL: ${data.popstate === target}`);
+        const data = await popstate;
+        println(`${what}: first popstate is at the displayed document's URL: ${data.popstate === second}`);
         frame.remove();
     }
 

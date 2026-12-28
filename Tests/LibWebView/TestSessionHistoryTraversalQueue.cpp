@@ -41,6 +41,40 @@ TEST_CASE(runs_appended_steps_in_order)
     EXPECT_EQ(ran, (Vector<int> { 0, 1, 2 }));
 }
 
+TEST_CASE(ready_documents_and_writes_run_while_the_next_selection_waits_for_a_position)
+{
+    Core::EventLoop event_loop;
+    WebView::SessionHistoryTraversalQueue queue;
+    Vector<int> ran;
+    RefPtr<Core::Promise<Empty>> switching;
+
+    queue.append_session_history_traversal_steps([&](auto signal) {
+        ran.append(1);
+        queue.set_position_pending(true);
+        signal->resolve({});
+    });
+    queue.append_session_history_traversal_steps([&](auto signal) {
+        ran.append(4);
+        signal->resolve({});
+    });
+    queue.append_session_history_synchronous_navigation_steps(navigable_id(1), {}, [&](auto signal) {
+        ran.append(2);
+        signal->resolve({});
+    });
+    queue.append_history_commit_steps([&](auto signal) {
+        ran.append(3);
+        switching = move(signal);
+    });
+
+    event_loop.pump(Core::EventLoop::WaitMode::PollForEvents);
+    EXPECT_EQ(ran, (Vector<int> { 1, 2, 3 }));
+    queue.set_position_pending(false);
+    event_loop.pump(Core::EventLoop::WaitMode::PollForEvents);
+    EXPECT_EQ(ran, (Vector<int> { 1, 2, 3 }));
+    switching->resolve({});
+    EXPECT_EQ(ran, (Vector<int> { 1, 2, 3, 4 }));
+}
+
 TEST_CASE(waits_for_running_steps_to_signal_completion)
 {
     Core::EventLoop event_loop;

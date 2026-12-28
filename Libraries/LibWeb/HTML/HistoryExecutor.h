@@ -49,6 +49,7 @@ public:
         struct ChangingNavigableJob {
             GC::Ptr<ChangingNavigableContinuationState> continuation;
             GC::Ptr<ChangingNavigableContinuationState> awaiting_population;
+            RefPtr<SessionHistoryEntry> claimed_entry;
         };
         HashMap<CrossProcessId, ChangingNavigableJob> changing_navigable_jobs {};
     };
@@ -69,6 +70,10 @@ public:
     void apply_ui_changing_navigable_continuation(CrossProcessId operation_id, CrossProcessId navigable_id, SessionHistoryEntryIdentity target_entry_identity, HistoryObjectLengthAndIndex, Vector<SessionHistoryEntryDescriptor> entries_for_navigation_api, HistoryEntryUpdates updates, bool hold_parser_start, GC::Ref<OnChangingNavigableContinuationApplied>);
     void unload_displayed_document_and_apply_ui_changing_navigable_continuation(CrossProcessId operation_id, CrossProcessId navigable_id, SessionHistoryEntryIdentity target_entry_identity, HistoryObjectLengthAndIndex, Vector<SessionHistoryEntryDescriptor> entries_for_navigation_api, HistoryEntryUpdates updates, bool hold_parser_start, GC::Ref<OnChangingNavigableContinuationApplied>);
     void clear_ui_changing_navigable_ongoing_traversal(CrossProcessId operation_id, CrossProcessId navigable_id);
+    void reconcile_displayed_history_entry(CrossProcessId navigable_id, SessionHistoryEntryIdentity const& active_entry, i32 step, Vector<SessionHistoryEntryIdentity> const& removed_entries, bool select_displayed = false);
+    void settle_navigation_api_traversal(CrossProcessId operation_id, HistoryOperationOutcome);
+    void abort_changing_navigable_history_job(CrossProcessId operation_id, CrossProcessId navigable_id);
+    void restore_current_history_entry(CrossProcessId operation_id, CrossProcessId navigable_id);
     // The embedder released the parser start of the document of the navigable before the document became active: the
     // continuation that activates it does not hold it.
     static void cancel_held_parser_start(CrossProcessId navigable_id, CrossProcessId document_id);
