@@ -80,3 +80,19 @@ TEST_CASE(javascript_url_for_a_previous_document_leaves_the_new_navigation_alone
     navigable.navigate_to_a_javascript_url_from_ui_process({ document->id(), {} }, url, Web::HTML::HistoryHandlingBehavior::Replace, document->origin(), Web::HTML::create_navigation_source_snapshot_without_a_source_document(), Web::HTML::UserNavigationInvolvement::BrowserUI, Web::ContentSecurityPolicy::Directives::NavigationType::Other, "previous"_utf16);
     EXPECT(navigable.ongoing_navigation() == "next"_utf16);
 }
+
+TEST_CASE(renderer_traversal_marker_preserves_the_full_operation_identity)
+{
+    Core::EventLoop event_loop;
+    install_font_plugin();
+    auto document = create_test_document();
+    auto& navigable = *document->navigable();
+    Web::HTML::CrossProcessId first { 1, 123 };
+    Web::HTML::CrossProcessId second { 2, 123 };
+    navigable.set_ongoing_navigation_without_informing_navigation_api(Web::HTML::LocalNavigable::Traversal { second });
+    EXPECT(navigable.ongoing_navigation() == Web::HTML::LocalNavigable::Traversal { second });
+    navigable.clear_ongoing_history_traversal(first);
+    EXPECT(navigable.ongoing_navigation() == Web::HTML::LocalNavigable::Traversal { second });
+    navigable.clear_ongoing_history_traversal(second);
+    EXPECT(navigable.ongoing_navigation().has<Empty>());
+}
