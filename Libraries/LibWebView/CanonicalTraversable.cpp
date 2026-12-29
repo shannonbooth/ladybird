@@ -2520,29 +2520,29 @@ HistoryOperation& CanonicalTraversable::enqueue_browser_history_traversal(i32 ta
     return operation;
 }
 
-void CanonicalTraversable::apply_history_step(HistoryOperation& operation, i32 step, bool check_for_cancelation, Optional<Web::HTML::CrossProcessId> initiator_to_check, Web::HTML::UserNavigationInvolvement user_involvement, Optional<Web::Bindings::NavigationType> navigation_type, Optional<Web::HTML::NavigationSourceSnapshot> source_snapshot_params)
+void CanonicalTraversable::apply_history_step(HistoryOperation& operation, RefPtr<HistoryStep> step, bool check_for_cancelation, Optional<Web::HTML::CrossProcessId> initiator_to_check, Web::HTML::UserNavigationInvolvement user_involvement, Optional<Web::Bindings::NavigationType> navigation_type, Optional<Web::HTML::NavigationSourceSnapshot> source_snapshot_params)
 {
     VERIFY(!operation.algorithm);
-    operation.algorithm = make<ApplyHistoryStep>(*this, operation, operation.operation_id, operation.sequence_number, step, check_for_cancelation, initiator_to_check, move(source_snapshot_params), user_involvement, navigation_type);
+    operation.algorithm = make<ApplyHistoryStep>(*this, operation, operation.operation_id, operation.sequence_number, move(step), check_for_cancelation, initiator_to_check, move(source_snapshot_params), user_involvement, navigation_type);
     operation.algorithm->apply_the_history_step();
 }
 
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#apply-the-push/replace-history-step
-void CanonicalTraversable::apply_the_push_or_replace_history_step(HistoryOperation& operation, i32 step, Web::HTML::HistoryHandlingBehavior history_handling, Web::HTML::UserNavigationInvolvement user_involvement)
+void CanonicalTraversable::apply_the_push_or_replace_history_step(HistoryOperation& operation, NonnullRefPtr<HistoryStep> step, Web::HTML::HistoryHandlingBehavior history_handling, Web::HTML::UserNavigationInvolvement user_involvement)
 {
     auto navigation_type = history_handling == Web::HTML::HistoryHandlingBehavior::Push
         ? Web::Bindings::NavigationType::Push
         : Web::Bindings::NavigationType::Replace;
 
     // 1. Return the result of applying the history step step to traversable given false, null, null, userInvolvement, and historyHandling.
-    apply_history_step(operation, step, false, {}, user_involvement, navigation_type);
+    apply_history_step(operation, move(step), false, {}, user_involvement, navigation_type);
 }
 
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#apply-the-reload-history-step
 void CanonicalTraversable::apply_the_reload_history_step(HistoryOperation& operation, Web::ReloadHistoryOperationParameters const& parameters)
 {
     // 1. Let step be traversable's current session history step.
-    auto step = m_session_history.current_step();
+    // NB: A push can change which one that is during the run, so the run has no step of its own.
 
     // AD-HOC: Reload sets reload pending before queueing these steps, on a document state that pushState() and fragment
     //         entries share, so a traversal to one of them queued ahead of the reload would fetch its URL instead. It is
@@ -2568,31 +2568,31 @@ void CanonicalTraversable::apply_the_reload_history_step(HistoryOperation& opera
     }
 
     // 2. Return the result of applying the history step step to traversable given true, null, null, userInvolvement, and "reload".
-    apply_history_step(operation, step, true, {}, parameters.user_involvement, Web::Bindings::NavigationType::Reload);
+    apply_history_step(operation, nullptr, true, {}, parameters.user_involvement, Web::Bindings::NavigationType::Reload);
 }
 
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#apply-the-traverse-history-step
-void CanonicalTraversable::apply_the_traverse_history_step(HistoryOperation& operation, i32 step, Optional<Web::HTML::NavigationSourceSnapshot> source_snapshot_params, Optional<Web::HTML::CrossProcessId> initiator_to_check, Web::HTML::UserNavigationInvolvement user_involvement)
+void CanonicalTraversable::apply_the_traverse_history_step(HistoryOperation& operation, NonnullRefPtr<HistoryStep> step, Optional<Web::HTML::NavigationSourceSnapshot> source_snapshot_params, Optional<Web::HTML::CrossProcessId> initiator_to_check, Web::HTML::UserNavigationInvolvement user_involvement)
 {
     // 1. Return the result of applying the history step step to traversable given true, sourceSnapshotParams, initiatorToCheck, userInvolvement, and "traverse".
-    apply_history_step(operation, step, true, initiator_to_check, user_involvement, Web::Bindings::NavigationType::Traverse, move(source_snapshot_params));
+    apply_history_step(operation, move(step), true, initiator_to_check, user_involvement, Web::Bindings::NavigationType::Traverse, move(source_snapshot_params));
 }
 
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#resume-applying-the-traverse-history-step
-void CanonicalTraversable::resume_applying_the_traverse_history_step(HistoryOperation& operation, i32 step, Web::HTML::UserNavigationInvolvement user_involvement)
+void CanonicalTraversable::resume_applying_the_traverse_history_step(HistoryOperation& operation, NonnullRefPtr<HistoryStep> step, Web::HTML::UserNavigationInvolvement user_involvement)
 {
     // Apply step to traversable given false, null, null, userInvolvement, and "traverse".
-    apply_history_step(operation, step, false, {}, user_involvement, Web::Bindings::NavigationType::Traverse);
+    apply_history_step(operation, move(step), false, {}, user_involvement, Web::Bindings::NavigationType::Traverse);
 }
 
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#update-for-navigable-creation/destruction
 void CanonicalTraversable::update_for_navigable_creation_or_destruction(HistoryOperation& operation)
 {
     // 1. Let step be traversable's current session history step.
-    auto step = m_session_history.current_step();
+    // NB: A push can change which one that is during the run, so the run has no step of its own.
 
     // 2. Return the result of applying the history step step to traversable given false, null, null, "none", and null.
-    apply_history_step(operation, step, false, {}, Web::HTML::UserNavigationInvolvement::None, {});
+    apply_history_step(operation, nullptr, false, {}, Web::HTML::UserNavigationInvolvement::None, {});
 }
 
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#traverse-the-history-by-a-delta
@@ -2608,7 +2608,7 @@ void CanonicalTraversable::traverse_the_history_by_a_delta_at_queue_position(His
 
     // 5. Apply the traverse history step allSteps[targetStepIndex] to traversable, given sourceSnapshotParams,
     //    initiatorToCheck, and userInvolvement.
-    apply_the_traverse_history_step(operation, *target_step, request.source_snapshot_params, request.initiator_to_check, Web::HTML::UserNavigationInvolvement::None);
+    apply_the_traverse_history_step(operation, m_session_history.history_step_at(*target_step), request.source_snapshot_params, request.initiator_to_check, Web::HTML::UserNavigationInvolvement::None);
 }
 
 // https://html.spec.whatwg.org/multipage/nav-history-apis.html#performing-a-navigation-api-traversal
@@ -2661,7 +2661,7 @@ void CanonicalTraversable::perform_a_navigation_api_traversal_at_queue_position(
 
     // 12.4. Let result be the result of applying the traverse history step given by targetSHE's step to traversable,
     //       given sourceSnapshotParams, navigable, and "none".
-    apply_the_traverse_history_step(operation, target_step, request.source_snapshot_params, request.navigable_id, Web::HTML::UserNavigationInvolvement::None);
+    apply_the_traverse_history_step(operation, m_session_history.history_step_at(target_step), request.source_snapshot_params, request.navigable_id, Web::HTML::UserNavigationInvolvement::None);
 
     // Steps 12.5-12.6 are handled in Navigation's relevant realm when the requesting process learns the result.
 }
@@ -2794,7 +2794,7 @@ void CanonicalTraversable::finalize_a_same_document_navigation(HistoryOperation&
     }
 
     // 6. Apply the push/replace history step targetStep to traversable given historyHandling and userInvolvement.
-    apply_the_push_or_replace_history_step(operation, *target_step, request.history_handling, request.user_involvement);
+    apply_the_push_or_replace_history_step(operation, m_session_history.history_step_at(*target_step), request.history_handling, request.user_involvement);
 }
 
 // https://html.spec.whatwg.org/multipage/document-sequences.html#create-a-new-child-navigable
@@ -2851,19 +2851,18 @@ void CanonicalTraversable::run_history_operation(HistoryOperation& operation)
             traverse_the_history_by_a_delta_at_queue_position(operation, request);
         },
         [&](HistoryOperation::BrowserTraversal const& traversal) {
-            auto target_step = m_session_history.number_of(*traversal.target);
-            if (!page_hosting(*this) || !target_step.has_value()) {
+            if (!page_hosting(*this) || !m_session_history.number_of(*traversal.target).has_value()) {
                 finish_history_operation(operation.operation_id);
                 return;
             }
 
             // Session restoration and crash recovery skip the unload check.
             if (!traversal.check_for_cancelation) {
-                apply_history_step(operation, *target_step, false, {}, Web::HTML::UserNavigationInvolvement::BrowserUI, Web::Bindings::NavigationType::Traverse);
+                apply_history_step(operation, traversal.target, false, {}, Web::HTML::UserNavigationInvolvement::BrowserUI, Web::Bindings::NavigationType::Traverse);
                 return;
             }
 
-            apply_the_traverse_history_step(operation, *target_step, {}, {}, Web::HTML::UserNavigationInvolvement::BrowserUI);
+            apply_the_traverse_history_step(operation, traversal.target, {}, {}, Web::HTML::UserNavigationInvolvement::BrowserUI);
         },
         [&](Web::NavigationAPITraverseHistoryOperationParameters const& request) {
             perform_a_navigation_api_traversal_at_queue_position(operation, request);
@@ -2922,13 +2921,12 @@ void CanonicalTraversable::run_history_operation(HistoryOperation& operation)
         },
         [&](Web::ResumeTraverseHistoryOperationParameters const&) {
             auto& resumed_traversal = *operation.resumed_traversal;
-            auto target_step = m_session_history.number_of(*resumed_traversal.target);
-            if (!target_step.has_value()) {
+            if (!m_session_history.number_of(*resumed_traversal.target).has_value()) {
                 finish_history_operation(operation.operation_id);
                 return;
             }
             resumed_traversal.previous_step_index = m_session_history.current_used_step_index();
-            resume_applying_the_traverse_history_step(operation, *target_step, resumed_traversal.user_involvement);
+            resume_applying_the_traverse_history_step(operation, resumed_traversal.target, resumed_traversal.user_involvement);
         },
         [&](Web::FinalizeCrossDocumentNavigationHistoryOperationParameters const&) {
             finalize_a_cross_document_navigation(operation);
@@ -3054,7 +3052,7 @@ void CanonicalTraversable::finalize_a_cross_document_navigation(HistoryOperation
     }
 
     // 10. Apply the push/replace history step targetStep to traversable given historyHandling and userInvolvement.
-    apply_the_push_or_replace_history_step(operation, *target_step, history_change.history_handling, history_change.user_involvement);
+    apply_the_push_or_replace_history_step(operation, m_session_history.history_step_at(*target_step), history_change.history_handling, history_change.user_involvement);
 }
 
 Optional<Utf16String> CanonicalTraversable::reload_navigation_id(Web::HTML::CrossProcessId operation_id) const

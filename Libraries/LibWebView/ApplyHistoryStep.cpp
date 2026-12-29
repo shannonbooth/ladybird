@@ -18,7 +18,7 @@ ApplyHistoryStep::ApplyHistoryStep(
     HistoryOperation& operation,
     Web::HTML::CrossProcessId operation_id,
     u64 operation_sequence_number,
-    i32 step,
+    RefPtr<HistoryStep> target,
     bool check_for_cancelation,
     Optional<Web::HTML::CrossProcessId> initiator_to_check,
     Optional<Web::HTML::NavigationSourceSnapshot> source_snapshot_params,
@@ -31,14 +31,13 @@ ApplyHistoryStep::ApplyHistoryStep(
     , m_operation(operation)
     , m_operation_id(operation_id)
     , m_operation_sequence_number(operation_sequence_number)
+    , m_target(move(target))
     , m_check_for_cancelation(check_for_cancelation)
     , m_initiator_to_check(initiator_to_check)
     , m_source_snapshot_params(move(source_snapshot_params))
     , m_user_involvement(user_involvement)
     , m_navigation_type(navigation_type)
 {
-    if (navigation_type.has_value() && navigation_type != Web::Bindings::NavigationType::Reload)
-        m_target = m_session_history.history_step_at(step);
 }
 
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#apply-the-history-step

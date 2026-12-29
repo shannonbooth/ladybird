@@ -127,7 +127,7 @@ public:
         HistoryOperation& operation,
         Web::HTML::CrossProcessId operation_id,
         u64 operation_sequence_number,
-        i32 step,
+        RefPtr<HistoryStep> target,
         bool check_for_cancelation,
         Optional<Web::HTML::CrossProcessId> initiator_to_check,
         Optional<Web::HTML::NavigationSourceSnapshot> source_snapshot_params,
