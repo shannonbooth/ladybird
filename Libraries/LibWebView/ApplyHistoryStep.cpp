@@ -77,7 +77,8 @@ void ApplyHistoryStep::apply_the_history_step()
     //    navigablesCrossingDocuments, traversable, targetStep, and userInvolvement is not "continue", then return
     //    that result.
     if (!m_check_for_cancelation) {
-        continue_after_unload_check();
+        if (add_changing_navigables())
+            process_changing_navigable_continuations();
         return;
     }
 
@@ -91,7 +92,8 @@ void ApplyHistoryStep::apply_the_history_step()
                 return_result(Web::HTML::HistoryStepResult::CanceledByNavigate);
                 return;
             case Web::HTML::CheckIfUnloadingIsCanceledResult::Continue:
-                continue_after_unload_check();
+                if (add_changing_navigables())
+                    process_changing_navigable_continuations();
                 return;
             }
         });
@@ -113,15 +115,23 @@ bool ApplyHistoryStep::initiator_is_allowed_by_sandboxing_to_navigate(CanonicalN
     return initiator->allowed_by_sandboxing_to_navigate(navigable, source_snapshot_params);
 }
 
-void ApplyHistoryStep::continue_after_unload_check()
+// https://html.spec.whatwg.org/multipage/browsing-the-web.html#apply-the-history-step
+bool ApplyHistoryStep::add_changing_navigables()
 {
     // 6. Let changingNavigables be the result of get all navigables whose current session history entry will change
     //    or reload given traversable and targetStep.
     auto changing_navigables = m_session_history.get_all_navigables_whose_current_session_history_entry_will_change_or_reload(m_traversable, target_step());
+    changing_navigables.remove_all_matching([&](CanonicalNavigable const& navigable) { return changing_navigable(navigable.id()); });
+
+    // AD-HOC: Step 3's check again, for navigables that have become changing ones since.
+    if (m_initiator_to_check.has_value() && any_of(changing_navigables, [&](CanonicalNavigable const& navigable) { return !initiator_is_allowed_by_sandboxing_to_navigate(navigable); })) {
+        return_result(Web::HTML::HistoryStepResult::InitiatorDisallowed);
+        return false;
+    }
 
     // AD-HOC: Unconditionally populating a document here could unload and re-navigate a frame because an unrelated
     //         navigable was created or destroyed, which no other engine does. So an update for a navigable's creation
-    //         or destruction leaves a navigable alone if a navigation has claimed it, or if the update would change its
+    //         or destruction leaves a navigable alone if a navigation is ongoing in it, or if the update would change its
     //         document. The navigable that this creation marked as traversing is the exception: it populates the entry
     //         its nested history kept. Each of a document's navigables does so in its own run, which leaves the queue
     //         to load, so they load at the same time. See https://github.com/whatwg/html/issues/12724.
@@ -161,6 +171,7 @@ void ApplyHistoryStep::continue_after_unload_check()
     }
 
     // 8. For each navigable of changingNavigables:
+    auto first_new_index = m_changing_navigables.size();
     for (auto& navigable : changing_navigables) {
         // 1. Let targetEntry be the result of getting the target history entry given navigable and targetStep.
         auto* target_entry = m_session_history.get_the_target_history_entry(navigable, target_step());
@@ -184,15 +195,14 @@ void ApplyHistoryStep::continue_after_unload_check()
 
     // 12. For each navigable of changingNavigables, queue a global task on the navigation and traversal task source of
     //     navigable's active window to run the steps:
-    for (auto& changing_navigable : m_changing_navigables) {
+    for (auto& changing_navigable : m_changing_navigables.span().slice(first_new_index)) {
         changing_navigable->target_entry_reload_pending = changing_navigable->target_entry->document_state->reload_pending;
         changing_navigable->target_entry_reload_bypasses_cache = changing_navigable->target_entry->document_state->reload_bypasses_cache;
         changing_navigable->displayed_document = changing_navigable->navigable().active_document();
         if (!m_traversable.run_changing_navigable_history_step_job(*this, *changing_navigable))
             end_changing_navigable_job(*changing_navigable);
     }
-
-    process_changing_navigable_continuations();
+    return true;
 }
 
 // The page can write to a document's history after the Hub sends the switch to another of the document's entries, and
@@ -388,35 +398,10 @@ void ApplyHistoryStep::process_changing_navigable_continuations()
 
             m_synchronous_navigation_steps_to_jump_through.clear();
 
-            // AD-HOC: The traversal goes on after such a write, or one made while it loaded, whose entry stays ahead of
-            //         its step. So a navigable that the write moved goes to that step too, although it wasn't among
-            //         changingNavigables in step 6. One that is in another document since loads its target entry's.
+            // NB: Synchronous navigations can have moved navigables that weren't among changingNavigables in step 6.
             // NB: A push clears the step that a traversal goes forward to, so no navigable is to go there after one.
-            if (m_navigation_type == Web::Bindings::NavigationType::Traverse && !m_is_forward_traversal && !m_committed_step.has_value()) {
-                auto navigables = m_session_history.get_all_navigables_whose_current_session_history_entry_will_change_or_reload(m_traversable, target_step());
-                // A page that may not navigate one of them may not have its traversal do so either.
-                if (m_initiator_to_check.has_value()) {
-                    for (auto& navigable : navigables) {
-                        if (!this->changing_navigable(navigable.id()) && !initiator_is_allowed_by_sandboxing_to_navigate(navigable)) {
-                            return_result(Web::HTML::HistoryStepResult::InitiatorDisallowed);
-                            return;
-                        }
-                    }
-                }
-                for (auto& navigable : navigables) {
-                    auto& target_entry = *m_session_history.get_the_target_history_entry(navigable, target_step());
-                    if (this->changing_navigable(navigable.id()) || leave_to_other_run(navigable, target_entry))
-                        continue;
-                    m_changing_navigables.append(make<ChangingNavigable>(navigable, target_entry));
-                    auto& changing_navigable = *m_changing_navigables.last();
-                    changing_navigable.displayed_document = navigable.active_document();
-                    if (!navigable.active_document_is(target_entry))
-                        m_traversable.queue_navigation_api_state_clear_task(*this, changing_navigable);
-                    set_ongoing_navigation_to_traversal(navigable, target_entry);
-                    if (!m_traversable.run_changing_navigable_history_step_job(*this, changing_navigable))
-                        end_changing_navigable_job(changing_navigable);
-                }
-            }
+            if (m_navigation_type == Web::Bindings::NavigationType::Traverse && !m_is_forward_traversal && !m_committed_step.has_value() && !add_changing_navigables())
+                return;
         }
 
         // 2. Let changingNavigableContinuation be the result of dequeuing from changingNavigableContinuations.

@@ -177,7 +177,7 @@ public:
 
 private:
     bool initiator_is_allowed_by_sandboxing_to_navigate(CanonicalNavigable const&) const;
-    void continue_after_unload_check();
+    [[nodiscard]] bool add_changing_navigables();
     void update_nonchanging_navigables();
     void set_current_session_history_step();
     void append_the_claimed_target_entry_again(CanonicalNavigable&, CanonicalSessionHistoryEntry& claimed_target_entry);
