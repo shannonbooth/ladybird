@@ -48,8 +48,6 @@ struct HistoryStep : public RefCounted<HistoryStep> {
     HistoryStepNode top;
 
     RefPtr<HistoryStep> merged_into;
-    // Whether the history limit removed the step.
-    bool is_evicted { false };
 };
 
 // An entry with its step's number, which is that of the first step that selects it.
@@ -116,8 +114,8 @@ public:
     // the current one, which it returns. If the current step doesn't display navigable, the new one displays what
     // navigable was last displayed in.
     i32 push_session_history_entry(CanonicalNavigable const&, NonnullRefPtr<CanonicalSessionHistoryEntry>);
-    // The entries' child navigables come from cleared_step, if it displays them.
-    i32 push_session_history_entries(Vector<NewSessionHistoryEntry>, HistoryStep const* cleared_step = nullptr);
+    // The entries' child navigables come from removed_step, if it displays them.
+    i32 push_session_history_entries(Vector<NewSessionHistoryEntry>, HistoryStep const* removed_step = nullptr);
     // Replaces entry_to_replace in navigable's session history entries with entry, at its step. Changes nothing if
     // entry_to_replace is not among them. A step that then displays the same as the one before it is no longer used.
     bool replace_session_history_entry(CanonicalNavigable const&, CanonicalSessionHistoryEntry const& entry_to_replace, NonnullRefPtr<CanonicalSessionHistoryEntry>);
@@ -130,8 +128,6 @@ public:
     [[nodiscard]] Optional<i32> step_of(CanonicalSessionHistoryEntry const&) const;
     [[nodiscard]] NonnullRefPtr<HistoryStep> history_step_at(i32 step) const { return m_steps[index_of_used_step(step)]; }
     [[nodiscard]] Optional<i32> number_of(HistoryStep const&) const;
-    // Whether a push removed the step along with the rest of the forward session history.
-    [[nodiscard]] bool has_cleared(HistoryStep const&) const;
     Vector<Web::HTML::CrossProcessId> document_states_holding_local_file_content() const;
     // https://html.spec.whatwg.org/multipage/browsing-the-web.html#getting-all-used-history-steps
     Vector<i32> used_steps() const;

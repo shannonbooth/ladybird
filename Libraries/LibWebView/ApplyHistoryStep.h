@@ -176,6 +176,7 @@ private:
     [[nodiscard]] bool add_changing_navigables();
     void update_nonchanging_navigables();
     void set_current_session_history_step();
+    bool target_was_removed() const { return m_target && !m_session_history.number_of(*m_target).has_value(); }
     bool can_have_a_new_step(ChangingNavigable const&) const;
     void append_target_entries_at_a_new_step();
 

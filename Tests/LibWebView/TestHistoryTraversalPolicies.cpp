@@ -923,7 +923,7 @@ TEST_CASE(pushes_during_a_slow_forward_by_two)
 
 TEST_CASE(pushes_during_a_slow_back_that_evict_its_target)
 {
-    // The history only keeps the newest steps. The target was behind the page, so it doesn't come after the pushes.
+    // The history only keeps the newest steps. The page that the user asked for still loads, and comes after them.
     HistoryTest test;
     test.load("/a"sv);
     test.load("/b"sv);
@@ -932,13 +932,29 @@ TEST_CASE(pushes_during_a_slow_back_that_evict_its_target)
     test.run_and_wait("for (let i = 0; i < 60; ++i) history.pushState(null, '', `#${i}`)"sv);
     test.release();
     test.settle();
+    EXPECT_EQ(test.displayed(), "/a"sv);
+    EXPECT_EQ(test.controls(), "/a 50/50 back"sv);
+    EXPECT(test.steps().ends_with("/b#58 | /b#59 | /a"sv));
+    test.traverse(-1);
     EXPECT_EQ(test.displayed(), "/b#59"sv);
-    EXPECT_EQ(test.controls(), "/b#59 50/50 back"sv);
+}
+
+TEST_CASE(pushes_in_the_task_that_goes_back_within_the_document_that_evict_its_target)
+{
+    // Nothing loads, so the traversal gives way to the pushes.
+    HistoryTest test;
+    test.load("/a"sv);
+    test.run_and_wait("history.pushState(null, '', '#1')"sv);
+    test.settle();
+    test.run_and_wait("history.back(); for (let i = 0; i < 60; ++i) history.pushState(null, '', `#${i}`)"sv);
+    test.settle();
+    EXPECT_EQ(test.displayed(), "/a#59"sv);
+    EXPECT_EQ(test.controls(), "/a#59 50/50 back"sv);
 }
 
 TEST_CASE(frame_pushes_after_a_script_back_that_evict_its_target)
 {
-    // The frame doesn't go to the oldest step that is left, in place of the page.
+    // The page goes to the target, and the frame doesn't go to the oldest step that is left.
     HistoryTest test;
     test.serve("/page", "<iframe src=/f1></iframe>");
     test.load("/a"sv);
@@ -948,8 +964,8 @@ TEST_CASE(frame_pushes_after_a_script_back_that_evict_its_target)
     test.wait_for("the pushes"sv, [&] { return test.steps().ends_with("/page /f1#59"sv); });
     test.release();
     test.settle();
-    EXPECT_EQ(test.displayed(), "/page /f1#59"sv);
-    EXPECT_EQ(test.controls(), "/page 50/50 back"sv);
+    EXPECT_EQ(test.displayed(), "/a"sv);
+    EXPECT_EQ(test.controls(), "/a 50/50 back"sv);
 }
 
 TEST_CASE(push_and_back_of_script_during_a_slow_forward)
@@ -2618,8 +2634,9 @@ TEST_CASE(frame_that_navigates_during_a_slow_back_does_not_ask_before_it_unloads
     EXPECT_EQ(test.requests_for("/asked"sv), 0u);
 }
 
-TEST_CASE(back_of_script_waits_for_a_slow_back_only_while_that_has_a_target)
+TEST_CASE(back_of_script_waits_for_a_slow_back_whose_target_is_evicted)
 {
+    // The second traversal goes back from the page that the first one went to.
     HistoryTest test;
     test.load("/a"sv);
     test.load("/b"sv);
@@ -2628,14 +2645,13 @@ TEST_CASE(back_of_script_waits_for_a_slow_back_only_while_that_has_a_target)
     test.run("history.back(); history.back()"sv);
     test.wait_for_request("/a"sv, requests);
     // The history only keeps the newest 50 steps, so the last push has it drop /a.
-    test.run("for (let i = 1; i < 50; ++i) history.pushState(null, '', `#${i}`)"sv);
-    // The server hasn't answered for /a.
-    test.settle();
-    EXPECT_EQ(test.displayed(), "/b#48"sv);
-    EXPECT_EQ(test.controls(), "/b#48 49/50 back forward"sv);
+    test.run_and_wait("for (let i = 1; i < 50; ++i) history.pushState(null, '', `#${i}`)"sv);
+    EXPECT_EQ(test.displayed(), "/b#49"sv);
     test.release();
     test.settle();
-    EXPECT_EQ(test.displayed(), "/b#48"sv);
+    EXPECT_EQ(test.displayed(), "/b#49"sv);
+    EXPECT_EQ(test.controls(), "/b#49 49/50 back forward"sv);
+    EXPECT(test.steps().ends_with("/b#48 | /b#49 | /a"sv));
 }
 
 TEST_CASE(stop_after_two_backs_in_a_row)

@@ -400,7 +400,7 @@ void ApplyHistoryStep::process_changing_navigable_continuations()
             m_synchronous_navigation_steps_to_jump_through.clear();
 
             // NB: Synchronous navigations can have moved navigables that weren't among changingNavigables in step 6.
-            if (m_navigation_type == Web::Bindings::NavigationType::Traverse && m_target && m_session_history.number_of(*m_target).has_value() && !add_changing_navigables())
+            if (m_navigation_type == Web::Bindings::NavigationType::Traverse && m_target && !target_was_removed() && !add_changing_navigables())
                 return;
         }
 
@@ -425,8 +425,8 @@ void ApplyHistoryStep::process_changing_navigable_continuations()
         //         removed it. So this activates what the target step has now.
         //         See https://github.com/whatwg/html/issues/12961.
         // NB: navigable's own sync navigations wait from step 8 on. So, none of them can change the entry after this.
-        // AD-HOC: What the run loads for a cleared step gets a new step, as a navigation does. The rest gives way.
-        if (m_target && m_session_history.has_cleared(*m_target)) {
+        // AD-HOC: What the run loads for a removed step gets a new step, as a navigation does. The rest gives way.
+        if (target_was_removed()) {
             if (!can_have_a_new_step(changing_navigable_continuation)) {
                 end_changing_navigable_job(changing_navigable_continuation);
                 continue;
@@ -527,8 +527,6 @@ void ApplyHistoryStep::go_on_in_a_later_turn()
 
 CanonicalSessionHistoryEntry* ApplyHistoryStep::current_target_entry(ChangingNavigable const& changing_navigable) const
 {
-    if (m_target && !m_session_history.number_of(*m_target).has_value())
-        return nullptr;
     auto* target_entry = m_session_history.get_the_target_history_entry(changing_navigable.navigable(), target_step());
     if (!target_entry || target_entry->document_state != changing_navigable.target_entry->document_state)
         return nullptr;
@@ -540,7 +538,7 @@ CanonicalSessionHistoryEntry* ApplyHistoryStep::current_target_entry(ChangingNav
 
 void ApplyHistoryStep::end_jobs_without_a_target()
 {
-    if (m_target && m_session_history.has_cleared(*m_target))
+    if (target_was_removed())
         return;
 
     auto ended_a_job = false;

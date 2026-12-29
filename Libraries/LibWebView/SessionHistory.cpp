@@ -386,11 +386,6 @@ Optional<i32> TraversableSessionHistory::number_of(HistoryStep const& history_st
     return standing_step.number;
 }
 
-bool TraversableSessionHistory::has_cleared(HistoryStep const& history_step) const
-{
-    return !number_of(history_step).has_value() && !standing_for(history_step).is_evicted;
-}
-
 void TraversableSessionHistory::remove_repeated_steps()
 {
     // NB: The first of equal steps stays, as its number is that of the entries they select.
@@ -494,7 +489,7 @@ i32 TraversableSessionHistory::push_session_history_entry(CanonicalNavigable con
 
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#finalize-a-cross-document-navigation, step 9
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#finalize-a-same-document-navigation, step 5
-i32 TraversableSessionHistory::push_session_history_entries(Vector<NewSessionHistoryEntry> new_entries, HistoryStep const* cleared_step)
+i32 TraversableSessionHistory::push_session_history_entries(Vector<NewSessionHistoryEntry> new_entries, HistoryStep const* removed_step)
 {
     VERIFY(!new_entries.is_empty());
     auto current_index = index_of_used_step(m_current_session_history_step);
@@ -512,9 +507,9 @@ i32 TraversableSessionHistory::push_session_history_entries(Vector<NewSessionHis
             select_position(history_step->top, find_closest_history_step(m_steps, current_index, [&](auto const& history_step) { return node_at(history_step, *position); })->top, *position);
         auto& node = *node_at(*history_step, *position);
         if (node.entry->document_state != entry->document_state) {
-            // NB: A document on display already, or at the cleared step, can have child navigables.
+            // NB: A document on display already, or at the removed step, can have child navigables.
             auto displays_document = [&](auto const& history_step) { return find_node_of_document_state(history_step.top, *entry->document_state) != nullptr; };
-            auto const* displaying_step = cleared_step && displays_document(*cleared_step) ? cleared_step : find_closest_history_step(m_steps, current_index, displays_document);
+            auto const* displaying_step = removed_step && displays_document(*removed_step) ? removed_step : find_closest_history_step(m_steps, current_index, displays_document);
             node.children = displaying_step ? find_node_of_document_state(displaying_step->top, *entry->document_state)->children : Vector<HistoryStepNode> {};
         }
 
@@ -532,8 +527,8 @@ i32 TraversableSessionHistory::push_session_history_entries(Vector<NewSessionHis
 
     // https://html.spec.whatwg.org/multipage/nav-history-apis.html#the-history-interface:implementation-defined
     // Cap the session history to 50 steps. See: https://github.com/whatwg/html/issues/8620
-    while (m_steps.size() > 50)
-        m_steps.take_first()->is_evicted = true;
+    if (m_steps.size() > 50)
+        m_steps.remove(0, m_steps.size() - 50);
 
     return target_step;
 }
