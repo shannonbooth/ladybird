@@ -1558,6 +1558,44 @@ TEST_CASE(press_after_a_queued_push)
     EXPECT_EQ(test.displayed(), "/page#pushed /f1"sv);
 }
 
+TEST_CASE(press_forward_after_queued_pushes)
+{
+    // The pushes are recorded before the press has its turn, and one of them gets its target's number.
+    HistoryTest test;
+    test.serve("/f2", "<script>addEventListener('pagehide', () => { const request = new XMLHttpRequest(); request.open('GET', '/unloading', false); request.send(); })</script>");
+    test.serve("/page", "<iframe src=/f1></iframe>");
+    test.load("/page"sv);
+    test.load_in_frame(0, test.url("/f2"sv, "localhost"sv).serialize().to_byte_string());
+    test.load("/x"sv);
+    test.load("/y"sv);
+    test.traverse(-2);
+    EXPECT_EQ(test.controls(), "/page 2/4 back forward"sv);
+    test.hold("/unloading");
+    test.press_and_wait_for_request(-1, "/unloading"sv);
+    test.run_and_wait("for (const fragment of ['#1', '#2', '#3', '#4']) history.pushState(null, '', fragment)"sv);
+    test.press(3);
+    EXPECT(test.controls().contains(" 4/4 "sv));
+    test.release();
+    test.settle();
+    EXPECT_EQ(test.displayed(), "/page#4 /f1"sv);
+    EXPECT_EQ(test.controls(), "/page#4 5/5 back"sv);
+}
+
+TEST_CASE(choice_of_a_step_after_queued_pushes)
+{
+    HistoryTest test;
+    for (auto path : { "/a"sv, "/b"sv, "/c"sv })
+        test.load(path);
+    test.traverse(-2);
+    auto queue = test.hold_queue();
+    test.run_and_wait("for (const fragment of ['#1', '#2', '#3']) history.pushState(null, '', fragment)"sv);
+    test.view().traverse_the_history_to_step(test.traversable().session_history().used_steps().last());
+    queue->resolve({});
+    test.settle();
+    EXPECT_EQ(test.displayed(), "/a#3"sv);
+    EXPECT_EQ(test.controls(), "/a#3 4/4 back"sv);
+}
+
 TEST_CASE(press_after_a_queued_reload_of_script)
 {
     // The reload waits for the traversal. The press replaces what it would reload, so it doesn't run.

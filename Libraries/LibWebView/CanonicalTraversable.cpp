@@ -34,7 +34,7 @@ struct HistoryOperation : public Weakable<HistoryOperation> {
 
     // A traversal from the browser's UI, to the step selected at its queue position.
     struct BrowserTraversal {
-        i32 target_step { 0 };
+        NonnullRefPtr<HistoryStep> target;
         bool check_for_cancelation { false };
         Function<void()> on_ready;
     };
@@ -1158,7 +1158,7 @@ Optional<i32> CanonicalTraversable::browser_ui_target_step() const
         return {};
     // NB: Once the traversal has made its step the current one, a write can have followed it.
     if (m_running_traversal->is_browser_traversal() && !(m_running_traversal->algorithm && m_running_traversal->algorithm->committed_step().has_value()))
-        return m_running_traversal->browser_traversal().target_step;
+        return m_session_history.number_of(*m_running_traversal->browser_traversal().target);
     return {};
 }
 
@@ -1178,7 +1178,9 @@ void CanonicalTraversable::traverse_the_history_by_delta(int delta, Function<voi
     // that a slow load can't hold the press up, and counts from the step that traversal was to reach, so that how far
     // two presses go doesn't depend on how fast the first one loads.
     if (m_running_traversal) {
-        auto pending_step = browser_ui_target_step().value_or_lazy_evaluated([&] { return m_running_traversal->algorithm->target_step(); });
+        auto pending_step = browser_ui_target_step().value_or_lazy_evaluated([&] {
+            return m_running_traversal->algorithm ? m_running_traversal->algorithm->target_step() : m_session_history.get_the_used_step(m_session_history.current_step());
+        });
         auto target_step = m_session_history.step_at_delta_from(pending_step, delta);
         if (!target_step.has_value()) {
             if (on_ready)
@@ -1214,12 +1216,9 @@ void CanonicalTraversable::traverse_the_history_to_step(i32 step, Function<void(
     }
 
     drop_queued_script_traversals();
-    m_history_traversal_queue.append_session_history_traversal_steps([this, step, on_ready = move(on_ready)](NonnullRefPtr<Core::Promise<Empty>> promise) mutable {
-        run_browser_ui_traversal_at_queue_position([this, step]() -> Optional<i32> {
-            if (!m_session_history.used_steps().contains_slow(step))
-                return {};
-            return step;
-        },
+    auto target = m_session_history.used_steps().contains_slow(step) ? RefPtr { m_session_history.history_step_at(step) } : nullptr;
+    m_history_traversal_queue.append_session_history_traversal_steps([this, target = move(target), on_ready = move(on_ready)](NonnullRefPtr<Core::Promise<Empty>> promise) mutable {
+        run_browser_ui_traversal_at_queue_position([this, target = move(target)] { return target ? m_session_history.number_of(*target) : Optional<i32> {}; },
             move(on_ready), move(promise));
     });
 }
@@ -2147,7 +2146,7 @@ void CanonicalTraversable::append_history_queue_turn(HistoryOperation& operation
 HistoryOperation& CanonicalTraversable::begin_browser_history_traversal(i32 target_step, bool check_for_cancelation, Function<void()> on_ready)
 {
     auto operation_id = Application::the().allocate_ui_process_cross_process_id();
-    auto owned_operation = make<HistoryOperation>(operation_id, HistoryOperation::BrowserTraversal { target_step, check_for_cancelation, move(on_ready) }, next_sequence_number());
+    auto owned_operation = make<HistoryOperation>(operation_id, HistoryOperation::BrowserTraversal { m_session_history.history_step_at(target_step), check_for_cancelation, move(on_ready) }, next_sequence_number());
     auto* operation = owned_operation.ptr();
     m_history_operations.set(operation_id, move(owned_operation));
     VERIFY(!m_running_traversal);
@@ -2852,18 +2851,19 @@ void CanonicalTraversable::run_history_operation(HistoryOperation& operation)
             traverse_the_history_by_a_delta_at_queue_position(operation, request);
         },
         [&](HistoryOperation::BrowserTraversal const& traversal) {
-            if (!page_hosting(*this)) {
+            auto target_step = m_session_history.number_of(*traversal.target);
+            if (!page_hosting(*this) || !target_step.has_value()) {
                 finish_history_operation(operation.operation_id);
                 return;
             }
 
             // Session restoration and crash recovery skip the unload check.
             if (!traversal.check_for_cancelation) {
-                apply_history_step(operation, traversal.target_step, false, {}, Web::HTML::UserNavigationInvolvement::BrowserUI, Web::Bindings::NavigationType::Traverse);
+                apply_history_step(operation, *target_step, false, {}, Web::HTML::UserNavigationInvolvement::BrowserUI, Web::Bindings::NavigationType::Traverse);
                 return;
             }
 
-            apply_the_traverse_history_step(operation, traversal.target_step, {}, {}, Web::HTML::UserNavigationInvolvement::BrowserUI);
+            apply_the_traverse_history_step(operation, *target_step, {}, {}, Web::HTML::UserNavigationInvolvement::BrowserUI);
         },
         [&](Web::NavigationAPITraverseHistoryOperationParameters const& request) {
             perform_a_navigation_api_traversal_at_queue_position(operation, request);

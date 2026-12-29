@@ -12,6 +12,7 @@
 #include <AK/NonnullRefPtr.h>
 #include <AK/Optional.h>
 #include <AK/RefCounted.h>
+#include <AK/RefPtr.h>
 #include <AK/Vector.h>
 #include <LibWebCommon/HTML/ApplyHistoryStep.h>
 #include <LibWebCommon/HTML/HistoryHandlingBehavior.h>
@@ -35,7 +36,7 @@ struct HistoryStepNode {
     Vector<HistoryStepNode> children;
 };
 
-// A used step, and what it displays. The number identifies the step for as long as it exists, whatever its position.
+// A push that clears a step gives its number to another one, so hold the step and not its number.
 struct HistoryStep : public RefCounted<HistoryStep> {
     HistoryStep(i32 number, HistoryStepNode top)
         : number(number)
@@ -45,6 +46,8 @@ struct HistoryStep : public RefCounted<HistoryStep> {
 
     i32 number { 0 };
     HistoryStepNode top;
+
+    RefPtr<HistoryStep> merged_into;
 };
 
 // An entry with its step's number, which is that of the first step that selects it.
@@ -116,6 +119,8 @@ public:
     Vector<SteppedSessionHistoryEntry> top_level_entries() const;
     Vector<NestedHistory> nested_histories(CanonicalDocumentState const&) const;
     [[nodiscard]] Optional<i32> step_of(CanonicalSessionHistoryEntry const&) const;
+    [[nodiscard]] NonnullRefPtr<HistoryStep> history_step_at(i32 step) const { return m_steps[index_of_used_step(step)]; }
+    [[nodiscard]] Optional<i32> number_of(HistoryStep const&) const;
     Vector<Web::HTML::CrossProcessId> document_states_holding_local_file_content() const;
     // https://html.spec.whatwg.org/multipage/browsing-the-web.html#getting-all-used-history-steps
     Vector<i32> used_steps() const;

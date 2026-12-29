@@ -373,12 +373,27 @@ Optional<i32> TraversableSessionHistory::step_of(CanonicalSessionHistoryEntry co
     return {};
 }
 
+static HistoryStep const& standing_for(HistoryStep const& history_step)
+{
+    return history_step.merged_into ? standing_for(*history_step.merged_into) : history_step;
+}
+
+Optional<i32> TraversableSessionHistory::number_of(HistoryStep const& history_step) const
+{
+    auto const& standing_step = standing_for(history_step);
+    if (!any_of(m_steps, [&](auto const& other) { return other == &standing_step; }))
+        return {};
+    return standing_step.number;
+}
+
 void TraversableSessionHistory::remove_repeated_steps()
 {
     // NB: The first of equal steps stays, as its number is that of the entries they select.
     for (size_t i = m_steps.size() - 1; i > 0; --i) {
-        if (select_the_same_entries(m_steps[i - 1]->top, m_steps[i]->top))
-            m_steps.remove(i);
+        if (!select_the_same_entries(m_steps[i - 1]->top, m_steps[i]->top))
+            continue;
+        m_steps[i]->merged_into = m_steps[i - 1];
+        m_steps.remove(i);
     }
 }
 
