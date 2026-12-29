@@ -31,14 +31,14 @@ ApplyHistoryStep::ApplyHistoryStep(
     , m_operation(operation)
     , m_operation_id(operation_id)
     , m_operation_sequence_number(operation_sequence_number)
-    , m_step(step)
     , m_check_for_cancelation(check_for_cancelation)
-    , m_is_forward_traversal(navigation_type == Web::Bindings::NavigationType::Traverse && step > traversable.session_history().current_step())
     , m_initiator_to_check(initiator_to_check)
     , m_source_snapshot_params(move(source_snapshot_params))
     , m_user_involvement(user_involvement)
     , m_navigation_type(navigation_type)
 {
+    if (navigation_type.has_value() && navigation_type != Web::Bindings::NavigationType::Reload)
+        m_target = m_session_history.history_step_at(step);
 }
 
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#apply-the-history-step
@@ -232,6 +232,7 @@ void ApplyHistoryStep::did_switch_navigable(ChangingNavigable& changing_navigabl
     if (m_navigation_type == Web::Bindings::NavigationType::Traverse && !m_committed_step.has_value()) {
         m_committed_step = target_step();
         m_session_history.set_current_session_history_step(*m_committed_step);
+        m_target = nullptr;
     }
 }
 
@@ -399,8 +400,7 @@ void ApplyHistoryStep::process_changing_navigable_continuations()
             m_synchronous_navigation_steps_to_jump_through.clear();
 
             // NB: Synchronous navigations can have moved navigables that weren't among changingNavigables in step 6.
-            // NB: A push clears the step that a traversal goes forward to, so no navigable is to go there after one.
-            if (m_navigation_type == Web::Bindings::NavigationType::Traverse && !m_is_forward_traversal && !m_committed_step.has_value() && !add_changing_navigables())
+            if (m_navigation_type == Web::Bindings::NavigationType::Traverse && m_target && m_session_history.number_of(*m_target).has_value() && !add_changing_navigables())
                 return;
         }
 
@@ -421,54 +421,42 @@ void ApplyHistoryStep::process_changing_navigable_continuations()
 
         auto& navigable = changing_navigable_continuation.navigable();
 
-        // AD-HOC: The spec has the continuation activate the target entry the job's task retained, without checking it
-        //         against the session history again. But the sync navigations that jumped the queue above ran while the
-        //         job was paused, and can have taken that entry out of the session history: A replace (replaceState
-        //         during a reload, e.g.) puts a new entry in its slot, and a push clears it away with the rest of the
-        //         forward history (pushState during a forward traversal, or while a navigation's own new entry is still
-        //         ahead of the current step, e.g.), or with the oldest steps when it caps the session history
-        //         (pushState during a reload, e.g.). Activating such an entry gives its doc a navigation API entry list
-        //         without the document's own entry in it, and leaves the navigable on an entry that the session history
-        //         doesn't have. So this looks the target entry up again. A replacement in the claimed slot is the entry
-        //         to activate now. A navigation whose new entry is gone appends it again, after the pushed entry. So does
-        //         a traversal forward that loaded a document, as the user or the page asked to see that. Any other
-        //         traversal or reload whose slot is gone is stale — the push that cleared the slot owns the visible
-        //         outcome.
+        // AD-HOC: The spec activates the entry that the job's task retained, but writes since can have replaced or
+        //         removed it. So this activates what the target step has now.
         //         See https://github.com/whatwg/html/issues/12961.
-        //
-        //         Gecko/WebKit/Blink don't look a traversal's target up til the traversal runs, which is after any such
-        //         pushState(): Gecko ChildSHistory::Go, WebKit ScheduledHistoryNavigation::fire, Blink
-        //         NavigationControllerImpl::GoToOffsetFromRenderer. So in those, too, the push wins within a document.
-        //         And they don't add a navigation's entry til the navigation commits, which is after any such
-        //         pushState() as well: Gecko
-        //         CanonicalBrowsingContext::SessionHistoryCommit, WebKit HistoryController::updateForStandardLoad,
-        //         Blink NavigationControllerImpl::RendererDidNavigateToNewEntry.
         // NB: navigable's own sync navigations wait from step 8 on. So, none of them can change the entry after this.
-        if (auto* target_entry = m_session_history.get_the_target_history_entry(navigable, target_step())) {
-            NonnullRefPtr claimed_target_entry = changing_navigable_continuation.target_entry;
-            if (is_in_claimed_slot(changing_navigable_continuation, *target_entry)) {
-                // A push during a reload leaves the document it pushed from, whose URL the reload loaded. The entry that
-                // it pushed takes that URL, for the address to be that of the page, and not the state for its own URL.
-                if (target_entry->navigation_api_key != claimed_target_entry->navigation_api_key) {
-                    auto& updates = changing_navigable_continuation.history_entry_updates;
-                    if (!updates.url.has_value())
-                        updates.url = claimed_target_entry->url;
-                    updates.clear_classic_history_api_state = true;
-                }
-                // NB: The job follows a replacement, so that the entry recorded as the navigable's active one is the
-                //     entry as the session history has it.
-                changing_navigable_continuation.target_entry = *target_entry;
-            } else if (m_committed_step.has_value()) {
-                // The navigable has gone on from the traversal's step, while its document for it was loading.
+        // AD-HOC: What the run loads for a cleared step gets a new step, as a navigation does. The rest gives way.
+        if (m_target && m_session_history.has_cleared(*m_target)) {
+            if (navigable.active_document_is(changing_navigable_continuation.target_entry) || !m_session_history.get_session_history_entries(navigable).has_value()) {
                 end_changing_navigable_job(changing_navigable_continuation);
                 continue;
-            } else if (m_navigation_type == Web::Bindings::NavigationType::Push || (m_is_forward_traversal && !navigable.active_document_is(*claimed_target_entry))) {
-                append_the_claimed_target_entry_again(navigable, *claimed_target_entry);
-            } else if (!m_navigation_type.has_value() || m_navigation_type == Web::Bindings::NavigationType::Traverse || m_navigation_type == Web::Bindings::NavigationType::Reload) {
+            }
+            append_target_entry_at_a_new_step(navigable, changing_navigable_continuation.target_entry);
+        }
+        if (!m_session_history.get_session_history_entries(navigable).has_value()) {
+            end_changing_navigable_job(changing_navigable_continuation);
+            continue;
+        }
+        auto* target_entry = current_target_entry(changing_navigable_continuation);
+        if (!target_entry) {
+            if (!m_committed_step.has_value()) {
                 return_result(Web::HTML::HistoryStepResult::Applied);
                 return;
             }
+            // The navigable has gone on from the traversal's step, while its document for it was loading.
+            end_changing_navigable_job(changing_navigable_continuation);
+            continue;
         }
+
+        // AD-HOC: An entry pushed during a reload takes the reloaded URL, and not the state for its own.
+        NonnullRefPtr previous_target_entry = changing_navigable_continuation.target_entry;
+        if (target_entry->navigation_api_key != previous_target_entry->navigation_api_key) {
+            auto& updates = changing_navigable_continuation.history_entry_updates;
+            if (!updates.url.has_value())
+                updates.url = previous_target_entry->url;
+            updates.clear_classic_history_api_state = true;
+        }
+        changing_navigable_continuation.target_entry = *target_entry;
 
         // 7. Let (scriptHistoryLength, scriptHistoryIndex) be the result of getting the history object length and
         //    index given traversable and targetStep.
@@ -480,11 +468,6 @@ void ApplyHistoryStep::process_changing_navigable_continuations()
         // 9. Let entriesForNavigationAPI be the result of getting session history entries for the navigation API
         //    given navigable and targetStep.
         auto entries_for_navigation_api = m_session_history.get_session_history_entries_for_the_navigation_api(navigable, target_step());
-        if (!entries_for_navigation_api.has_value()) {
-            // AD-HOC: The canonical mirror is reconciling the navigable, so its continuation cannot be applied.
-            end_changing_navigable_job(changing_navigable_continuation);
-            continue;
-        }
 
         m_continuation_being_applied = &changing_navigable_continuation;
         changing_navigable_continuation.continuation = ChangingNavigable::Continuation {
@@ -496,7 +479,7 @@ void ApplyHistoryStep::process_changing_navigable_continuations()
         auto target_document = changing_navigable_continuation.target_document(*m_traversable.changing_job_endpoint(changing_navigable_continuation));
         if (changing_navigable_continuation.update_only || target_document == changing_navigable_continuation.displayed_document) {
             // 1. Set navigable's ongoing navigation to null.
-            // NB: The canonical traversal claim is released when the continuation is applied. The queued task mirrors
+            // NB: The CanonicalNavigable's is cleared when the continuation is applied. The queued task mirrors
             //     the null transition into the process-local projection.
 
             // 2. Queue a global task on the navigation and traversal task source given navigable's active window to
@@ -542,27 +525,29 @@ void ApplyHistoryStep::go_on_in_a_later_turn()
     process_changing_navigable_continuations();
 }
 
-// Whether targetEntry is where the entry that the job claimed was: that entry, or what replaced it. A reload is of a
-// document, which can have pushed entries since.
-bool ApplyHistoryStep::is_in_claimed_slot(ChangingNavigable const& changing_navigable, CanonicalSessionHistoryEntry const& target_entry) const
+CanonicalSessionHistoryEntry* ApplyHistoryStep::current_target_entry(ChangingNavigable const& changing_navigable) const
 {
-    auto const& claimed_target_entry = *changing_navigable.target_entry;
-    return target_entry.document_state == claimed_target_entry.document_state
-        && (target_entry.navigation_api_key == claimed_target_entry.navigation_api_key || m_navigation_type == Web::Bindings::NavigationType::Reload);
+    if (m_target && !m_session_history.number_of(*m_target).has_value())
+        return nullptr;
+    auto* target_entry = m_session_history.get_the_target_history_entry(changing_navigable.navigable(), target_step());
+    if (!target_entry || target_entry->document_state != changing_navigable.target_entry->document_state)
+        return nullptr;
+    // NB: A reload is of a document, which can have pushed entries since.
+    if (target_entry->navigation_api_key != changing_navigable.target_entry->navigation_api_key && m_navigation_type != Web::Bindings::NavigationType::Reload)
+        return nullptr;
+    return target_entry;
 }
 
 void ApplyHistoryStep::end_jobs_without_a_target()
 {
-    // NB: What loads for a traversal forward gets a step of its own once it's ready, if a push cleared the one it had.
-    if (m_is_forward_traversal && !m_committed_step.has_value())
+    if (m_target && m_session_history.has_cleared(*m_target))
         return;
 
     auto ended_a_job = false;
     for (auto& changing_navigable : m_changing_navigables) {
         if (!changing_navigable->has_pending_job())
             continue;
-        auto const* target_entry = m_session_history.get_the_target_history_entry(changing_navigable->navigable(), target_step());
-        if (!target_entry || is_in_claimed_slot(*changing_navigable, *target_entry))
+        if (!m_session_history.get_session_history_entries(changing_navigable->navigable()).has_value() || current_target_entry(*changing_navigable))
             continue;
         if (!m_committed_step.has_value()) {
             return_result(Web::HTML::HistoryStepResult::Applied);
@@ -576,16 +561,13 @@ void ApplyHistoryStep::end_jobs_without_a_target()
 }
 
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#finalize-a-cross-document-navigation
-// A pushState that jumped the queue cleared the entry a navigation appended, or that a traversal goes forward to, as
-// forward history, and took its step. So, we re-run the appending steps of finalizing a cross-doc navigation, against
-// the session history as the push left it.
-void ApplyHistoryStep::append_the_claimed_target_entry_again(CanonicalNavigable& navigable, CanonicalSessionHistoryEntry& claimed_target_entry)
+void ApplyHistoryStep::append_target_entry_at_a_new_step(CanonicalNavigable& navigable, CanonicalSessionHistoryEntry& target_entry)
 {
     // 9.1. Clear the forward session history of traversable.
     // 9.2. Set targetStep to traversable's current session history step + 1.
     // 9.3. Set historyEntry's step to targetStep.
     // 9.4. Append historyEntry to targetEntries.
-    m_step = m_session_history.push_session_history_entry(navigable, claimed_target_entry);
+    m_target = m_session_history.history_step_at(m_session_history.push_session_history_entry(navigable, target_entry));
 }
 
 void ApplyHistoryStep::update_nonchanging_navigables()

@@ -386,6 +386,11 @@ Optional<i32> TraversableSessionHistory::number_of(HistoryStep const& history_st
     return standing_step.number;
 }
 
+bool TraversableSessionHistory::has_cleared(HistoryStep const& history_step) const
+{
+    return !number_of(history_step).has_value() && !standing_for(history_step).is_evicted;
+}
+
 void TraversableSessionHistory::remove_repeated_steps()
 {
     // NB: The first of equal steps stays, as its number is that of the entries they select.
@@ -516,8 +521,8 @@ i32 TraversableSessionHistory::push_session_history_entry(CanonicalNavigable con
 
     // https://html.spec.whatwg.org/multipage/nav-history-apis.html#the-history-interface:implementation-defined
     // Cap the session history to 50 steps. See: https://github.com/whatwg/html/issues/8620
-    if (m_steps.size() > 50)
-        m_steps.remove(0, m_steps.size() - 50);
+    while (m_steps.size() > 50)
+        m_steps.take_first()->is_evicted = true;
 
     return target_step;
 }

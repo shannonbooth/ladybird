@@ -936,6 +936,22 @@ TEST_CASE(pushes_during_a_slow_back_that_evict_its_target)
     EXPECT_EQ(test.controls(), "/b#59 50/50 back"sv);
 }
 
+TEST_CASE(frame_pushes_after_a_script_back_that_evict_its_target)
+{
+    // The frame doesn't go to the oldest step that is left, in place of the page.
+    HistoryTest test;
+    test.serve("/page", "<iframe src=/f1></iframe>");
+    test.load("/a"sv);
+    test.load("/page"sv);
+    test.hold("/a");
+    test.run("history.back(); for (let i = 0; i < 60; ++i) frame(0).history.pushState(null, '', `#${i}`)"sv);
+    test.wait_for("the pushes"sv, [&] { return test.steps().ends_with("/page /f1#59"sv); });
+    test.release();
+    test.settle();
+    EXPECT_EQ(test.displayed(), "/page /f1#59"sv);
+    EXPECT_EQ(test.controls(), "/page 50/50 back"sv);
+}
+
 TEST_CASE(push_and_back_of_script_during_a_slow_forward)
 {
     // The second traversal goes back from the page that the first one went to.

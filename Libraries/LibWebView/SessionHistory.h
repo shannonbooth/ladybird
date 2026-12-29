@@ -48,6 +48,8 @@ struct HistoryStep : public RefCounted<HistoryStep> {
     HistoryStepNode top;
 
     RefPtr<HistoryStep> merged_into;
+    // Whether the history limit removed the step.
+    bool is_evicted { false };
 };
 
 // An entry with its step's number, which is that of the first step that selects it.
@@ -121,6 +123,8 @@ public:
     [[nodiscard]] Optional<i32> step_of(CanonicalSessionHistoryEntry const&) const;
     [[nodiscard]] NonnullRefPtr<HistoryStep> history_step_at(i32 step) const { return m_steps[index_of_used_step(step)]; }
     [[nodiscard]] Optional<i32> number_of(HistoryStep const&) const;
+    // Whether a push removed the step along with the rest of the forward session history.
+    [[nodiscard]] bool has_cleared(HistoryStep const&) const;
     Vector<Web::HTML::CrossProcessId> document_states_holding_local_file_content() const;
     // https://html.spec.whatwg.org/multipage/browsing-the-web.html#getting-all-used-history-steps
     Vector<i32> used_steps() const;

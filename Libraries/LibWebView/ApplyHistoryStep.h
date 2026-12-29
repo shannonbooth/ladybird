@@ -56,7 +56,7 @@ struct WEBVIEW_API ChangingNavigable {
     // history projection. The run looks it up again before it is activated, and follows a sync navigation that changed
     // it (whatwg/html#12961).
     NonnullRefPtr<CanonicalSessionHistoryEntry> target_entry;
-    // Whether targetEntry's document state's reload pending was true when the job claimed it, and whether that reload
+    // Whether targetEntry's document state's reload pending was true when the job was made, and whether that reload
     // bypasses the HTTP cache. Populating the document sets both to false.
     bool target_entry_reload_pending { false };
     bool target_entry_reload_bypasses_cache { false };
@@ -64,7 +64,7 @@ struct WEBVIEW_API ChangingNavigable {
     Optional<URL::URL> reload_url;
     // Whether extensions were told that a traversal or a reload starts to load another document for the navigable.
     bool extensions_saw_load_start { false };
-    // The target entry as the job claimed it, for the processes the job runs in.
+    // The target entry as it was when the job was made, for the processes the job runs in.
     Web::HTML::SessionHistoryEntryDescriptor target_entry_descriptor(TraversableSessionHistory const&) const;
 
     // Nothing more comes from the process running the job, and it counts towards completedChangeJobs.
@@ -142,14 +142,10 @@ public:
     Optional<i32> committed_step() const { return m_committed_step; }
 
     HistoryOperation& operation() const { return m_operation; }
-    // NB: The step m_step names now. Removing a child navigable or a synchronous navigation that jumps the queue can
-    //     change which one that is. A traversal that has made its step the current one goes on for whichever is current,
-    //     as a push may have followed it since. So does a reload, and an update for a navigable's creation or
-    //     destruction, which aren't about a step.
     i32 target_step() const
     {
-        auto follows_current_step = m_committed_step.has_value() || !m_navigation_type.has_value() || m_navigation_type == Web::Bindings::NavigationType::Reload;
-        return m_session_history.get_the_used_step(follows_current_step ? m_session_history.current_step() : m_step);
+        auto step = m_target ? m_session_history.number_of(*m_target) : Optional<i32> {};
+        return step.value_or_lazy_evaluated([&] { return m_session_history.get_the_used_step(m_session_history.current_step()); });
     }
     Web::HTML::UserNavigationInvolvement user_involvement() const { return m_user_involvement; }
     Optional<Web::Bindings::NavigationType> navigation_type() const { return m_navigation_type; }
@@ -180,12 +176,12 @@ private:
     [[nodiscard]] bool add_changing_navigables();
     void update_nonchanging_navigables();
     void set_current_session_history_step();
-    void append_the_claimed_target_entry_again(CanonicalNavigable&, CanonicalSessionHistoryEntry& claimed_target_entry);
+    void append_target_entry_at_a_new_step(CanonicalNavigable&, CanonicalSessionHistoryEntry& target_entry);
 
     void set_ongoing_navigation_to_traversal(CanonicalNavigable&, CanonicalSessionHistoryEntry const&);
     ApplyHistoryStep* other_run_loading_for(CanonicalNavigable const&) const;
     bool leave_to_other_run(CanonicalNavigable const&, CanonicalSessionHistoryEntry const& target_entry);
-    bool is_in_claimed_slot(ChangingNavigable const&, CanonicalSessionHistoryEntry const& target_entry) const;
+    CanonicalSessionHistoryEntry* current_target_entry(ChangingNavigable const&) const;
     void return_result(Web::HTML::HistoryStepResult);
 
     CanonicalTraversable& m_traversable;
@@ -198,13 +194,10 @@ private:
     u64 const m_operation_sequence_number;
 
     // The algorithm's arguments.
-    // NB: A run that appends its claimed target entry again moves to that entry's step.
-    i32 m_step;
+    // Null for whichever step is current.
+    RefPtr<HistoryStep> m_target;
     // NB: The HTML Standard spells this algorithm argument "checkForCancelation".
     bool const m_check_for_cancelation;
-    // Only clearing the forward session history removes the target of such a traversal. The history limit removes the
-    // oldest steps, which are behind.
-    bool const m_is_forward_traversal;
     Optional<Web::HTML::CrossProcessId> const m_initiator_to_check;
     Optional<Web::HTML::NavigationSourceSnapshot> const m_source_snapshot_params;
     Web::HTML::UserNavigationInvolvement const m_user_involvement;
