@@ -24,7 +24,7 @@
 namespace WebView {
 
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#document-state-2
-// NB: TraversableSessionHistory knows the nested histories, which are of the entries its visits select.
+// NB: TraversableSessionHistory knows the nested histories, which are of the entries its steps select.
 class WEBVIEW_API CanonicalDocumentState final : public RefCounted<CanonicalDocumentState> {
 public:
     static NonnullRefPtr<CanonicalDocumentState> create(Web::HTML::CrossProcessId);

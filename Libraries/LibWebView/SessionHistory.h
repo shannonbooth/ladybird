@@ -23,23 +23,23 @@ namespace WebView {
 
 inline constexpr size_t MAX_NESTED_HISTORY_DEPTH = 16;
 
-// The entry that a visit selects for a navigable, and below it, those for the child navigables of the entry's document.
-// The nodes for a document state's child navigables are the same ones, in creation order, in every visit that selects an
+// The entry that a step selects for a navigable, and below it, those for the child navigables of the entry's document.
+// The nodes for a document state's child navigables are the same ones, in creation order, in every step that selects an
 // entry of that document state.
-struct VisitNode {
+struct HistoryStepNode {
     // Unused for the traversable itself.
     Web::HTML::CrossProcessId navigable_id;
     NonnullRefPtr<CanonicalSessionHistoryEntry> entry;
-    Vector<VisitNode> children;
+    Vector<HistoryStepNode> children;
 };
 
-// What one used step displays. The step identifies the visit for as long as it exists, whatever its position.
-struct Visit {
-    i32 step { 0 };
-    VisitNode top;
+// A used step, and what it displays. The number identifies the step for as long as it exists, whatever its position.
+struct HistoryStep {
+    i32 number { 0 };
+    HistoryStepNode top;
 };
 
-// An entry with its step, which is that of the first visit that selects it.
+// An entry with its step's number, which is that of the first step that selects it.
 struct SteppedSessionHistoryEntry {
     i32 step { 0 };
     NonnullRefPtr<CanonicalSessionHistoryEntry> entry;
@@ -72,7 +72,7 @@ public:
     TraversableSessionHistory& operator=(TraversableSessionHistory&&) = default;
 
     size_t size() const { return top_level_entries().size(); }
-    size_t used_step_count() const { return m_visits.size(); }
+    size_t used_step_count() const { return m_steps.size(); }
     i32 current_step() const { return m_current_session_history_step; }
     // The index in the used steps of the used step the current step resolves to.
     size_t current_used_step_index() const;
@@ -124,7 +124,7 @@ public:
     [[nodiscard]] Vector<Web::HTML::CrossProcessId> get_all_navigables_that_only_need_history_object_length_index_update(CanonicalNavigable const& traversable, i32 target_step) const;
     void set_current_session_history_step(i32 step)
     {
-        VERIFY(any_of(m_visits, [&](auto const& visit) { return visit.step == step; }));
+        VERIFY(any_of(m_steps, [&](auto const& history_step) { return history_step.number == step; }));
         m_current_session_history_step = step;
     }
     [[nodiscard]] CanonicalSessionHistoryEntry& current_entry() const;
@@ -132,26 +132,26 @@ public:
     [[nodiscard]] CanonicalSessionHistoryEntry* top_level_entry_for_step(i32 step) const;
 
 private:
-    // Where a navigable's nodes are: the top of each visit, or the child with its ID of each node that selects an entry
+    // Where a navigable's nodes are: the top of each step, or the child with its ID of each node that selects an entry
     // of the document state holding it.
     struct NodePosition {
         CanonicalDocumentState const* parent_document_state { nullptr };
         Web::HTML::CrossProcessId navigable_id;
     };
 
-    TraversableSessionHistory(Vector<Visit> visits, i32 current_session_history_step);
+    TraversableSessionHistory(Vector<HistoryStep> history_steps, i32 current_session_history_step);
 
     Optional<NodePosition> find_node_position(CanonicalNavigable const&) const;
-    static VisitNode const* node_at(Visit const&, NodePosition const&);
-    static VisitNode* node_at(Visit& visit, NodePosition const& position) { return const_cast<VisitNode*>(node_at(static_cast<Visit const&>(visit), position)); }
-    static void select_position(VisitNode& target, VisitNode const& source, NodePosition const&);
+    static HistoryStepNode const* node_at(HistoryStep const&, NodePosition const&);
+    static HistoryStepNode* node_at(HistoryStep& history_step, NodePosition const& position) { return const_cast<HistoryStepNode*>(node_at(static_cast<HistoryStep const&>(history_step), position)); }
+    static void select_position(HistoryStepNode& target, HistoryStepNode const& source, NodePosition const&);
 
     Vector<SteppedSessionHistoryEntry> entries_at(NodePosition const&) const;
     size_t index_of_used_step(i32 step) const;
-    void remove_repeated_visits();
+    void remove_repeated_steps();
 
-    // Never empty, and in the order of their steps.
-    Vector<Visit> m_visits;
+    // Never empty, and in the order of their numbers.
+    Vector<HistoryStep> m_steps;
 
     // https://html.spec.whatwg.org/multipage/document-sequences.html#tn-current-session-history-step
     // NB: A step that removing a navigable or replacing an entry made unused stays until applying the history step

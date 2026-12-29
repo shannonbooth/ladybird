@@ -142,7 +142,7 @@ public:
     Optional<i32> committed_step() const { return m_committed_step; }
 
     HistoryOperation& operation() const { return m_operation; }
-    // NB: The visit that step names now. Removing a child navigable or a synchronous navigation that jumps the queue can
+    // NB: The step m_step names now. Removing a child navigable or a synchronous navigation that jumps the queue can
     //     change which one that is. A traversal that has made its step the current one goes on for whichever is current,
     //     as a push may have followed it since. So does a reload, and an update for a navigable's creation or
     //     destruction, which aren't about a step.

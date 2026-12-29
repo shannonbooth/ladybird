@@ -1360,7 +1360,7 @@ public:
 
     // What each used step displays, as "step:top frame frame", with "*" at the current one. A frame is in the order it was
     // added, and is "-" at a step where another document is in the place of the one holding it.
-    ByteString visits() const
+    ByteString displayed_steps() const
     {
         StringBuilder builder;
         auto steps = history.used_steps();
@@ -1369,12 +1369,12 @@ public:
                 builder.append(" | "sv);
             if (i == history.current_used_step_index())
                 builder.append('*');
-            builder.appendff("{}:{}", steps[i], visit(steps[i]));
+            builder.appendff("{}:{}", steps[i], displayed_at_step(steps[i]));
         }
         return builder.to_byte_string();
     }
 
-    ByteString visit(i32 step) const
+    ByteString displayed_at_step(i32 step) const
     {
         StringBuilder builder;
         builder.append(name_at(top, step));
@@ -1512,7 +1512,7 @@ TEST_CASE(frame_history_interleaved_with_top_level_entries)
     set_up_interleaved_history(histories, frame);
     auto& history = histories.history;
 
-    EXPECT_EQ(histories.visits(), "0:a1 f1 | 1:a1 f2 | 2:a2 f2 | 3:a2 f3 | *4:c -"sv);
+    EXPECT_EQ(histories.displayed_steps(), "0:a1 f1 | 1:a1 f2 | 2:a2 f2 | 3:a2 f3 | *4:c -"sv);
     EXPECT_EQ(history.size(), 3uz);
     EXPECT_EQ(history.used_step_count(), 5uz);
     EXPECT(!history.has_only_top_level_used_steps());
@@ -1585,18 +1585,18 @@ TEST_CASE(histories_of_sibling_frames_interleaved)
     histories.push(second, named_entry(0, "g2"sv, document_g));
     histories.push(first, named_entry(0, "f3"sv, document_f));
     histories.push(second, named_entry(0, "g3"sv, document_g));
-    EXPECT_EQ(histories.visits(), "0:a f1 g1 | 1:a f2 g1 | 2:a f2 g2 | 3:a f3 g2 | *4:a f3 g3"sv);
+    EXPECT_EQ(histories.displayed_steps(), "0:a f1 g1 | 1:a f2 g1 | 2:a f2 g2 | 3:a f3 g2 | *4:a f3 g3"sv);
     EXPECT_EQ(histories.history.size(), 1uz);
 
     // A push clears what's ahead of the current step in every frame, and keeps what's displayed there.
     histories.go_to_step(2);
     histories.push(second, named_entry(0, "g4"sv, document_g));
-    EXPECT_EQ(histories.visits(), "0:a f1 g1 | 1:a f2 g1 | 2:a f2 g2 | *3:a f2 g4"sv);
+    EXPECT_EQ(histories.displayed_steps(), "0:a f1 g1 | 1:a f2 g1 | 2:a f2 g2 | *3:a f2 g4"sv);
 
     // A frame without entries ahead of the current step keeps all of its own.
     histories.go_to_step(1);
     histories.push(first, named_entry(0, "f5"sv, document_f));
-    EXPECT_EQ(histories.visits(), "0:a f1 g1 | 1:a f2 g1 | *2:a f5 g1"sv);
+    EXPECT_EQ(histories.displayed_steps(), "0:a f1 g1 | 1:a f2 g1 | *2:a f5 g1"sv);
 }
 
 TEST_CASE(frame_push_clears_forward_top_level_entries)
@@ -1607,13 +1607,13 @@ TEST_CASE(frame_push_clears_forward_top_level_entries)
 
     histories.go_to_step(2);
     auto pushed = histories.push(frame, named_entry(0, "f4"sv, document_f + 1));
-    EXPECT_EQ(histories.visits(), "0:a1 f1 | 1:a1 f2 | 2:a2 f2 | *3:a2 f4"sv);
+    EXPECT_EQ(histories.displayed_steps(), "0:a1 f1 | 1:a1 f2 | 2:a2 f2 | *3:a2 f4"sv);
     EXPECT_EQ(histories.history.get_the_target_history_entry(frame, 3), pushed);
 
     // From the first step, a push also clears the other top-level entry of the document that holds the frame.
     histories.go_to_step(0);
     histories.push(frame, named_entry(0, "f5"sv, document_f));
-    EXPECT_EQ(histories.visits(), "0:a1 f1 | *1:a1 f5"sv);
+    EXPECT_EQ(histories.displayed_steps(), "0:a1 f1 | *1:a1 f5"sv);
     EXPECT_EQ(histories.history.size(), 1uz);
 }
 
@@ -1626,11 +1626,11 @@ TEST_CASE(top_level_push_clears_forward_frame_entries)
     // The frame's entry at the current step survives, whether the push is of the same document or of another.
     histories.go_to_step(1);
     histories.push(histories.top, named_entry(0, "a3"sv, document_a));
-    EXPECT_EQ(histories.visits(), "0:a1 f1 | 1:a1 f2 | *2:a3 f2"sv);
+    EXPECT_EQ(histories.displayed_steps(), "0:a1 f1 | 1:a1 f2 | *2:a3 f2"sv);
 
     histories.go_to_step(0);
     histories.push(histories.top, named_entry(0, "d"sv, document_c + 1));
-    EXPECT_EQ(histories.visits(), "0:a1 f1 | *1:d -"sv);
+    EXPECT_EQ(histories.displayed_steps(), "0:a1 f1 | *1:d -"sv);
     EXPECT_EQ(histories.history.get_session_history_entries(frame)->size(), 1uz);
 }
 
@@ -1644,7 +1644,7 @@ TEST_CASE(frame_history_under_a_top_level_entry_that_is_not_current)
                              named_entry(2, "c"sv, document_c, { nested_history("frame-1"sv, { named_entry(2, "g1"sv, document_g), named_entry(3, "g2"sv, document_g) }) }),
                          },
         { 0, 1, 2, 3 }, 3);
-    EXPECT_EQ(histories.visits(), "0:a f1 - | 1:a f2 - | 2:c - g1 | *3:c - g2"sv);
+    EXPECT_EQ(histories.displayed_steps(), "0:a f1 - | 1:a f2 - | 2:c - g1 | *3:c - g2"sv);
 
     // A frame's entries are found whichever document is current, and by whichever step comes last before the asked one.
     // So today, a frame has a target entry for steps at which its document is gone, but none for those before its first.
@@ -1657,7 +1657,7 @@ TEST_CASE(frame_history_under_a_top_level_entry_that_is_not_current)
     // A push after going back to the first document takes the second one, with its frame's history.
     histories.go_to_step(1);
     histories.push(frame_of_a, named_entry(0, "f3"sv, document_f));
-    EXPECT_EQ(histories.visits(), "0:a f1 - | 1:a f2 - | *2:a f3 -"sv);
+    EXPECT_EQ(histories.displayed_steps(), "0:a f1 - | 1:a f2 - | *2:a f3 -"sv);
     EXPECT(!histories.history.get_session_history_entries(frame_of_c).has_value());
     EXPECT_EQ(histories.name_at(frame_of_c, 2), "null"sv);
     EXPECT_EQ(histories.navigation_api_entries(frame_of_c, 2), "none"sv);
@@ -1685,18 +1685,18 @@ TEST_CASE(frame_in_a_frame)
     auto& outer = histories.add_frame(histories.top, "frame"sv, document_a);
     auto& inner = histories.add_frame(outer, "child"sv, document_g);
     set_up_nested_frame_history(histories, outer, inner);
-    EXPECT_EQ(histories.visits(), "0:a1 g1 i1 | 1:a1 g1 i2 | 2:a1 g2 i2 | 3:a2 g2 i2 | 4:a2 g2 i3 | *5:a2 h -"sv);
+    EXPECT_EQ(histories.displayed_steps(), "0:a1 g1 i1 | 1:a1 g1 i2 | 2:a1 g2 i2 | 3:a2 g2 i2 | 4:a2 g2 i3 | *5:a2 h -"sv);
     EXPECT_EQ(histories.history.size(), 2uz);
 
     // A push in the inner frame clears the forward entries of both of its ancestors.
     histories.go_to_step(2);
     histories.push(inner, named_entry(0, "i4"sv, document_f));
-    EXPECT_EQ(histories.visits(), "0:a1 g1 i1 | 1:a1 g1 i2 | 2:a1 g2 i2 | *3:a1 g2 i4"sv);
+    EXPECT_EQ(histories.displayed_steps(), "0:a1 g1 i1 | 1:a1 g1 i2 | 2:a1 g2 i2 | *3:a1 g2 i4"sv);
 
     // A push in the outer frame to another document leaves the inner frame's history to the steps before.
     histories.go_to_step(1);
     histories.push(outer, named_entry(0, "h"sv, document_h));
-    EXPECT_EQ(histories.visits(), "0:a1 g1 i1 | 1:a1 g1 i2 | *2:a1 h -"sv);
+    EXPECT_EQ(histories.displayed_steps(), "0:a1 g1 i1 | 1:a1 g1 i2 | *2:a1 h -"sv);
 }
 
 TEST_CASE(clearing_the_forward_history_of_nested_frames)
@@ -1707,14 +1707,14 @@ TEST_CASE(clearing_the_forward_history_of_nested_frames)
     set_up_nested_frame_history(histories, outer, inner);
 
     histories.history.clear_the_forward_session_history();
-    EXPECT_EQ(histories.visits(), "0:a1 g1 i1 | 1:a1 g1 i2 | 2:a1 g2 i2 | 3:a2 g2 i2 | 4:a2 g2 i3 | *5:a2 h -"sv);
+    EXPECT_EQ(histories.displayed_steps(), "0:a1 g1 i1 | 1:a1 g1 i2 | 2:a1 g2 i2 | 3:a2 g2 i2 | 4:a2 g2 i3 | *5:a2 h -"sv);
 
     histories.go_to_step(3);
     histories.history.clear_the_forward_session_history();
-    EXPECT_EQ(histories.visits(), "0:a1 g1 i1 | 1:a1 g1 i2 | 2:a1 g2 i2 | *3:a2 g2 i2"sv);
+    EXPECT_EQ(histories.displayed_steps(), "0:a1 g1 i1 | 1:a1 g1 i2 | 2:a1 g2 i2 | *3:a2 g2 i2"sv);
     histories.go_to_step(0);
     histories.history.clear_the_forward_session_history();
-    EXPECT_EQ(histories.visits(), "*0:a1 g1 i1"sv);
+    EXPECT_EQ(histories.displayed_steps(), "*0:a1 g1 i1"sv);
 }
 
 TEST_CASE(replacing_a_frame_entry_keeps_every_step)
@@ -1727,7 +1727,7 @@ TEST_CASE(replacing_a_frame_entry_keeps_every_step)
     // The entry stands for two steps, and isn't the current one.
     auto replacement = canonical_entry(named_entry(42, "r"sv, document_f + 5));
     EXPECT(histories.history.replace_session_history_entry(frame, *histories.history.get_the_target_history_entry(frame, 1), replacement));
-    EXPECT_EQ(histories.visits(), "0:a1 f1 | 1:a1 r | 2:a2 r | *3:a2 f3 | 4:c -"sv);
+    EXPECT_EQ(histories.displayed_steps(), "0:a1 f1 | 1:a1 r | 2:a2 r | *3:a2 f3 | 4:c -"sv);
     EXPECT_EQ(histories.history.get_the_target_history_entry(frame, 2), replacement.ptr());
 }
 
@@ -1741,7 +1741,7 @@ TEST_CASE(replacing_a_top_level_entry_with_one_of_the_same_document_keeps_the_fr
     auto& replaced = *histories.history.get_the_target_history_entry(histories.top, 1);
     auto replacement = canonical_entry(named_entry(0, "r"sv, document_a))->copy_with_document_state(replaced.document_state);
     EXPECT(histories.history.replace_session_history_entry(histories.top, replaced, replacement));
-    EXPECT_EQ(histories.visits(), "0:r f1 | *1:r f2 | 2:a2 f2 | 3:a2 f3 | 4:c -"sv);
+    EXPECT_EQ(histories.displayed_steps(), "0:r f1 | *1:r f2 | 2:a2 f2 | 3:a2 f3 | 4:c -"sv);
 }
 
 TEST_CASE(replacing_one_of_two_top_level_entries_of_a_document_with_another_document)
@@ -1755,7 +1755,7 @@ TEST_CASE(replacing_one_of_two_top_level_entries_of_a_document_with_another_docu
     histories.go_to_step(1);
     auto& replaced = *histories.history.get_the_target_history_entry(histories.top, 1);
     EXPECT(histories.history.replace_session_history_entry(histories.top, replaced, canonical_entry(named_entry(0, "r"sv, document_c + 5))));
-    EXPECT_EQ(histories.visits(), "*0:r - | 2:a2 f2 | 3:a2 f3 | 4:c -"sv);
+    EXPECT_EQ(histories.displayed_steps(), "*0:r - | 2:a2 f2 | 3:a2 f3 | 4:c -"sv);
     EXPECT_EQ(histories.history.current_step(), 1);
 }
 
@@ -1772,9 +1772,9 @@ TEST_CASE(replacing_the_only_entry_of_a_document_drops_the_steps_of_its_frames)
         return histories.history.replace_session_history_entry(outer, *histories.history.get_the_target_history_entry(outer, step), canonical_entry(named_entry(0, name, document_state)));
     };
     EXPECT(replace_outer(2, "r2"sv, document_h + 1));
-    EXPECT_EQ(histories.visits(), "0:a1 g1 i1 | 1:a1 g1 i2 | 2:a1 r2 - | *3:a2 r2 - | 5:a2 h -"sv);
+    EXPECT_EQ(histories.displayed_steps(), "0:a1 g1 i1 | 1:a1 g1 i2 | 2:a1 r2 - | *3:a2 r2 - | 5:a2 h -"sv);
     EXPECT(replace_outer(0, "r1"sv, document_h + 2));
-    EXPECT_EQ(histories.visits(), "0:a1 r1 - | 2:a1 r2 - | *3:a2 r2 - | 5:a2 h -"sv);
+    EXPECT_EQ(histories.displayed_steps(), "0:a1 r1 - | 2:a1 r2 - | *3:a2 r2 - | 5:a2 h -"sv);
 
     // The current step stays, and stands for the used step before it.
     EXPECT_EQ(histories.history.current_step(), 4);
@@ -1789,7 +1789,7 @@ TEST_CASE(replacing_an_entry_that_is_not_the_navigables_changes_nothing)
     auto& frame = histories.add_frame(histories.top, "frame"sv, document_a);
     auto& frame_without_history = histories.add_frame(histories.top, "frame-1"sv, document_c);
     set_up_interleaved_history(histories, frame);
-    auto before = histories.visits();
+    auto before = histories.displayed_steps();
     auto entry = canonical_entry(named_entry(0, "r"sv, document_h));
 
     // An entry of another navigable, a copy of the navigable's own, and any entry of a navigable without a history.
@@ -1797,7 +1797,7 @@ TEST_CASE(replacing_an_entry_that_is_not_the_navigables_changes_nothing)
     EXPECT(!histories.history.replace_session_history_entry(histories.top, frame_entry, entry));
     EXPECT(!histories.history.replace_session_history_entry(frame, *frame_entry.copy_with_document_state(frame_entry.document_state), entry));
     EXPECT(!histories.history.replace_session_history_entry(frame_without_history, frame_entry, entry));
-    EXPECT_EQ(histories.visits(), before);
+    EXPECT_EQ(histories.displayed_steps(), before);
 }
 
 TEST_CASE(removing_a_frame_history_leaves_its_siblings)
@@ -1810,13 +1810,13 @@ TEST_CASE(removing_a_frame_history_leaves_its_siblings)
         nested_history("frame-1"sv, { named_entry(0, "g1"sv, document_g), named_entry(2, "g2"sv, document_g) }),
     };
     histories.initialize({ named_entry(0, "a"sv, document_a, move(nested_histories)), named_entry(4, "c"sv, document_c) }, { 0, 1, 2, 3, 4 }, 3);
-    EXPECT_EQ(histories.visits(), "0:a f1 g1 | 1:a f2 g1 | 2:a f2 g2 | *3:a f3 g2 | 4:c - -"sv);
+    EXPECT_EQ(histories.displayed_steps(), "0:a f1 g1 | 1:a f2 g1 | 2:a f2 g2 | *3:a f3 g2 | 4:c - -"sv);
     auto& history = histories.history;
 
     // Only the frame's own steps go. The current one, among them, stays until a history step is applied.
     EXPECT(history.remove_nested_history(histories.top, test_document_state_id(document_a), first.id()));
     EXPECT(!history.get_session_history_entries(first).has_value());
-    EXPECT_EQ(histories.visits(), "0:a null g1 | *2:a null g2 | 4:c - -"sv);
+    EXPECT_EQ(histories.displayed_steps(), "0:a null g1 | *2:a null g2 | 4:c - -"sv);
     EXPECT_EQ(history.current_step(), 3);
     EXPECT_EQ(history.get_the_used_step(3), 2);
     EXPECT_EQ(history.get_the_used_step(1), 0);
@@ -1831,7 +1831,7 @@ TEST_CASE(removing_a_frame_history_leaves_its_siblings)
 
     // Today a push from the unused step takes the step after it, not the one after the used step.
     histories.push(second, named_entry(0, "g3"sv, document_g));
-    EXPECT_EQ(histories.visits(), "0:a null g1 | 2:a null g2 | *4:a null g3"sv);
+    EXPECT_EQ(histories.displayed_steps(), "0:a null g1 | 2:a null g2 | *4:a null g3"sv);
 }
 
 TEST_CASE(removing_the_history_of_a_frame_in_a_frame)
@@ -1849,7 +1849,7 @@ TEST_CASE(removing_the_history_of_a_frame_in_a_frame)
     EXPECT(!history.remove_nested_history(inner, test_document_state_id(document_g), inner.id()));
     EXPECT_EQ(history.used_step_count(), 6uz);
     EXPECT(history.remove_nested_history(outer, test_document_state_id(document_g), inner.id()));
-    EXPECT_EQ(histories.visits(), "0:a1 g1 null | 2:a1 g2 null | 3:a2 g2 null | *5:a2 h -"sv);
+    EXPECT_EQ(histories.displayed_steps(), "0:a1 g1 null | 2:a1 g2 null | 3:a2 g2 null | *5:a2 h -"sv);
 
     // A frame that the document has no history for isn't told apart from one that it has.
     EXPECT(history.remove_nested_history(outer, test_document_state_id(document_g), inner.id()));
@@ -2074,7 +2074,7 @@ TEST_CASE(copied_history_answers_as_the_original_does)
     copies.push(*copied_frame, named_entry(0, "f8"sv, document_f));
     EXPECT_EQ(copies.history.used_steps(), (Vector<i32> { 0, 1, 2, 3, 4 }));
     EXPECT_EQ(copies.name_at(copies.top, 4), "a2"sv);
-    EXPECT_EQ(histories.visits(), "0:a1 f1 | *1:a1 f9"sv);
+    EXPECT_EQ(histories.displayed_steps(), "0:a1 f1 | *1:a1 f9"sv);
 }
 
 TEST_CASE(copied_history_starts_at_a_used_step)
@@ -2108,7 +2108,7 @@ TEST_CASE(snapshot_of_top_level_entries_round_trips)
     EXPECT(!WebView::validate_snapshot_is_restorable(history.entries(), history.used_steps(), history.current_used_step_index()).is_error());
     FrameHistories restored;
     MUST(restored.history.restore_from_ui_snapshot(history.entries(), history.used_steps(), history.current_used_step_index(), allocate_test_ui_process_document_state_id));
-    EXPECT_EQ(restored.visits(), "0:a1 | *1:a2 | 2:c"sv);
+    EXPECT_EQ(restored.displayed_steps(), "0:a1 | *1:a2 | 2:c"sv);
     EXPECT_EQ(restored.navigation_api_entries(restored.top, 1), histories.navigation_api_entries(histories.top, 1));
     auto entries = restored.history.entries();
     VERIFY(entries.size() == 3);
@@ -2119,7 +2119,7 @@ TEST_CASE(snapshot_of_top_level_entries_round_trips)
 
     // A history that a removed frame left gaps in keeps them.
     MUST(restored.history.restore_from_ui_snapshot({ named_entry(3, "a1"sv, document_a), named_entry(7, "c"sv, document_c) }, { 3, 7 }, 0, allocate_test_ui_process_document_state_id));
-    EXPECT_EQ(restored.visits(), "*3:a1 | 7:c"sv);
+    EXPECT_EQ(restored.displayed_steps(), "*3:a1 | 7:c"sv);
     EXPECT_EQ(restored.history.step_at_delta(1), 7);
 }
 
@@ -2135,7 +2135,7 @@ TEST_CASE(snapshot_of_a_history_with_frame_steps_does_not_restore)
     EXPECT(result.is_error());
     EXPECT_EQ(result.error().string_literal(), restore_error_structurally_invalid);
     EXPECT(history.restore_from_ui_snapshot(history.entries(), history.used_steps(), history.current_used_step_index(), allocate_test_ui_process_document_state_id).is_error());
-    EXPECT_EQ(histories.visits(), "0:a1 f1 | 1:a1 f2 | 2:a2 f2 | 3:a2 f3 | *4:c -"sv);
+    EXPECT_EQ(histories.displayed_steps(), "0:a1 f1 | 1:a1 f2 | 2:a2 f2 | 3:a2 f3 | *4:c -"sv);
 
     histories.initialize({ named_entry(0, "a1"sv, document_a, { nested_history("frame"sv, { named_entry(0, "f1"sv, document_f) }) }), named_entry(1, "c"sv, document_c) }, { 0, 1 }, 0);
     MUST(history.restore_from_ui_snapshot(history.entries(), history.used_steps(), history.current_used_step_index(), allocate_test_ui_process_document_state_id));
@@ -2227,25 +2227,25 @@ TEST_CASE(history_limit_keeps_what_each_frame_displays)
     EXPECT_EQ(histories.history.used_step_count(), maximum_used_steps);
 
     for (int i = 50; i < 60; ++i) {
-        Vector<ByteString> visits_before;
+        Vector<ByteString> displayed_before;
         for (auto step : histories.history.used_steps())
-            visits_before.append(histories.visit(step));
+            displayed_before.append(histories.displayed_at_step(step));
         push_next(i);
 
-        // Only the oldest visit goes. Every other one still displays the same entries at the same step.
+        // Only the oldest step goes. Every other one still displays the same entries.
         auto steps = histories.history.used_steps();
         EXPECT_EQ(steps.size(), maximum_used_steps);
         EXPECT_EQ(steps.first(), i - 49);
         EXPECT_EQ(steps.last(), i);
-        for (size_t visit = 0; visit + 1 < steps.size(); ++visit)
-            EXPECT_EQ(histories.visit(steps[visit]), visits_before[visit + 1]);
+        for (size_t index = 0; index + 1 < steps.size(); ++index)
+            EXPECT_EQ(histories.displayed_at_step(steps[index]), displayed_before[index + 1]);
         EXPECT_EQ(histories.history.get_the_target_history_entry(idle_frame, steps.first()), idle_entry);
         EXPECT_EQ(histories.history.get_the_target_history_entry(idle_frame, steps.first() - 1), nullptr);
         if (i == 51)
             EXPECT_EQ(histories.history.entry_at(0), first_top_level_entry);
     }
-    EXPECT_EQ(histories.visit(10), "a9 f10 g"sv);
-    EXPECT_EQ(histories.visit(59), "a57 f59 g"sv);
+    EXPECT_EQ(histories.displayed_at_step(10), "a9 f10 g"sv);
+    EXPECT_EQ(histories.displayed_at_step(59), "a57 f59 g"sv);
     auto frame_entries = *histories.history.get_session_history_entries_for_the_navigation_api(frame, 59);
     EXPECT_EQ(frame_entries.first().navigation_api_key, Utf16String::from_utf8("key-f10"sv));
     EXPECT_EQ(frame_entries.first().navigation_api_id, Utf16String::from_utf8("id-f10"sv));
@@ -2257,21 +2257,21 @@ TEST_CASE(history_limit_evicts_frames_with_their_document)
     auto& frame = histories.add_frame(histories.top, "frame"sv, document_a);
     set_up_interleaved_history(histories, frame);
 
-    // The four visits of document A go one by one, and with the last of them, the frame's history.
+    // The four steps of document A go one by one, and with the last of them, the frame's history.
     for (int i = 5; i < 50; ++i)
         histories.push(histories.top, named_entry(0, ByteString::formatted("p{}", i), 1000 + i));
     struct Expected {
         i32 step;
-        StringView first_visit;
+        StringView displayed_at_first_step;
     };
-    for (auto const& [step, first_visit] : { Expected { 50, "a1 f2"sv }, Expected { 51, "a2 f2"sv }, Expected { 52, "a2 f3"sv } }) {
+    for (auto const& [step, displayed_at_first_step] : { Expected { 50, "a1 f2"sv }, Expected { 51, "a2 f2"sv }, Expected { 52, "a2 f3"sv } }) {
         histories.push(histories.top, named_entry(0, "p"sv, 1000 + step));
         EXPECT_EQ(histories.history.used_steps().first(), step - 49);
-        EXPECT_EQ(histories.visit(step - 49), first_visit);
+        EXPECT_EQ(histories.displayed_at_step(step - 49), displayed_at_first_step);
         EXPECT_EQ(histories.history.used_step_count(), maximum_used_steps);
     }
     histories.push(histories.top, named_entry(0, "p"sv, 1053));
-    EXPECT_EQ(histories.visit(4), "c -"sv);
+    EXPECT_EQ(histories.displayed_at_step(4), "c -"sv);
     EXPECT(!histories.history.get_session_history_entries(frame).has_value());
     EXPECT_EQ(histories.history.used_step_count(), maximum_used_steps);
 }
@@ -2292,7 +2292,7 @@ TEST_CASE(history_limit_applies_to_pushes_only)
     EXPECT_EQ(histories.history.used_step_count(), maximum_used_steps);
     EXPECT_EQ(histories.history.used_steps().first(), 22);
     EXPECT_EQ(histories.history.used_steps().last(), 119);
-    EXPECT_EQ(histories.visit(22), "p11"sv);
+    EXPECT_EQ(histories.displayed_at_step(22), "p11"sv);
 }
 
 TEST_CASE(push_in_a_frame_of_a_document_ahead_of_the_current_step)
@@ -2314,5 +2314,5 @@ TEST_CASE(push_in_a_frame_of_a_document_before_the_current_step)
     auto& frame = histories.add_frame(histories.top, "frame"sv, document_a);
     histories.initialize({ named_entry(0, "a"sv, document_a, { nested_history("frame"sv, { named_entry(0, "f1"sv, document_f) }) }), named_entry(1, "c"sv, document_c) }, { 0, 1 }, 1);
     histories.push(frame, named_entry(0, "f2"sv, document_f));
-    EXPECT_EQ(histories.visits(), "0:a f1 | 1:c - | *2:a f2"sv);
+    EXPECT_EQ(histories.displayed_steps(), "0:a f1 | 1:c - | *2:a f2"sv);
 }

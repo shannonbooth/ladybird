@@ -191,12 +191,12 @@ public:
     bool displays_current_step()
     {
         auto const& history = traversable().session_history();
-        auto visits = this->visits();
-        auto current_visit = visits.view().split_view(" | "sv)[history.current_used_step_index()];
+        auto steps = this->steps();
+        auto current_step = steps.view().split_view(" | "sv)[history.current_used_step_index()];
         auto displayed = this->displayed();
-        if (displayed == current_visit)
+        if (displayed == current_step)
             return true;
-        warnln("Displays {}, not {}. Steps: {}", displayed, current_visit, visits);
+        warnln("Displays {}, not {}. Steps: {}", displayed, current_step, steps);
         return false;
     }
 
@@ -213,7 +213,7 @@ public:
     }
 
     // The entry of the tab and of each of its frames, at each step of the history: "/page /frame | /page#a /frame".
-    ByteString visits() const
+    ByteString steps() const
     {
         StringBuilder builder;
         auto const& history = traversable().session_history();
@@ -346,7 +346,7 @@ static void load_page_with_two_frames(HistoryTest& test)
     test.load_in_frame(1, "/g2"sv);
     EXPECT_EQ(test.displayed(), "/page /f2 /g2"sv);
     EXPECT_EQ(test.controls(), "/page 3/3 back"sv);
-    EXPECT_EQ(test.visits(), "/page /f1 /g1 | /page /f2 /g1 | /page /f2 /g2"sv);
+    EXPECT_EQ(test.steps(), "/page /f1 /g1 | /page /f2 /g1 | /page /f2 /g2"sv);
 }
 
 TEST_CASE(back_that_the_page_holds_to_a_step_of_its_frame)
@@ -397,7 +397,7 @@ TEST_CASE(push_in_a_frame_of_a_page_that_a_back_got_no_document_for)
     test.run_and_wait("frame(0).history.pushState(null, '', '#pushed')"sv);
     test.settle();
     EXPECT_EQ(test.displayed(), "/b /g#pushed"sv);
-    EXPECT_EQ(test.visits(), "/a - | /b /g | /b /g#pushed"sv);
+    EXPECT_EQ(test.steps(), "/a - | /b /g | /b /g#pushed"sv);
     EXPECT_EQ(test.controls(), "/b 3/3 back"sv);
     test.traverse(-1);
     EXPECT_EQ(test.displayed(), "/b /g"sv);
@@ -437,7 +437,7 @@ TEST_CASE(push_in_a_frame_of_a_page_that_a_forward_got_no_document_for)
     test.run_and_wait("frame(0).history.pushState(null, '', '#pushed')"sv);
     test.settle();
     EXPECT_EQ(test.displayed(), "/a /f#pushed"sv);
-    EXPECT_EQ(test.visits(), "/a /f | /a /f#pushed"sv);
+    EXPECT_EQ(test.steps(), "/a /f | /a /f#pushed"sv);
     EXPECT_EQ(test.controls(), "/a 2/2 back"sv);
     test.traverse(-1);
     EXPECT_EQ(test.displayed(), "/a /f"sv);
@@ -513,7 +513,7 @@ TEST_CASE(writes_in_another_frame_than_the_one_that_got_no_document)
     test.settle();
     EXPECT_EQ(test.displayed(), "/page /f3 /g2"sv);
     EXPECT_EQ(test.requests_for("/g1"sv), requests);
-    EXPECT_EQ(test.visits(), "/page /f1 /g1 | /page /f1#y /g1 | /page /f3 /g1"sv);
+    EXPECT_EQ(test.steps(), "/page /f1 /g1 | /page /f1#y /g1 | /page /f3 /g1"sv);
     test.traverse(-1);
     EXPECT_EQ(test.displayed(), "/page /f1#y /g1"sv);
 }
@@ -546,7 +546,7 @@ TEST_CASE(replace_state_in_the_frame_that_got_no_document)
     }
     EXPECT_EQ(test.controls(), "/page 1/3 forward"sv);
     EXPECT_EQ(test.requests_for("/g1"sv), requests);
-    EXPECT_EQ(test.visits(), "/page /f1 /g1 | /page /f2 /g1 | /page /f2 /g2#y"sv);
+    EXPECT_EQ(test.steps(), "/page /f1 /g1 | /page /f2 /g1 | /page /f2 /g2#y"sv);
     test.traverse(1);
     EXPECT_EQ(test.displayed(), "/page /f2 /g1"sv);
     test.traverse(1);
@@ -695,7 +695,7 @@ TEST_CASE(back_that_the_only_changing_frame_gets_no_document_for)
     EXPECT_EQ(test.evaluate("frame(1).history.length"sv), "3"sv);
     test.run_and_wait("frame(1).history.pushState(null, '', '#pushed')"sv);
     test.settle();
-    EXPECT_EQ(test.visits(), "/page /f1 /g1 | /page /f2 /g1 | /page /f2 /g2 | /page /f2 /g2#pushed"sv);
+    EXPECT_EQ(test.steps(), "/page /f1 /g1 | /page /f2 /g1 | /page /f2 /g2 | /page /f2 /g2#pushed"sv);
     test.traverse(-1);
     EXPECT_EQ(test.displayed(), "/page /f2 /g2"sv);
 }
@@ -822,7 +822,7 @@ TEST_CASE(push_after_a_back_that_got_no_document)
     test.run_and_wait("history.pushState(null, '', '#pushed')"sv);
     test.settle();
     EXPECT_EQ(test.displayed(), "/b#pushed"sv);
-    EXPECT_EQ(test.visits(), "/a | /b | /b#pushed"sv);
+    EXPECT_EQ(test.steps(), "/a | /b | /b#pushed"sv);
     test.traverse(-1);
     EXPECT_EQ(test.displayed(), "/b"sv);
 }
@@ -834,7 +834,7 @@ TEST_CASE(replace_state_after_a_back_that_got_no_document)
     test.run_and_wait("history.replaceState(null, '', '#replaced')"sv);
     test.settle();
     EXPECT_EQ(test.displayed(), "/b#replaced"sv);
-    EXPECT_EQ(test.visits(), "/a | /b#replaced"sv);
+    EXPECT_EQ(test.steps(), "/a | /b#replaced"sv);
     EXPECT_EQ(test.controls(), "/b#replaced 2/2 back"sv);
 }
 
@@ -843,7 +843,7 @@ TEST_CASE(navigation_after_a_back_that_got_no_document)
     HistoryTest test;
     go_back_to_no_content(test);
     test.load("/c"sv);
-    EXPECT_EQ(test.visits(), "/a | /b | /c"sv);
+    EXPECT_EQ(test.steps(), "/a | /b | /c"sv);
     EXPECT_EQ(test.controls(), "/c 3/3 back"sv);
 }
 
@@ -874,7 +874,7 @@ TEST_CASE(push_during_a_slow_forward)
                 test.settle();
                 EXPECT_EQ(test.displayed(), "/b"sv);
                 EXPECT_EQ(test.controls(), "/b 4/4 back"sv);
-                EXPECT_EQ(test.visits(), "/x | /a | /a#pushed | /b"sv);
+                EXPECT_EQ(test.steps(), "/x | /a | /a#pushed | /b"sv);
                 test.traverse(-1);
                 EXPECT_EQ(test.displayed(), "/a#pushed"sv);
                 test.traverse(1);
@@ -898,7 +898,7 @@ TEST_CASE(pushes_during_a_slow_forward_by_two)
     test.settle();
     EXPECT_EQ(test.displayed(), "/c"sv);
     EXPECT_EQ(test.controls(), "/c 5/5 back"sv);
-    EXPECT_EQ(test.visits(), "/a | /a#1 | /a#2 | /a#3 | /c"sv);
+    EXPECT_EQ(test.steps(), "/a | /a#1 | /a#2 | /a#3 | /c"sv);
 }
 
 TEST_CASE(pushes_during_a_slow_back_that_evict_its_target)
@@ -931,7 +931,7 @@ TEST_CASE(push_and_back_of_script_during_a_slow_forward)
     test.settle();
     EXPECT_EQ(test.displayed(), "/a#pushed"sv);
     EXPECT_EQ(test.controls(), "/a#pushed 2/3 back forward"sv);
-    EXPECT_EQ(test.visits(), "/a | /a#pushed | /b"sv);
+    EXPECT_EQ(test.steps(), "/a | /a#pushed | /b"sv);
 }
 
 TEST_CASE(push_in_the_task_that_goes_forward_within_the_document)
@@ -947,7 +947,7 @@ TEST_CASE(push_in_the_task_that_goes_forward_within_the_document)
     test.settle();
     EXPECT_EQ(test.displayed(), "/a#pushed"sv);
     EXPECT_EQ(test.controls(), "/a#pushed 4/4 back"sv);
-    EXPECT_EQ(test.visits(), "/x | /a | /a#1 | /a#pushed"sv);
+    EXPECT_EQ(test.steps(), "/x | /a | /a#1 | /a#pushed"sv);
 }
 
 TEST_CASE(push_during_a_slow_navigation_forward)
@@ -986,7 +986,7 @@ TEST_CASE(push_in_another_frame_during_a_slow_forward)
     test.release();
     test.settle();
     EXPECT_EQ(test.displayed(), "/page /f2 /g1#pushed"sv);
-    EXPECT_EQ(test.visits(), "/page /f1 /g1 | /page /f1 /g1#pushed | /page /f2 /g1#pushed"sv);
+    EXPECT_EQ(test.steps(), "/page /f1 /g1 | /page /f1 /g1#pushed | /page /f2 /g1#pushed"sv);
     EXPECT_EQ(test.controls(), "/page 3/3 back"sv);
 }
 
@@ -1003,7 +1003,7 @@ TEST_CASE(push_during_a_back_leaves_the_controls_with_the_page)
     EXPECT(test.displays_current_step());
     // The traversal goes on, and the push's entry stays in the history.
     EXPECT_EQ(test.displayed(), "/a"sv);
-    EXPECT_EQ(test.visits(), "/a | /b | /b#pushed"sv);
+    EXPECT_EQ(test.steps(), "/a | /b | /b#pushed"sv);
     EXPECT_EQ(test.controls(), "/a 1/3 forward"sv);
     test.traverse(2);
     EXPECT_EQ(test.displayed(), "/b#pushed"sv);
@@ -1021,7 +1021,7 @@ TEST_CASE(replace_state_during_a_back)
     test.release();
     test.settle();
     EXPECT_EQ(test.displayed(), "/a"sv);
-    EXPECT_EQ(test.visits(), "/a | /b#replaced"sv);
+    EXPECT_EQ(test.steps(), "/a | /b#replaced"sv);
     EXPECT_EQ(test.controls(), "/a 1/2 forward"sv);
 }
 
@@ -1038,7 +1038,7 @@ TEST_CASE(frame_push_during_a_back_of_the_page_leaves_the_controls_with_the_page
     test.settle();
     EXPECT(test.displays_current_step());
     EXPECT_EQ(test.displayed(), "/a"sv);
-    EXPECT_EQ(test.visits(), "/a | /b | /b"sv);
+    EXPECT_EQ(test.steps(), "/a | /b | /b"sv);
     EXPECT_EQ(test.controls(), "/a 1/3 forward"sv);
 }
 
@@ -1055,7 +1055,7 @@ TEST_CASE(frame_push_during_a_back_of_another_frame)
     test.release();
     test.settle();
     EXPECT_EQ(test.displayed(), "/page /f1 /g1"sv);
-    EXPECT_EQ(test.visits(), "/page /f1 /g1 | /page /f2 /g1 | /page /f2 /g1#pushed"sv);
+    EXPECT_EQ(test.steps(), "/page /f1 /g1 | /page /f2 /g1 | /page /f2 /g1#pushed"sv);
     EXPECT_EQ(test.controls(), "/page 1/3 forward"sv);
 }
 
@@ -1074,7 +1074,7 @@ TEST_CASE(frame_push_during_a_back_of_a_sandboxed_frame)
     test.release();
     test.settle();
     EXPECT_EQ(test.displayed(), "/page /f2 /g1#pushed"sv);
-    EXPECT_EQ(test.visits(), "/page /f1 /g1 | /page /f2 /g1 | /page /f2 /g1#pushed"sv);
+    EXPECT_EQ(test.steps(), "/page /f1 /g1 | /page /f2 /g1 | /page /f2 /g1#pushed"sv);
     EXPECT_EQ(test.controls(), "/page 3/3 back"sv);
 }
 
@@ -1093,11 +1093,11 @@ TEST_CASE(push_after_one_of_two_frames_went_back)
         if (pushing_frame == 0) {
             // The step after the push has /g1 for the second frame too.
             EXPECT_EQ(test.displayed(), "/page /f1#pushed /g1"sv);
-            EXPECT_EQ(test.visits(), "/page /f1 /g1 | /page /f1#pushed /g1"sv);
+            EXPECT_EQ(test.steps(), "/page /f1 /g1 | /page /f1#pushed /g1"sv);
         } else {
             // Today: the push ends the load of the second frame, which doesn't go back.
             EXPECT_EQ(test.displayed(), "/page /f1 /g2#pushed"sv);
-            EXPECT_EQ(test.visits(), "/page /f1 /g1 | /page /f1 /g2#pushed"sv);
+            EXPECT_EQ(test.steps(), "/page /f1 /g1 | /page /f1 /g2#pushed"sv);
         }
         EXPECT_EQ(test.controls(), "/page 2/2 back"sv);
         test.traverse(-1);
@@ -1115,11 +1115,11 @@ TEST_CASE(push_in_the_task_that_goes_back)
     test.run_and_wait("history.back(); history.pushState(null, '', '#pushed')"sv);
     test.settle();
     EXPECT_EQ(test.displayed(), "/a"sv);
-    EXPECT_EQ(test.visits(), "/a | /a#1 | /a#pushed"sv);
+    EXPECT_EQ(test.steps(), "/a | /a#1 | /a#pushed"sv);
     EXPECT_EQ(test.controls(), "/a 1/3 forward"sv);
     test.run_and_wait("history.pushState(null, '', '#next')"sv);
     test.settle();
-    EXPECT_EQ(test.visits(), "/a | /a#next"sv);
+    EXPECT_EQ(test.steps(), "/a | /a#next"sv);
     test.traverse(-1);
     EXPECT_EQ(test.displayed(), "/a"sv);
     EXPECT_EQ(test.evaluate("navigation.currentEntry.url === location.href"sv), "true"sv);
@@ -1195,7 +1195,7 @@ TEST_CASE(push_while_a_switch_to_the_entry_before_is_on_its_way)
             test.run_and_wait("history.pushState(null, '', '#1')"sv);
             test.settle();
             write_while_a_switch_is_on_its_way(test, "history.back()"sv, tasks, writes);
-            EXPECT(test.visits().ends_with("/a#x"sv));
+            EXPECT(test.steps().ends_with("/a#x"sv));
             expect_the_page_and_its_history_to_agree(test);
         }
     }
@@ -1213,7 +1213,7 @@ TEST_CASE(push_while_a_switch_to_the_entry_after_is_on_its_way)
             test.traverse(-1);
             write_while_a_switch_is_on_its_way(test, "history.forward()"sv, tasks, writes);
             EXPECT_EQ(test.displayed(), "/a#x"sv);
-            EXPECT(test.visits().ends_with("/a#x"sv));
+            EXPECT(test.steps().ends_with("/a#x"sv));
             expect_the_page_and_its_history_to_agree(test);
         }
     }
@@ -1227,7 +1227,7 @@ TEST_CASE(replace_state_while_a_switch_is_on_its_way)
         test.run_and_wait("history.pushState(null, '', '#1')"sv);
         test.settle();
         write_while_a_switch_is_on_its_way(test, "history.back()"sv, tasks, "history.replaceState(null, '', '#x')"sv);
-        EXPECT(test.visits().ends_with("/a | /a#x"sv) || test.visits().ends_with("/a#x | /a#1"sv));
+        EXPECT(test.steps().ends_with("/a | /a#x"sv) || test.steps().ends_with("/a#x | /a#1"sv));
         expect_the_page_and_its_history_to_agree(test);
     }
 }
@@ -1243,7 +1243,7 @@ static void detach_the_entry_of_the_first_frame(HistoryTest& test)
     test.run_and_wait("frame(1).history.pushState(null, '', '#pushed')"sv);
     test.settle();
     EXPECT_EQ(test.displayed(), "/page /f2 /g1#pushed"sv);
-    EXPECT_EQ(test.visits(), "/page /f1 /g1 | /page /f1 /g1#pushed"sv);
+    EXPECT_EQ(test.steps(), "/page /f1 /g1 | /page /f1 /g1#pushed"sv);
 }
 
 TEST_CASE(push_in_a_frame_with_a_detached_entry)
@@ -1254,7 +1254,7 @@ TEST_CASE(push_in_a_frame_with_a_detached_entry)
     test.run_and_wait("frame(0).history.pushState(null, '', '#lost')"sv);
     test.settle();
     EXPECT_EQ(test.displayed(), "/page /f2#lost /g1#pushed"sv);
-    EXPECT_EQ(test.visits(), "/page /f1 /g1 | /page /f1 /g1#pushed"sv);
+    EXPECT_EQ(test.steps(), "/page /f1 /g1 | /page /f1 /g1#pushed"sv);
     EXPECT_EQ(test.controls(), "/page 2/2 back"sv);
 }
 
@@ -1266,7 +1266,7 @@ TEST_CASE(replace_state_in_a_frame_with_a_detached_entry)
     test.run_and_wait("frame(0).history.replaceState(null, '', '#lost')"sv);
     test.settle();
     EXPECT_EQ(test.displayed(), "/page /f2#lost /g1#pushed"sv);
-    EXPECT_EQ(test.visits(), "/page /f1 /g1 | /page /f1 /g1#pushed"sv);
+    EXPECT_EQ(test.steps(), "/page /f1 /g1 | /page /f1 /g1#pushed"sv);
 }
 
 TEST_CASE(navigation_in_a_frame_with_a_detached_entry)
@@ -1276,7 +1276,7 @@ TEST_CASE(navigation_in_a_frame_with_a_detached_entry)
     detach_the_entry_of_the_first_frame(test);
     test.load_in_frame(0, "/f3"sv);
     EXPECT_EQ(test.displayed(), "/page /f3 /g1#pushed"sv);
-    EXPECT_EQ(test.visits(), "/page /f1 /g1 | /page /f1 /g1#pushed | /page /f3 /g1#pushed"sv);
+    EXPECT_EQ(test.steps(), "/page /f1 /g1 | /page /f1 /g1#pushed | /page /f3 /g1#pushed"sv);
     EXPECT_EQ(test.controls(), "/page 3/3 back"sv);
 }
 
@@ -1337,7 +1337,7 @@ TEST_CASE(navigation_api_identities_across_replace_and_clear)
     test.traverse(-1);
     test.run_and_wait("frame(1).history.pushState(null, '', '#pushed')"sv);
     test.settle();
-    EXPECT_EQ(test.visits(), "/page /f1 /g1 | /page /f1 /g1#pushed"sv);
+    EXPECT_EQ(test.steps(), "/page /f1 /g1 | /page /f1 /g1#pushed"sv);
     EXPECT_EQ(test.evaluate(entries_of_first_frame), ByteString::join(' ', replaced_entries));
     test.load("/other"sv);
     test.traverse(-1);
@@ -1437,7 +1437,7 @@ TEST_CASE(removing_a_frame_drops_its_steps)
     EXPECT_EQ(test.displayed(), "/page /g2"sv);
     test.wait_for("the frame's removal"sv, [&] { return test.traversable().children().size() == 1; });
     test.settle();
-    EXPECT_EQ(test.visits(), "/page /g1 | /page /g2"sv);
+    EXPECT_EQ(test.steps(), "/page /g1 | /page /g2"sv);
     EXPECT_EQ(test.controls(), "/page 2/2 back"sv);
     test.traverse(-1);
     EXPECT_EQ(test.displayed(), "/page /g1"sv);
@@ -1491,7 +1491,7 @@ TEST_CASE(frame_push_between_two_queued_backs)
     // The second press goes back from the step that the first one was to reach. The frame's new entry is still ahead.
     EXPECT(test.displays_current_step());
     EXPECT_EQ(test.displayed(), "/page /f"sv);
-    EXPECT(test.visits().contains("/f#pushed"sv));
+    EXPECT(test.steps().contains("/f#pushed"sv));
     EXPECT(test.view().can_navigate_forward());
 }
 
@@ -2162,7 +2162,7 @@ TEST_CASE(navigation_during_a_slow_back)
     test.settle();
     EXPECT_EQ(test.displayed(), "/c"sv);
     EXPECT_EQ(test.controls(), "/c 3/3 back"sv);
-    EXPECT_EQ(test.visits(), "/a | /b | /c"sv);
+    EXPECT_EQ(test.steps(), "/a | /b | /c"sv);
 }
 
 TEST_CASE(navigation_during_a_slow_back_of_script)
@@ -2392,7 +2392,7 @@ TEST_CASE(navigation_of_another_frame_during_a_slow_back)
     test.run("frame(1).location.href = '/g3'"sv);
     // The server hasn't answered for /f2.
     test.wait_for("the other frame's navigation"sv, [&] { return test.displayed() == "/page /f3 /g3"sv; });
-    EXPECT_EQ(test.visits(), "/page /f1 /g1 | /page /f2 /g1 | /page /f2 /g2 | /page /f3 /g2 | /page /f3 /g3"sv);
+    EXPECT_EQ(test.steps(), "/page /f1 /g1 | /page /f2 /g1 | /page /f2 /g2 | /page /f3 /g2 | /page /f3 /g3"sv);
     EXPECT_EQ(test.controls(), "/page 3/5 back forward"sv);
     test.release();
     test.settle();
@@ -2434,11 +2434,11 @@ TEST_CASE(navigation_of_another_frame_during_a_slow_forward)
     test.run("frame(1).location.href = '/g3'"sv);
     // The server hasn't answered for /f2.
     test.wait_for("the other frame's navigation"sv, [&] { return test.displayed() == "/page /f1 /g3"sv; });
-    EXPECT_EQ(test.visits(), "/page /f1 /g1 | /page /f1 /g3"sv);
+    EXPECT_EQ(test.steps(), "/page /f1 /g1 | /page /f1 /g3"sv);
     test.release();
     test.settle();
     EXPECT_EQ(test.displayed(), "/page /f2 /g3"sv);
-    EXPECT_EQ(test.visits(), "/page /f1 /g1 | /page /f1 /g3 | /page /f2 /g3"sv);
+    EXPECT_EQ(test.steps(), "/page /f1 /g1 | /page /f1 /g3 | /page /f2 /g3"sv);
     EXPECT_EQ(test.controls(), "/page 3/3 back"sv);
 }
 
@@ -2452,7 +2452,7 @@ TEST_CASE(new_frame_during_a_slow_back)
     test.run("const iframe = document.createElement('iframe'); iframe.src = '/f'; document.body.append(iframe);"sv);
     // The server hasn't answered for /a.
     test.wait_for("the new frame"sv, [&] { return test.displayed() == "/b /f"sv; });
-    EXPECT_EQ(test.visits(), "/a - | /b /f"sv);
+    EXPECT_EQ(test.steps(), "/a - | /b /f"sv);
     test.release();
     test.settle();
     EXPECT_EQ(test.displayed(), "/a"sv);
@@ -2468,7 +2468,7 @@ TEST_CASE(writes_during_a_slow_back_are_recorded_at_once)
     test.press_and_wait_for_request(-1, "/a"sv);
     test.run("history.replaceState(null, '', '#replaced'); history.pushState(null, '', '#pushed')"sv);
     // The server hasn't answered for /a.
-    test.wait_for("the writes"sv, [&] { return test.visits() == "/a | /b#replaced | /b#pushed"sv; });
+    test.wait_for("the writes"sv, [&] { return test.steps() == "/a | /b#replaced | /b#pushed"sv; });
     test.release();
     test.settle();
     EXPECT_EQ(test.displayed(), "/a"sv);
@@ -2569,14 +2569,14 @@ TEST_CASE(push_during_a_slow_reload)
             test.view().reload();
         test.wait_for_request("/b"sv, requests);
         test.run("history.pushState('pushed', '', '/pushed')"sv);
-        test.wait_for("the push"sv, [&] { return test.visits() == "/a | /b | /pushed"sv; });
+        test.wait_for("the push"sv, [&] { return test.steps() == "/a | /b | /pushed"sv; });
         test.release();
         test.settle();
         EXPECT_EQ(test.displayed(), "/b"sv);
         EXPECT_EQ(test.evaluate("history.state"sv), "null"sv);
         EXPECT_EQ(test.evaluate("navigation.entries().indexOf(navigation.currentEntry)"sv), "2"sv);
         EXPECT_EQ(test.controls(), "/b 3/3 back"sv);
-        EXPECT_EQ(test.visits(), "/a | /b | /b"sv);
+        EXPECT_EQ(test.steps(), "/a | /b | /b"sv);
         // The first press only leaves the entry that the page pushed.
         test.traverse(-1);
         EXPECT_EQ(test.displayed(), "/b"sv);
