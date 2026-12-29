@@ -188,7 +188,7 @@ TEST_CASE(browser_history_traversal)
     auto operation_id = app->allocate_ui_process_cross_process_id();
     auto& traversable = view->traversable();
     auto check_id = app->allocate_ui_process_cross_process_id();
-    traversable.pause_traversal_for_testing({ .check_id = check_id, .page = &view->page(), .target_step = back_menu_items.last().step });
+    traversable.pause_traversal_for_testing({ .check_id = check_id, .page = &view->page(), .target = traversable.session_history().history_step_at(back_menu_items.last().step) });
     traversable.enqueue_history_operation(operation_id, Web::ResumeTraverseHistoryOperationParameters { .check_id = check_id }, view->page());
     traversable.revoke_history_operation(view->page(), operation_id);
     traversable.append_history_queue_steps([&](auto promise) {

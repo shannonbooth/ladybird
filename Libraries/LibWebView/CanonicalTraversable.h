@@ -76,7 +76,7 @@ public:
         Web::HTML::CrossProcessId check_id;
         // NB: Only compared, never dereferenced: it is cleared as the page is lost.
         WebContentPage const* page { nullptr };
-        i32 target_step { 0 };
+        NonnullRefPtr<HistoryStep> target;
         Web::HTML::UserNavigationInvolvement user_involvement { Web::HTML::UserNavigationInvolvement::None };
         bool from_browser_ui { false };
         // The index of the step that the traversal leaves, set once it resumes.
@@ -335,8 +335,8 @@ private:
     struct PendingBeforeunloadCheck {
         Optional<Utf16String> navigation_id;
         RefPtr<CanonicalSessionHistoryEntry> target_entry;
-        // The step that the traversal goes to. The target entry can be in earlier steps as well.
-        i32 target_step { 0 };
+        // The target entry can be in earlier steps as well.
+        RefPtr<HistoryStep> target;
         Vector<BeforeunloadGroup> groups;
         size_t next_group { 0 };
         Function<void(bool)> close_preflight;

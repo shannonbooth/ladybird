@@ -370,6 +370,26 @@ TEST_CASE(back_that_the_page_holds_to_a_step_of_its_frame)
     EXPECT_EQ(test.controls(), "/page 3/4 back forward"sv);
 }
 
+TEST_CASE(frame_pushes_during_a_forward_that_the_page_holds)
+{
+    // The pushes clear the step that the forward was to go to. The page has nothing to load for it, so it ends.
+    HistoryTest test;
+    test.serve("/page", "<iframe src=/f1></iframe>");
+    test.load("/page"sv);
+    test.run_and_wait("history.pushState(null, '', '#a')"sv);
+    test.settle();
+    test.traverse(-1);
+    test.run_and_wait("navigation.addEventListener('navigate', event => event.intercept({ precommitHandler: () => new Promise(resolve => { window.commit = resolve; }) }), { once: true })"sv);
+    test.run("history.forward()"sv);
+    test.wait_for("the page to hold the forward"sv, [&] { return test.evaluate("typeof window.commit"sv) == "function"sv; });
+    test.run_and_wait("frame(0).history.pushState(null, '', '#1'); frame(0).history.pushState(null, '', '#2')"sv);
+    test.flush_queue();
+    test.run("commit()"sv);
+    test.settle();
+    EXPECT_EQ(test.displayed(), "/page /f1#2"sv);
+    EXPECT_EQ(test.controls(), "/page 3/3 back"sv);
+}
+
 TEST_CASE(frames_go_back_and_forward)
 {
     HistoryTest test;

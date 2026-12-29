@@ -2922,8 +2922,13 @@ void CanonicalTraversable::run_history_operation(HistoryOperation& operation)
         },
         [&](Web::ResumeTraverseHistoryOperationParameters const&) {
             auto& resumed_traversal = *operation.resumed_traversal;
+            auto target_step = m_session_history.number_of(*resumed_traversal.target);
+            if (!target_step.has_value()) {
+                finish_history_operation(operation.operation_id);
+                return;
+            }
             resumed_traversal.previous_step_index = m_session_history.current_used_step_index();
-            resume_applying_the_traverse_history_step(operation, resumed_traversal.target_step, resumed_traversal.user_involvement);
+            resume_applying_the_traverse_history_step(operation, *target_step, resumed_traversal.user_involvement);
         },
         [&](Web::FinalizeCrossDocumentNavigationHistoryOperationParameters const&) {
             finalize_a_cross_document_navigation(operation);
@@ -3277,8 +3282,8 @@ Optional<Web::HTML::CrossProcessId> CanonicalTraversable::check_if_unloading_is_
     if (traversal) {
         // 1. Assert: targetStep and userInvolvementForNavigateEvent were given.
         // 2. Let targetEntry be the result of getting the target history entry given traversable and targetStep.
-        check.target_step = traversal->target_step();
-        check.target_entry = m_session_history.get_the_target_history_entry(*this, check.target_step);
+        check.target = m_session_history.history_step_at(traversal->target_step());
+        check.target_entry = m_session_history.get_the_target_history_entry(*this, traversal->target_step());
         VERIFY(check.target_entry);
 
         // 3. If targetEntry is not traversable's current session history entry, and targetEntry's document state's
@@ -3541,7 +3546,7 @@ void CanonicalTraversable::dispatch_next_beforeunload_group(Web::HTML::CrossProc
             auto user_involvement = *group.user_involvement_for_navigate_event == Web::HTML::UserNavigationInvolvement::None
                 ? Web::HTML::UserNavigationInvolvement::None
                 : Web::HTML::UserNavigationInvolvement::Activation;
-            m_paused_traversals.set(check_id, PausedTraversal { check_id, group.endpoint.ptr(), check->value.target_step, user_involvement, *group.user_involvement_for_navigate_event == Web::HTML::UserNavigationInvolvement::BrowserUI });
+            m_paused_traversals.set(check_id, PausedTraversal { check_id, group.endpoint.ptr(), *check->value.target, user_involvement, *group.user_involvement_for_navigate_event == Web::HTML::UserNavigationInvolvement::BrowserUI });
         }
         group.endpoint->async_run_beforeunload_check(check_id, group.document_ids, navigation_id, target_entry, group.user_involvement_for_navigate_event, check->value.unload_prompt_shown,
             group.endpoint->history_requests().track([weak_this = make_weak_ptr<CanonicalTraversable>(), check_id, next_group = check->value.next_group](IPC::ReplyOr<Messages::WebContentServer::RunBeforeunloadCheckResponse> reply) {
