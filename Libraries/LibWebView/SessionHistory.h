@@ -9,7 +9,9 @@
 #include <AK/AnyOf.h>
 #include <AK/Error.h>
 #include <AK/Function.h>
+#include <AK/NonnullRefPtr.h>
 #include <AK/Optional.h>
+#include <AK/RefCounted.h>
 #include <AK/Vector.h>
 #include <LibWebCommon/HTML/ApplyHistoryStep.h>
 #include <LibWebCommon/HTML/HistoryHandlingBehavior.h>
@@ -34,7 +36,13 @@ struct HistoryStepNode {
 };
 
 // A used step, and what it displays. The number identifies the step for as long as it exists, whatever its position.
-struct HistoryStep {
+struct HistoryStep : public RefCounted<HistoryStep> {
+    HistoryStep(i32 number, HistoryStepNode top)
+        : number(number)
+        , top(move(top))
+    {
+    }
+
     i32 number { 0 };
     HistoryStepNode top;
 };
@@ -124,7 +132,7 @@ public:
     [[nodiscard]] Vector<Web::HTML::CrossProcessId> get_all_navigables_that_only_need_history_object_length_index_update(CanonicalNavigable const& traversable, i32 target_step) const;
     void set_current_session_history_step(i32 step)
     {
-        VERIFY(any_of(m_steps, [&](auto const& history_step) { return history_step.number == step; }));
+        VERIFY(any_of(m_steps, [&](auto const& history_step) { return history_step->number == step; }));
         m_current_session_history_step = step;
     }
     [[nodiscard]] CanonicalSessionHistoryEntry& current_entry() const;
@@ -139,7 +147,7 @@ private:
         Web::HTML::CrossProcessId navigable_id;
     };
 
-    TraversableSessionHistory(Vector<HistoryStep> history_steps, i32 current_session_history_step);
+    TraversableSessionHistory(Vector<NonnullRefPtr<HistoryStep>> history_steps, i32 current_session_history_step);
 
     Optional<NodePosition> find_node_position(CanonicalNavigable const&) const;
     static HistoryStepNode const* node_at(HistoryStep const&, NodePosition const&);
@@ -151,7 +159,7 @@ private:
     void remove_repeated_steps();
 
     // Never empty, and in the order of their numbers.
-    Vector<HistoryStep> m_steps;
+    Vector<NonnullRefPtr<HistoryStep>> m_steps;
 
     // https://html.spec.whatwg.org/multipage/document-sequences.html#tn-current-session-history-step
     // NB: A step that removing a navigable or replacing an entry made unused stays until applying the history step

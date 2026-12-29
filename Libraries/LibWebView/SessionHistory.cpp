@@ -34,7 +34,7 @@ URL::URL display_url_for_session_history_entry(Web::HTML::SessionHistoryEntryDes
 }
 
 static i32 step_of_item(SteppedSessionHistoryEntry const& entry) { return entry.step; }
-static i32 step_of_item(HistoryStep const& history_step) { return history_step.number; }
+static i32 step_of_item(NonnullRefPtr<HistoryStep> const& history_step) { return history_step->number; }
 
 // The index of the last item whose step is less than or equal to step, in items that are in the order of their steps.
 template<typename T>
@@ -84,25 +84,25 @@ static bool select_the_same_entries(HistoryStepNode const& a, HistoryStepNode co
 
 // The closest step to the one at index that matches, preferring those before it to those after it.
 template<typename Matches>
-static HistoryStep const* find_closest_history_step(Vector<HistoryStep> const& history_steps, size_t index, Matches const& matches)
+static HistoryStep const* find_closest_history_step(Vector<NonnullRefPtr<HistoryStep>> const& history_steps, size_t index, Matches const& matches)
 {
     for (size_t i = index + 1; i-- > 0;) {
-        if (matches(history_steps[i]))
-            return &history_steps[i];
+        if (matches(*history_steps[i]))
+            return history_steps[i].ptr();
     }
     for (size_t i = index + 1; i < history_steps.size(); ++i) {
-        if (matches(history_steps[i]))
-            return &history_steps[i];
+        if (matches(*history_steps[i]))
+            return history_steps[i].ptr();
     }
     return nullptr;
 }
 
 template<typename Callback>
-static void for_each_document_state(Vector<HistoryStep> const& history_steps, Callback const& callback)
+static void for_each_document_state(Vector<NonnullRefPtr<HistoryStep>> const& history_steps, Callback const& callback)
 {
     HashTable<CanonicalDocumentState const*> seen_document_states;
     for (auto const& history_step : history_steps) {
-        for_each_node(history_step.top, [&](auto const& node) {
+        for_each_node(history_step->top, [&](auto const& node) {
             if (seen_document_states.set(node.entry->document_state.ptr()) == HashSetResult::InsertedNewEntry)
                 callback(*node.entry->document_state);
         });
@@ -193,9 +193,9 @@ struct RestoredEntries {
         return node;
     }
 
-    ErrorOr<Vector<HistoryStep>> history_steps_at(Vector<i32> const& steps) const
+    ErrorOr<Vector<NonnullRefPtr<HistoryStep>>> history_steps_at(Vector<i32> const& steps) const
     {
-        Vector<HistoryStep> history_steps;
+        Vector<NonnullRefPtr<HistoryStep>> history_steps;
         history_steps.ensure_capacity(steps.size());
         for (auto step : steps) {
             // NB: A step found only below an entry that the step doesn't display is not reachable.
@@ -203,7 +203,7 @@ struct RestoredEntries {
             auto top = node_at_step({}, top_level_entries, step, reaches_step);
             if (!top.has_value() || !reaches_step)
                 return Error::from_string_literal("Session history snapshot has a used step that is not reachable");
-            history_steps.unchecked_append({ step, top.release_value() });
+            history_steps.unchecked_append(make_ref_counted<HistoryStep>(step, top.release_value()));
         }
         return history_steps;
     }
@@ -228,7 +228,7 @@ static bool nesting_depth_is_valid(Vector<Web::HTML::SessionHistoryEntryDescript
     return true;
 }
 
-static ErrorOr<Vector<HistoryStep>> history_steps_from_snapshot(Vector<Web::HTML::SessionHistoryEntryDescriptor> const& descriptors, Vector<i32> const& used_steps, size_t current_used_step_index)
+static ErrorOr<Vector<NonnullRefPtr<HistoryStep>>> history_steps_from_snapshot(Vector<Web::HTML::SessionHistoryEntryDescriptor> const& descriptors, Vector<i32> const& used_steps, size_t current_used_step_index)
 {
     if (descriptors.is_empty() || used_steps.is_empty() || current_used_step_index >= used_steps.size() || !nesting_depth_is_valid(descriptors))
         return Error::from_string_literal("Session history snapshot is structurally invalid");
@@ -238,7 +238,7 @@ static ErrorOr<Vector<HistoryStep>> history_steps_from_snapshot(Vector<Web::HTML
     if (entries_or_error.is_error() || !entries_or_error.value().are_ordered() || entries_or_error.value().used_steps() != used_steps)
         return Error::from_string_literal("Session history snapshot is structurally invalid");
     auto history_steps = TRY(entries_or_error.value().history_steps_at(used_steps));
-    if (!history_steps[current_used_step_index].top.entry->document_state->ever_populated)
+    if (!history_steps[current_used_step_index]->top.entry->document_state->ever_populated)
         return Error::from_string_literal("Session history snapshot's current entry has no document state");
 
     return history_steps;
@@ -268,10 +268,10 @@ bool TraversableSessionHistory::initialize_for_testing(Vector<Web::HTML::Session
 
 TraversableSessionHistory::TraversableSessionHistory(NonnullRefPtr<CanonicalSessionHistoryEntry> initial_history_entry)
 {
-    m_steps.append({ 0, { {}, move(initial_history_entry), {} } });
+    m_steps.append(make_ref_counted<HistoryStep>(0, HistoryStepNode { {}, move(initial_history_entry), {} }));
 }
 
-TraversableSessionHistory::TraversableSessionHistory(Vector<HistoryStep> history_steps, i32 current_session_history_step)
+TraversableSessionHistory::TraversableSessionHistory(Vector<NonnullRefPtr<HistoryStep>> history_steps, i32 current_session_history_step)
     : m_steps(move(history_steps))
     , m_current_session_history_step(current_session_history_step)
 {
@@ -292,7 +292,7 @@ ErrorOr<void> TraversableSessionHistory::restore_from_ui_snapshot(Vector<Web::HT
 
     HashMap<Web::HTML::CrossProcessId, Web::HTML::CrossProcessId> assigned_navigable_ids;
     for (auto& history_step : m_steps) {
-        for (auto& child : history_step.top.children) {
+        for (auto& child : history_step->top.children) {
             for_each_node(child, [&](HistoryStepNode& node) {
                 node.navigable_id = assigned_navigable_ids.ensure(node.navigable_id, [&] { return allocate_cross_process_id(); });
             });
@@ -307,7 +307,7 @@ Optional<TraversableSessionHistory::NodePosition> TraversableSessionHistory::fin
         return NodePosition {};
 
     for (auto const& history_step : m_steps) {
-        auto const* parent = find_node(history_step.top, [&](auto const& node) {
+        auto const* parent = find_node(history_step->top, [&](auto const& node) {
             return any_of(node.children, [&](auto const& child) { return child.navigable_id == navigable.id(); });
         });
         if (parent)
@@ -333,8 +333,8 @@ Vector<SteppedSessionHistoryEntry> TraversableSessionHistory::entries_at(NodePos
     Vector<SteppedSessionHistoryEntry> entries;
     HashTable<CanonicalSessionHistoryEntry const*> seen_entries;
     for (auto const& history_step : m_steps) {
-        if (auto const* node = node_at(history_step, position); node && seen_entries.set(node->entry.ptr()) == HashSetResult::InsertedNewEntry)
-            entries.append({ history_step.number, node->entry });
+        if (auto const* node = node_at(*history_step, position); node && seen_entries.set(node->entry.ptr()) == HashSetResult::InsertedNewEntry)
+            entries.append({ history_step->number, node->entry });
     }
     return entries;
 }
@@ -343,8 +343,8 @@ Vector<SteppedSessionHistoryEntry> TraversableSessionHistory::top_level_entries(
 {
     Vector<SteppedSessionHistoryEntry> entries;
     for (auto const& history_step : m_steps) {
-        if (entries.is_empty() || entries.last().entry != history_step.top.entry)
-            entries.append({ history_step.number, history_step.top.entry });
+        if (entries.is_empty() || entries.last().entry != history_step->top.entry)
+            entries.append({ history_step->number, history_step->top.entry });
     }
     return entries;
 }
@@ -353,7 +353,7 @@ Vector<NestedHistory> TraversableSessionHistory::nested_histories(CanonicalDocum
 {
     Vector<NestedHistory> nested_histories;
     for (auto const& history_step : m_steps) {
-        auto const* node = find_node_of_document_state(history_step.top, document_state);
+        auto const* node = find_node_of_document_state(history_step->top, document_state);
         if (!node)
             continue;
         for (auto const& child : node->children) {
@@ -367,8 +367,8 @@ Vector<NestedHistory> TraversableSessionHistory::nested_histories(CanonicalDocum
 Optional<i32> TraversableSessionHistory::step_of(CanonicalSessionHistoryEntry const& entry) const
 {
     for (auto const& history_step : m_steps) {
-        if (find_node(history_step.top, [&](auto const& node) { return node.entry == &entry; }))
-            return history_step.number;
+        if (find_node(history_step->top, [&](auto const& node) { return node.entry == &entry; }))
+            return history_step->number;
     }
     return {};
 }
@@ -377,7 +377,7 @@ void TraversableSessionHistory::remove_repeated_steps()
 {
     // NB: The first of equal steps stays, as its number is that of the entries they select.
     for (size_t i = m_steps.size() - 1; i > 0; --i) {
-        if (select_the_same_entries(m_steps[i - 1].top, m_steps[i].top))
+        if (select_the_same_entries(m_steps[i - 1]->top, m_steps[i]->top))
             m_steps.remove(i);
     }
 }
@@ -389,7 +389,7 @@ bool TraversableSessionHistory::add_nested_history(CanonicalNavigable const& par
         return false;
     auto added = false;
     for (auto& history_step : m_steps) {
-        if (auto* parent = node_at(history_step, *parent_position); parent && parent->entry->document_state == &parent_document_state) {
+        if (auto* parent = node_at(*history_step, *parent_position); parent && parent->entry->document_state == &parent_document_state) {
             parent->children.append({ child_navigable_id, entry, {} });
             added = true;
         }
@@ -410,7 +410,7 @@ bool TraversableSessionHistory::remove_nested_history(CanonicalNavigable const& 
     // Remove the nested history from parentDocState's nested histories whose id equals navigable's id.
     auto found_parent_document_state = false;
     for (auto& history_step : m_steps) {
-        auto* parent = node_at(history_step, *parent_position);
+        auto* parent = node_at(*history_step, *parent_position);
         if (!parent || parent->entry->document_state->id != parent_document_state_id)
             continue;
         found_parent_document_state = true;
@@ -423,7 +423,7 @@ bool TraversableSessionHistory::remove_nested_history(CanonicalNavigable const& 
 void TraversableSessionHistory::set_nested_history_id(CanonicalDocumentState const& parent_document_state, Web::HTML::CrossProcessId id, Web::HTML::CrossProcessId new_id)
 {
     for (auto& history_step : m_steps) {
-        if (auto* node = node_at(history_step, { &parent_document_state, id }))
+        if (auto* node = node_at(*history_step, { &parent_document_state, id }))
             node->navigable_id = new_id;
     }
 }
@@ -431,7 +431,7 @@ void TraversableSessionHistory::set_nested_history_id(CanonicalDocumentState con
 void TraversableSessionHistory::did_replace_document_state_of(CanonicalSessionHistoryEntry const& entry)
 {
     for (auto& history_step : m_steps) {
-        for_each_node(history_step.top, [&](HistoryStepNode& node) {
+        for_each_node(history_step->top, [&](HistoryStepNode& node) {
             if (node.entry == &entry)
                 node.children.clear();
         });
@@ -478,10 +478,11 @@ i32 TraversableSessionHistory::push_session_history_entry(CanonicalNavigable con
     //         step then displays navigable where the closest step does. That can be one that clearing the forward
     //         session history removes, so find it first.
     auto current_index = index_of_used_step(m_current_session_history_step);
-    auto history_step = m_steps[current_index];
-    if (!node_at(history_step, *position))
-        select_position(history_step.top, find_closest_history_step(m_steps, current_index, [&](auto const& history_step) { return node_at(history_step, *position); })->top, *position);
-    auto& node = *node_at(history_step, *position);
+    VERIFY(m_current_session_history_step < NumericLimits<i32>::max());
+    auto history_step = make_ref_counted<HistoryStep>(m_current_session_history_step + 1, m_steps[current_index]->top);
+    if (!node_at(*history_step, *position))
+        select_position(history_step->top, find_closest_history_step(m_steps, current_index, [&](auto const& history_step) { return node_at(history_step, *position); })->top, *position);
+    auto& node = *node_at(*history_step, *position);
     if (node.entry->document_state != entry->document_state) {
         // NB: Only a document that such a traversal left on display has child navigables already.
         auto const* displaying_step = find_closest_history_step(m_steps, current_index, [&](auto const& history_step) { return find_node_of_document_state(history_step.top, *entry->document_state); });
@@ -492,12 +493,9 @@ i32 TraversableSessionHistory::push_session_history_entry(CanonicalNavigable con
     clear_the_forward_session_history();
 
     // 2. Set targetStep to traversable's current session history step + 1.
-    VERIFY(m_current_session_history_step < NumericLimits<i32>::max());
-    auto target_step = m_current_session_history_step + 1;
-
     // 3. Set historyEntry's step to targetStep.
     // 4. Append historyEntry to targetEntries.
-    history_step.number = target_step;
+    auto target_step = history_step->number;
     node.entry = move(entry);
     m_steps.append(move(history_step));
 
@@ -521,7 +519,7 @@ bool TraversableSessionHistory::replace_session_history_entry(CanonicalNavigable
     // 2. Set historyEntry's step to entryToReplace's step.
     auto replaced = false;
     for (auto& history_step : m_steps) {
-        auto* node = node_at(history_step, *position);
+        auto* node = node_at(*history_step, *position);
         if (!node || node->entry != &entry_to_replace)
             continue;
         if (node->entry->document_state != entry->document_state)
@@ -540,7 +538,7 @@ void TraversableSessionHistory::update_directive_state_value(Web::HTML::CrossPro
         return;
 
     for (auto& history_step : m_steps) {
-        for_each_node(history_step.top, [&](HistoryStepNode& node) {
+        for_each_node(history_step->top, [&](HistoryStepNode& node) {
             if (node.entry->directive_state_id == directive_state_id)
                 node.entry->directive_state_value = directive_state_value;
         });
@@ -549,7 +547,7 @@ void TraversableSessionHistory::update_directive_state_value(Web::HTML::CrossPro
 
 size_t TraversableSessionHistory::current_top_level_entry_index() const
 {
-    return last_index_at_or_before(top_level_entries(), m_steps[current_used_step_index()].number).value();
+    return last_index_at_or_before(top_level_entries(), m_steps[current_used_step_index()]->number).value();
 }
 
 // The index of the greatest used step that is less than or equal to step.
@@ -620,18 +618,20 @@ TraversableSessionHistory TraversableSessionHistory::copy_with_fresh_ids(Functio
     HashMap<CanonicalSessionHistoryEntry const*, NonnullRefPtr<CanonicalSessionHistoryEntry>> copied_entries;
     HashMap<Web::HTML::CrossProcessId, Web::HTML::CrossProcessId> assigned_navigable_ids;
 
-    auto history_steps = m_steps;
-    for (auto& history_step : history_steps) {
-        for_each_node(history_step.top, [&](HistoryStepNode& node) {
+    Vector<NonnullRefPtr<HistoryStep>> history_steps;
+    for (auto const& step_to_copy : m_steps) {
+        auto history_step = make_ref_counted<HistoryStep>(step_to_copy->number, step_to_copy->top);
+        for_each_node(history_step->top, [&](HistoryStepNode& node) {
             node.entry = copied_entries.ensure(node.entry.ptr(), [&] {
                 auto const& document_state = *node.entry->document_state;
                 return node.entry->copy_with_document_state(copied_document_states.ensure(&document_state, [&] {
                     return document_state.copy_with_id(allocate_cross_process_id());
                 }));
             });
-            if (&node != &history_step.top)
+            if (&node != &history_step->top)
                 node.navigable_id = assigned_navigable_ids.ensure(node.navigable_id, [&] { return allocate_cross_process_id(); });
         });
+        history_steps.append(move(history_step));
     }
     return { move(history_steps), get_the_used_step(m_current_session_history_step) };
 }
@@ -642,13 +642,13 @@ Vector<i32> TraversableSessionHistory::used_steps() const
     Vector<i32> steps;
     steps.ensure_capacity(m_steps.size());
     for (auto const& history_step : m_steps)
-        steps.unchecked_append(history_step.number);
+        steps.unchecked_append(history_step->number);
     return steps;
 }
 
 bool TraversableSessionHistory::has_only_top_level_used_steps() const
 {
-    return size() == m_steps.size() && all_of(m_steps, [](auto const& history_step) { return history_step.top.children.is_empty(); });
+    return size() == m_steps.size() && all_of(m_steps, [](auto const& history_step) { return history_step->top.children.is_empty(); });
 }
 
 Optional<TraversableSessionHistory::TraversalTarget> TraversableSessionHistory::traversal_target_for_step(i32 step) const
@@ -684,7 +684,7 @@ Optional<Vector<NonnullRefPtr<CanonicalSessionHistoryEntry>>> TraversableSession
 
 CanonicalSessionHistoryEntry& TraversableSessionHistory::current_entry() const
 {
-    return const_cast<CanonicalSessionHistoryEntry&>(*m_steps[current_used_step_index()].top.entry);
+    return const_cast<CanonicalSessionHistoryEntry&>(*m_steps[current_used_step_index()]->top.entry);
 }
 
 CanonicalSessionHistoryEntry* TraversableSessionHistory::entry_at(size_t index) const
@@ -700,7 +700,7 @@ CanonicalSessionHistoryEntry* TraversableSessionHistory::top_level_entry_for_ste
     auto index = last_index_at_or_before(m_steps, step);
     if (!index.has_value())
         return nullptr;
-    return const_cast<CanonicalSessionHistoryEntry*>(m_steps[*index].top.entry.ptr());
+    return const_cast<CanonicalSessionHistoryEntry*>(m_steps[*index]->top.entry.ptr());
 }
 
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#getting-the-used-step
@@ -708,7 +708,7 @@ i32 TraversableSessionHistory::get_the_used_step(i32 step) const
 {
     // 1. Let steps be the result of getting all used history steps within traversable.
     // 2. Return the greatest item in steps that is less than or equal to step.
-    return m_steps[index_of_used_step(step)].number;
+    return m_steps[index_of_used_step(step)]->number;
 }
 
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#getting-the-target-history-entry
@@ -726,7 +726,7 @@ CanonicalSessionHistoryEntry* TraversableSessionHistory::get_the_target_history_
     if (!index.has_value())
         return nullptr;
     for (size_t i = *index + 1; i-- > 0;) {
-        if (auto const* node = node_at(m_steps[i], *position))
+        if (auto const* node = node_at(*m_steps[i], *position))
             return const_cast<CanonicalSessionHistoryEntry*>(node->entry.ptr());
     }
     return nullptr;
