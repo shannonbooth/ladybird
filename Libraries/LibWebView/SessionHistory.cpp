@@ -494,7 +494,7 @@ i32 TraversableSessionHistory::push_session_history_entry(CanonicalNavigable con
 
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#finalize-a-cross-document-navigation, step 9
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#finalize-a-same-document-navigation, step 5
-i32 TraversableSessionHistory::push_session_history_entries(Vector<NewSessionHistoryEntry> new_entries)
+i32 TraversableSessionHistory::push_session_history_entries(Vector<NewSessionHistoryEntry> new_entries, HistoryStep const* cleared_step)
 {
     VERIFY(!new_entries.is_empty());
     auto current_index = index_of_used_step(m_current_session_history_step);
@@ -512,8 +512,9 @@ i32 TraversableSessionHistory::push_session_history_entries(Vector<NewSessionHis
             select_position(history_step->top, find_closest_history_step(m_steps, current_index, [&](auto const& history_step) { return node_at(history_step, *position); })->top, *position);
         auto& node = *node_at(*history_step, *position);
         if (node.entry->document_state != entry->document_state) {
-            // NB: Only a document that such a traversal left on display has child navigables already.
-            auto const* displaying_step = find_closest_history_step(m_steps, current_index, [&](auto const& history_step) { return find_node_of_document_state(history_step.top, *entry->document_state); });
+            // NB: A document on display already, or at the cleared step, can have child navigables.
+            auto displays_document = [&](auto const& history_step) { return find_node_of_document_state(history_step.top, *entry->document_state) != nullptr; };
+            auto const* displaying_step = cleared_step && displays_document(*cleared_step) ? cleared_step : find_closest_history_step(m_steps, current_index, displays_document);
             node.children = displaying_step ? find_node_of_document_state(displaying_step->top, *entry->document_state)->children : Vector<HistoryStepNode> {};
         }
 

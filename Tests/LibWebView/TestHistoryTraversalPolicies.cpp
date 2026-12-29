@@ -1058,6 +1058,24 @@ TEST_CASE(push_during_a_slow_forward_of_two_frames)
     }
 }
 
+TEST_CASE(push_during_a_slow_forward_to_a_page_whose_frame_navigated)
+{
+    HistoryTest test;
+    test.serve("/b", "<iframe src=/g1></iframe>");
+    test.load("/a"sv);
+    test.load("/b"sv);
+    test.load_in_frame(0, "/g2"sv);
+    test.traverse(-2);
+    test.hold("/b");
+    test.press_and_wait_for_request(2, "/b"sv);
+    test.run_and_wait("history.pushState(null, '', '#pushed')"sv);
+    test.release();
+    test.settle();
+    EXPECT_EQ(test.displayed(), "/b /g2"sv);
+    EXPECT_EQ(test.controls(), "/b 3/3 back"sv);
+    EXPECT_EQ(test.steps(), "/a - | /a#pushed - | /b /g2"sv);
+}
+
 TEST_CASE(push_during_a_back_leaves_the_controls_with_the_page)
 {
     HistoryTest test;

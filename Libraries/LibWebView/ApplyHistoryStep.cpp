@@ -580,7 +580,7 @@ void ApplyHistoryStep::append_target_entries_at_a_new_step()
     // 9.2. Set targetStep to traversable's current session history step + 1.
     // 9.3. Set historyEntry's step to targetStep.
     // 9.4. Append historyEntry to targetEntries.
-    m_target = m_session_history.history_step_at(m_session_history.push_session_history_entries(move(new_entries)));
+    m_target = m_session_history.history_step_at(m_session_history.push_session_history_entries(move(new_entries), m_target));
 }
 
 void ApplyHistoryStep::update_nonchanging_navigables()
