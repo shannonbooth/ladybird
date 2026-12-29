@@ -1026,6 +1026,38 @@ TEST_CASE(push_in_another_frame_during_a_slow_forward)
     EXPECT_EQ(test.controls(), "/page 3/3 back"sv);
 }
 
+TEST_CASE(push_during_a_slow_forward_of_two_frames)
+{
+    struct Order {
+        StringView first;
+        StringView second;
+        StringView displayed_in_between;
+    };
+    for (auto const& order : {
+             Order { "/f2"sv, "/g2"sv, "/page#pushed /f2 /g1"sv },
+             Order { "/g2"sv, "/f2"sv, "/page#pushed /f1 /g2"sv },
+         }) {
+        HistoryTest test;
+        load_page_with_two_frames(test);
+        test.traverse(-2);
+        test.hold("/f2");
+        test.hold("/g2");
+        auto requests = test.requests_for("/f2"sv);
+        test.press_and_wait_for_request(2, "/g2"sv);
+        test.wait_for_request("/f2"sv, requests);
+        test.run_and_wait("history.pushState(null, '', '#pushed')"sv);
+        test.release(order.first);
+        test.wait_for("the first frame"sv, [&] { return test.displayed() == order.displayed_in_between; });
+        test.release(order.second);
+        test.settle();
+        EXPECT_EQ(test.displayed(), "/page#pushed /f2 /g2"sv);
+        EXPECT_EQ(test.steps(), "/page /f1 /g1 | /page#pushed /f1 /g1 | /page#pushed /f2 /g2"sv);
+        EXPECT_EQ(test.controls(), "/page#pushed 3/3 back"sv);
+        test.traverse(-1);
+        EXPECT_EQ(test.displayed(), "/page#pushed /f1 /g1"sv);
+    }
+}
+
 TEST_CASE(push_during_a_back_leaves_the_controls_with_the_page)
 {
     HistoryTest test;

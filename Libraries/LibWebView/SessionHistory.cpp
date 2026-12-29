@@ -487,26 +487,38 @@ void TraversableSessionHistory::select_position(HistoryStepNode& target, History
     }
 }
 
-// https://html.spec.whatwg.org/multipage/browsing-the-web.html#finalize-a-cross-document-navigation, step 9
-// https://html.spec.whatwg.org/multipage/browsing-the-web.html#finalize-a-same-document-navigation, step 5
 i32 TraversableSessionHistory::push_session_history_entry(CanonicalNavigable const& navigable, NonnullRefPtr<CanonicalSessionHistoryEntry> entry)
 {
-    auto position = find_node_position(navigable);
-    VERIFY(position.has_value());
+    return push_session_history_entries({ { navigable, move(entry) } });
+}
 
-    // AD-HOC: A traversal that gets no document leaves navigable on display at a step that doesn't display it. The new
-    //         step then displays navigable where the closest step does. That can be one that clearing the forward
-    //         session history removes, so find it first.
+// https://html.spec.whatwg.org/multipage/browsing-the-web.html#finalize-a-cross-document-navigation, step 9
+// https://html.spec.whatwg.org/multipage/browsing-the-web.html#finalize-a-same-document-navigation, step 5
+i32 TraversableSessionHistory::push_session_history_entries(Vector<NewSessionHistoryEntry> new_entries)
+{
+    VERIFY(!new_entries.is_empty());
     auto current_index = index_of_used_step(m_current_session_history_step);
     VERIFY(m_current_session_history_step < NumericLimits<i32>::max());
     auto history_step = make_ref_counted<HistoryStep>(m_current_session_history_step + 1, m_steps[current_index]->top);
-    if (!node_at(*history_step, *position))
-        select_position(history_step->top, find_closest_history_step(m_steps, current_index, [&](auto const& history_step) { return node_at(history_step, *position); })->top, *position);
-    auto& node = *node_at(*history_step, *position);
-    if (node.entry->document_state != entry->document_state) {
-        // NB: Only a document that such a traversal left on display has child navigables already.
-        auto const* displaying_step = find_closest_history_step(m_steps, current_index, [&](auto const& history_step) { return find_node_of_document_state(history_step.top, *entry->document_state); });
-        node.children = displaying_step ? find_node_of_document_state(displaying_step->top, *entry->document_state)->children : Vector<HistoryStepNode> {};
+
+    for (auto& [navigable, entry] : new_entries) {
+        auto position = find_node_position(navigable);
+        VERIFY(position.has_value());
+
+        // AD-HOC: A traversal that gets no document leaves navigable on display at a step that doesn't display it. The
+        //         new step then displays navigable where the closest step does. That can be one that clearing the forward
+        //         session history removes, so find it first.
+        if (!node_at(*history_step, *position))
+            select_position(history_step->top, find_closest_history_step(m_steps, current_index, [&](auto const& history_step) { return node_at(history_step, *position); })->top, *position);
+        auto& node = *node_at(*history_step, *position);
+        if (node.entry->document_state != entry->document_state) {
+            // NB: Only a document that such a traversal left on display has child navigables already.
+            auto const* displaying_step = find_closest_history_step(m_steps, current_index, [&](auto const& history_step) { return find_node_of_document_state(history_step.top, *entry->document_state); });
+            node.children = displaying_step ? find_node_of_document_state(displaying_step->top, *entry->document_state)->children : Vector<HistoryStepNode> {};
+        }
+
+        // 4. Append historyEntry to targetEntries.
+        node.entry = move(entry);
     }
 
     // 1. Clear the forward session history of traversable.
@@ -514,9 +526,7 @@ i32 TraversableSessionHistory::push_session_history_entry(CanonicalNavigable con
 
     // 2. Set targetStep to traversable's current session history step + 1.
     // 3. Set historyEntry's step to targetStep.
-    // 4. Append historyEntry to targetEntries.
     auto target_step = history_step->number;
-    node.entry = move(entry);
     m_steps.append(move(history_step));
 
     // https://html.spec.whatwg.org/multipage/nav-history-apis.html#the-history-interface:implementation-defined

@@ -176,7 +176,8 @@ private:
     [[nodiscard]] bool add_changing_navigables();
     void update_nonchanging_navigables();
     void set_current_session_history_step();
-    void append_target_entry_at_a_new_step(CanonicalNavigable&, CanonicalSessionHistoryEntry& target_entry);
+    bool can_have_a_new_step(ChangingNavigable const&) const;
+    void append_target_entries_at_a_new_step();
 
     void set_ongoing_navigation_to_traversal(CanonicalNavigable&, CanonicalSessionHistoryEntry const&);
     ApplyHistoryStep* other_run_loading_for(CanonicalNavigable const&) const;

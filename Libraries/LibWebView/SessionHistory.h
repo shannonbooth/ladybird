@@ -58,6 +58,11 @@ struct SteppedSessionHistoryEntry {
     NonnullRefPtr<CanonicalSessionHistoryEntry> entry;
 };
 
+struct NewSessionHistoryEntry {
+    CanonicalNavigable const& navigable;
+    NonnullRefPtr<CanonicalSessionHistoryEntry> entry;
+};
+
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#nested-history
 struct NestedHistory {
     Web::HTML::CrossProcessId id;
@@ -111,6 +116,7 @@ public:
     // the current one, which it returns. If the current step doesn't display navigable, the new one displays what
     // navigable was last displayed in.
     i32 push_session_history_entry(CanonicalNavigable const&, NonnullRefPtr<CanonicalSessionHistoryEntry>);
+    i32 push_session_history_entries(Vector<NewSessionHistoryEntry>);
     // Replaces entry_to_replace in navigable's session history entries with entry, at its step. Changes nothing if
     // entry_to_replace is not among them. A step that then displays the same as the one before it is no longer used.
     bool replace_session_history_entry(CanonicalNavigable const&, CanonicalSessionHistoryEntry const& entry_to_replace, NonnullRefPtr<CanonicalSessionHistoryEntry>);

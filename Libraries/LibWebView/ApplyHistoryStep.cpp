@@ -427,11 +427,11 @@ void ApplyHistoryStep::process_changing_navigable_continuations()
         // NB: navigable's own sync navigations wait from step 8 on. So, none of them can change the entry after this.
         // AD-HOC: What the run loads for a cleared step gets a new step, as a navigation does. The rest gives way.
         if (m_target && m_session_history.has_cleared(*m_target)) {
-            if (navigable.active_document_is(changing_navigable_continuation.target_entry) || !m_session_history.get_session_history_entries(navigable).has_value()) {
+            if (!can_have_a_new_step(changing_navigable_continuation)) {
                 end_changing_navigable_job(changing_navigable_continuation);
                 continue;
             }
-            append_target_entry_at_a_new_step(navigable, changing_navigable_continuation.target_entry);
+            append_target_entries_at_a_new_step();
         }
         if (!m_session_history.get_session_history_entries(navigable).has_value()) {
             end_changing_navigable_job(changing_navigable_continuation);
@@ -560,14 +560,27 @@ void ApplyHistoryStep::end_jobs_without_a_target()
         process_changing_navigable_continuations();
 }
 
-// https://html.spec.whatwg.org/multipage/browsing-the-web.html#finalize-a-cross-document-navigation
-void ApplyHistoryStep::append_target_entry_at_a_new_step(CanonicalNavigable& navigable, CanonicalSessionHistoryEntry& target_entry)
+bool ApplyHistoryStep::can_have_a_new_step(ChangingNavigable const& changing_navigable) const
 {
+    return changing_navigable.has_pending_job()
+        && !changing_navigable.navigable().active_document_is(changing_navigable.target_entry)
+        && m_session_history.get_session_history_entries(changing_navigable.navigable()).has_value();
+}
+
+// https://html.spec.whatwg.org/multipage/browsing-the-web.html#finalize-a-cross-document-navigation
+void ApplyHistoryStep::append_target_entries_at_a_new_step()
+{
+    Vector<NewSessionHistoryEntry> new_entries;
+    for (auto const& changing_navigable : m_changing_navigables) {
+        if (can_have_a_new_step(*changing_navigable))
+            new_entries.append({ changing_navigable->navigable(), changing_navigable->target_entry });
+    }
+
     // 9.1. Clear the forward session history of traversable.
     // 9.2. Set targetStep to traversable's current session history step + 1.
     // 9.3. Set historyEntry's step to targetStep.
     // 9.4. Append historyEntry to targetEntries.
-    m_target = m_session_history.history_step_at(m_session_history.push_session_history_entry(navigable, target_entry));
+    m_target = m_session_history.history_step_at(m_session_history.push_session_history_entries(move(new_entries)));
 }
 
 void ApplyHistoryStep::update_nonchanging_navigables()
