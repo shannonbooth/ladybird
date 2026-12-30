@@ -1104,3 +1104,28 @@ TEST_CASE(tab_closes_right_after_a_press_supersedes_back_waiting_for_navigation_
         steps_promise->resolve({});
     });
 }
+
+TEST_CASE(superseding_back_waiting_for_navigation_steps_keeps_others_from_jumping_ahead)
+{
+    test_back_waiting_for_synchronous_navigation_steps("SupersededBackKeepsStepsWaiting"sv, [](auto& view, auto steps_promise) {
+        auto& traversable = view->traversable();
+        auto step_index_when_steps_run_during_traversal = [&](int delta) {
+            view->traverse_the_history_by_delta(delta);
+            Optional<size_t> step_index;
+            traversable.append_synchronous_navigation_steps_for_testing(traversable.id(), [&](NonnullRefPtr<Core::Promise<Empty>> promise) {
+                step_index = traversable.session_history().current_used_step_index();
+                promise->resolve({});
+            });
+            VERIFY(Test::spin_until([&] { return step_index.has_value(); }));
+            return *step_index;
+        };
+
+        // These run once the traversal from step 2 is over.
+        EXPECT_EQ(step_index_when_steps_run_during_traversal(-1), 0u);
+
+        // These jump ahead of the traversal from step 0.
+        steps_promise->resolve({});
+        EXPECT_EQ(step_index_when_steps_run_during_traversal(1), 0u);
+        EXPECT(Test::spin_until([&] { return traversable.session_history().current_used_step_index() == 1; }));
+    });
+}
