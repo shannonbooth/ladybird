@@ -380,8 +380,10 @@ void ApplyHistoryStep::process_changing_navigable_continuations()
                     continue;
                 }
                 m_running_synchronous_navigation_steps = promise;
-                promise->when_resolved([&traversable = m_traversable, operation_id = m_operation_id](Empty&) {
-                    auto* run = traversable.find_history_step_run(operation_id);
+                promise->when_resolved([traversable = m_traversable.make_weak_ptr<CanonicalTraversable>(), operation_id = m_operation_id](Empty&) {
+                    if (!traversable)
+                        return;
+                    auto* run = traversable->find_history_step_run(operation_id);
                     if (!run)
                         return;
                     run->m_traversable_state.running_nested_apply_history_step = false;
