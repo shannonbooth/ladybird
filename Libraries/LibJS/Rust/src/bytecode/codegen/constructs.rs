@@ -51,9 +51,10 @@ use super::stream::ScopeEnvironment;
 use super::stream::TargetBinding;
 use super::stream::ValKind;
 use super::sweep::declaration_kind_of_mark;
-use super::sweep::is_anonymous_function_definition;
+use super::sweep::is_identifier;
 use super::sweep::next_tag;
 use super::sweep::resource_of_mark;
+use super::sweep::takes_name_once_created;
 use crate::parser::literals::raw_template_value;
 
 /// Where the parameters of the function that a tree is of start.
@@ -98,13 +99,9 @@ impl Generator<'_> {
         }
         self.current_source_offset = SourceOffset(position);
         let tree = self.tree;
-        let mark_row = first_row;
         let first_row = first_row + 1;
         match tree.node_tag(root) {
-            tag::CLASS => {
-                self.sweep_class(root, first_row, mark_row, root.index() + 1)?;
-                Ok(())
-            }
+            tag::CLASS => self.sweep_class(root, first_row),
             tag::CLASS_DECL => self.sweep_class_declaration(root, first_row),
             tag::ASSIGN_BASE => self.sweep_assignment_pattern(root, first_row),
             tag::TRY => self.sweep_try(root, first_row, detail),
@@ -147,10 +144,7 @@ impl Generator<'_> {
         if exported_tag == tag::CLASS_DECL {
             return self.sweep_rows(first_row, statement.index());
         }
-        let name = self.intern_identifier_text(crate::utf16::Utf16View::Ascii(b"default"));
-        self.set_pending_function_name(exported, Some(name));
         let value = self.sweep_value(first_row, exported)?;
-        self.context.stream.pending_function_name = None;
         let local_name = self.intern_identifier_text(crate::utf16::Utf16View::Ascii(b"*default*"));
         emit_initialize_lexical_binding(self, local_name, value);
         self.end_of_statement();
@@ -168,7 +162,7 @@ impl Generator<'_> {
         let class = NodeId(tree.node_a(statement));
         let name = Name(tree.node_a(class));
         let ident = self.declare_binding(name, DeclarationKind::Let);
-        self.sweep_class(class, first_row, 0, 0)?;
+        self.sweep_class(class, first_row)?;
         self.current_source_offset = SourceOffset(tree.node_pos(statement));
         let (value, _) = self.pop_operand();
         self.store_declared(ident, value, DeclarationKind::Let);
@@ -178,35 +172,17 @@ impl Generator<'_> {
 
     /// A class, which leaves its value on the stack. Its rows are its heritage and then its elements. If it gets a name
     /// from around it, the rows in front of it and behind it say so.
-    fn sweep_class(
-        &mut self,
-        class: NodeId,
-        first_row: usize,
-        mark_row: usize,
-        next_row: usize,
-    ) -> Result<(), OutOfStack> {
+    fn sweep_class(&mut self, class: NodeId, first_row: usize) -> Result<(), OutOfStack> {
         let tree = self.tree;
         let data = tree.class_data(class);
-        let pending_computed_name = self.context.stream.pending_computed_class_name.take();
-        let is_value_of_computed_key = next_row != 0
-            && mark_row != 0
-            && match tree.ast.tag[mark_row - 1] {
-                tag::MARK_COMPUTED_KEY => next_tag(tree.ast.tag, next_row - 1) == tag::COMPUTED_PROPERTY,
-                tag::MARK_KEY => next_tag(tree.ast.tag, next_row - 1) == tag::PROPERTY,
-                _ => false,
-            };
-        let computed_name = if data.name.is_some() {
-            None
-        } else if is_value_of_computed_key {
-            Some(self.object_below(0))
-        } else {
-            pending_computed_name
-        };
-        let lhs_name = if data.name.is_none() && next_row != 0 && computed_name.is_none() {
-            self.name_of_anonymous_definition(mark_row, next_row)
-        } else {
-            None
-        };
+        let (mut computed_name, mut lhs_name) = (None, None);
+        if data.name.is_none() {
+            let mark_row = first_row - 1;
+            computed_name = self.computed_name_of_anonymous_class(class, mark_row);
+            if computed_name.is_none() {
+                lhs_name = self.name_of_anonymous_definition(mark_row, class.index() + 1);
+            }
+        }
         let strict_code = self.begin_strict_code();
         let first_temporary = self.next_temporary();
         let dst = self.temporary();
@@ -313,6 +289,23 @@ impl Generator<'_> {
         self.release_held_registers(held);
         self.push_value(dst, first_temporary);
         Ok(())
+    }
+
+    fn computed_name_of_anonymous_class(&mut self, class: NodeId, mark_row: usize) -> Option<Operand> {
+        let tags = self.tree.ast.tag;
+        match (tags[mark_row - 1], next_tag(tags, class.index())) {
+            (tag::MARK_COMPUTED_KEY, tag::COMPUTED_PROPERTY) | (tag::MARK_KEY, tag::PROPERTY) => {
+                Some(self.object_below(0))
+            }
+            (tag::MARK_COMPUTED_KEY, tag::FIELD_INITIALIZER) => Some(self.name_of_computed_field()),
+            _ => None,
+        }
+    }
+
+    fn name_of_computed_field(&mut self) -> Operand {
+        let name = self.temporary();
+        self.put(op::GetClassFieldInitializerName { dst: name });
+        name
     }
 
     /// The private names of a class come next, whose environment is current until the class is done.
@@ -498,26 +491,12 @@ impl Generator<'_> {
         let initializer = NodeId(tree.node_a(NodeId(tree.node_b(field))));
         let is_computed = tree.node_tag(field) == tag::COMPUTED_CLASS_FIELD;
         let first_row = key.index() + 1 + usize::from(is_computed || tree.node_tag(key) == tag::BIGINT);
-        let key = tree.class_element_key(key, is_computed);
-        let value = if let Some(name) = key.identifier(tree) {
-            let name = self.intern_identifier_text(crate::utf16::Utf16View::of_string(&name));
-            self.set_pending_function_name(initializer, Some(name));
-            self.sweep_value(first_row, initializer)?
-        } else if is_anonymous_function_definition(tree, initializer) {
-            // NB: A computed key is only known once the class is defined, so the function reads it.
-            let name = self.temporary();
-            self.put(op::GetClassFieldInitializerName { dst: name });
-            if tree.node_tag(tree.skip_parens(initializer)) == tag::CLASS {
-                self.context.stream.pending_computed_class_name = Some(name);
-                self.sweep_value(first_row, initializer)?
-            } else {
-                let value = self.sweep_value(first_row, initializer)?;
-                self.put(op::SetFunctionName { function: value, name });
-                value
-            }
-        } else {
-            self.sweep_value(first_row, initializer)?
-        };
+        let computed_name =
+            (is_computed && takes_name_once_created(tree, initializer)).then(|| self.name_of_computed_field());
+        let value = self.sweep_value(first_row, initializer)?;
+        if let Some(name) = computed_name {
+            self.put(op::SetFunctionName { function: value, name });
+        }
         self.put(op::Return { value });
         Ok(())
     }
@@ -1445,8 +1424,7 @@ impl Generator<'_> {
                 tag::ASSIGN_PATTERN => {
                     let target = NodeId(tree.node_a(parameter));
                     let default = NodeId(tree.node_b(parameter));
-                    let name = (tree.node_tag(target) == tag::IDENT).then(|| Name(tree.node_a(target)));
-                    self.apply_pattern_default(default, target.index() + 1, argument, name)?;
+                    self.apply_pattern_default(default, target.index() + 1, argument)?;
                     target
                 }
                 _ => parameter,
@@ -1562,7 +1540,7 @@ impl Generator<'_> {
             return Ok(());
         }
         match tree.node_tag(target) {
-            target_tag if target_tag == tag::IDENT || (tag::IDENT_MARKED..tag::MEMBER_MARKED).contains(&target_tag) => {
+            target_tag if is_identifier(target_tag) => {
                 let ident = self.identifier_of(Name(tree.node_a(target)));
                 self.target_of_identifier(ident, TargetBinding::MightAppear);
             }
@@ -1629,13 +1607,7 @@ impl Generator<'_> {
     }
 
     /// What `value` becomes if it is `undefined`, for a default in a pattern at `element`, which starts at `first_row`.
-    fn apply_pattern_default(
-        &mut self,
-        default: NodeId,
-        first_row: usize,
-        value: Operand,
-        name: Option<Name>,
-    ) -> Result<(), OutOfStack> {
+    fn apply_pattern_default(&mut self, default: NodeId, first_row: usize, value: Operand) -> Result<(), OutOfStack> {
         self.copy_locals_on_stack();
         let end_label = self.new_label();
         let next = self.new_label();
@@ -1645,24 +1617,14 @@ impl Generator<'_> {
             false_target: end_label,
         });
         self.bind_label(next);
-        let name = name.map(|name| self.intern_identifier(name));
-        self.set_pending_function_name(default, name);
         let first_temporary = self.next_temporary();
         let position = self.current_source_offset;
         let default_value = self.sweep_value(first_row, default)?;
         self.current_source_offset = position;
-        self.context.stream.pending_function_name = None;
         self.move_value_to(value, default_value);
         self.release_temporaries_from(first_temporary);
         self.bind_label(end_label);
         Ok(())
-    }
-
-    /// Whatever anonymous function or class `value` is takes `name` as its name.
-    fn set_pending_function_name(&mut self, value: NodeId, name: Option<IdentifierTableIndex>) {
-        if is_anonymous_function_definition(self.tree, value) {
-            self.context.stream.pending_function_name = name;
-        }
     }
 
     /// Gives what an element of a pattern got to its target, after the default that it may have.
@@ -1680,10 +1642,7 @@ impl Generator<'_> {
             (element, None)
         };
         if let Some(default) = default {
-            let target_tag = tree.node_tag(target);
-            let is_name = target_tag == tag::IDENT || (tag::IDENT_MARKED..tag::MEMBER_MARKED).contains(&target_tag);
-            let name = is_name.then(|| Name(tree.node_a(target)));
-            self.apply_pattern_default(default, target.index() + 1, value, name)?;
+            self.apply_pattern_default(default, target.index() + 1, value)?;
         }
         self.bind_target(target, first_row, value, mode)
     }

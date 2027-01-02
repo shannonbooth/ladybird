@@ -849,12 +849,8 @@ pub struct Stream {
     handler: Option<Handler>,
     /// One per active `Control::Finalizer`, innermost last.
     finallies: Vec<Finally>,
-    /// What an anonymous function about to come up takes as its name, which nothing in its rows says.
-    pub(super) pending_function_name: Option<IdentifierTableIndex>,
     /// Where the value of the last statement goes, in code that has one.
     completion: Option<Operand>,
-    /// The computed key that the next anonymous class gets as its name.
-    pub(super) pending_computed_class_name: Option<Operand>,
 }
 
 impl Stream {
@@ -886,8 +882,6 @@ impl Stream {
         self.has_left_entry = false;
         self.handler = None;
         self.finallies.clear();
-        self.pending_function_name = None;
-        self.pending_computed_class_name = None;
         self.completion = None;
     }
 

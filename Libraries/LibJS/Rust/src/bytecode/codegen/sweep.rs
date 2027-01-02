@@ -569,14 +569,8 @@ impl Generator<'_> {
 
     /// `key: value` with a key that only has a value once it gets evaluated, and with both on top of the stack.
     fn sweep_computed_property(&mut self, value: u32) {
-        let tree = self.tree;
-        let value = tree.skip_parens(NodeId(value));
-        let is_anonymous_definition = match tree.node_tag(value) {
-            tag::FUNCTION => is_anonymous(tree, value),
-            // NB: A class has its name before its static elements run, which `NewClass` sees to.
-            _ => false,
-        };
-        self.object_computed_property(libjs_abi::PutKind::Own, is_anonymous_definition);
+        let sets_name = takes_name_once_created(self.tree, NodeId(value));
+        self.object_computed_property(libjs_abi::PutKind::Own, sets_name);
     }
 
     fn sweep_function_expression(&mut self, node: NodeId, row: usize) {
@@ -600,20 +594,20 @@ impl Generator<'_> {
         self.value_of_function_with_text_name(function_row, name, None);
     }
 
-    /// The name that an anonymous function or class gets from what it is the value of, if it is all there is of that
-    /// value. Its rows go from `row` up to `next_row`.
+    /// https://tc39.es/ecma262/#sec-runtime-semantics-namedevaluation
+    /// The name comes from the rows around the function or class, whose own rows go from `row` up to `next_row`.
     pub(super) fn name_of_anonymous_definition(&mut self, row: usize, next_row: usize) -> Option<IdentifierTableIndex> {
         let tree = self.tree;
         let tags = tree.ast.tag;
-        if let Some(name) = self.context.stream.pending_function_name.take() {
-            return Some(name);
+        let next = next_tag(tags, next_row - 1);
+        if next == tag::EXPORT_DEFAULT {
+            return Some(self.intern_identifier_text(crate::utf16::Utf16View::Ascii(b"default")));
         }
         if row < 2 {
             return None;
         }
         // NB: `async` in front of an arrow function was a reference until the arrow came up.
         let mark_row = if tags[row - 1] == tag::EMPTY { row - 2 } else { row - 1 };
-        let next = next_tag(tags, next_row - 1);
         let mark_node = NodeId(mark_row as u32);
         match tags[mark_row] {
             tag::MARK_LOGICAL_ASSIGNMENT
@@ -631,6 +625,16 @@ impl Generator<'_> {
             tag::STR_KEY | tag::NUM_KEY if next == tag::PROPERTY => {
                 let text = tree.fixed_key_text(mark_node.0);
                 Some(self.intern_identifier_text(text.view()))
+            }
+            target if next == tag::ASSIGN_PATTERN && is_identifier(target) => {
+                Some(self.intern_identifier(Name(tree.node_a(mark_node))))
+            }
+            tag::MARK_COMPUTED_KEY => None,
+            mark if next == tag::FIELD_INITIALIZER => {
+                // NB: A mark comes after a BigInt key.
+                let key = NodeId(mark_node.0 - u32::from(mark == tag::MARK_KEY));
+                let name = tree.class_element_key(key, false).identifier(tree)?;
+                Some(self.intern_identifier_text(crate::utf16::Utf16View::of_string(&name)))
             }
             _ => None,
         }
@@ -672,7 +676,7 @@ fn has_name(tree: &SyntaxTree<'_>, expression: NodeId) -> bool {
 }
 
 /// https://tc39.es/ecma262/#sec-isanonymousfunctiondefinition
-pub(super) fn is_anonymous_function_definition(tree: &SyntaxTree<'_>, expression: NodeId) -> bool {
+fn is_anonymous_function_definition(tree: &SyntaxTree<'_>, expression: NodeId) -> bool {
     // NB: IsFunctionDefinition and HasName of a ParenthesizedExpression are those of the expression in it.
     let expression = tree.skip_parens(expression);
 
@@ -689,6 +693,15 @@ pub(super) fn is_anonymous_function_definition(tree: &SyntaxTree<'_>, expression
 
     // 4. Return true.
     true
+}
+
+pub(super) fn takes_name_once_created(tree: &SyntaxTree<'_>, expression: NodeId) -> bool {
+    // NB: A class has its name before its static elements run, which `NewClass` sees to.
+    is_anonymous_function_definition(tree, expression) && tree.node_tag(tree.skip_parens(expression)) != tag::CLASS
+}
+
+pub(super) fn is_identifier(row_tag: u8) -> bool {
+    row_tag == tag::IDENT || (tag::IDENT_MARKED..tag::MEMBER_MARKED).contains(&row_tag)
 }
 
 /// The operator of a logical assignment, by the token that it is.
