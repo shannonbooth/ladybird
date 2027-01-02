@@ -511,11 +511,6 @@ impl CodeScope {
         self.flags & function_flag::SIMPLE_PARAMETERS != 0
     }
 
-    /// Whether the function, of simple parameters, has none.
-    pub(super) fn has_no_simple_parameters(&self) -> bool {
-        self.simple_parameters.is_empty()
-    }
-
     /// Whether the code may create the environment of the function itself, when something needs it. An `eval` can ask for
     /// any binding at any time, a mapped arguments object shares the parameters from the start, and a derived
     /// constructor binds `this` in the environment.
