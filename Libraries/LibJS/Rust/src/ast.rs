@@ -505,10 +505,12 @@ impl SyntaxTree<'_> {
         literals::string_literal_text(self.string_units(node))
     }
 
-    /// The text of a non-computed property key. An identifier here refers to no binding.
+    /// The text of a non-computed property key or a shorthand property. An identifier here refers to no binding.
     pub(crate) fn fixed_key_text(&self, key: u32) -> StringLiteralText<'_> {
         match self.tag(key) {
-            tag::IDENT | tag::IDENT_KEY => StringLiteralText::Source(self.name_text(Name(self.a(key)))),
+            tag::IDENT | tag::IDENT_KEY | tag::SHORTHAND => {
+                StringLiteralText::Source(self.name_text(Name(self.a(key))))
+            }
             tag::STR | tag::STR_KEY => self.string_literal_text(key),
             tag::NUM | tag::NUM_KEY => StringLiteralText::Processed(crate::host::js_number_to_utf16(
                 literals::parse_numeric_value(self.source_units(self.pos(key), self.a(key))),

@@ -1727,66 +1727,42 @@ impl Generator<'_> {
                 self.bind_target(target, row, copy, mode)?;
                 break;
             }
-            let (element, element_first_row);
-            let property_value;
-            let element_registers = (item_tag == tag::COMPUTED_PROPERTY && !has_rest).then(|| self.hold_registers());
-            match item_tag {
-                tag::SHORTHAND => {
-                    let name = Name(tree.node_a(item));
-                    self.prepare_pattern_target(NodeId(tree.node_b(item)), row, mode)?;
-                    property_value = self.temporary();
-                    let key = self.intern_property_key(name);
-                    self.put_get(property_value, object, PropertyKey::Named(key));
-                    if has_rest {
-                        let text = tree.name_text(name);
-                        excluded_names.push(self.add_constant_string_view(text));
-                    }
-                    // NB: The row of the key is the identifier that gets bound, which has no rows of its own.
-                    element = NodeId(tree.node_b(item));
-                    element_first_row = row;
+            let is_computed = item_tag == tag::COMPUTED_PROPERTY;
+            let element_registers = (is_computed && !has_rest).then(|| self.hold_registers());
+            let element = NodeId(tree.node_b(item));
+            let (key, element_first_row) = if item_tag == tag::SHORTHAND {
+                // NB: A shorthand is its own key, and has no row for it.
+                (item, row)
+            } else {
+                let key = NodeId(tree.node_a(item));
+                let has_mark = is_computed || tree.node_tag(key) == tag::BIGINT;
+                (key, key.index() + 1 + usize::from(has_mark))
+            };
+            let mut computed_key = None;
+            if is_computed {
+                let position = self.current_source_offset;
+                let key_value = self.sweep_value(row, key)?;
+                self.current_source_offset = position;
+                computed_key = Some(emit_to_primitive_property_key(self, key_value));
+                if has_rest {
+                    // NB: Rest needs this key after the other properties have been bound.
+                    first_temporary = self.next_temporary();
                 }
-                tag::COMPUTED_PROPERTY => {
-                    let key = NodeId(tree.node_a(item));
-                    let position = self.current_source_offset;
-                    let key_value = self.sweep_value(row, key)?;
-                    self.current_source_offset = position;
-                    let converted = emit_to_primitive_property_key(self, key_value);
-                    if has_rest {
-                        excluded_names.push(converted);
-                        // NB: Rest needs this key after the other properties have been bound.
-                        first_temporary = self.next_temporary();
-                    }
-                    element = NodeId(tree.node_b(item));
-                    // NB: A mark comes after a computed key.
-                    element_first_row = key.index() + 2;
-                    self.prepare_pattern_target(element, element_first_row, mode)?;
-                    property_value = self.temporary();
-                    let key = self.property_key_of_operand(converted);
-                    self.put_get(property_value, object, key);
+            }
+            self.prepare_pattern_target(element, element_first_row, mode)?;
+            let property_value = self.temporary();
+            let property_key = match computed_key {
+                Some(key) => self.property_key_of_operand(key),
+                None if matches!(tree.node_tag(key), tag::SHORTHAND | tag::IDENT_KEY) => {
+                    PropertyKey::Named(self.intern_property_key(Name(tree.node_a(key))))
                 }
-                _ => {
-                    let key = NodeId(tree.node_a(item));
-                    let text = tree.fixed_key_text(key.0);
-                    element = NodeId(tree.node_b(item));
-                    // NB: The mark of a BigInt key has nothing to go by here.
-                    element_first_row = key.index() + 1 + usize::from(tree.node_tag(key) == tag::BIGINT);
-                    self.prepare_pattern_target(element, element_first_row, mode)?;
-                    property_value = self.temporary();
-                    if tree.node_tag(key) == tag::IDENT_KEY {
-                        let property_key = self.intern_property_key(Name(tree.node_a(key)));
-                        self.put_get(property_value, object, PropertyKey::Named(property_key));
-                    } else {
-                        let property_key = self.intern_property_key_text(text.view());
-                        self.put_get(property_value, object, PropertyKey::Named(property_key));
-                    }
-                    if has_rest {
-                        let name = match &text {
-                            StringLiteralText::Source(view) => self.add_constant_string_view(*view),
-                            StringLiteralText::Processed(value) => self.context.constants.add_string(value.clone()),
-                        };
-                        excluded_names.push(name);
-                    }
-                }
+                None => PropertyKey::Named(self.intern_property_key_text(tree.fixed_key_text(key.0).view())),
+            };
+            self.put_get(property_value, object, property_key);
+            if has_rest {
+                let name =
+                    computed_key.unwrap_or_else(|| self.add_constant_string_view(tree.fixed_key_text(key.0).view()));
+                excluded_names.push(name);
             }
             self.bind_pattern_element(element, element_first_row, property_value, mode)?;
             if let Some(registers) = element_registers {
