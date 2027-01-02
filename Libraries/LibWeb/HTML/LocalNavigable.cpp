@@ -2262,7 +2262,7 @@ void LocalNavigable::set_should_show_caret_hit_test_debug_overlay(bool value)
         if (value)
             CSS::StyleEngineFFI::rust_css_request_document_repaint(document.ptr(), CSS::StyleEngineFFI::DisplayListInvalidation::PaintCommands);
         else
-            document->set_caret_hit_test_debug_rect({});
+            DOM::RustFFI::rust_dom_document_clear_caret_hit_test_debug_rect(document.ptr());
     }
 
     for (auto const& child_navigable : child_navigables())
@@ -2725,11 +2725,6 @@ namespace Web::DOM {
 bool RustFFI::web_html_local_navigable_is_provisional(HTML::LocalNavigable* navigable)
 {
     return navigable->is_provisional();
-}
-
-void RustFFI::web_html_document_cross_process_id(Node* document, HTML::CrossProcessId* id)
-{
-    *id = as<Document>(*document).id();
 }
 
 }
